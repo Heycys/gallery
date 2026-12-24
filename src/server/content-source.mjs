@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { PRESCAN_BYTES, headScan, pageCharsets } from "../shared/page-charset.mjs";
 import { PROBLEM_LIMITS } from "../shared/web-view.mjs";
+import { sameFile } from "../shared/same-file.mjs";
 import { frameInplace } from "./web-inplace-frame.mjs";
 import { frameNotes } from "./web-notes-frame.mjs";
 import { frameScrollbar } from "./web-scrollbar-frame.mjs";
@@ -106,7 +107,7 @@ export async function openServable(servable, relative) {
   try {
     const [ours, now] = await Promise.all([handle.stat({ bigint: true }), servable(relative)]);
     const theirs = now ? await fsp.stat(now, { bigint: true }).catch(() => null) : null;
-    if (ours.isFile() && theirs && ours.dev === theirs.dev && ours.ino === theirs.ino) return { handle, stat: await handle.stat(), file };
+    if (ours.isFile() && sameFile(ours, theirs)) return { handle, stat: await handle.stat(), file };
   } catch {}
   await handle.close().catch(() => {});
   return null;

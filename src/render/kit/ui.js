@@ -429,6 +429,9 @@ import { sayDisplay as say } from "./words.js";
     // What the reader typed, while the clone's fields are the page's one for one: what the cleaning
     // below takes out (a field a component drew) would leave the others out of step.
     copyLiveFormValues(document, clone);
+    // Which code blocks show the card their code draws and which their code, as the reader left them (visual.js): said on the copy
+    // once the cleaning is done, so that it opens as the page looks.
+    const keepLooks = globalThis.DocCode?.copyLooks?.(document, clone);
     // Development-only preview tooling (the in-place text editor) never travels with an export.
     clone.querySelectorAll("[data-doc-dev]").forEach((node) => node.remove());
     [clone, ...clone.querySelectorAll("*")].forEach((node) => {
@@ -448,6 +451,7 @@ import { sayDisplay as say } from "./words.js";
     // sort buttons, a chart's drawing, the marks of live listeners, the first paint shown) comes
     // off: the copy's kit makes it again (the components' descriptions, src/shared/components/).
     DocKit.dehydrate(clone);
+    keepLooks?.();
     clone.querySelectorAll("[data-doc-transient-view]").forEach((node) => {
       if (node instanceof HTMLDetailsElement) node.removeAttribute("open");
       else node.removeAttribute("hidden");

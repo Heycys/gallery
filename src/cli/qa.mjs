@@ -1036,7 +1036,7 @@ function measure({ scope, next, ignored = [], place, slack = 4, whole = [], draw
   }
 
   // Code blocks and formula blocks whose content scrolls inside their frame (more than SCROLL_SLACK
-  // px past it, as a table's): a code block's code taller than its frame (40 lines; its long lines
+  // px past it, as a table's): a code block's code taller than its frame (29 lines; its long lines
   // wrap, so a narrow window makes it taller), or wider; a formula wider than its column. Each at its
   // kind's level, but info at every width (pictured on a phone alone: picturedAt) where it scrolls as
   // the author or the reader chose, as a table's frame of their height warns of nothing: a code
@@ -1823,7 +1823,7 @@ export const ADVICE = {
   overflow: "a reader scrolls the whole page sideways. Words that cannot break where they stand (a long path, URL or name): wrap each in <code>, which breaks where it must and keeps it whole for the reader to copy; an element wider than the window (a picture, a drawing, a width of your own): let it fit (max-width: 100%) or put it in a frame that scrolls; never cut or rewrite a path to silence this",
   "table-columns": "not a failure. If the reader must see the column on a desktop, write its long values compactly (a cell of numbers stays on one line, so its longest value sets the column's width: a range as a–b, fewer digits), move a unit out of its header into the line above the table, shorten the header, or split the table; never delete a column to silence this",
   "chart-text-overlap": "not a failure. If the reader must read both, shorten the labels (a unit belongs in the axis's title), move one (above its row, or a leader line) or give the drawing more room at this width; never delete a label or a category to silence this",
-  "code-scrolls": "not a failure. A reader scrolls inside the frame (40 lines) for the rest; if every line must show at once, write style=\"--doc-code-height: none\" on its <pre>; never delete code to silence this",
+  "code-scrolls": "not a failure. A reader scrolls inside the frame (29 lines) for the rest; if every line must show at once, write style=\"--doc-code-height: none\" on its <pre>; never delete code to silence this",
   "formula-scrolls": "not a failure. A reader scrolls the formula sideways for the rest; if it must show whole at this width, break it into lines (\\begin{aligned} … \\end{aligned}) or into two formulas; never cut a term to silence this",
   "overflow-in-block": "not a failure. If the words run over others in the picture, give their box room at this width (a wider column in an @media rule of your <style>, or a smaller font there), or let them break (a dash or a space where a line may end); never cut the words to silence this",
   "cut-in-block": "not a failure. If the reader must see what is cut, let the box grow with what it holds (min-height instead of height or max-height, or none), give it room at this width in an @media rule of your <style>, or let it scroll (overflow: auto); never delete the words to silence this",

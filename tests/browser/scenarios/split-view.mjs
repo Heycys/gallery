@@ -12,7 +12,7 @@
 //   again, the words typed in it still there, inert, as wide as it was); widened: both back. The line under the top bar (topbar.css
 //   .tb-tabbed and .scrolled) is --borSec in both themes: a single pane has it only once scrolled; it stays under a tab strip, so under each
 //   pane's strip side by side (even of one tab, 0.5.2) and under the strip for both panes when folded.
-// - splitWarmBudget: a Markdown page kept behind a tab (C2's warm page) dropped as the window splits; web pages in a pane: the one
+// - splitWarmBudget: the pages kept out of sight dropped as the window splits; web pages in a pane: the one
 //   shown kept, none behind it.
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -391,13 +391,13 @@ export async function splitWarmBudget(t, helpers) {
     t.check(await call(t, "openReport", entry("短文.md"), { intent: "new" }), "短文 in a new tab");
     if (!(await paneFrame(t, waitFor, "a", ids["短文.md"]))) return void t.check(false, "短文 shown");
     const warm = () => t.page.evaluate(() => document.querySelectorAll("iframe.report-frame[data-warm]").length);
-    t.check(await waitFor(t, async () => (await warm()) === 1, 6000), "长文's page kept behind its tab");
+    t.check(await waitFor(t, () => t.page.evaluate((id) => Boolean(document.querySelector(`iframe.report-frame[data-warm][src*="${id}"]`)), ids["长文.md"]), 6000), "长文's page kept behind its tab");
 
     // 第三篇 to the side: the kept page dropped (no warm page while split).
     t.check(await openToSide(t, entries["第三篇.md"]), "第三篇 opened to the side");
     t.check(Boolean(await paneFrame(t, waitFor, "b", ids["第三篇.md"])), "第三篇 in pane b");
-    t.check(await waitFor(t, async () => (await warm()) === 0, 3000), "the kept page dropped as the window split", String(await warm()));
-    t.check((await t.page.$$("iframe.report-frame")).length === 2, "two frames in all: one a pane", String((await t.page.$$("iframe.report-frame")).length));
+    t.check(await waitFor(t, async () => (await warm()) === 0, 3000), "every kept page dropped as the window split", String(await warm()));
+    t.check((await t.page.$$("iframe.report-frame:not([data-warm])")).length === 2, "two frames in all: one a pane", String((await t.page.$$("iframe.report-frame:not([data-warm])")).length));
 
     // Web pages in the focus pane (b): the one shown kept, none behind it; none in a.
     t.check(await call(t, "openExtensionEntry", "~splitsite/one"), "web page 一 in b");

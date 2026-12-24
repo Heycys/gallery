@@ -23,7 +23,8 @@ import { badgeOf, cardRegions } from "../../../../shared/visual/cards.mjs";
 //     (\[ … \]) → a formula block.
 // Also: an AI answer's visual cards (0.5.2: ChatGPT's text/plain writes them as <card> tags, src/shared/visual/cards.mjs): text/
 // plain holding one is read as that text, whatever HTML is beside it (markdown.mjs fromPastedMarkdown: each card a visual block,
-// a code block of language gallery, or one of gallery-card holding it as written; a badge on its line colored bold words;
+// a code block of language gallery, one of gallery-card holding it as written where its HTML would lose some of it, or, unread, one
+// of html; a badge on its line colored bold words;
 // ChatGPT's citations taken out), and so is plain text with no HTML; an AI answer's cards of another copy (cards.mjs: ChatGPT's
 // copy puts them as bare nested divs) highlight blocks and columns; formulas AI answers copy (math.mjs, markdown.mjs, inline.mjs) and colors
 // (html.mjs `colors`: the nearest of the page's for Word, Google Docs and Notion, whose styles are
@@ -114,7 +115,7 @@ function editorMarkdown({ text, language }, statuses) {
  * Another program's content as { kind: "blocks", specs, failedCards? } | { kind: "rich", title } | { kind: "plain",
  * text } (read after the editor's own formats). `options.statuses`: its Markdown read with Obsidian's task statuses (a vault's page:
  * profile.mjs taskStatuses, markdown.mjs fromMarkdown). `failedCards`: how many of an AI answer's cards were kept as written
- * (a gallery-card code block: the paste says so).
+ * (an html code block of its text: the paste says so).
  */
 export function readExternal(data, options = {}) {
   // Yuque's (yuque.mjs): its document's structure, which its HTML says only in part, or its Markdown.

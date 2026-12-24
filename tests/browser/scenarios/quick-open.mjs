@@ -282,7 +282,8 @@ export async function quickOpen(t, { openHome, waitFor, workbenchPost }) {
   list = await rows();
   const heads = list.map((row) => row.head).filter(Boolean);
   t.check(list[0]?.path === "journal/weekly-report.md" && list[0].head === "文件" && heads.join(",") === "文件,文档", "the files first under 文件, the documents found by their words under 文档", JSON.stringify(list));
-  t.check(list.slice(1).some((row) => row.text === "README"), "…the README (its words have weekly) among the documents", JSON.stringify(list));
+  // (The first search reads the folder's words as it goes, 结果不完整 said meanwhile: what is found by its words may come a little later.)
+  t.check(await waitFor(t, async () => (list = await rows()).slice(1).some((row) => row.text === "README"), 20000), "…the README (its words have weekly) among the documents", JSON.stringify(list));
   await shoot("search");
   await shut();
 

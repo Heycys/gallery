@@ -12,20 +12,20 @@ import { keyAction } from "./tree.mjs";
 // shows it, an open one while the pointer is on the rows or the keyboard is in the list: STYLE in
 // index.mjs); a click elsewhere on the row goes to its heading. The strip (strip.mjs) lights a row
 // from outside (hot): the one its line under the pointer stands for, filled as under the pointer, a
-// blue segment on the guide.
+// blue segment on the guide. The guide is drawn by the rows, each its own height of it and, current or lit, its
+// segment (index.mjs STYLE), so that a top-level parent's row leaves it open where its triangle stands.
 
 export const ROW = 28; // a row's height
-const MARK = 16; // the current row's segment on the guide (and the hot row's)
 
 /**
- * The list's geometry (px from its left edge, where the column's right room ends: margin.mjs; index.mjs
- * STYLE draws it): the guide's hairline at `guide` (its grip from MARGIN.grip left of it to 5px right);
- * the rows from `row` (their fill 2px clear of the hairline, a top-level row's a `step` further left to take in
+ * The list's geometry (px from its left edge, MARGIN.guide into its panel; index.mjs
+ * STYLE draws it): the guide's hairline at `guide` (where the column's right room ends: margin.mjs MARGIN.line; its grip from MARGIN.grip left of it to 5px right);
+ * the rows from `row` (their fill 2px clear of the hairline, a top-level parent's a `step` further left to take in
  * its triangle: index.mjs STYLE); a title `text` into its row, `step`
  * further a level (the top level's 26px in, 8px clear of the hairline; a tab's pill 22px in, 4px clear);
  * a parent's triangle `twist` wide (its 16px glyph centered on it) in its row's indentation, `gap`
- * short of its title at every level (the top level's from 11px in, on the hairline and its grip, which it
- * stands over while shown; the next level's from 23px in). Until 2026-11-07 the top level's stood in the
+ * short of its title at every level (the top level's from 11px in, on the hairline, which stops short of it
+ * while it shows, and over its grip; the next level's from 23px in). Until 2026-11-07 the top level's stood in the
  * list's first 13px, left of the guide, which the user found too far from their titles.
  */
 export const LIST = Object.freeze({ twist: 13, guide: 17, row: 20, text: 6, step: 12, gap: 2 });
@@ -42,8 +42,6 @@ const cut = (node) => node.scrollWidth > node.clientWidth + 1;
  */
 export function createList({ jump, fold, escape, page }) {
   const node = element("div", { class: "ge-outline-list", role: "tree", "aria-label": t("目录") });
-  const segment = element("span", { class: "ge-outline-mark", "aria-hidden": "true" });
-  const hotSegment = element("span", { class: "ge-outline-mark", "data-hot": "", "aria-hidden": "true", hidden: "" });
   const empty = element("div", { class: "ge-outline-empty", text: t("添加标题后，这里会列出它们") });
   let rows = [];
   let folded = new Set();
@@ -74,7 +72,7 @@ export function createList({ jump, fold, escape, page }) {
     rows = next;
     folded = nextFolded;
     rowNodes = rows.map(rowFor);
-    node.replaceChildren(...rowNodes, ...(rows.length ? [segment, hotSegment] : [empty]));
+    node.replaceChildren(...(rows.length ? rowNodes : [empty]));
     node.toggleAttribute("data-empty", rows.length === 0);
     marked = -2;
     mark(nextMarked);
@@ -104,13 +102,6 @@ export function createList({ jump, fold, escape, page }) {
     });
     const stop = index >= 0 ? index : 0;
     rowNodes.forEach((row, at) => { row.tabIndex = at === stop ? 0 : -1; });
-    place(segment, index);
-  }
-
-  // A segment on the guide by row `index` (rows stand ROW apart, measured or not: the card closed).
-  function place(mark, index) {
-    mark.hidden = !rowNodes[index];
-    if (!mark.hidden) mark.style.transform = `translateY(${index * ROW + (ROW - MARK) / 2}px)`;
   }
 
   /** Row `index` lit from outside (the strip's line under the pointer; -1: none). Returns its node. */
@@ -119,7 +110,6 @@ export function createList({ jump, fold, escape, page }) {
     rowNodes[hot]?.removeAttribute("data-hot");
     hot = rowNodes[index] ? index : -1;
     rowNodes[hot]?.setAttribute("data-hot", "");
-    place(hotSegment, hot);
     return rowNodes[hot] ?? null;
   }
 

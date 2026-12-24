@@ -66,9 +66,16 @@
 .desktop-frame .sb-head > :not(.sb-top),
 .desktop-frame .sb-head :is(button, a, input, [role="button"], [tabindex]:not([tabindex="-1"])) { -webkit-app-region: no-drag; app-region: no-drag; }
 .desktop-frame .sidebar:not(.floating) .sb-top { padding-left: calc(5px + var(--frame-left)); }
-/* 拖侧栏宽度的那条：最上面一段（顶栏的高）让给拖窗口（标题栏），从顶栏下面开始；不然那一段一半在侧栏头部、一半在顶栏，都是拖窗口的地方，
-   指针移上去不是左右箭头，按下去拖的是窗口（设计评审 2026-12-14；Notion 也是这样） */
-.desktop-frame .sb-resizer { top: var(--topbar-h, 44px); }
+/* 拖侧栏宽度的那条：和浏览器里一样从窗口最上面到最下面（用户 2026-12-22：“左侧栏的灰色线拖拽线，缺了顶栏的那一段”；原来从顶栏下面开始，让顶栏
+   那一段拖窗口）。它 4px 宽，跨在边界上：左边 2px 在侧栏头部，右边 2px 在顶栏，两处都是拖窗口的地方，都要让出来，指针移上去才是左右箭头、按下去拖的是宽度。
+   拖窗口的地方照元素在文档里的先后算（文件开头），它排在侧栏头部后面、顶栏前面：头部那 2px 它自己 no-drag 就够；顶栏那 2px 要再有一个排在顶栏
+   （连同盖住顶栏的缺失页那一条）后面的元素 no-drag，是主区最后的一个伪元素（只在侧栏停靠时：收起、浮出、抽屉时没有这条）。右侧详情左边那条
+   （report.css .record-band-edge）本来就从最上面开始 */
+.desktop-frame .sb-resizer { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop-frame .app:not(.sb-collapsed) .main::after {
+  content: ""; position: absolute; top: 0; left: 0; width: 2px; height: var(--topbar-h, 44px); pointer-events: none;
+  -webkit-app-region: no-drag; app-region: no-drag;
+}
 
 /* 字标 Gallery：Windows 上和浏览器里一样紧跟在开关后面 5px（用户 2026-12-16：“win恢复gallery的文字logo”）。2026-12-14 起桌面版不显示它：那时这一行是
    开关、返回、前进、字标、搜索、新建，字标离「→」只有 13px，读起来像「→ Gallery」这样一个去处；返回、前进的按钮拿掉以后（desktopNav.ts）这一行就是浏览器里的：

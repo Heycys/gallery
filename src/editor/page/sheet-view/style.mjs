@@ -133,9 +133,8 @@ ${SCROLLBAR_STYLE}
   .sv-card-result { margin-top: 2px; color: var(--ge-tx2); white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .sv-card-note { margin-top: 2px; color: var(--ge-tx3); font-size: 12px; line-height: 18px; }
   .sv-card-result[hidden], .sv-card-note[hidden] { display: none; }
-  /* A range's address inside its bottom-right corner (what the cell bar's box said of it, B2:D5): a small chip of the card's, 20px
-     high in a row of 26 (cellcard.mjs INSET: 3px from the range's edge, over its own cells), its shadow a tight one (a card's
-     40px glow spread over the cells and the scrollbar around so small a chip). */
+  /* A range's address under its last cell (what the cell bar's box said of it, B2:D5; cellcard.mjs placeChip): a small chip of the
+     card's, 20px high, its shadow a tight one (a card's 40px glow spread over the cells and the scrollbar around so small a chip). */
   .sv-range { position: fixed; z-index: 6; height: 20px; padding: 0 6px; border-radius: var(--ge-r-ctl); background: var(--ge-bg); color: var(--ge-tx2);
     box-shadow: 0 0 0 1px var(--ge-outline), 0 1px 3px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 40%));
     font-size: 12px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; user-select: none; }

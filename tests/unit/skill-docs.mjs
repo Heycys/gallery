@@ -771,7 +771,7 @@ try {
   assert.deepEqual(named.filter((name) => !new RegExp(`${name}(?![\\w-])\\s*[:,)]`).test(kitCss)), ["--doc-mono-font"], "each name writing-html.md gives is the kit's");
   for (const name of ["--doc-font", "--doc-mono", "--doc-code-font", "--doc-small-font-size", "--doc-table-height", "--doc-code-height"]) assert.ok(named.includes(name), `writing-html.md names ${name}`);
   assert.match(read("references/writing-html.md"), /min\(72vh, 720px\)[^\n]*style="--doc-table-height: none"/, "a long table's frame and how to show every row");
-  assert.match(read("references/writing-html.md"), /40 lines[^\n]*style="--doc-code-height: none"` on its `<pre>`/, "a code block's frame and how to show every line");
+  assert.match(read("references/writing-html.md"), /29 lines[^\n]*style="--doc-code-height: none"` on its `<pre>`/, "a code block's frame and how to show every line");
 }
 // Every --doc-* name building-blocks.md gives a package's style is one the kit's tokens define,
 // and it says what text on the accent's fill is (found testing the skill with Agents, 2026-11-05: white on the dark

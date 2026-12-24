@@ -10,7 +10,7 @@ const root = await fs.mkdtemp(path.join(os.tmpdir(), 'gallery-preview-cli-'));
 // The gallery command's launcher, as package.json's bin names it: bin/gallery.mjs in a package, src/cli/bin.mjs in a checkout.
 const packageRoot = path.resolve(process.argv[2] || '.');
 const cli = path.join(packageRoot, JSON.parse(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf8')).bin.gallery);
-const env = { ...process.env, GALLERY_LANGUAGE: 'zh', GALLERY_DEFAULT_WORKSPACE: path.join(root, 'home'), GALLERY_DATA_DIR: path.join(root, 'data'), GALLERY_ASSETS_DIR: path.join(root, 'assets'), GALLERY_SYSTEM_TRASH: path.join(root, 'system-trash'), GALLERY_NO_AUTOSTART: '1', GALLERY_NO_UPDATE_CHECK: '1', GALLERY_NO_BROWSER: '1', GALLERY_NO_SYSTEM_OPEN: '1' };
+const env = { ...process.env, GALLERY_LANGUAGE: 'zh', GALLERY_DEFAULT_WORKSPACE: path.join(root, 'home'), GALLERY_DATA_DIR: path.join(root, 'data'), GALLERY_ASSETS_DIR: path.join(root, 'assets'), GALLERY_INSTALLS_HOME: path.join(root, 'installs'), GALLERY_SYSTEM_TRASH: path.join(root, 'system-trash'), GALLERY_NO_AUTOSTART: '1', GALLERY_NO_UPDATE_CHECK: '1', GALLERY_NO_BROWSER: '1', GALLERY_NO_SYSTEM_OPEN: '1' };
 const run = (...args) => promisify(execFile)(process.execPath, [cli, 'preview', ...args], { env, cwd: root, windowsHide: true, timeout: 60000 });
 try {
   await run('new', 'settings');

@@ -3,7 +3,8 @@
  * the state, this the rules it keeps, plain functions with no DOM, held by tests/unit/sidebar-selection.mjs).
  *
  * A row is known by its key, never by where it stands: a document by its file id (`doc:<id>`, so that a rename outside keeps it),
- * a folder by its path in the column (`dir:<path>`), a file Gallery does not list as a document by its path (`file:<path>`).
+ * a folder by its path in the column (`dir:<path>`), a file Gallery does not list as a document by its path (`file:<path>`), and so a
+ * document that has no file id yet (docs/folders.md "Files used").
  * The range of a Shift+click is taken from the rows on screen alone, a folder chosen stands for what it holds (its rows are drawn
  * as going with it and are no keys of their own), and a level read again only ever takes keys away: what is chosen never grows by
  * itself (the requirement's 不能悄悄扩大操作范围).
@@ -110,20 +111,21 @@ export function blockedOf(fact) {
 }
 
 /**
- * How many of each kind the chosen keys are (`factOf(key)` a key's facts), and the ones that cannot be moved or deleted.
+ * How many of each kind the chosen keys are (`factOf(key)` a key's facts, its kind there: a document may be known by its path), and the
+ * ones that cannot be moved or deleted.
  * @param {string[]} keys
- * @param {(key: string) => ({ name?: string, dim?: string, link?: boolean, format?: string } | undefined)} factOf
+ * @param {(key: string) => ({ kind?: string, name?: string, dim?: string, link?: boolean, format?: string } | undefined)} factOf
  * @returns {{ docs: number, dirs: number, files: number, blocked: { key: string, name: string, reason: string }[] }}
  */
 export function pickedCounts(keys, factOf) {
   /** @type {{ docs: number, dirs: number, files: number, blocked: { key: string, name: string, reason: string }[] }} */
   const counts = { docs: 0, dirs: 0, files: 0, blocked: [] };
   for (const key of keys) {
-    const kind = keyKind(key);
+    const fact = factOf(key);
+    const kind = fact?.kind ?? keyKind(key);
     if (kind === "doc") counts.docs += 1;
     else if (kind === "dir") counts.dirs += 1;
     else if (kind === "file") counts.files += 1;
-    const fact = factOf(key);
     const reason = blockedOf(fact);
     if (reason) counts.blocked.push({ key, name: fact?.name ?? key.slice(key.indexOf(":") + 1), reason });
   }

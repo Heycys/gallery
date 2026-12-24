@@ -4,7 +4,7 @@ import { workspaceStore } from '../workspace/store';
 import { foldersStore, levelKeys, levelSlots, trashingAt, trashingStore, warmBin } from './folders';
 import { allFilesOf, treeStore } from './tree';
 import { addKeys, coveredBy, keyKind, pickedCounts, pruneKeys, toggleKey, withoutCovered } from '../../../shared/selection.mjs';
-import { nameOf, pickFact, type TreeRow } from '../../../shared/tree-rows.mjs';
+import { docKey, nameOf, pickFact, type TreeRow } from '../../../shared/tree-rows.mjs';
 import { t } from '../../../shared/i18n/index.mjs';
 import { toast } from '../components/Toast';
 import { columnModel, drawnAllOf, openKey, rowElement } from './treeModel';
@@ -13,7 +13,7 @@ import { columnWindows } from './columnWindow';
 /**
  * 侧栏的多选（docs/workbench.md「Choosing several」；批量文件计划 3.6，batch-select）：本地文件夹那一栏里选几行，交给批量的移动、删除（batch-ui）。
  * 规矩在 shared/selection.mjs（纯函数，单元测试 tests/unit/sidebar-selection.mjs）：
- * - 一行按 key 认，不按它在哪：文档 doc:<文件 id>（外面改了名还是它），文件夹 dir:<路径>，没登记的文件 file:<路径>；
+ * - 一行按 key 认，不按它在哪：文档 doc:<文件 id>（外面改了名还是它），文件夹 dir:<路径>，没登记的文件、还没有文件 id 的文档 file:<路径>；
  * - 一次只在一栏里选（column）：在别的栏开始选，原来的清掉；收藏、合集、单独打开的文件的行不能选（它们的行没有 data-pick）；
  * - 进多选是明确的一步（右键「选择多个」、Shift+点击、Shift+↑↓、Ctrl/⌘+A），退出是 Esc（浮层栈里的一层）或选择条的「完成」，选择一起清掉；
  * - 范围从不自己变大：Shift 连选只收这一栏看得见的行（收着的文件夹里的不算），选中的文件夹盖住它里面的（那些行画成“随它一起”，不进选择），
@@ -177,7 +177,7 @@ export function pickAll(column: string) {
 
 /** 服务器答的一行（fields=keys）的事实：和模型里那一行的一样（pickFact），灰着的原因照它自己的，没有就照它所在的 hole（灰着的层里的） */
 function factFrom(row: { key: string; kind: string; path: string; format?: unknown; kids?: unknown; dim?: unknown; link?: unknown }, hole: TreeRow): PickFact | null {
-  const kind = keyKind(row.key);
+  const kind = row.kind === 'doc' ? 'doc' as const : keyKind(row.key); // 还没有文件 id 的文档 key 是 file:<路径>（0.5.4）
   if (!kind) return null;
   const dim = typeof row.dim === 'string' ? row.dim : hole.dim;
   return {
@@ -209,7 +209,7 @@ async function addAcross(column: string, from: string, to: string, anchor: strin
     if (row.kind === 'hole') {
       for (const each of asked[holes.indexOf(row)] ?? []) {
         const fact = factFrom(each, row);
-        if (!fact || each.unknown || trashingAt(trashing, column, each.path)) continue; // 还没读到的文件夹（③，unknown）不能选
+        if (!fact || trashingAt(trashing, column, each.path)) continue;
         keys.push(each.key);
         added[each.key] = fact;
       }
@@ -302,16 +302,20 @@ export function trashPicked() { trashHandler?.(); }
 // ---- 跟着侧栏读到的变 ----
 
 /**
- * 在多选里时盯着：那一栏读到的层（重新读了一层：不在了的剪掉；文档按文件 id 跟，换了位置的换上新路径，进了选中的文件夹的放掉），
+ * 在多选里时盯着：那一栏读到的层（重新读了一层：不在了的剪掉；文档按文件 id 跟，换了位置的换上新路径，进了选中的文件夹的放掉；按路径选上的
+ * 文件登记了、有了文件 id 的，换成它的 doc:<文件 id>，还是选着：0.5.4），
  * 「文档 / 全部文件」（换了就清空），这一栏还在不在（被移除就清空）
  */
 function watch(column: string): () => void {
   const prune = () => {
     const state = selectionStore.get();
     if (!pickingIn(column, state) || !state.keys.length) return;
-    const { found, unsure, kids } = presentIn(column, state.all);
+    const { found, unsure, kids, named } = presentIn(column, state.all);
     const facts: Record<string, PickFact> = { ...state.facts };
-    for (const key of state.keys) {
+    const keyNow = (key: string) => (keyKind(key) === 'file' && !found.has(key) ? named.get(key.slice('file:'.length)) ?? key : key);
+    const keys = state.keys.map(keyNow);
+    keys.forEach((key, at) => { const was = state.keys[at]; if (key !== was && facts[was]) facts[key] = { ...facts[was], kind: 'doc' }; });
+    for (const key of keys) {
       const path = found.get(key);
       if (path !== undefined && facts[key] && facts[key].path !== path) facts[key] = { ...facts[key], path, name: path.slice(path.lastIndexOf('/') + 1) };
       // 一页的同名文件夹跟着读到的走（改了名、配上了、散了）
@@ -321,10 +325,11 @@ function watch(column: string): () => void {
       }
     }
     const parentOf = (key: string) => { const path = facts[key]?.path ?? ''; return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''; };
-    const kept = withoutCovered(pruneKeys(state.keys, (key: string) => found.has(key), (key: string) => unsure.has(parentOf(key))), (key: string) => facts[key]?.path, coverOf(facts));
-    const moved = state.keys.some(key => facts[key] !== state.facts[key]);
+    const kept = withoutCovered(pruneKeys(keys, (key: string) => found.has(key), (key: string) => unsure.has(parentOf(key))), (key: string) => facts[key]?.path, coverOf(facts));
+    const moved = keys.some(key => facts[key] !== state.facts[key]);
+    const anchor = state.anchor && keyNow(state.anchor);
     if (kept.length === state.keys.length && !moved) return;
-    selectionStore.set(withKeys(state, kept, facts, { flash: state.flash + (kept.length < state.keys.length ? 1 : 0), anchor: state.anchor && kept.includes(state.anchor) ? state.anchor : null }));
+    selectionStore.set(withKeys(state, kept, facts, { flash: state.flash + (kept.length < state.keys.length ? 1 : 0), anchor: anchor && kept.includes(anchor) ? anchor : null }));
   };
   const offLevels = foldersStore.subscribe(prune);
   const offTree = treeStore.subscribe(() => { if (allFilesOf(treeStore.get(), column) !== selectionStore.get().all) stopPicking(); });
@@ -336,13 +341,14 @@ function watch(column: string): () => void {
 }
 
 /**
- * 那一栏读到的层里有的条目（key → 路径），和说不准的层（正在读、读不出来、没列全的：那里面的不剪）。
+ * 那一栏读到的层里有的条目（key → 路径），登记过的文件的路径 → key（named），和说不准的层（正在读、读不出来、没列全的：那里面的不剪）。
  * 「文档」「全部文件」读的都是 folder/level 的层（state/folders.ts）；分页读着、还有没读到的行的层也是说不准的
  */
-function presentIn(column: string, all: boolean): { found: Map<string, string>; unsure: Set<string>; kids: Map<string, string> } {
+function presentIn(column: string, all: boolean): { found: Map<string, string>; unsure: Set<string>; kids: Map<string, string>; named: Map<string, string> } {
   const found = new Map<string, string>();
   const unsure = new Set<string>();
   const kids = new Map<string, string>();
+  const named = new Map<string, string>();
   const read = foldersStore.get();
   if (all) {
     for (const [dir, level] of Object.entries(read.entries[column] ?? {})) {
@@ -350,7 +356,11 @@ function presentIn(column: string, all: boolean): { found: Map<string, string>; 
       // 没列全的层（cut），分页读着、还有没读到的行的层（0.5.2 文件树 ⑤）：那里面不在读到的里面的不剪
       if (level.cut || (level.pages && level.pages.loaded < level.pages.total)) unsure.add(dir);
       for (const folder of level.folders) found.set(`dir:${folder.path}`, folder.path);
-      for (const file of level.files) found.set(file.doc ? `doc:${file.doc.id}` : `file:${file.path}`, file.path);
+      for (const file of level.files) {
+        const key = file.doc ? docKey(file.doc) : `file:${file.path}`;
+        found.set(key, file.path);
+        if (file.doc?.id !== undefined) named.set(file.path, key);
+      }
     }
   } else {
     for (const [dir, level] of Object.entries(read.levels[column] ?? {})) {
@@ -359,10 +369,12 @@ function presentIn(column: string, all: boolean): { found: Map<string, string>; 
       // 和一页配上的同名文件夹（S3）没有自己那一行、选不上：不算在（换成配着以前选上的，剪掉）；那一页记下它
       for (const folder of level.folders) if (!folder.paired) found.set(`dir:${folder.path}`, folder.path);
       for (const doc of level.documents) {
-        found.set(`doc:${doc.id}`, doc.path);
-        if (doc.kids) kids.set(`doc:${doc.id}`, doc.kids.dir);
+        const key = docKey(doc);
+        found.set(key, doc.path);
+        if (doc.id !== undefined) named.set(doc.path, key);
+        if (doc.kids) kids.set(key, doc.kids.dir);
       }
     }
   }
-  return { found, unsure, kids };
+  return { found, unsure, kids, named };
 }

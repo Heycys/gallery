@@ -533,7 +533,8 @@ const S9 = "99999999-9999-4999-8999-999999999999";
     for (const turn of kept.turns[T1]) turn.status = "completed";
     await fs.writeFile(store, JSON.stringify(kept));
     const after = await until(async () => (await state(docW)).deliveries.find((each) => each.id === asking.body.delivery.id && each.state === "done"), "the delivery done after its listen ended", { ms: 20_000 });
-    assert.deepEqual(after.states.map((each) => each.state).slice(-2), ["needs-input", "done"]);
+    // (Said running in between where the watch asks at the moment the turn's line is written.)
+    assert.deepEqual(after.states.map((each) => each.state).filter((each, at, all) => at >= all.indexOf("needs-input") && each !== "running"), ["needs-input", "done"]);
     await codexFakes();
     const next = await api.post("/__gallery/agents/send", { fileId: docW, notes: ["w1"], text: "## 批注\n\n1. 第三次" });
     assert.equal(next.status, 200, "the session let go");

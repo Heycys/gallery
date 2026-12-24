@@ -28,7 +28,8 @@ body.with-side #pdf { left: 232px; }
 #side button:focus-visible { box-shadow: inset 0 0 0 1.5px var(--ring); }
 
 /* The contents: a row as the workbench's file tree draws one (its sidebar.css .row and .row-chevron; the user's 2026-12-16: the grey
-   rounded box did not hold the chevron, 和工作台左侧文件树的对齐): 30 px high and 1 px apart, rounded 8 (--r-ctl), the column's
+   rounded box did not hold the chevron, 和工作台左侧文件树的对齐): 26 px high (the list density 标准;
+   30 until 0.5.3) and 1 px apart, rounded 8 (--r-ctl), the column's
    edge 8 px from it on both sides; the grey of hover, of a press and of the reader's place over the whole of it from its left edge,
    the chevron and the indent inside it. The chevron the tree's: 12 px of its grid of 16, a stroke of 1.8, the sidebar's icon grey,
    darker under the pointer, no fill of its own; it stands in the row's left padding (16 px, 14 px more a level), right-aligned 2 px
@@ -36,7 +37,7 @@ body.with-side #pdf { left: 232px; }
    stands under the first letter of the entry above it, as in the sidebar a child's chevron stands under its parent's icon. Its words
    the tree's too (the visual check of 2026-12-16): 14 px, weight 400, the quieter ink of a row not open (--text-row) and the full one
    on the reader's place alone, its grey box all that marks it (no heavier weight); an entry the file marks bold stays bold. */
-.ol-row { position: relative; height: 30px; margin-bottom: 1px; border-radius: 8px; }
+.ol-row { position: relative; height: 26px; margin-bottom: 1px; border-radius: 8px; }
 .ol-row:hover { background: var(--hover); }
 .ol-row:active:not(:has(.ol-twist:active)) { background: var(--press); }
 .ol-row.current { background: var(--now); }
@@ -45,7 +46,7 @@ body.with-side #pdf { left: 232px; }
 .ol-twist:disabled { pointer-events: none; }
 .ol-twist svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .13s ease-out; }
 .ol-twist.open svg { transform: rotate(90deg); }
-.ol-title { display: block; width: 100%; height: 30px; box-sizing: border-box; padding: 0 8px 0 calc(20px + var(--depth) * 14px); border-radius: 8px; font-size: 14px; line-height: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-row); }
+.ol-title { display: block; width: 100%; height: 26px; box-sizing: border-box; padding: 0 8px 0 calc(20px + var(--depth) * 14px); border-radius: 8px; font-size: 14px; line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-row); }
 .ol-title.bold { font-weight: 600; }
 .ol-row.current .ol-title { color: var(--text); }
 .ol-group[hidden] { display: none; }

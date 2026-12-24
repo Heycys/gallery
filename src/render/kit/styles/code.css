@@ -1,6 +1,6 @@
 /* 代码块 (code.js): div.doc-code, a soft panel holding a
    header (the kit's fold arrow, the block's title, an excerpt's range of lines, the kit's toolbar
-   shown while the pointer is over the block: its language, copy and wrap) above its code (the pre),
+   shown while the pointer is over the block: its language, wrap and copy) above its code (the pre),
    its lines numbered and its long lines wrapped. Folded (doc-code--folded) it shows its header
    alone; doc-code--nowrap scrolls its long lines instead; doc-code--notitle hides its title row (its code from its top edge,
    never folded). A diff (.doc-diff) looks the same,
@@ -90,10 +90,10 @@
 
 /* A code block written without a title (an Agent's div.doc-code of a pre alone) has no header: its
    code from its top edge, as far from it as its last line from its bottom edge is (the room below that line kept: the
-   place to edit it), its toolbar over its top right corner while the pointer is over it, no fold arrow (folded, nothing
-   of it would show). */
+   place to edit it), its toolbar over its top right corner while the pointer is over it, clear of the scrollbar of a code
+   that scrolls down (--doc-code-bar-room, measured: code-bar.js), no fold arrow (folded, nothing of it would show). */
 .doc-code:not(:has(> .doc-code-title)) > pre { grid-area: 1 / 1 / 2 / -1; border-radius: 10px; padding-top: 14px; scroll-padding-top: 14px; }
-.doc-code:not(:has(> .doc-code-title)) > .doc-code-tools { position: absolute; top: 6px; right: 0; z-index: 1; }
+.doc-code:not(:has(> .doc-code-title)) > .doc-code-tools { position: absolute; top: 6px; right: var(--doc-code-bar-room, 0px); z-index: 1; margin-top: 0; }
 .doc-code:not(:has(> .doc-code-title)) > .doc-code-fold { display: none; }
 /* Its title row hidden (doc-code--notitle: 显示标题 off in its "…" menu, a fence's showtitle=false, a Markdown fence of no
    title): drawn as a block of no title, its title kept out of sight, and so an excerpt's range beside it; never folded (the
@@ -101,7 +101,7 @@
    :has() rules above (a browser that reads no :has() would drop the list). */
 .doc-code--notitle > :is(.doc-code-title, .doc-code-range, .doc-code-fold) { display: none; }
 .doc-code.doc-code--notitle > pre { grid-area: 1 / 1 / 2 / -1; border-radius: 10px; padding-top: 14px; scroll-padding-top: 14px; }
-.doc-code--notitle > .doc-code-tools { position: absolute; top: 6px; right: 0; z-index: 1; }
+.doc-code--notitle > .doc-code-tools { position: absolute; top: 6px; right: var(--doc-code-bar-room, 0px); z-index: 1; margin-top: 0; }
 
 /* An excerpt's lines (data-line-start), beside its title: 第 120–139 行 (code.js, from its first
    line's number and its count), after a dot, in its line numbers' color, never cut: the title's
@@ -119,17 +119,22 @@
 
 /* The toolbar shows only while the pointer is over the block or the focus is in it,
    folded or not; a diff's counts always (what changed, not a control: its copy shows
-   under the pointer, below). */
+   under the pointer, below). Over the title's one line, however many the title takes (a narrow screen's), so that
+   a visual block's card has it at the same place (visual.css). */
 .doc-code-tools {
+  --doc-code-bar-top: calc((var(--doc-body-line-height) + 2 * var(--doc-block-title-padding) - 28px) / 2);
   grid-area: 1 / 5;
+  align-self: start;
+  margin-top: var(--doc-code-bar-top);
   display: flex;
   padding: 0 6px;
   opacity: 0;
   pointer-events: none;
   transition: opacity .2s ease;
 }
+/* (By the keyboard's focus in it, not a press's: a card switched to by a click is alone again once the pointer leaves.) */
 :is(.doc-code, .doc-diff):hover > .doc-code-tools,
-.doc-code-tools:focus-within,
+.doc-code-tools:has(:focus-visible),
 .doc-diff > .doc-code-tools { opacity: 1; pointer-events: auto; }
 .doc-code-toolbar {
   display: flex;
@@ -178,10 +183,10 @@
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  /* Its frame's height, set on the block (the reader's over the file's), else 40 lines (with its padding):
-     past it the code scrolls, its padding below the last line kept as when it does not (the room to edit
-     that line). */
-  max-height: var(--ge-view-code-height, var(--doc-code-height, calc(40 * var(--doc-code-line-height) + 20px)));
+  /* Its frame's height, set on the block (the reader's over the file's), else 29 lines (with its padding, 600px:
+     about two thirds of a window, the user's 2026-12-22): past it the code scrolls, its padding below the last line kept
+     as when it does not (the room to edit that line), and the page goes on scrolling once the code is at its end. */
+  max-height: var(--ge-view-code-height, var(--doc-code-height, calc(29 * var(--doc-code-line-height) + 20px)));
   margin: 0;
   overflow: auto;
   border: 0;
@@ -314,7 +319,7 @@
   .doc-code-title { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 }
 @media (max-width: 420px) and (hover: hover) {
-  .doc-code > .doc-code-tools { position: absolute; top: 4px; right: 0; }
+  .doc-code:not(.doc-code--notitle) > .doc-code-tools { position: absolute; top: 0; right: 0; }
 }
 
 /* A code block's color (颜色 in the page editor's block menu, base.css's classes): its background, or
@@ -322,11 +327,13 @@
 .doc-code:is(@highlight-colors) { --doc-code-background: var(--doc-fill); }
 .doc-code:is(@text-colors) { --doc-code-foreground: var(--doc-ink); }
 
-/* On paper a code block is whole, as a table is: no frame of 40 lines (nor of a height the author set) scrolling
+/* On paper a code block is whole, as a table is: no frame of 29 lines (nor of a height the author set) scrolling
    the rest away, its long lines wrapped where it scrolled them, and a folded block open. */
 @media print {
   .doc-code > pre, .doc-diff-body { max-height: none; overflow: visible; }
   :is(.doc-code--nowrap:not([data-ge-view-wrap="1"]), .doc-code[data-ge-view-wrap="0"]) .doc-code-lines { width: auto; }
   :is(.doc-code--nowrap:not([data-ge-view-wrap="1"]), .doc-code[data-ge-view-wrap="0"]) .doc-code-content { white-space: pre-wrap; }
   :is(.doc-code--folded:not([data-ge-view-fold="0"]), .doc-code[data-ge-view-fold="1"]):not(.doc-code--notitle) > :is(pre, .doc-diff-body) { display: block; }
+  /* The box that holds the page's foot after a block shrank near its end (code-bar.js): the screen's alone. */
+  [data-doc-hold] { display: none; }
 }

@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { promisify } from "node:util";
 import { createAnnotations } from "../../src/editor/annotations.mjs";
 import { galleryStarter } from "../../src/server/gallery-starter.mjs";
@@ -377,7 +378,7 @@ const json = (result) => JSON.parse(result.stdout);
     assert.deepEqual(json(result), { document: label, title: "周报", file: path.resolve(htmlFile), notes: [] });
     const fileId = await (async () => {
       for (const folder of await fs.readdir(path.join(data, "folders"))) {
-        const files = JSON.parse(await fs.readFile(path.join(data, "folders", folder, "files.json"), "utf8").catch(() => "{}")).files ?? {};
+        const files = recordsOnDisk(data, folder);
         const found = Object.entries(files).find(([, record]) => record.relativePath === label);
         if (found) return found[0];
       }

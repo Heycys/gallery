@@ -27,6 +27,8 @@ import { inVault, linkTarget, wikiTarget } from "./folder-links.mjs";
 //                                           HTML too ({ kind: "html", start, end, source }, read by relinkHtml)
 //   mentionsOf(names)                       (text, { html }) => whether a document's text may name one of the files `names`,
 //                                           however its writer escaped the name: what is asked before a file is parsed
+//   saysName(text, { html })                (name) => the same of one text and many names, one after another (a page kept out of
+//                                           sight, whose text waits for news of the folder's files: ./page-rest.mjs)
 //   beyondRoots(root, roots)                what `beyond` the three take for a folder at `root` (3e): whether a path out of it
 //                                           (its leading ".."s kept) leads into one of the other registered folders `roots`
 //   relinkAcross(file, { format, was, now, moved, roots, read, write, only, html })
@@ -107,6 +109,13 @@ const escapesRead = (text) => text.replace(ESCAPED_RUN, (run) => {
     return run;
   }
 });
+const fold = (value) => value.normalize("NFC").toLowerCase();
+// What `text` is looked at as, folded: as written, then as an address of it is read (mentionsOf says how), where that is another.
+function* readingsOf(text, { html = false } = {}) {
+  yield fold(text);
+  const read = escapesRead(html ? decodeEntities(text) : unescaped(text));
+  if (read !== text) yield fold(read);
+}
 /**
  * Whether a document's text may hold a reference to one of the files or folders named `names` (names alone, no path):
  * (text, { html }) => boolean, what a move or a delete asks before it parses a document (relinkMarkdown and relinkHtml then say
@@ -117,17 +126,26 @@ const escapesRead = (text) => text.replace(ESCAPED_RUN, (run) => {
  * and in any case.
  */
 export function mentionsOf(names) {
-  const fold = (value) => value.normalize("NFC").toLowerCase();
   const keys = [...new Set(names.filter(Boolean).map(fold))];
-  const held = (value) => {
-    const folded = fold(value);
-    return keys.some((key) => folded.includes(key));
-  };
-  return (text, { html = false } = {}) => {
+  return (text, options) => {
     if (!keys.length) return false;
-    if (held(text)) return true;
-    const read = escapesRead(html ? decodeEntities(text) : unescaped(text));
-    return read !== text && held(read);
+    for (const reading of readingsOf(text, options)) if (keys.some((key) => reading.includes(key))) return true;
+    return false;
+  };
+}
+/** The same of one `text`, asked of one name after another: (name) => boolean. Its readings are made when a name first needs them, once. */
+export function saysName(text, options) {
+  const more = readingsOf(text, options);
+  const made = [];
+  return (name) => {
+    const key = fold(String(name ?? ""));
+    if (!key) return false;
+    if (made.some((reading) => reading.includes(key))) return true;
+    for (let next = more.next(); !next.done; next = more.next()) {
+      made.push(next.value);
+      if (next.value.includes(key)) return true;
+    }
+    return false;
   };
 }
 

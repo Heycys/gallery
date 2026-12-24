@@ -51,10 +51,17 @@ export async function folderOf(t, { openHome, workbenchPost }, name, files, { va
   await openHome(t);
   t.check((await addByCommand(t, workbenchPost, folder)).status === 200, `${name} registered`);
   const dirs = [...new Set(Object.keys(files).map((relative) => path.posix.dirname(relative)).map((dir) => (dir === "." ? "" : dir)))];
-  const ids = await t.page.evaluate(async (id, dirs) => {
-    const level = async (dir) => (await (await fetch(`/~${id}/__gallery/folder/tree?dir=${encodeURIComponent(dir)}`)).json()).documents?.map((each) => [each.path, each.id]) ?? [];
-    return Object.fromEntries((await Promise.all(dirs.map(level))).flat());
-  }, folder.id, dirs);
+  // (0.5.4 lists a folder's names first and its documents' ids as they are read: asked again until each document has its own)
+  const documents = Object.keys(files).filter((relative) => /\.(md|html)$/i.test(relative));
+  let ids = {};
+  for (let tries = 0; tries < 60; tries++) {
+    ids = await t.page.evaluate(async (id, dirs) => {
+      const level = async (dir) => (await (await fetch(`/~${id}/__gallery/folder/tree?dir=${encodeURIComponent(dir)}`)).json()).documents?.map((each) => [each.path, each.id]) ?? [];
+      return Object.fromEntries((await Promise.all(dirs.map(level))).flat());
+    }, folder.id, dirs);
+    if (documents.every((relative) => ids[relative])) break;
+    await t.sleep(250);
+  }
   const address = (relative) => `${new URL(t.home()).origin}/~${folder.id}/generated/${ids[relative]}.html`;
   return { root, folder, ids, address, read: (relative) => fs.readFile(path.join(root, relative), "utf8") };
 }

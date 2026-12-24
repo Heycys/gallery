@@ -10,7 +10,7 @@
 //      the window and the service must be ended gently (`gallery stop`: "Stopped the server on port N", the announcement
 //      <data>/server.json taken away) and nothing of the old install may be left running; the commands folder is added to a PATH;
 //      Gallery is made a candidate for the file types of desktop/main/file-types.json (its program identifiers run the installed
-//      Gallery.exe, OpenWithProgids names them, Capabilities and RegisteredApplications), and no extension's default program is written,
+//      GalleryOpen.exe, the launcher beside Gallery.exe, OpenWithProgids names them, Capabilities and RegisteredApplications), and no extension's default program is written,
 //   3b. installs a third time over it, as an update does: a mark put on an identifier is still there (nothing was deleted and made
 //      again), a command made to point elsewhere points at the install again, and a type the last registration had and the list no
 //      longer has is taken away,
@@ -162,6 +162,8 @@ $o['RegisteredApplications'] = Tree 'Software\\RegisteredApplications'
 $o['HeycysGallery'] = Tree 'Software\\HeycysGallery'
 $c = $hkcu.OpenSubKey('Software\\Classes'); $o['identifiers'] = @($c.GetSubKeyNames() | Where-Object { $_ -like 'HeycysGallery*' }); $c.Close()
 $o | ConvertTo-Json -Depth 8 -Compress`);
+/** The launcher the file types' commands run, beside the app (desktop/launcher/). */
+const openerOf = (exe) => path.win32.join(path.win32.dirname(exe), "GalleryOpen.exe");
 /** What of `tree` (the run's own key) is not as AssocAdd makes it for the list with the app at `exe`: empty when all is. */
 const registrationProblems = (tree, exe) => {
   if (!tree) return ["nothing is registered"];
@@ -169,7 +171,7 @@ const registrationProblems = (tree, exe) => {
   const value = (where, name = "") => tree[where]?.[name];
   const same = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${what}: ${JSON.stringify(got)} (wanted ${JSON.stringify(want)})`); };
   for (const type of fileTypes) {
-    same(value(`Classes\\${type.progId}\\shell\\open\\command`), ["String", `"${exe}" -- "%1"`], `${type.progId}'s command`);
+    same(value(`Classes\\${type.progId}\\shell\\open\\command`), ["String", `"${openerOf(exe)}" -- "%1"`], `${type.progId}'s command`);
     // The format's document icon the installer put beside the app (resources\doc-icons\<name>.ico, 0.5.2), else the app's own.
     const icon = type.icon ? path.win32.join(path.win32.dirname(exe), "resources", "doc-icons", `${type.icon}.ico`) : exe;
     same(value(`Classes\\${type.progId}\\DefaultIcon`), ["String", `"${icon}",0`], `${type.progId}'s icon`);
@@ -327,6 +329,7 @@ const capabilitiesPath = `${classesKeyName}\\HeycysGallery\\Capabilities`;
 const env = {
   ...process.env,
   GALLERY_DATA_DIR: roots.data, GALLERY_ASSETS_DIR: roots.assets, GALLERY_DEFAULT_WORKSPACE: roots.docs, GALLERY_SYSTEM_TRASH: roots.trash,
+  GALLERY_INSTALLS_HOME: path.join(base, "home"), // ./launch.mjs appEnvironment
   GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_WELCOME: "1", GALLERY_LANGUAGE: "zh",
   GALLERY_DESKTOP_TEST: "1", // the app under test: no window shown or focused, no dialog, nothing given to the system's browser
 };
@@ -405,7 +408,7 @@ try {
   timings.install = result.ms;
   installed = fs.existsSync(install);
   check(result.status === 0, `the installer exited 0 in ${(result.ms / 1000).toFixed(1)} s (exit ${result.status})`);
-  for (const file of ["Gallery.exe", "Uninstall Gallery.exe", "resources/app.asar", "resources/node/node.exe", "resources/gallery/bin/gallery.mjs", "resources/gallery/dist/server.mjs", "resources/gallery/web/index.html", "resources/bin/gallery", "resources/bin/gallery.cmd", "resources/bin/gallery.ps1", "resources/installer/gallery-installer.ps1"]) {
+  for (const file of ["Gallery.exe", "GalleryOpen.exe", "Uninstall Gallery.exe", "resources/app.asar", "resources/node/node.exe", "resources/gallery/bin/gallery.mjs", "resources/gallery/dist/server.mjs", "resources/gallery/web/index.html", "resources/bin/gallery", "resources/bin/gallery.cmd", "resources/bin/gallery.ps1", "resources/installer/gallery-installer.ps1"]) {
     check(fs.existsSync(path.join(install, file)), `installed ${file}`);
   }
   const marked = (() => { try { return JSON.parse(fs.readFileSync(path.join(resources, "gallery", "release.json"), "utf8")); } catch { return {}; } })();
@@ -483,7 +486,7 @@ try {
   const leftAfterOverwrite = processesIn(install);
   check(leftAfterOverwrite.length === 0, `nothing runs from the install folder after the install over it${leftAfterOverwrite.length ? `: ${leftAfterOverwrite.map((each) => `${each.Name} ${each.ProcessId}`).join(", ")}` : ""}`);
   check(heldApp.exit !== null, "the held app is gone");
-  for (const file of ["Gallery.exe", "resources/node/node.exe", "resources/installer/gallery-installer.ps1", "Uninstall Gallery.exe"]) check(fs.existsSync(path.join(install, file)), `installed again ${file}`);
+  for (const file of ["Gallery.exe", "GalleryOpen.exe", "resources/node/node.exe", "resources/installer/gallery-installer.ps1", "Uninstall Gallery.exe"]) check(fs.existsSync(path.join(install, file)), `installed again ${file}`);
   check(galleryUninstallKeys().length === 1, "still one uninstall entry for Gallery");
   check(JSON.stringify(regValue("HKCU\\Environment", "Path")) === JSON.stringify(pathBeforeSecond) && JSON.stringify(pathBeforeSecond) === JSON.stringify(realPathBefore), "HKCU\\Environment\\Path is exactly as it was (the entry went to the test's own key)");
   const added = segments(pathOf()).filter((each) => sameFolder(each, binDirectory()));
@@ -495,7 +498,7 @@ try {
   check(new RegExp(`AssocAdd: exit 0, associations: Gallery offered for ${fileTypes.length} types`).test(log2), "the installer's log says it registered every type of the list (AssocAdd)");
   const registered = treeOf(classesKeyName);
   const wrong = registrationProblems(registered, exe);
-  check(wrong.length === 0, `each type's identifier runs "${exe}" -- "%1", OpenWithProgids names it (REG_NONE), Capabilities and RegisteredApplications are there, and no extension's default program was written${wrong.length ? `: ${wrong.slice(0, 6).join("; ")}` : ""}`);
+  check(wrong.length === 0, `each type's identifier runs "${openerOf(exe)}" -- "%1", OpenWithProgids names it (REG_NONE), Capabilities and RegisteredApplications are there, and no extension's default program was written${wrong.length ? `: ${wrong.slice(0, 6).join("; ")}` : ""}`);
   // The PATH script on a PATH of its own: one that has %VARIABLES%, a segment with quotes and a closing \, and its own type.
   {
     const probeParent = `${pathKeyName.replace(/\\Environment$/, "")}-probe`;
@@ -655,9 +658,24 @@ try {
     say(`  FAIL the login item is not as it was: ${JSON.stringify(runBefore)} before, ${JSON.stringify(runAfter)} after`);
   } else say("  ok   the login item (HKCU\\...\\Run\\HeycysGallery) is exactly as it was before the run");
   spawnSync("reg", ["delete", `HKCU\\${pathKeyName.replace(/\\Environment$/, "")}`, "/f"], { windowsHide: true, stdio: "ignore" });
-  if (JSON.stringify(regKeys("HKCU\\Software")) !== JSON.stringify(softwareBefore)) {
-    failures.push("HKCU\\Software holds something it did not before");
-    say("  FAIL HKCU\\Software holds something it did not before");
+  // What is there now and was not, or was and is not, named in the result. A slow machine's uninstaller may still be taking its own key
+  // away (0.5.3's release run once failed here without saying which key), so a difference is looked at again for up to 15 seconds.
+  const softwareDiff = () => {
+    const now = regKeys("HKCU\\Software");
+    return { added: now.filter((key) => !softwareBefore.includes(key)), gone: softwareBefore.filter((key) => !now.includes(key)) };
+  };
+  let software = softwareDiff();
+  const firstSoftware = software;
+  for (let waited = 0; (software.added.length || software.gone.length) && waited < 15_000; waited += 500) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    software = softwareDiff();
+  }
+  const softwareNames = ({ added, gone }) => [added.length ? `new: ${added.join(", ")}` : "", gone.length ? `gone: ${gone.join(", ")}` : ""].filter(Boolean).join("; ");
+  if (software.added.length || software.gone.length) {
+    failures.push(`HKCU\\Software holds something it did not before (${softwareNames(software)})`);
+    say(`  FAIL HKCU\\Software holds something it did not before (${softwareNames(software)})`);
+  } else if (firstSoftware.added.length || firstSoftware.gone.length) {
+    say(`  ok   HKCU\\Software holds what it held before (once its difference had settled: ${softwareNames(firstSoftware)})`);
   } else say("  ok   HKCU\\Software holds what it held before");
   if (realAssociations() !== associationsBefore) {
     failures.push("the person's own file type registrations are not as they were");

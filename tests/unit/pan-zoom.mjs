@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 //   2. zoomTo, zoomAround: the scale held to the range (and rounded where the editor asks), the pixel under the pointer the same
 //      pixel after (checked on many points and factors), no point keeping the move;
 //   3. clampPan: a picture smaller than the box in the middle that way, a larger one never past its edges; movable;
+//      with a foot (a bar over the box's bottom): fitted above it, a small one still in the box's middle, a large one's last row above
+//      it, no step from one to the other;
 //   4. wheelFactor: down zooms out, up in, a line 16 pixels, a page 800, the editor's e^(−deltaY × 0.0015);
 //   5. toggleScale: a double-click between fitted and 1∶1, a picture smaller than the box between 1∶1 and twice it.
 
@@ -71,6 +73,31 @@ assert.equal(movable({ scale: 1, x: 0, y: 0 }, box, size), false);
 assert.equal(movable({ scale: 2, x: 0, y: 0 }, box, size), false, "exactly the box");
 assert.equal(movable({ scale: 2.1, x: 0, y: 0 }, box, size), true);
 assert.equal(movable({ scale: 1, x: 0, y: 0 }, box, { width: 100, height: 900 }), true, "higher than the box");
+
+// A foot of 68 (the workbench's bar over the bottom), a gap of 24.
+{
+  const [foot, gap] = [68, 24];
+  const top = (view, of) => box.height / 2 + view.y - (of.height * view.scale) / 2;
+  assert.equal(fit(box, { width: 1000, height: 5080 }, { gap, foot }), (600 - 24 - 68) / 5080, "a tall one between the gap and the foot");
+  assert.equal(fit(box, { width: 7520, height: 100 }, { gap, foot }), 0.1, "a wide one: the gaps at its sides");
+  assert.equal(fit(box, { width: 10, height: 508 }, { gap, foot: 10 }), 552 / 508, "a foot lower than the gap: the gap");
+  const tall = { width: 1000, height: 5080 };
+  const at = clampPan({ scale: 0.1, x: 0, y: 0 }, box, tall, { foot });
+  close(top(at, tall), 24, "fitted: the gap above it");
+  assert.deepEqual(clampPan({ scale: 1, x: 9, y: 9 }, box, size, { foot }), { scale: 1, x: 0, y: 0 }, "a small one: the box's very middle, not the middle of what is above the bar");
+  assert.equal(movable({ scale: 1, x: 0, y: 0 }, box, { width: 10, height: 500 }, { foot }), false);
+  assert.equal(movable({ scale: 1, x: 0, y: 0 }, box, { width: 10, height: 550 }, { foot }), true, "its last rows under the bar: it can be moved from there");
+  const large = { width: 100, height: 1000 };
+  close(top(clampPan({ scale: 1, x: 0, y: -5000 }, box, large, { foot }), large) + 1000, 600 - foot, "a large one up: its last row right above the bar");
+  close(top(clampPan({ scale: 1, x: 0, y: 5000 }, box, large, { foot }), large), 0, "and down: its first at the box's top");
+  // No step as it is zoomed: the middle's clamp from one kind to the next.
+  let last = null;
+  for (let height = 400; height <= 700; height += 0.5) {
+    const y = clampPan({ scale: 1, x: 0, y: 0 }, box, { width: 10, height }, { foot }).y;
+    if (last !== null) assert.ok(Math.abs(y - last) <= 0.5 + 1e-9, `${height}: ${last} then ${y}`);
+    last = y;
+  }
+}
 
 // ---------- 4. wheelFactor ----------
 assert.equal(WHEEL, 0.0015);

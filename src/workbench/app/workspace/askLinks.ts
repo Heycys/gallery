@@ -1,6 +1,35 @@
 import { choose } from '../components/Dialog';
 import { t } from '../../../shared/i18n/index.mjs';
-import type { AcrossLeft, AcrossSample } from './api';
+import type { AcrossLeft, AcrossSample, NotWhole } from './api';
+import { standToast } from '../components/Toast';
+
+/**
+ * 数的时候没看全时加的那一句（反链的列表、改名和移动的问句、删除的提示共用）：文件夹还在读，说还在读；读完了、但有的读不到（没有权限、太大），照实说，
+ * 不说「还在读取」。看全了是 null
+ */
+export const notWholeSaid = (said: NotWhole | undefined): string | null => (said?.reading ? t('文件夹还在读取，可能不全') : said?.partial ? t('有的文件没有读到，可能不全') : null);
+/** 要改的这一项里没能读到的文件夹，说出是哪几个（docs/folders.md「A folder never read」）；都读到了是 null */
+export const unreadSaid = (said: NotWhole | undefined): string | null => {
+  const names = said?.unread ?? [];
+  if (!names.length) return null;
+  return t('这里面没能读到：{0}', (said?.unreadCount ?? names.length) > names.length ? t('{0} 等', names.join(t('、'))) : names.join(t('、')));
+};
+/** 上面两句，问句里各占一行；unread 有时不再说笼统的那一句 */
+const notWholeLines = (said: NotWhole): string[] => [said.reading || !said.unread?.length ? notWholeSaid(said) : null, unreadSaid(said)].filter((line): line is string => Boolean(line));
+/** 改名、移动完了，文件夹还在读：还没读到的文档里的链接没有改，说一句（读完了、别处有的读不到时不说：每次改名都会冒出来）；它自己里面没读到的说出是哪个 */
+export const linksUnseenSaid = (done: NotWhole | undefined): string | null =>
+  [done?.reading ? t('文件夹还在读取，没读到的文档里的链接没有改') : null, unreadSaid(done)].filter(Boolean).join(t('；')) || null;
+/** 改名、移动、删除一个还没读过的文件夹：服务器先把它读完再答（docs/folders.md「A folder never read」）。过了 0.8 秒还没答，左下角说「正在读取…」，答了就收起 */
+export async function whileReading<T>(asked: Promise<T>): Promise<T> {
+  let stop: (() => void) | null = null;
+  const timer = window.setTimeout(() => { stop = standToast(t('正在读取…')); }, 800);
+  try {
+    return await asked;
+  } finally {
+    window.clearTimeout(timer);
+    (stop as (() => void) | null)?.();
+  }
+}
 
 /**
  * 移动、改名之前问链接的那一句（单项的 commands.ts renameFolderEntry、moveFolderEntry，批量的 workspace/batch.ts 共用；docs/workbench.md「Moving several」）。
@@ -15,7 +44,7 @@ import type { AcrossLeft, AcrossSample } from './api';
  * 答 'update' | 'keep'，Esc、取消是 null（什么都不改）。many：说的是一批（「它们」）。
  * across（移到另一个文件夹，0.5.2，docs/workbench.md「Moving into another folder」）：问法和同一个文件夹里一样，只多几行说明（askAcross）
  */
-export async function askLinks(asked: { count?: number; names?: string[]; more?: boolean; pages?: number; props?: number; propsOnly?: number }, verb: 'rename' | 'move', many = false, across?: AcrossAsk): Promise<'update' | 'keep' | null> {
+export async function askLinks(asked: { count?: number; names?: string[]; more?: boolean; pages?: number; props?: number; propsOnly?: number } & NotWhole, verb: 'rename' | 'move', many = false, across?: AcrossAsk): Promise<'update' | 'keep' | null> {
   if (across) return askAcross(asked, many, across);
   const count = asked.count ?? 0;
   const pages = Math.min(asked.pages ?? 0, count);
@@ -23,6 +52,7 @@ export async function askLinks(asked: { count?: number; names?: string[]; more?:
   const propsOnly = Math.min(asked.propsOnly ?? 0, props);
   const names = asked.names ?? [];
   const list = count > names.length ? t('{0} 等', names.join(t('、'))) : names.join(t('、'));
+  const unread = notWholeLines(asked);
   if (propsOnly > 0 && pages + propsOnly === count) {
     const choice = await choose({
       title: many ? t('有 {0} 篇文档引用了它们，Gallery 没法更新这些链接', count) : t('有 {0} 篇文档引用了它，Gallery 没法更新这些链接', count),
@@ -30,6 +60,7 @@ export async function askLinks(asked: { count?: number; names?: string[]; more?:
       items: [
         t('{0} 篇的链接在属性里，带锚点、类型标签，或者改了 YAML 会读成别的值，Gallery 不改', propsOnly),
         ...(pages ? [t('{0} 个是网页，Gallery 不改网页里的地址', pages)] : []),
+        ...unread,
       ],
       actions: [{ id: 'cancel', label: t('取消') }, { id: 'keep', label: verb === 'rename' ? t('仍然改名') : t('仍然移动'), primary: true }],
       cancelId: 'cancel',
@@ -40,15 +71,17 @@ export async function askLinks(asked: { count?: number; names?: string[]; more?:
     const choice = await choose({
       title: many ? t('有 {0} 个网页引用了它们', pages) : t('有 {0} 个网页引用了它', pages),
       message: verb === 'rename' ? t('{0}：Gallery 不改网页里的地址，改名以后这些引用会失效。', list) : t('{0}：Gallery 不改网页里的地址，移动以后这些引用会失效。', list),
+      ...(unread.length ? { items: unread } : {}),
       actions: [{ id: 'cancel', label: t('取消') }, { id: 'keep', label: verb === 'rename' ? t('仍然改名') : t('仍然移动'), primary: true }],
       cancelId: 'cancel',
     });
     return choice === 'keep' ? 'keep' : null;
   }
+  const more = [...(props ? [t('其中 {0} 篇属性里的链接带锚点、类型标签，或者改了 YAML 会读成别的值，Gallery 不改，那几处会失效', props)] : []), ...unread];
   const choice = await choose({
     title: many ? t('有 {0} 篇文档引用了它们，要一并更新链接吗？', count - pages) : t('有 {0} 篇文档引用了它，要一并更新链接吗？', count - pages),
     message: pages ? (many ? t('{0}。另有 {1} 个网页引用了它们：Gallery 不改网页，那里的引用会失效。', list, pages) : t('{0}。另有 {1} 个网页引用了它：Gallery 不改网页，那里的引用会失效。', list, pages)) : list,
-    ...(props ? { items: [t('其中 {0} 篇属性里的链接带锚点、类型标签，或者改了 YAML 会读成别的值，Gallery 不改，那几处会失效', props)] } : {}),
+    ...(more.length ? { items: more } : {}),
     actions: [{ id: 'keep', label: verb === 'rename' ? t('只改名') : t('只移动文件') }, { id: 'update', label: t('一并更新'), primary: true }],
     cancelId: 'cancel',
   });
@@ -97,7 +130,7 @@ export const acrossUndoSaid = (links: 'update' | 'keep' | undefined): string | n
  *   （「例如 会议记录.md 里的 ../项目计划.md 会改成 ../../乙库/项目计划.md」，让人看到写进去的是相对路径），再下面一条条：[[ ]] 会转成 Markdown 链接、改不了的几类；
  * - 没有可更新的、只有改不了的：「移到「X」以后，有 N 处链接会断开」，条目一条条说为什么，取消 / 仍然移动（主按钮，答 keep）。
  */
-async function askAcross(asked: { count?: number; names?: string[]; more?: boolean; pages?: number; props?: number; propsOnly?: number }, many: boolean, across: AcrossAsk): Promise<'update' | 'keep' | null> {
+async function askAcross(asked: { count?: number; names?: string[]; more?: boolean; pages?: number; props?: number; propsOnly?: number } & NotWhole, many: boolean, across: AcrossAsk): Promise<'update' | 'keep' | null> {
   const count = asked.count ?? 0;
   const pages = Math.min(asked.pages ?? 0, count);
   const props = Math.min(asked.props ?? 0, count - pages);
@@ -109,7 +142,8 @@ async function askAcross(asked: { count?: number; names?: string[]; more?: boole
   const left: AcrossLeft = { ...given, ...(pages && !given.pages ? { pages } : {}), ...(props && !given.props && !given.embeds ? { props } : {}) };
   const lines = acrossLeftLines(left, many);
   const wikis = across.wikis ?? 0;
-  const items = [...(wikis ? [t('{0} 个 [[ ]] 链接会改成 [名字](路径) 的写法：[[ ]] 到不了别的文件夹', wikis)] : []), ...lines];
+  const unread = notWholeLines(asked);
+  const items = [...(wikis ? [t('{0} 个 [[ ]] 链接会改成 [名字](路径) 的写法：[[ ]] 到不了别的文件夹', wikis)] : []), ...lines, ...unread];
   if (count - pages - propsOnly <= 0) {
     // 没有可更新的：只剩改不了的（别的文档里的网页、属性，加上它自己的 ![[ ]]、图片、跨盘），说一声，问要不要照样移
     const broken = (left.pages ?? 0) + (left.props ?? 0) + (left.embeds ?? 0) + (left.pictures ?? 0) + (left.drives ?? 0) || count;

@@ -13,7 +13,8 @@ import path from "node:path";
 //                                       session its notes are sent to and those deliveries (agent.json, 0.5.2)
 //   cache     cache/...                 what is worked out again from the files: the folders' tree index, the search
 //                                       index, what a lazy look at an .html said its format is, the backlinks' index
-//                                       (0.5.2 双链: which document links to which). 清除缓存 removes it all
+//                                       (0.5.2 双链: which document links to which), the words and the to-dos of each document
+//                                       as the cards read them (0.5.4: src/server/folder-facts.mjs). 清除缓存 removes it all
 //
 // The interface (1b):
 //   for(fileId)        -> DocumentState: each kind's absolute path (below), nothing made on disk until written
@@ -46,14 +47,16 @@ export const STATE_KINDS = Object.freeze({
 
 /**
  * Where a file Gallery keeps something of is (3p, F2's L4), in documents/<file id>/: { version: 1, folderId, relativePath,
- * nativeId, root, at }, written after its FileRegistry shard is (src/server/file-registry.mjs syncOrigins), only where
- * something else is kept of it; what makes a shard's records again when the shard does not read, or a data folder taken to
- * another machine finds its files (the registry's recover). Not a kind of state: a folder holding it alone holds nothing.
+ * nativeId, root, missing (since when its file is not there; null: it is; not said by a Gallery before 0.5.4), trashed (its entry in Gallery's
+ * trash, while it is there), merged (the file ids of the records merged into its own, where there are any), recycled (when it went to the
+ * system's bin, while it is there), at (when it was written) }, written after its FileRegistry record is (src/server/file-registry.mjs syncOrigins),
+ * only where something else is kept of it; what records the registry's store lost are made again of (restore), or a data folder taken to
+ * another machine finds its files by (recover). Not a kind of state: a folder holding it alone holds nothing.
  */
 export const ORIGIN_FILE = "origin.json";
 
 /** The caches under cache/, each a folder that may be removed whole. */
-export const CACHE_NAMES = Object.freeze(["tree", "search", "formats", "links"]);
+export const CACHE_NAMES = Object.freeze(["tree", "search", "formats", "links", "facts"]);
 
 /** @typedef {{ [kind in keyof typeof STATE_KINDS]: string }} DocumentState */
 

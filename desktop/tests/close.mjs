@@ -119,7 +119,7 @@ const menuFile = path.join(base, "menu");
 const env = {
   ...process.env,
   GALLERY_DATA_DIR: roots.data, GALLERY_ASSETS_DIR: roots.assets, GALLERY_DEFAULT_WORKSPACE: roots.docs, GALLERY_SYSTEM_TRASH: roots.trash,
-  HOME: roots.home, USERPROFILE: roots.home,
+  HOME: roots.home, USERPROFILE: roots.home, GALLERY_INSTALLS_HOME: roots.home, // ./launch.mjs appEnvironment
   GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_WELCOME: "1", GALLERY_LANGUAGE: "zh",
   GALLERY_DESKTOP_TEST: "1", GALLERY_DESKTOP_TEST_QUIT: quitFile, GALLERY_DESKTOP_TEST_MENU: menuFile,
   // 检查更新… asks at once: a port of the test's where nothing answers (offline), never GitHub.

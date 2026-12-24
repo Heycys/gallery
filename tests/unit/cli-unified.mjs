@@ -47,6 +47,7 @@ await fs.mkdir(temp, { recursive: true });
 const [low] = (/^(\d+)-(\d+)$/.exec(process.env.GALLERY_TEST_PORTS ?? "") ?? [0, 4400]).slice(1).map(Number);
 const env = {
   ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(base, "trash"),
+  GALLERY_INSTALLS_HOME: path.join(base, "installs"), // doctor looks for skills and copies there alone
   GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_LANGUAGE: "zh",
   GALLERY_PORT: String(low + 30), TMPDIR: temp, TEMP: temp, TMP: temp,
 };
@@ -595,6 +596,9 @@ try {
     await fs.writeFile(path.join(refused.GALLERY_DATA_DIR, "settings.json"), `${JSON.stringify({ gallery: "settings", version: 1, defaultFolder: { root: refused.GALLERY_DEFAULT_WORKSPACE, at: new Date().toISOString(), how: "refused", reason: "overlap" } })}\n`);
     const refusal = documentsCheck(refused);
     assert.ok(refusal.state === "refused" && refusal.reason === "overlap" && refusal.text.includes("它和一个已经添加的文件夹互相包含"), JSON.stringify(refusal));
+    // Since 0.5.4 the mark says which of the two is inside the other.
+    await fs.writeFile(path.join(refused.GALLERY_DATA_DIR, "settings.json"), `${JSON.stringify({ gallery: "settings", version: 1, defaultFolder: { root: refused.GALLERY_DEFAULT_WORKSPACE, at: new Date().toISOString(), how: "refused", reason: "overlap", other: "inside" } })}\n`);
+    assert.ok(documentsCheck(refused).text.includes("它里面有文件夹已经单独添加了"), "which of the two");
   }
 
   // ---------- gallery sandbox --from ----------

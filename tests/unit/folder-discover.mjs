@@ -1,4 +1,4 @@
-import { TOKEN, until } from "./folder-env.mjs";
+import { TOKEN, galleryText, until } from "./folder-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { getEventListeners } from "node:events";
@@ -14,8 +14,10 @@ import path from "node:path";
 //   2. A level that does not read: EACCES not read again ("denied"), EBUSY read again until it reads (never said complete meanwhile:
 //      "paused"), one busy each time failed "io" after three more; a level changed while it was read (its first answer dropped, a file
 //      deleted meanwhile never back), one changed once read and not given out read again.
-//   3. The gate: one folder's background holds three slots at most (its read asked for not held back by them), a read asked for first
-//      (three at most), a slot held past `slow` given back; no listener left on the signal by a ticket granted, a discovery closed.
+//   3. The gate: one folder's background holds all the slots but one at most (its read asked for not held back by them), a read asked for
+//      first (as many at most), a slot held past `slow` given back; no listener left on the signal by a ticket granted, a discovery closed.
+//      The server's own (lf-whole of 0.5.4): eight at once, seven of one folder's background, a read asked for granted while they hang.
+//      A folder of thousands of names read in one go (readDirents: fs.readdir), its names taken in 500 at a time, the server's turn between.
 //   4. The runtime, on the disk (a budget of 50): A's folders hanging, Z/last.md listed and located before the read is done (taken in
 //      part way); a folder denied keeps its registered document; a level asked for answered in TREE_WAIT's time with its documents while
 //      the background is held; two folders sharing a gate, one hanging, the other's asked level answered and its read done; a folder
@@ -24,8 +26,8 @@ import path from "node:path";
 //      again with levels delayed at random and a take part way after each: no take part way marks missing a file that is at its path,
 //      none registers a moved file anew; once read, every moved file keeps its id, the documents those of a complete read of it.
 
-const { createDiscovery, createReadGate, SLOW_READ } = await import("../../src/server/folder-discover.mjs");
-const { SCAN_FOLDERS, readLevel, scanFolder } = await import("../../src/server/folder-scan.mjs");
+const { createDiscovery, createReadGate, READ_SLOTS, READS_AT_ONCE, SLOW_READ, USER_SLOTS } = await import("../../src/server/folder-discover.mjs");
+const { DEEPEST, MOST_FOLDERS, readDirents, readLevel, rulesOf, scanFolder } = await import("../../src/server/folder-scan.mjs");
 const { createFolderRuntime, TREE_WAIT } = await import("../../src/server/folder-runtime.mjs");
 const { sharedFileRegistry } = await import("../../src/server/file-registry.mjs");
 const { createDocumentStates } = await import("../../src/server/document-states.mjs");
@@ -81,13 +83,17 @@ const files = (found) => new Set(found.files.map(([relative]) => relative));
   for (let at = 0; at < 20_001; at++) dir(`A/d${String(at).padStart(5, "0")}`);
   file("Z/last.md");
   const { read } = memoryRead(tree);
-  const discovery = createDiscovery({ root: "memory", read });
+  // (0.5.4: no budget of its own, every folder read, where 20,000 were)
+  const every = createDiscovery({ root: "memory", read });
+  await every.settled();
+  assert.deepEqual([every.drain().levels.length, every.unresolved().length, every.progress().state], [20_004, 0, "complete"], "every folder read");
+  every.close();
+  const discovery = createDiscovery({ root: "memory", read, budget: 20_000 });
   await discovery.settled();
   const found = discovery.drain();
   assert.ok(files(found).has("Z/last.md") && files(found).has("A/first.md"), "Z/last.md and A/first.md read, whatever A holds");
   const left = discovery.unresolvedMap();
-  assert.equal(SCAN_FOLDERS, 20_000);
-  assert.equal(left.size, 4, "20,004 levels, 20,000 read: four not read");
+  assert.equal(left.size, 4, "20,004 levels, a budget of 20,000: four not read");
   assert.ok([...left].every(([at, reason]) => at.startsWith("A/") && reason === "budget"), `the four A's, past the budget: ${JSON.stringify([...left])}`);
   assert.equal(discovery.stopped, true);
   assert.deepEqual([discovery.progress().state, discovery.running()], ["partial", false]);
@@ -101,7 +107,7 @@ const files = (found) => new Set(found.files.map(([relative]) => relative));
   // A's folders hanging: Z read meanwhile.
   const hold = held();
   const hanging = memoryRead(tree, { hang: (at) => (at.startsWith("A/") ? hold.gate : null) });
-  const slow = createDiscovery({ root: "memory", read: hanging.read });
+  const slow = createDiscovery({ root: "memory", read: hanging.read, budget: 20_000 });
   await until(() => slow.stateOf("Z") === "held" || slow.stateOf("Z") === "read", 3000);
   assert.ok(files(slow.drain()).has("Z/last.md"), "Z/last.md read while A's folders hang");
   assert.equal(slow.running(), true, "the read goes on");
@@ -126,6 +132,27 @@ const files = (found) => new Set(found.files.map(([relative]) => relative));
   discovery.close();
 }
 {
+  // Folders without end (a disk that makes them up: 0.5.4, no budget to stop at): a chain is read DEEPEST levels down, folders that
+  // each hold more of them as far as the budget; both end, and one not read is read as it is opened, the next one below it not.
+  assert.deepEqual([DEEPEST, MOST_FOLDERS], [100, 500_000]);
+  let asked = 0;
+  const chain = createDiscovery({ root: "memory", read: async (at) => { asked++; return { files: [[at ? `${at}/n.md` : "n.md", "markdown"]], dirs: [at ? `${at}/a` : "a"], extra: 0, gitignored: 0 }; } });
+  await chain.settled();
+  const at = (depth) => Array.from({ length: depth }, () => "a").join("/");
+  assert.deepEqual([asked, chain.drain().levels.length, chain.progress().state], [DEEPEST + 1, DEEPEST + 1, "partial"], "the root and DEEPEST levels below it");
+  assert.deepEqual([...chain.unresolvedMap()], [[at(DEEPEST + 1), "budget"]], "the one below them not read, said as past the budget");
+  assert.deepEqual([chain.answer(""), chain.answer(at(DEEPEST + 1)), chain.running()], ["unsaid", "unsaid", false], "nothing on its way");
+  assert.equal(await chain.want(at(DEEPEST + 1)), "read", "opened: read");
+  assert.deepEqual([asked, chain.drain().levels, [...chain.unresolvedMap()]], [DEEPEST + 2, [at(DEEPEST + 1)], [[at(DEEPEST + 2), "budget"]]], "that one alone");
+  assert.equal(await chain.want(at(DEEPEST + 4)), "read", "a deeper one: those on its way too");
+  assert.equal(asked, DEEPEST + 5);
+  chain.close();
+  const wide = createDiscovery({ root: "memory", budget: 3000, read: async (each) => ({ files: [], dirs: ["x", "y", "z"].map((name) => (each ? `${each}/${name}` : name)), extra: 0, gitignored: 0 }) });
+  await wide.settled();
+  assert.deepEqual([wide.drain().levels.length, wide.stopped, wide.running()], [3000, true, false]);
+  wide.close();
+}
+{
   // Three large branches and a small deep one: each read in turn, the deep document found.
   const { tree, dir, file } = memoryTree();
   for (const big of ["B1", "B2", "B3"]) for (let at = 0; at < 10_000; at++) dir(`${big}/d${at}`);
@@ -139,6 +166,45 @@ const files = (found) => new Set(found.files.map(([relative]) => relative));
     assert.ok(unread < 10_000 - 1500 && unread > 10_000 - 2500, `${big}: about a third of the budget read (${10_000 - unread})`);
   }
   discovery.close();
+}
+
+{
+  // Given out a few levels at a time (0.5.4), as they are read and once they all are: the same as at once, what is left, counted and
+  // answered after each piece as when every level is counted out by itself.
+  const { tree, file, dir } = memoryTree();
+  for (let at = 0; at < 300; at++) file(`b${at % 5}/c${at % 7}/d${at % 13}/n${at}.md`);
+  for (let at = 0; at < 40; at++) dir(`b1/empty/e${at}`);
+  file("denied/x.md");
+  const fail = (at) => (at === "denied" || at === "b2/c3" ? { error: "denied", code: "EACCES" } : null);
+  const whole = createDiscovery({ root: "memory", read: memoryRead(tree, { fail }).read });
+  await whole.settled();
+  const once = whole.drain();
+  for (const most of [1, 3, 50]) {
+    const discovery = createDiscovery({ root: "memory", read: memoryRead(tree, { fail }).read });
+    const got = { files: [], dirs: [], levels: [] };
+    const every = [...tree.keys()];
+    while (discovery.running() || discovery.heldCount()) {
+      const waiting = discovery.heldCount();
+      const piece = discovery.drain(most);
+      assert.equal(piece.levels.length, Math.min(most, waiting));
+      assert.equal(discovery.heldCount(), waiting - piece.levels.length);
+      for (const key of Object.keys(got)) got[key].push(...piece[key]);
+      // What it counts by folder, against what it says of each folder.
+      const open = discovery.unresolved();
+      for (const at of every) {
+        const under = open.filter((each) => each === at || each.startsWith(`${at}/`) || at === "");
+        assert.equal(Boolean(discovery.openAt(at)), under.length > 0, `${at || "the root"}: open below it`);
+        const kids = new Set(under.filter((each) => each !== at && each).map((each) => (at ? `${at}/` : "") + each.slice(at ? at.length + 1 : 0).split("/")[0]));
+        assert.deepEqual(discovery.left(at).sort(), [...kids].sort(), `${at || "the root"}: its folders left`);
+      }
+      if (!discovery.heldCount()) await new Promise((resolve) => setImmediate(resolve));
+    }
+    for (const key of Object.keys(got)) assert.deepEqual(got[key].map(String).sort(), once[key].map(String).sort(), `${most} at a time: ${key}`);
+    assert.equal(discovery.heldFiles(), 0);
+    assert.deepEqual([...discovery.unresolvedMap()].sort(), [["b2/c3", "denied"], ["denied", "denied"]]);
+    discovery.close();
+  }
+  whole.close();
 }
 
 // ---------- 2. levels that do not read, levels changed ----------
@@ -277,6 +343,54 @@ const files = (found) => new Set(found.files.map(([relative]) => relative));
   }
   assert.equal(getEventListeners(stop.signal, "abort").length, 0, "discoveries closed: no listener left");
 }
+{
+  // The server's own gate: eight levels at once (0.5.4; four before), one folder's background seven of them, the eighth a reader's.
+  assert.deepEqual([READS_AT_ONCE, READ_SLOTS, USER_SLOTS], [8, 8, 7]);
+  const { tree, dir } = memoryTree();
+  for (let at = 0; at < 40; at++) dir(`d${at}`);
+  const hold = held();
+  const { read, calls } = memoryRead(tree, { hang: (at) => (at && at !== "d39" ? hold.gate : null) });
+  const gate = createReadGate();
+  const big = createDiscovery({ root: "big", read, gate, key: "big" });
+  await until(() => calls.size === 8, 2000); // (the root, then seven of its folders)
+  await sleep(20);
+  assert.equal(calls.size, 8, "seven of the folder's at once, no more");
+  assert.equal(await big.want("d39"), "read", "a level opened: read while the folder's background hangs");
+  const { tree: other, file } = memoryTree();
+  file("a/b.md");
+  const small = createDiscovery({ root: "small", read: memoryRead(other).read, gate, key: "small" });
+  await small.settled();
+  assert.ok(files(small.drain()).has("a/b.md"), "another folder read meanwhile");
+  hold.open();
+  await big.settled();
+  assert.equal(big.drain().levels.length, 41);
+  big.close();
+  small.close();
+}
+{
+  // A folder of thousands of names: read in one go, its names judged 500 at a time (the server's turn between two batches), stopped by its signal.
+  const root = path.join(DATA, "discover-wide");
+  await fs.mkdir(root, { recursive: true });
+  await Promise.all(Array.from({ length: 3000 }, (_, at) => fs.writeFile(path.join(root, `n-${at}.md`), "")));
+  const opendir = fs.opendir;
+  fs.opendir = () => { throw new Error("read through a handle"); };
+  try {
+    let turns = 0;
+    let reading = true;
+    const count = () => { if (reading) { turns++; setImmediate(count); } };
+    const level = readLevel(root, "", rulesOf(root));
+    count();
+    assert.equal((await level).files.length, 3000);
+    reading = false;
+    assert.ok(turns >= 5, `the server's turn given: ${turns}`);
+    await assert.rejects(readDirents(root, { signal: AbortSignal.abort() }), { name: "AbortError" });
+    assert.deepEqual(await readLevel(root, "", rulesOf(root), { signal: AbortSignal.abort() }), { cancelled: true });
+  } finally {
+    fs.opendir = opendir;
+  }
+  const some = await readDirents(root, { most: 700 });
+  assert.deepEqual([some.length, some.more], [700, true], "`most`: that many read, the rest left");
+}
 
 // ---------- 4. the runtime on the disk ----------
 const put = async (root, list) => {
@@ -344,21 +458,22 @@ const heldRead = (hold) => async (root, dir, rules, options = {}) => {
   // The folder denied in the column: its level says so (`direct`), its document listed (the registry's).
   const locked = (await at.get("/__gallery/folder/tree?dir=locked")).body;
   assert.deepEqual([locked.coverage.direct, locked.coverage.reason, locked.documents.map((doc) => doc.name)], ["failed", "denied", ["kept.md"]]);
-  // 0.5.2 (the column reads its levels by pages, folder/level): the same words, the same unknown rows, in the same order.
+  // 0.5.2 (the column reads its levels by pages, folder/level): the same words, the same rows, in the same order.
   const lockedPage = (await at.get("/__gallery/folder/level?view=documents&dir=locked")).body;
   assert.deepEqual([lockedPage.coverage.direct, lockedPage.coverage.reason, lockedPage.rows.map((row) => row.name)], ["failed", "denied", ["kept.md"]], "folder/level: the folder denied");
   const treeA = (await at.get("/__gallery/folder/tree?dir=A")).body;
   const pageA = (await at.get("/__gallery/folder/level?view=documents&dir=A&limit=1000")).body;
-  assert.ok(treeA.folders.some((folder) => folder.unknown), "A's folders not read are rows of the level");
-  assert.deepEqual(pageA.rows.filter((row) => row.kind === "dir").map((row) => [row.path, Boolean(row.unknown)]), treeA.folders.map((folder) => [folder.path, Boolean(folder.unknown)]), "folder/level: the same folders in the same order");
-  assert.ok(pageA.rows.filter((row) => row.unknown).every((row) => row.count === undefined && row.key === `dir:${row.path}`), "an unknown row has no count");
+  const notRead = treeA.folders.filter((folder) => folder.partial);
+  assert.ok(notRead.length > 0 && notRead.length < 60, `A's folders not read are rows of the level, those read and empty none (0.5.4): ${notRead.length}`);
+  assert.deepEqual(pageA.rows.filter((row) => row.kind === "dir").map((row) => row.path), treeA.folders.map((folder) => folder.path), "folder/level: the same folders in the same order");
+  assert.ok(pageA.rows.every((row) => !("unknown" in row)), "rows like any other");
   const keysA = (await at.get("/__gallery/folder/level?view=documents&dir=A&limit=1000&fields=keys")).body;
-  assert.ok(keysA.rows.some((row) => row.unknown), "a choice's keys say which rows are not read");
+  assert.deepEqual(keysA.rows.map((row) => row.key), pageA.rows.map((row) => row.key), "a choice's keys: the same rows");
   await at.close();
 }
 for (const gated of [false, true]) {
   // A level asked for while the background is held: answered in TREE_WAIT's time, its documents listed. Gated: the server's gate,
-  // the folder's background holding three of its slots (the scenario folderEarlyOpen's hold): its read asked for never waits for them.
+  // the folder's background holding all of its slots but one (the scenario folderEarlyOpen's hold): its read asked for never waits for them.
   const root = path.join(DATA, gated ? "discover-want-gated" : "discover-want");
   await put(root, { "top.md": "# top\n", "deep/a/b/c/doc.md": "# doc\n", "other/x.md": "# x\n", "more/y.md": "# y\n" });
   const hold = held();
@@ -370,7 +485,7 @@ for (const gated of [false, true]) {
   const took = Date.now() - started;
   assert.equal(deep.status, 200);
   assert.ok(took < TREE_WAIT + 800, `answered in TREE_WAIT's time (${took} ms)`);
-  await until(async () => (await at.get("/__gallery/folder/tree?dir=deep%2Fa%2Fb%2Fc")).body?.documents?.some((doc) => doc.name === "doc.md"), 1000);
+  await until(async () => (await at.get("/__gallery/folder/level?view=documents&dir=deep%2Fa%2Fb%2Fc")).body?.rows?.some((row) => row.name === "doc.md"), 1000); // (0.5.4: by its name)
   assert.equal(at.runtime.stillReading(), true, "the background still held");
   hold.open();
   await at.runtime.ready;
@@ -388,7 +503,7 @@ for (const gated of [false, true]) {
   const never = held();
   const slow = await runtimeOf(slowRoot, { gate, read: heldRead((dir) => (dir ? never.gate : null)) });
   await slow.runtime.opened;
-  await until(() => gate.state().holding[slow.id] === 3, 3000);
+  await until(() => gate.state().holding[slow.id] === USER_SLOTS, 3000); // (one folder's background: every slot but one)
   const fast = await runtimeOf(fastRoot, { gate });
   const started = Date.now();
   const deep = await fast.get("/__gallery/folder/tree?dir=deep%2Fa%2Fb");
@@ -402,8 +517,8 @@ for (const gated of [false, true]) {
 }
 {
   // (③'s review) A folder read and given out to a take part way that outlasts TREE_WAIT (a large folder's): asked for meanwhile, it is
-  // `pending` (direct "pending"), never 404 (its documents not in the registry yet); its documents listed once the take is done. A folder
-  // read that holds no document: 404 once the read is done.
+  // never 404 (its documents not in the registry yet): folder/level lists them by their names (0.5.4), folder/tree says `pending` (direct
+  // "pending") and lists them once the take is done. A folder read that holds no document: 404 once the read is done.
   const registry = sharedFileRegistry({ data: DATA, states: createDocumentStates({ data: DATA }), logger: quiet });
   const reconcile = registry.reconcile;
   registry.reconcile = async (...args) => {
@@ -427,8 +542,8 @@ for (const gated of [false, true]) {
   assert.ok(answers.some((each) => each.body.coverage?.direct === "pending"), "said pending meanwhile");
   assert.ok(answers.at(-1).body.documents.some((doc) => doc.name === "x.md"), "its documents once the take is done");
   assert.ok(pages.every((each) => each.status === 200), `folder/level too: never 404 while its documents are taken in: ${pages.map((each) => each.status)}`);
-  assert.ok(pages.some((each) => each.body.coverage?.direct === "pending"), "folder/level too: said pending meanwhile");
-  assert.ok(pages.at(-1).body.rows.some((row) => row.name === "x.md"), "folder/level too: its documents once the take is done");
+  assert.ok(pages.every((each) => each.body.rows.some((row) => row.name === "x.md") && each.body.coverage.direct === undefined), "folder/level: its document there from the start");
+  assert.ok(pages.at(-1).body.rows.every((row) => row.id), "with its id once the take is done");
   assert.equal(at.runtime.stillReading(), true);
   hold.open();
   await at.runtime.ready;
@@ -458,12 +573,19 @@ for (const gated of [false, true]) {
       const dir = pick(dirs);
       list[dir ? `${dir}/n${at}.md` : `n${at}.md`] = `# note ${seed} ${at}\n\n${"x".repeat(at)}\n`;
     }
+    for (let at = 0; at < 4; at++) {
+      const dir = pick(dirs);
+      const nativeId = `00000000-0000-4000-8000-${String(seed * 100 + at).padStart(12, "0")}`;
+      list[dir ? `${dir}/g${at}.html` : `g${at}.html`] = await galleryText(`gallery ${seed} ${at}`, { nativeId });
+    }
     await put(root, list);
     for (const dir of dirs) if (dir) await fs.mkdir(path.join(root, ...dir.split("/")), { recursive: true });
     const first = await runtimeOf(root);
     await first.runtime.ready;
     const ids = new Map(Object.keys(list).map((relative) => [relative, first.idOf(relative)]));
     assert.ok([...ids.values()].every(Boolean), `seed ${seed}: each registered`);
+    // (Opened once, so that Gallery knows its Native ID.)
+    for (const [relative, docId] of ids) if (relative.endsWith(".html")) assert.equal((await first.get(`/generated/${docId}.html`)).status, 200);
     await first.close();
 
     // While Gallery is not running: files moved to other folders, a folder moved, files deleted and made.
@@ -478,6 +600,14 @@ for (const gated of [false, true]) {
       const dir = pick(dirs);
       const to = dir ? `${dir}/m${at}-${path.posix.basename(from)}` : `m${at}-${path.posix.basename(from)}`;
       await moveFile(from, to);
+      where.set(original, to);
+    }
+    // Copied, then the first deleted (another inode, the same Native ID): told by nothing but its words, so put off until its old place is read.
+    for (const [original, from] of now().filter(([original]) => /(?:^|\/)g[01]\.html$/.test(original))) {
+      const dir = pick(dirs);
+      const to = dir ? `${dir}/c-${path.posix.basename(from)}` : `c-${path.posix.basename(from)}`;
+      await fs.copyFile(path.join(root, ...from.split("/")), path.join(root, ...to.split("/")));
+      await fs.rm(path.join(root, ...from.split("/")));
       where.set(original, to);
     }
     const movable = dirs.filter((dir) => dir && dir.split("/").length >= 2);
@@ -530,7 +660,8 @@ for (const gated of [false, true]) {
     assert.deepEqual(listed, [...whole.docs.keys()].sort(), `seed ${seed}: the documents those of a complete read`);
     await at.close();
   }
-  // Takes part way made (more than the one at the end each), some of them putting a moved file off (`defer`).
+  // Takes part way made (more than the one at the end each), some of them putting a moved file off (`defer`: one its inode tells is followed at
+  // once since 0.5.4, its old place looked at by itself).
   assert.ok(totals.takes > 40 && totals.deferred > 0, JSON.stringify(totals));
   console.log(`folder-discover: the random check, ${JSON.stringify(totals)}`);
 }

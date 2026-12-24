@@ -273,7 +273,7 @@ async function printingWhileLeaving(how) {
   const opened = spawnSync(app.node, [app.cli, "open", slow, "--no-browser", "--json"], { env, encoding: "utf8", windowsHide: true, timeout: 90_000 });
   const answer = JSON.parse(opened.stdout.trim().split(/\r?\n/).at(-1));
   await run.page.goto(answer.address, { waitUntil: "load" });
-  await run.page.waitForFunction(() => document.querySelector("iframe.report-frame")?.contentDocument?.querySelector("[data-doc-ready]"), { timeout: 30_000 });
+  await run.page.waitForFunction(() => document.querySelector("iframe.report-frame:not([data-warm])")?.contentDocument?.querySelector("[data-doc-ready]"), { timeout: 30_000 });
   await sleep(800);
   await exportPdf(run.page, "A4", 100, run.app.pid, { startOnly: true });
   const printing = await logged(logFile, (text) => /pdf: printing \d+ characters/.test(text.slice(mark)), 30_000);
@@ -306,7 +306,7 @@ async function printedAsAsked() {
     const answer = JSON.parse(opened.stdout.trim().split(/\r?\n/).at(-1));
     check(answer.ok && answer.address.startsWith(origin), `gallery open gave the document's address (${answer.address ?? answer.message})`);
     await run.page.goto(answer.address, { waitUntil: "load" });
-    await run.page.waitForFunction(() => document.querySelector("iframe.report-frame")?.contentDocument?.querySelector("[data-doc-ready]"), { timeout: 30_000 });
+    await run.page.waitForFunction(() => document.querySelector("iframe.report-frame:not([data-warm])")?.contentDocument?.querySelector("[data-doc-ready]"), { timeout: 30_000 });
     await sleep(800);
 
     for (const [paper, percent] of [["A4", 100], ["Letter", 80]]) {

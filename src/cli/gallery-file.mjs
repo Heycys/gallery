@@ -1,18 +1,17 @@
-import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { headOf, verdict } from "../formats/gallery-html/index.mjs";
 import { formatOf } from "../formats/registry.mjs";
 import { sharedFileRegistry } from "../server/file-registry.mjs";
 import { galleryStarter } from "../server/gallery-starter.mjs";
-import { namedPlainly } from "../server/document-writes.mjs";
+import { documentAddresses, fileOpened, galleryFileNamed, grantLines, inside, looseLines, openNamed, openedAnswer, real, unlistedLine } from "../server/open-file.mjs";
 import { makePlace } from "../core/documents/place.mjs";
 import { effectiveLook, knownLook } from "../shared/document-look.mjs";
 import { previewOf } from "../shared/format-rows.mjs";
 import { fileLanguage, htmlLang } from "../shared/file-language.mjs";
-import { addFolder, folderKey, foldersEnabled, readFolders, rootReplaced } from "../shared/folders.mjs";
+import { addFolder, folderKey, readFolders } from "../shared/folders.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
-import { pageLink } from "../shared/page-links.mjs";
 import { findPreviewServer } from "../shared/preview-server.mjs";
 import { bareFolderId, folderProjectId } from "../shared/project-id.mjs";
 import { projectBase } from "../shared/workspace-address.mjs";
@@ -51,68 +50,9 @@ export const isHtmlWord = (word, options) => {
 };
 const PAGE_ADDRESS = /^(?:[a-z][a-z0-9+.-]*:\/\/|\/generated\/)/i;
 
-const real = (target) => {
-  try {
-    return realpathSync.native(target);
-  } catch {
-    return path.resolve(target);
-  }
-};
-// `file` with its name as its folder lists it: as written where the folder lists that, else the one name it lists that differs
-// from it in case alone; as written where the disk finds nothing by that name (a file not there yet: gallery new; a disk that
-// tells case apart, whose file of another case is another) or the folder does not list.
-async function listedName(file) {
-  if (!(await fs.lstat(file).catch(() => null))) return file;
-  const [dir, name] = [path.dirname(file), path.basename(file)];
-  const names = await fs.readdir(dir).catch(() => null);
-  if (!names || names.includes(name)) return file;
-  const key = (value) => value.normalize("NFC").toLowerCase();
-  const others = names.filter((each) => key(each) === key(name));
-  return others.length === 1 ? path.join(dir, others[0]) : file;
-}
-// `file` (there, `stat` its lstat, no link) by the name it has where it was asked for by another spelling the disk takes (Windows: an
-// 8.3 short name, MEETIN~1.MD for meeting-notes.md; NTFS's stream note.md::$DATA): its real path, so that its folder's runtime is
-// asked for it by its own name (one file one record) and a loose file is registered by it. A stream of its own (note.md:secret)
-// keeps its name, which the server refuses.
-async function ownName(file, stat) {
-  if (!stat || (await namedPlainly(path.dirname(file), file))) return file;
-  return real(file);
-}
-const inside = (target, root) => {
-  const [inner, outer] = [folderKey(target), folderKey(root)];
-  return inner !== outer && inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
-};
-
-/**
- * What `name` names (a word of a command line ending in .html): { file (absolute: its folder's real path and its name), folder:
- * { id (fp-…), root, relative } | null (none registered holds it), exists }, or { refused } (what to say after 问题：).
- * `exists`: true, it must be a file; false, it must not be there and its folder must (gallery new).
- */
-export async function galleryFileNamed(name, { cwd = process.cwd(), exists = true } = {}) {
-  const written = String(name ?? "").trim().replace(/^["'](.*)["']$/, "$1");
-  const asked = path.resolve(cwd, written);
-  const parent = await fs.stat(path.dirname(asked)).catch(() => null);
-  if (!parent?.isDirectory()) return { refused: `没有这个文件夹：${path.dirname(asked)}` };
-  // By its real path (the folders on its way and the file itself resolved: a symbolic link or a junction is its target), so that
-  // a write (a whole text renamed over the file) writes the target and never puts a plain file in a link's place; the target's
-  // place decides which folder it is of, or that it is opened by itself.
-  // Its name as its folder spells it (5a-D: on a disk that tells no case apart, wiki/fresh.md names Wiki/Fresh.md, whose folder
-  // the real path spells already), so that the file is known by its own name, never a record of another case's.
-  const placed = await listedName(path.join(real(path.dirname(asked)), path.basename(asked)));
-  const linked = await fs.lstat(placed).catch(() => null);
-  const file = linked?.isSymbolicLink() ? await fs.realpath(placed).catch(() => null) : await ownName(placed, linked);
-  if (!file) return { refused: `${placed} 是一个链接，它指向的文件不在了。` };
-  const stat = await fs.stat(file).catch(() => null);
-  if (exists && !stat?.isFile()) return { refused: stat ? `${file} 不是文件。` : `没有这个文件：${file}` };
-  // An old document's source is there: gallery open refuses it too (migrate it first), so that is what is said, not "open it".
-  if (!exists && stat) return { refused: oldLayoutSource(file) ? `gallery new 不会覆盖已有的文件：${slugRefusal(file)}` : `${file} 已经有了：gallery new 不会覆盖它（要打开它：gallery open ${file}）。` };
-  if (!foldersEnabled()) return { file, folder: null, exists: Boolean(stat) };
-  // The deepest registered folder holding it.
-  const holding = readFolders().folders.map((entry) => ({ entry, root: real(entry.root) })).filter(({ root }) => inside(file, root)).sort((a, b) => b.root.length - a.root.length)[0];
-  if (!holding) return { file, folder: null, exists: Boolean(stat) };
-  if (rootReplaced(holding.entry)) return { refused: `本地文件夹 ${holding.entry.root} 现在是另一个文件夹了：在侧栏里那一栏选「接回」或「重新添加」以后再来。` };
-  return { file, folder: { id: folderProjectId(holding.entry.id), root: holding.root, relative: path.relative(holding.root, file).split(path.sep).join("/") }, exists: Boolean(stat) };
-}
+// Where a file is, its document, its addresses and gallery open --json's line are the server's too (it opens a file itself for the
+// desktop app): ../server/open-file.mjs.
+export { galleryFileNamed, looseLines, unlistedLine };
 
 // A request of the running server (`server`: serverFor's port, findPreviewServer's token): its JSON answer.
 async function ask(port, token, route, body) {
@@ -147,64 +87,6 @@ export async function pathOfWord(word) {
   return !doc ? { refused: `${word} 不是本地文件夹里的文档` } : doc.refused ? { refused: doc.refused } : { file: doc.file };
 }
 
-/** What a hint line says of a file opened by itself: how to add its folder. */
-export const looseLines = (file) => [
-  `提示：${file} 不在已经添加的文件夹里：Gallery 只单独打开这一个文件（侧栏的「临时文件」），它能读写的只有它自己和旁边的 assets/，引用文件夹里别的文件（../figures/x.png、./data.csv）会被挡住。`,
-  `  要把整个文件夹放进侧栏：gallery folder add ${path.dirname(file)}（或者这条命令加 --add-folder）。`,
-];
-
-// The document of `named` (galleryFileNamed's, its folder registered or not) as the server knows it: { id (its project id),
-// doc ({ id, name, path, format }), created } or { refused }. `create`: { title } to make it first (gallery new).
-async function opened(named, port, token, { create = null } = {}) {
-  if (named.folder) {
-    if (create) {
-      // A subpage (`create.under`: its page's path in the folder, docs/folders.md "Subpages"): made in the page's subpages' folder by
-      // the server (folder/new { under }: the folder made first where it is not there, refused as the column refuses one), its row
-      // at that folder's end; the page found first, by its path, as gallery open finds a file.
-      let under = null;
-      if (create.under) {
-        const page = await ask(port, token, `${projectBase(named.folder.id)}/__gallery/folder/locate`, { path: create.under });
-        if (!page.ok) return { refused: page.message ?? page.reason };
-        under = page.doc.id;
-      }
-      const dir = named.folder.relative.includes("/") ? named.folder.relative.slice(0, named.folder.relative.lastIndexOf("/")) : "";
-      const made = await ask(port, token, `${projectBase(named.folder.id)}/__gallery/folder/new`, { ...(under ? { under } : { dir }), name: path.basename(named.file), title: create.title, format: create.format ?? "gallery-html" });
-      if (!made.ok) return { refused: made.message ?? made.reason };
-      return { id: named.folder.id, doc: made.doc, created: true, ...(made.madeDir ? { madeDir: made.madeDir } : {}) };
-    }
-    const found = await ask(port, token, `${projectBase(named.folder.id)}/__gallery/folder/locate`, { path: named.folder.relative });
-    if (!found.ok) return { refused: found.message ?? found.reason };
-    return { id: named.folder.id, doc: found.doc, created: false };
-  }
-  // `recent`: gallery open and gallery new are the user opening the file, which the sidebar's 临时文件 lists first (src/shared/recent-files.mjs).
-  const loose = await ask(port, token, "/__gallery/workspace/loose", { path: named.file, recent: true, ...(create ? { create: true, title: create.title } : {}) });
-  if (!loose.ok) return { refused: loose.message ?? loose.reason };
-  // A folder registered since (another command, the workbench): its runtime's.
-  if (loose.folder) return opened({ ...named, folder: { id: loose.folder, root: null, relative: loose.relative } }, port, token, { create });
-  return { id: loose.id, doc: loose.doc, created: loose.created, loose: true };
-}
-
-// A3: what gallery open says of a file its folder's column does not list (the server's facts: `unlisted`, `unlistedAt`), or null:
-// opened all the same (by its path), its page saying why on a line on top.
-// `at`: the part of its path that decides it (unlistedAt), `itself`: whether that is the file's own path.
-const UNLISTED_SAID = {
-  vcs: (at) => `${at} 是版本库自己的文件夹，只读打开`,
-  dot: (at, itself) => (itself ? "名字以点开头" : `在以点开头的 ${at} 里`),
-  dependency: (at) => `在依赖、构建输出一类的 ${at} 里`,
-  gitignore: (at, itself) => (itself ? ".gitignore 写了它" : `.gitignore 写了 ${at}`),
-  exclude: (at, itself) => (itself ? "文件夹设置排除了它" : `文件夹设置排除了 ${at}`),
-  lockfile: () => "锁文件一类的文件",
-  open: () => "这类文件只在按路径打开时登记",
-  unknown: () => "Gallery 不认识这种文件，按文本只读显示",
-  hidden: () => "文件夹设置的「显示的格式」里没有这种文件",
-};
-export const unlistedLine = (doc) => {
-  if (!doc?.unlisted) return null;
-  const at = doc.unlistedAt ?? doc.path ?? "";
-  const why = (UNLISTED_SAID[doc.unlisted] ?? (() => doc.unlisted))(at, !doc.unlistedAt || doc.unlistedAt === doc.path);
-  return `提示：侧栏不列出这个文件（${why}），照样能在给用户的地址打开，页面顶上一行说为什么。`;
-};
-
 // What the user's address says after the document's link for the place gallery open --line, --heading or --block found (./locate.mjs
 // locatePlace's `place`): a block `/<id>`, else the lines `?line=40-45` (in a view of the file: `?view=raw&line=40`), none for the
 // document's own top (the workbench: src/workbench/app/state/revealLine.ts, navigation.ts).
@@ -217,10 +99,16 @@ const placeSuffix = (place) => {
 };
 
 // The lines that give the document's addresses (the Agent's page, the workbench's for the user), as gallery open gives them.
-const addressLines = (port, id, doc, place = null) => [
-  `${AGENT_LINE}http://127.0.0.1:${port}${projectBase(id)}/generated/${doc.id}.html?agent`,
-  `${USER_LINE}http://127.0.0.1:${port}/#~${id}/${pageLink({ slug: doc.id, title: path.basename(doc.name ?? "").replace(/\.html?$/i, "") })}${placeSuffix(place)}`,
-];
+const addressLines = (port, id, doc, place = null) => {
+  const { agent, user } = documentAddresses(port, id, doc, placeSuffix(place));
+  return [`${AGENT_LINE}${agent}`, `${USER_LINE}${user}`];
+};
+// The running server as openNamed asks it (../server/open-file.mjs): over HTTP, as any command does.
+const doorOf = (port, token) => ({
+  ask: (route, body) => ask(port, token, route, body),
+  entry: (id, relative) => fetch(`http://127.0.0.1:${port}${projectBase(id)}/__gallery/folder/entry?path=${encodeURIComponent(relative)}`, { signal: AbortSignal.timeout(60_000) }).then((response) => response.json(), () => null).catch(() => null),
+  keep: async (doc) => (await import("./markdown-edits.mjs")).keepFile(doc),
+});
 
 // --add-folder: the folder the file is in registered first (as gallery folder add does), unless one holds it already.
 // `say` and `refuse`: where its lines go (gallery open --json's notes and failure: openGalleryFile).
@@ -383,7 +271,7 @@ export async function newGalleryFile(argv) {
   const server = running ?? (await findPreviewServer());
   // A subpage of a column's page: the server makes its folder (folder/new { under }); of a page opened by itself (no column), here.
   const madeHere = sub && !named.folder ? await makeSubfolder(sub) : false;
-  const made = await opened(named, result.port, server?.token ?? "", { create: { title: title.trim(), format, ...(under !== null ? { under } : {}) } });
+  const made = await fileOpened(named, doorOf(result.port, server?.token ?? "").ask, { create: { title: title.trim(), format, ...(under !== null ? { under } : {}) } });
   if (made.refused) {
     if (madeHere) await fs.rmdir(sub.folder).catch(() => {});
     return fail(made.refused);
@@ -442,54 +330,42 @@ export async function openGalleryFile(argv) {
   const result = await serverFor({ command: `gallery open ${named.file}` });
   if (!result.ok) return json ? openFailed(result.reason, result.message) : fail(result.message);
   const server = await findPreviewServer();
-  // A picture, a PDF, a sound, a video (the media plan's P7): looked at in its file view, never a document (openPreview below).
-  const preview = previewOf(path.basename(named.file));
-  if (preview) return openPreview(named, preview, { result, token: server?.token ?? "", json, notes, refuse, options });
-  const found = await opened(named, result.port, server?.token ?? "");
-  if (found.refused) return refuse(found.refused, "refused");
-  // Its versions kept from now on, also with --no-browser, no page served (G10's mid 1: ./markdown-edits.mjs keepFile; a workbook has none).
-  await (await import("./markdown-edits.mjs")).keepFile({ docId: found.doc.id, project: found.id, file: named.file });
-  // A9: the file's version (what gallery status says a selection of the reader's is of), and the place asked for found in it (the file's
-  // blocks by their lines the server's: its source-lines, the table the source view keeps its place by). A workbook's bytes are read
-  // as no text (X5): it has no version of that kind, its cell was found above.
-  const read = sheetFile ? null : await locating.readForPlace(named.file).catch(() => null);
-  const version = locating.versionOfRead(read);
+  const opened = await openNamed(named, doorOf(result.port, server?.token ?? ""));
+  if (opened.refused) return refuse(opened.refused, opened.reason);
+  if (opened.preview) return openPreview(named, opened, { result, json, notes, options });
+  // A9: the place asked for found in the file as it is now (its version: opened.version; the file's blocks by their lines the
+  // server's: its source-lines, the table the source view keeps its place by). A workbook's cell was found above.
+  const { read, version } = opened;
   let where = null;
   if (cellFound) where = { place: { at: cellFound.at }, said: cellFound.said, found: { by: "cell", sheet: cellFound.sheet, cell: cellFound.cell, at: cellFound.at } };
   else if (wanted) {
     const blocks = async () => {
-      const table = await ask(result.port, server?.token ?? "", `${projectBase(found.id)}/__gallery/folder/source-lines`, { slug: found.doc.id }).catch(() => null);
+      const table = await ask(result.port, server?.token ?? "", `${projectBase(opened.id)}/__gallery/folder/source-lines`, { slug: opened.doc.id }).catch(() => null);
       return table?.ok && Array.isArray(table.lines) ? table.lines : null;
     };
-    where = await locating.locatePlace({ asked: wanted, doc: found.doc, read, blocks, called: fileLabel(named.file) });
+    where = await locating.locatePlace({ asked: wanted, doc: opened.doc, read, blocks, called: fileLabel(named.file) });
     if (where.refused) return refuse(where.refused, "place");
   }
+  const present = options.has("--present") ? (await import("./open.mjs")).presented : null;
   if (json) {
-    const lines = addressLines(result.port, found.id, found.doc, where?.place);
-    if (options.has("--present")) (await import("./open.mjs")).presented(lines, found.doc, named.file, (line) => notes.push(line));
-    if (found.loose) notes.push(...looseLines(named.file));
-    if (unlistedLine(found.doc)) notes.push(unlistedLine(found.doc));
     const facts = await openFacts(result);
-    const address = lines.at(-1).slice(USER_LINE.length);
-    console.log(JSON.stringify({
-      ...facts, address, workbench: facts.address, agentAddress: lines[0].slice(AGENT_LINE.length),
-      file: named.file, folder: named.folder?.root ?? null, loose: Boolean(found.loose), format: found.doc.format ?? null, fileVersion: version, ...(where ? { locate: { ...where.found, said: where.said[0] } } : {}), notes,
-      // Its file id (one file one tab: the desktop app finds the window that holds it already, desktop/main/session.cjs windowsHolding).
-      fileId: typeof found.doc.id === "string" ? found.doc.id : null,
-      browser: await browserOpened(address, options),
-    }));
+    const answer = openedAnswer(named, opened, {
+      facts, notes, suffix: placeSuffix(where?.place), locate: where ? { ...where.found, said: where.said[0] } : null,
+      present: present && ((lines, doc, say) => present(lines, doc, named.file, say)), browser: null,
+    });
+    console.log(JSON.stringify({ ...answer, browser: await browserOpened(answer.address, options) }));
     return;
   }
-  console.log(`文件：${named.file}${named.folder ? `（本地文件夹 ${named.folder.root}）` : ""}${OPENED_AS[found.doc.format] ?? ""}`);
+  console.log(`文件：${named.file}${named.folder ? `（本地文件夹 ${named.folder.root}）` : ""}${OPENED_AS[opened.doc.format] ?? ""}`);
   if (version) console.log(`版本：${locating.versionSaid(version)}（文件现在的版本：gallery history 用这个名字；gallery status 说的选区带着它的版本，不一样就是文件在那之后改过）`);
   for (const line of where?.said ?? []) console.log(line);
-  if (found.loose) for (const line of looseLines(named.file)) console.log(line);
-  const unlisted = unlistedLine(found.doc);
+  if (opened.loose) for (const line of looseLines(named.file)) console.log(line);
+  const unlisted = unlistedLine(opened.doc);
   if (unlisted) console.log(unlisted);
   const news = serverLine(result);
   if (news) console.log(news);
-  const lines = addressLines(result.port, found.id, found.doc, where?.place);
-  if (options.has("--present")) (await import("./open.mjs")).presented(lines, found.doc, named.file); // 5a-C2: ./open.mjs presented
+  const lines = addressLines(result.port, opened.id, opened.doc, where?.place);
+  present?.(lines, opened.doc, named.file); // 5a-C2: ./open.mjs presented
   for (const line of lines) console.log(line);
   console.log(await browserLine(lines, options));
 }
@@ -501,46 +377,20 @@ const PREVIEW_AS = {
   audio: "（音频：Gallery 只播放它，不改它）",
   video: "（视频：Gallery 只播放它，不改它）",
 };
-/** What a hint line says of a picture, a PDF, a sound or a video looked at by itself (a preview grant): that one file alone. */
-export const grantLines = (file) => [
-  `提示：${file} 不在已经添加的文件夹里：Gallery 只单独查看这一个文件（侧栏的「临时文件」），不读它旁边的别的文件。`,
-  `  要把整个文件夹放进侧栏：gallery folder add ${path.dirname(file)}（或者这条命令加 --add-folder）。`,
-];
-
-// gallery open of a picture, a PDF, a sound or a video (the media plan's P7; docs/folders.md "A file looked at by itself"): shown in
-// the workbench's file view, never registered as a document. In a registered folder its folder's (its facts asked of the folder's
-// runtime first: a path it does not reach plainly is refused), the address #~fp-<id>?file=<path>; in none it is granted by itself
-// (POST /__gallery/workspace/preview-open: src/server/preview-grants.mjs, that one file alone), #~pv-<id>, a 提示 line on how to add its
-// folder. A place (--line, --heading, --block) is refused: it has none. --json: { …, address, file, folder, loose, format: null,
-// preview: <its kind>, grant? } (the desktop app opens `address`).
-async function openPreview(named, row, { result, token, json, notes, refuse, options }) {
-  let place = named.folder ? { folder: named.folder.id, relative: named.folder.relative } : null;
-  let grant = null;
-  if (!place) {
-    const answer = await ask(result.port, token, "/__gallery/workspace/preview-open", { path: named.file });
-    if (!answer.ok) return refuse(answer.message ?? answer.reason, "refused");
-    if (answer.folder) place = { folder: answer.folder, relative: answer.relative };
-    else grant = answer;
-  }
-  if (place) {
-    const facts = await fetch(`http://127.0.0.1:${result.port}${projectBase(place.folder)}/__gallery/folder/entry?path=${encodeURIComponent(place.relative)}`, { signal: AbortSignal.timeout(60_000) }).then((response) => response.json(), () => null).catch(() => null);
-    if (!facts?.ok) return refuse(facts?.message ?? `Gallery 读不到这个文件：${named.file}`, "refused");
-    if (!facts.preview) return refuse(`${named.file} 不是一个普通文件（链接、文件夹），Gallery 只查看普通的图片、PDF 和音视频文件。`, "refused");
-  }
-  const address = `http://127.0.0.1:${result.port}/#${grant ? `~${grant.id}` : `~${place.folder}?file=${encodeURIComponent(place.relative)}`}`;
+// gallery open of a picture, a PDF, a sound or a video (the media plan's P7; docs/folders.md "A file looked at by itself"), opened
+// (`opened`: ../server/open-file.mjs openNamed's, in its folder or granted by itself): its address, a 提示 line on how to add the folder
+// of one granted. A place (--line, --heading, --block) is refused before: it has none. --json: { …, address, file, folder, loose,
+// format: null, preview: <its kind>, grant? } (the desktop app opens `address`).
+async function openPreview(named, opened, { result, json, notes, options }) {
+  const { preview: row, grant } = opened;
   // --present: a 提示 line that it has no 演示视图 (./open.mjs presented), the address as it is.
   const present = options.has("--present") ? (await import("./open.mjs")).presented : null;
   if (json) {
-    if (grant) notes.push(...grantLines(named.file));
-    if (present) present([address], null, named.file, (line) => notes.push(line));
-    const facts = await openFacts(result);
-    console.log(JSON.stringify({
-      ...facts, address, workbench: facts.address, agentAddress: null,
-      file: named.file, folder: named.folder?.root ?? null, loose: Boolean(grant), format: null, preview: row.id, ...(grant ? { grant: grant.id } : {}), notes,
-      browser: await browserOpened(address, options),
-    }));
+    const answer = openedAnswer(named, opened, { facts: await openFacts(result), notes, present: present && ((lines, doc, say) => present(lines, doc, named.file, say)), browser: null });
+    console.log(JSON.stringify({ ...answer, browser: await browserOpened(answer.address, options) }));
     return;
   }
+  const address = `http://127.0.0.1:${result.port}/${opened.hash}`;
   console.log(`文件：${named.file}${named.folder ? `（本地文件夹 ${named.folder.root}）` : ""}${PREVIEW_AS[row.id] ?? ""}`);
   if (grant) for (const line of grantLines(named.file)) console.log(line);
   const news = serverLine(result);
@@ -569,7 +419,7 @@ export function cardsSnapshot(file, { data = dataDirectory() } = {}) {
  * cardsSnapshot asks (the server's runtime of its folder where one runs: POST …/__gallery/folder/export-chips, their targets read
  * across the registered folders by its library; else a runtime of its folder made here, the folder alone); a file in no registered
  * folder names none Gallery opens (null: the words it gives), and is neither taken in nor asked of: mounted, it would be registered
- * among the files opened by themselves (<data>/loose/files.json with no server, a row of the server's sidebar with one) by an
+ * among the files opened by themselves (a record with no server, a row of the server's sidebar with one) by an
  * export that opens nothing (5a-O's review).
  */
 export async function exportChipsOf(file, { data = dataDirectory() } = {}) {
@@ -684,7 +534,6 @@ const recordNamed = (registry, named) => (named.folder ? registry.at(bareFolderI
  */
 export async function nativeIdsLastRead(files) {
   const registry = sharedFileRegistry();
-  await registry.load();
   const { nativeIdIn } = await import("../core/documents/identity.mjs");
   const known = new Map();
   for (const file of files) {
@@ -743,7 +592,6 @@ export async function checkGalleryFiles(argv, { docs = [], lastRead = null } = {
   const { doneLine } = await import("./check.mjs");
   const { readReference, referenceHref } = await import("../core/documents/references.mjs");
   const registry = sharedFileRegistry();
-  await registry.load();
   const failures = new Map();
   const reports = [];
   const notes = [];

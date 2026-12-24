@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { recordsOnDisk } from "../../registry-records.mjs";
 import { addByCommand } from "./folder-sidebar.mjs";
 
 // What stage P4b gives a local folder's column (docs/folders.md "Files and folders", "The settings").
@@ -605,7 +606,7 @@ export async function folderRemoveColumn(t, { openHome, waitFor, workbenchPost, 
   const registry = JSON.parse(await fs.readFile(path.join(t.root, "data", "folders.json"), "utf8"));
   // the studio's 我的文档 is a registered folder too, and stays; the one removed alone is forgotten.
   t.check(registry.folders.length === 1 && registry.folders.every((entry) => `fp-${entry.id}` !== folder.id), "forgotten by the registry", JSON.stringify(registry));
-  t.check((await exists(path.join(folder.root, "a.md"))) && (await exists(path.join(folder.state, "files.json"))), "the files and Gallery's state of it kept");
+  t.check((await exists(path.join(folder.root, "a.md"))) && Object.keys(recordsOnDisk(path.join(t.root, "data"), folder.id.slice(3))).length > 0 && (await exists(folder.state)), "the files and Gallery's state of it kept");
   const toast = await t.page.evaluate(() => document.querySelector(".toast.show")?.textContent ?? "");
   t.check(toast.includes("已从侧边栏移除「removed」") && toast.includes("撤销"), "said, with 撤销", toast);
   await t.page.evaluate(() => [...document.querySelectorAll(".toast button")].find((node) => node.textContent === "撤销").click());

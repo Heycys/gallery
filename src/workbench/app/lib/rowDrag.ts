@@ -26,6 +26,9 @@ import { reduceMotion } from './motion';
  *   它要离开这一行；不再自动滚。指针回到窗口里又照常跟着走、排序。在窗口外松开：照放弃那样各自滑回（不改顺序），随后的那一下点击不算，然后调
  *   out(key, 松开那一点的 screenX、screenY)。没拖起来（不到 4px）的不算；Esc、失焦、页面藏起来照旧放弃，什么也不调。给了 out 的一行只有一个也能拿起
  *   （分屏时一栏自己的标签条：它只能拖出去）。没给 out 的（侧栏头部的选项卡）照旧：窗口外松开也按横坐标排序。
+ * - 给了 leaning 的（0.5.4，docs/workbench.md「Moving a tab to another window」）：看得出要往外拖时先说一声，让外壳提前备窗口：指针出了窗口，或者
+ *   在窗口里离这一行上下超过 LEAN（往下拖出去要先穿过整篇文档）；回到这一行附近（LEAN 的一半以内）、没在窗口外松开、放弃了，再说一声不了。
+ *   只是说，排序和样子都不变。在窗口外松开的不说不了：out 接着办
  */
 
 /** 让位、松开后滑到位：和 pills.mjs、grid/reorder.mjs 的 EASE 一样 */
@@ -36,6 +39,8 @@ const SETTLE = 220;
 const OVERSHOOT = 6;
 /** 按下以后移动超过这么多才算拖：和 pills.mjs 一样 */
 const START = 4;
+/** 指针在窗口里离这一行上下超过这么多（CSS 像素）算要往外拖（leaning）；排顺序时手抖不到这么远 */
+export const LEAN = 32;
 /** 按着一行里的一个、到松开后滑到位时 body 上的 class（桌面版的标题栏这一会儿不拖窗口：desktop-frame.css） */
 export const ROW_HELD = 'row-held';
 /** 松开以后最晚多久放开 row-held：滑完（下一帧起 .18s，再 SETTLE）本来就在这之前；页面不出帧（藏起来了：rAF 等着）时不让标题栏一直拖不动 */
@@ -64,6 +69,8 @@ export interface RowDrag {
   lifted?: () => (() => void) | void;
   /** 拖着在窗口外松开：key 那个要离开这一行（标签条：移到新窗口）；at 是松开那一点在屏幕上的位置（PointerEvent 的 screenX、screenY）。不给的：窗口外松开照常排序 */
   out?: (key: string, at: { screenX: number; screenY: number }) => void;
+  /** 拿起的那个（key）看得出要离开这一行了（on），或又不了（回来了、没在窗口外松开、放弃了）；给了 out 的一行才说 */
+  leaning?: (key: string, on: boolean) => void;
 }
 
 /** 指针在不在窗口（视口）外 */
@@ -82,8 +89,8 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
     // 按着的：拿的是哪一个、哪个指针、按下的地方；cancelled：拖着时 Esc 了，等松开（那一下点击不算）
     type Press = { item: HTMLElement; pointer: number; x: number; y: number; cancelled: boolean };
     // 拖着的：拿起时这一行的元素、键、各自的位置，拿起的那个的下标和它现在要去的位置（placeInRow），别的让多远，自己滚不滚、拿起时滚到哪里；
-    // leaving：指针在窗口外（给了 out 的一行），松开就离开这一行
-    type Moving = { els: HTMLElement[]; keys: string[]; from: number; to: number; rects: Box[]; step: number; scroller: HTMLElement | null; scroll0: number; still: boolean; done: (() => void) | void; leaving: boolean };
+    // leaving：指针在窗口外（给了 out 的一行），松开就离开这一行；leans：说过要往外拖（leaning）；top、bottom：拿起时这一行的上下边
+    type Moving = { els: HTMLElement[]; keys: string[]; from: number; to: number; rects: Box[]; step: number; scroller: HTMLElement | null; scroll0: number; still: boolean; done: (() => void) | void; leaving: boolean; leans: boolean; top: number; bottom: number };
     let press: Press | null = null;
     let moving: Moving | null = null;
     // 松开（或 Esc）以后还在滑、没到位的那一次（runs 的号；0：没有）：到位以前 row-held 不放
@@ -122,7 +129,8 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
       const gap = next ? next.start - own.end : previous ? own.start - previous.end : 0;
       const scroller = scrolls(row) ? row : null;
       const still = reduceMotion();
-      moving = { els, keys: els.map(el => latest.current.keyOf(el)), from, to: from, rects, step: own.end - own.start + Math.max(0, gap), scroller, scroll0: scroller?.scrollLeft ?? 0, still, done: undefined, leaving: false };
+      const { top, bottom } = row.getBoundingClientRect();
+      moving = { els, keys: els.map(el => latest.current.keyOf(el)), from, to: from, rects, step: own.end - own.start + Math.max(0, gap), scroller, scroll0: scroller?.scrollLeft ?? 0, still, done: undefined, leaving: false, leans: false, top, bottom };
       row.setAttribute('data-moving', '');
       held.item.setAttribute('data-lifted', '');
       held.item.style.transition = 'none';
@@ -173,15 +181,26 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
       }
     };
 
+    // 看得出要往外拖了没有：出了窗口，或离这一行上下超过 LEAN；说过了的，回到一半以内才算不了（在边上来回不反复说）
+    const lean = (e: PointerEvent, out: boolean) => {
+      if (!moving || !latest.current.out || !latest.current.leaning) return;
+      const far = Math.max(moving.top - e.clientY, e.clientY - moving.bottom);
+      const leans = out || far > (moving.leans ? LEAN / 2 : LEAN);
+      if (leans === moving.leans) return;
+      moving.leans = leans;
+      latest.current.leaning(moving.keys[moving.from], leans);
+    };
+
     // 放下（commit）或放弃：先记下各自现在在哪里，样式收回，改顺序（挪了的话），再各自从记下的地方滑到位
     let runs = 0;
     const runOf = new WeakMap<HTMLElement, number>();
-    const finish = (commit: boolean) => {
+    const finish = (commit: boolean, left = false) => {
       const done = moving;
       const held = press;
       if (!done || !held) return;
       moving = null;
       edges.stop();
+      if (done.leans && !left) latest.current.leaning?.(done.keys[done.from], false);
       const seen = new Map(done.els.map((el, index) => [done.keys[index], el.getBoundingClientRect().left]));
       const run = ++runs;
       settling = run;
@@ -257,7 +276,7 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
       // 拖着在窗口外松开（给了 out 的一行；松开的那一点为准）：照放弃那样各自滑回、不改顺序，随后的点击不算，再说拿起的那个要离开
       const out = latest.current.out;
       const leaving = moving && out && outside(e) ? moving.keys[moving.from] : null;
-      finish(leaving === null);
+      finish(leaving === null, leaving !== null);
       endPress();
       if (dragged) swallowClick();
       if (leaving !== null && out) out(leaving, { screenX: e.screenX, screenY: e.screenY });
@@ -272,7 +291,9 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
         if (!lift()) { endPress(); return; }
       }
       // 给了 out 的一行：指针出了窗口就是要离开这一行（各自回到原位），回来了照常
-      if (latest.current.out && outside(e)) { away(true); return; }
+      const beyond = Boolean(latest.current.out) && outside(e);
+      lean(e, beyond);
+      if (beyond) { away(true); return; }
       if (moving?.leaving) away(false);
       else follow();
       edges.at(e.clientX, e.clientY);

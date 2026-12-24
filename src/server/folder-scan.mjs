@@ -8,6 +8,7 @@ import { isWriteTemp } from "./document-writes.mjs";
 import { legacySourceIn } from "./legacy-source.mjs";
 import { createDiscovery } from "./folder-discover.mjs";
 import { customFormatOf } from "../shared/custom-formats.mjs";
+import { sameFile } from "../shared/same-file.mjs";
 
 // What of a local folder Gallery reads (docs/folders.md "What a column lists"): the files of a format it
 // knows (src/formats/registry.mjs) and the folders that hold them, never
@@ -55,8 +56,22 @@ export const skippedFile = (relative) => {
   const name = String(relative).split("/").pop().toLowerCase();
   return SKIPPED_FILES.has(name) || OWNER_FILE.test(name) || String(relative).toLowerCase() === "gallery.json";
 };
-/** The most folders a scan reads: a folder bigger than this is read that far (`cut`). */
-export const SCAN_FOLDERS = 20_000;
+/**
+ * A read goes through every folder there is (0.5.4; until then 20,000 at most, which a project with its data passes: what lay past them
+ * was in no list and in no search). Two far ends are left, against folders that have none (a link or a junction is never followed, but
+ * a network disk can make folders up as they are asked for): DEEPEST levels below the folder's root, and MOST_FOLDERS in one read. What
+ * is past them is read as it is opened, no more ("budget" in the gaps, `cut`). Neither says how much a folder costs: that is its
+ * documents, and what holds them back (a number of records) belongs where the runtime takes a listing in, not here.
+ */
+export const DEEPEST = 100;
+export const MOST_FOLDERS = 500_000;
+/** Whether folder `relative` (posix, from the root) is past DEEPEST levels. */
+export function tooDeep(relative) {
+  if (relative.length <= DEEPEST * 2) return false; // (a level is a letter and a slash at least)
+  let levels = 1;
+  for (let at = relative.indexOf("/"); at >= 0; at = relative.indexOf("/", at + 1)) levels++;
+  return levels > DEEPEST;
+}
 
 /** The old Gallery document's pairs of names (src/core/documents/legacy.mjs, src/formats/registry.mjs gallery-legacy). */
 export { LEGACY_PAIRS };
@@ -102,10 +117,14 @@ export function exclusionOf(rules, relative) {
   return skippedFile(relative) ? { why: "lockfile", at: String(relative), folder: false } : null;
 }
 
-const posix = (relative) => relative.split(path.sep).join("/");
+const posix = (relative) => (path.sep === "/" || !relative.includes(path.sep) ? relative : relative.split(path.sep).join("/"));
 
 /** The most bytes a folder's own configuration file (a .gitignore, an Obsidian vault's .obsidian/app.json) is read to. */
 export const CONFIG_MOST = 1024 * 1024;
+
+/** The paths the ignore package is asked of before the answers it keeps are let go (rulesOf below). */
+export const RESULTS_KEPT = 10_000;
+
 /**
  * Configuration file `relative` (posix) of folder `root` (a .gitignore, .obsidian/app.json), read once by its handle: opened, its
  * real path still in the folder's real root and the very file the handle holds (a link to a file elsewhere is no configuration of
@@ -128,7 +147,7 @@ export async function readFolderConfig(root, relative, { limit = CONFIG_MOST } =
     if (!inner || inner.startsWith("..") || path.isAbsolute(inner)) return { text: null, problem: "outside" };
     const [ours, theirs] = await Promise.all([handle.stat({ bigint: true }), fs.stat(real, { bigint: true })]);
     if (!ours.isFile()) return { text: null, problem: "unreadable" };
-    if (ours.dev !== theirs.dev || ours.ino !== theirs.ino) return { text: null, problem: "outside" };
+    if (!sameFile(ours, theirs)) return { text: null, problem: "outside" };
     if (ours.size > BigInt(limit)) return { text: null, problem: "large" };
     const chunks = [];
     let size = 0;
@@ -158,54 +177,74 @@ export async function readFolderConfig(root, relative, { limit = CONFIG_MOST } =
  * watcher's news before anything is looked up: passed over when either would be). `{ names: false }`: the names alone not asked (a dot
  * name, SKIPPED), what the settings exclude and the .gitignore files name only: the walk of quick open's names (./folder-names.mjs), which
  * reads a dot folder as 全部文件 lists it and leaves a version store's and a dependency's by itself (2.1 of the 0.5.2 file tree).
+ * `{ names: "own" }`: the path's own name asked, not those of the folders above it (readLevel's, which asked them of its folder).
+ * What it costs (0.5.4, lf-whole of the large folders' plan): the ignore package is asked only where something is excluded or a
+ * .gitignore was read, and it keeps the answer of every path it was asked of (107 MB once a large project was read): they are let go
+ * every RESULTS_KEPT paths, and once a read is done (`rest()`, the discovery's); the patterns, compiled, stay.
+ * `differing(other)`: the folders whose .gitignore says otherwise in rules `other` than here ("" the root; `texts`: what each says).
  * `customOf(name)`: the folder's own format (settings.formats, none where they say none: ../shared/custom-formats.mjs) a file of
  * that name is of, its id, or null (0.5.2, 添加新格式: readLevel lists such a file apart, `custom`).
  */
 export function rulesOf(root, settings = {}) {
   const ignores = new Map(); // a folder (posix, relative; "" the root) -> the rules of its .gitignore
+  const texts = new Map(); // the same folders -> its text
   const unread = new Map(); // a folder (posix, relative) -> why its .gitignore was not read ("large", "outside", "unreadable")
-  const excluded = ignore().add(settings.exclude ?? []);
+  const excluded = settings.exclude?.length ? ignore().add(settings.exclude) : null;
   const useGitignore = settings.gitignore !== false;
   const formats = settings.formats ?? [];
-  const decide = (relative, directory, byName = true) => {
-    if (byName && relative.split("/").some((part) => skippedName(part))) return "name";
-    const asked = directory === null ? [relative, `${relative}/`] : [directory ? `${relative}/` : relative];
-    if (asked.some((each) => excluded.ignores(each))) return "exclude";
-    if (!useGitignore) return null;
+  let asked = 0; // the paths the package was asked of since its answers were last let go
+  const rest = () => {
+    asked = 0;
+    // (Rules added to it, none here, make it forget what it answered: its own way, its patterns kept compiled.)
+    excluded?.add(ignore());
+    for (const each of ignores.values()) each.add(ignore());
+  };
+  const decide = (relative, directory, names) => {
+    if (names === "own" ? skippedName(relative.slice(relative.lastIndexOf("/") + 1)) : names && relative.split("/").some(skippedName)) return "name";
+    if (!excluded && !ignores.size) return null;
+    if (++asked > RESULTS_KEPT) rest();
+    const spelled = directory === null ? ["", "/"] : [directory ? "/" : ""];
+    if (excluded && spelled.some((end) => excluded.ignores(relative + end))) return "exclude";
     // The deepest .gitignore that says something of it decides (a parent folder ignored ignores it whatever).
-    const parts = relative.split("/");
     let verdict = null;
-    for (let at = 0; at < parts.length; at++) {
-      const base = parts.slice(0, at).join("/");
-      const rules = ignores.get(base);
-      if (!rules) continue;
-      const rest = parts.slice(at).join("/");
-      for (const each of directory === null ? [rest, `${rest}/`] : [directory ? `${rest}/` : rest]) {
-        const result = rules.test(each);
+    for (let at = -1; ;) { // (`at`: the slash after the folder whose .gitignore is asked, -1 for the root's)
+      const each = ignores.get(at < 0 ? "" : relative.slice(0, at));
+      if (each) for (const end of spelled) {
+        const result = each.test(relative.slice(at + 1) + end);
         if (result.ignored) verdict = "gitignore";
         else if (result.unignored) verdict = null;
       }
+      at = relative.indexOf("/", at + 1);
+      if (at < 0) return verdict;
     }
-    return verdict;
   };
   return {
     async load(dir, names = null) {
       if (!useGitignore) return;
       if (names && !names.includes(".gitignore")) {
         ignores.delete(dir);
+        texts.delete(dir);
         unread.delete(dir);
         return;
       }
       const { text, problem } = await readFolderConfig(root, dir ? `${dir}/.gitignore` : ".gitignore");
       if (problem && problem !== "missing") unread.set(dir, problem);
       else unread.delete(dir);
-      if (text === null) ignores.delete(dir);
-      else ignores.set(dir, ignore().add(text));
+      if (text === null) {
+        ignores.delete(dir);
+        texts.delete(dir);
+      } else {
+        ignores.set(dir, ignore().add(text));
+        texts.set(dir, text);
+      }
     },
+    texts,
+    differing: (other) => [...new Set([...texts.keys(), ...other.texts.keys()])].filter((dir) => texts.get(dir) !== other.texts.get(dir)),
     check: (relative, directory = null, { names = true } = {}) => decide(posix(relative), directory, names),
     customOf: (name) => customFormatOf(formats, name),
+    rest,
     forget(dir) {
-      for (const key of [...ignores.keys()]) if (key === dir || key.startsWith(`${dir}/`)) ignores.delete(key);
+      for (const map of [ignores, texts]) for (const key of [...map.keys()]) if (key === dir || key.startsWith(`${dir}/`)) map.delete(key);
       for (const key of [...unread.keys()]) if (key === dir || key.startsWith(`${dir}/`)) unread.delete(key);
     },
     problems: () => [...unread].sort(([a], [b]) => a.localeCompare(b)).map(([dir, problem]) => ({ file: dir ? `${dir}/.gitignore` : ".gitignore", problem })),
@@ -219,17 +258,26 @@ export function rulesOf(root, settings = {}) {
  */
 export const gapReason = (error, relative) => (error?.code === "EACCES" || error?.code === "EPERM" ? "denied" : error?.code === "ENOENT" || error?.code === "ENOTDIR" ? (relative ? "changed" : "offline") : "io");
 
-/** ③ of the file tree's plan: a folder's names read this many at a time before the server is given its turn (readDirents). */
+/** ③ of the file tree's plan: a folder's names taken in this many at a time before the server is given its turn (readLevel, readDirents). */
 export const LEVEL_YIELD = 500;
+/** How long 添加文件夹… and gallery folder add wait for the count of a folder (previewFolder), in ms: one not counted by then is added without it. */
+export const PREVIEW_MOST = 1000;
 
 /**
- * The entries of folder `target` (absolute), read through a directory handle (fs.opendir) LEVEL_YIELD names at a time, the server's
- * turn given between two batches, so that a folder of 50,000 names holds up no request (③; 全部文件's levels and the scan's read by it).
- * `signal` (an AbortSignal, or anything with `aborted`): stopped between two batches (an AbortError thrown). `most`: read that many at
- * most (the rest left unread: `more` on the array). Throws the system's error where the folder does not list (ENOENT, EACCES…). The
- * handle is closed whatever happens (its iterator's).
+ * The entries of folder `target` (absolute). Read in one go (fs.readdir: since 0.5.4, lf-whole of the large folders' plan): a handle
+ * (fs.opendir) asks the system four times for a folder of three names, and a project is tens of thousands of those (32,681 folders,
+ * four at once: 2.3 to 2.9 s by handles, 0.9 to 1.0 s so); its entries made in one turn, 14 to 35 ms for 100,000 names. With `most`
+ * (全部文件's levels, the walk of quick open's names), through a handle all the same, LEVEL_YIELD names at a time, the server's turn
+ * given between two batches: that many at most, the rest left unread (`more` on the array). `signal` (an AbortSignal, or anything with
+ * `aborted`): stopped as the names come, or between two batches (an AbortError thrown). Throws the system's error where the folder does
+ * not list (ENOENT, EACCES…). The handle is closed whatever happens (its iterator's).
  */
 export async function readDirents(target, { signal = null, most = Infinity } = {}) {
+  if (most === Infinity) {
+    const all = await fs.readdir(target, { withFileTypes: true });
+    if (signal?.aborted) throw stopped();
+    return all;
+  }
   const entries = [];
   let batch = 0;
   for await (const entry of await fs.opendir(target, { bufferSize: 256 })) {
@@ -241,11 +289,12 @@ export async function readDirents(target, { signal = null, most = Infinity } = {
     if (++batch >= LEVEL_YIELD) {
       batch = 0;
       await new Promise((resolve) => setImmediate(resolve));
-      if (signal?.aborted) throw Object.assign(new Error("the read was stopped"), { name: "AbortError" });
+      if (signal?.aborted) throw stopped();
     }
   }
   return entries;
 }
+const stopped = () => Object.assign(new Error("the read was stopped"), { name: "AbortError" });
 
 /**
  * One level of folder `root`'s read (③ of the file tree's plan, docs/folders.md "Scanning"): folder `dir` (posix, "" the root) read by
@@ -254,7 +303,9 @@ export async function readDirents(target, { signal = null, most = Infinity } = {
  * loaded (a read from the root loads them on its way down). Resolves to { files: [[relative path, format id]] (the documents it lists
  * here), dirs: [relative path] (its folders the rules let in, each read on its own), custom: [[relative path, format id]] (the files of
  * the folder's own formats, rules.customOf's: 0.5.2, 添加新格式; never registered, listed as files), extra (how many names 全部文件 lists
- * that the column cannot: scanFolder's `extra`), gitignored (how many a .gitignore passed over) }, and besides: `workspace` (a folder below the
+ * that the column cannot: scanFolder's `extra`), gitignored (how many a .gitignore passed over), others (0.5.4: the names
+ * of its files that are none of `files` and that neither the settings nor a .gitignore leave out: quick open's, ./folder-names.mjs), passed
+ * (the names of its folders passed over by their name alone, a dot folder's, a dependency's) }, and besides: `workspace` (a folder below the
  * root holding a gallery.json: none of it listed, the folder itself one name of 全部文件's), `legacy` (an old Gallery document's folder:
  * its doc.html its one file, listed as such), `error` (gapReason's: "denied", "changed", "offline", "io"; `code` the system's) where it
  * did not list, or `cancelled` where `signal` stopped it. Reads only.
@@ -263,7 +314,7 @@ export async function readLevel(root, dir, rules, { signal = null, order: ordere
   let entries;
   try {
     if (signal?.aborted) return { cancelled: true };
-    entries = await readDirents(path.join(root, ...dir.split("/").filter(Boolean)), { signal });
+    entries = await readDirents(dir ? path.join(root, dir) : root, { signal });
   } catch (error) {
     if (error?.name === "AbortError" || signal?.aborted) return { cancelled: true };
     return { files: [], dirs: [], extra: 0, gitignored: 0, error: gapReason(error, dir), code: error?.code ?? null };
@@ -276,9 +327,12 @@ export async function readLevel(root, dir, rules, { signal = null, order: ordere
   const legacy = dir ? await legacySourceIn(path.join(root, ...dir.split("/")), entries.filter((entry) => entry.isFile()).map((entry) => entry.name)) : null;
   if (legacy) return { files: [[`${dir}/${legacy}`, "gallery-legacy"]], dirs: [], extra: 0, gitignored: 0, legacy: true };
   await rules.load(dir, names);
+  const named = dir.split("/").some((part) => part && skippedName(part)) ? true : "own"; // (the folder's own path asked once, not of each name in it)
   const files = [];
   const dirs = [];
   const custom = [];
+  const others = [];
+  const passed = [];
   // `order` (asked: scanFolder's): the folders and documents kept, as the system listed them (both, one list), so that its `docs` are
   // in the order a walk depth first lists them, as before ③.
   const order = ordered ? [] : null;
@@ -287,7 +341,10 @@ export async function readLevel(root, dir, rules, { signal = null, order: ordere
   let checked = 0;
   for (const entry of entries) {
     // The rules asked of each name (a .gitignore's patterns): the server's turn given every LEVEL_YIELD of them too.
-    if (++checked % LEVEL_YIELD === 0) await new Promise((resolve) => setImmediate(resolve));
+    if (++checked % LEVEL_YIELD === 0) {
+      await new Promise((resolve) => setImmediate(resolve));
+      if (signal?.aborted) return { cancelled: true };
+    }
     const kind = entryKind(entry);
     if (kind === "symlink") {
       extra++;
@@ -299,10 +356,12 @@ export async function readLevel(root, dir, rules, { signal = null, order: ordere
       continue;
     }
     const child = dir ? `${dir}/${entry.name}` : entry.name;
-    const why = rules.check(child, folder);
+    const why = rules.check(child, folder, { names: named });
     if (why) {
       if (why === "gitignore") gitignored++;
-      if (!isWriteTemp(entry.name)) extra++;
+      if (isWriteTemp(entry.name)) continue;
+      extra++;
+      if (why === "name" && !rules.check(child, folder, { names: false })) (folder ? passed : others).push(entry.name);
       continue;
     }
     if (folder) {
@@ -319,9 +378,10 @@ export async function readLevel(root, dir, rules, { signal = null, order: ordere
       const own = format?.register === "scan" ? null : rules.customOf?.(entry.name) ?? null;
       if (own) custom.push([child, own]);
       else extra++;
+      others.push(entry.name);
     }
   }
-  return { files, dirs, custom, extra, gitignored, ...(order ? { order } : {}) };
+  return { files, dirs, custom, extra, gitignored, others, passed, ...(order ? { order } : {}) };
 }
 
 /** How many gaps a coverage names by their paths at most (coverageOf; `count` says how many there are). */
@@ -359,7 +419,7 @@ export function coverageOf(gaps, { dir = "", most = GAPS_SAID } = {}) {
  * Read folder `root`'s documents (above): { docs: Map of relative path (posix) to its format's id, folders: the
  * folders holding a document (posix, relative), gitignored: how many files and folders a .gitignore passed
  * over, obsidian: whether it has an .obsidian folder (an Obsidian vault), cut: whether it stopped at `limit`
- * folders, partial: the folders (posix, relative; "" the root) it did not read whole: one that did not read (its root not
+ * folders (MOST_FOLDERS; or at DEEPEST levels), partial: the folders (posix, relative; "" the root) it did not read whole: one that did not read (its root not
  * there: a drive away, a folder it may not read), and those it did not reach for the cut, so that a document under them it
  * does not list may be there all the same (the FileRegistry gives none of theirs up), gaps: the same folders, each with why
  * ([{ path, reason }], by path: "budget" past the limit, else gapReason's, "cancelled" for "" of a read stopped; coverageOf says
@@ -374,49 +434,67 @@ export function coverageOf(gaps, { dir = "", most = GAPS_SAID } = {}) {
  * so that past `limit` it is the deepest folders of the largest branches that are not read (before ③ a walk depth first: one folder of
  * 20,000 folders read first left every folder after it unread). `docs`, `dirs` and `workspaces` are in the order a walk depth first
  * lists them (each level as the system lists it: readLevel's `order`), as before ③, so that what a command prints is as it was;
- * a folder that did not read is a gap alone (before ③ among `dirs` too). The server's turn given back as it reads (a level of thousands of names read 500 at a time: readDirents); `signal`
+ * a folder that did not read is a gap alone (before ③ among `dirs` too). The server's turn given back as it reads (a level of thousands of names taken in 500 at a time: readLevel); `signal`
  * (an AbortSignal: the runtime closed) stops it between two levels, answering `cancelled` (and "" among `partial`: nothing of it to be
  * given up). A folder that fails with a passing error (EBUSY) is not waited for: a gap ("io"), as before. `gate` (the server's,
  * ./folder-discover.mjs createReadGate; `key` the folder's in it): its levels read through it as the background's (a runtime's batch that
  * reads a folder come or renamed again: 0.5.2's Linux watching), none by default (a command's). `before(dir)`: told each level as it is
- * about to be read (the runtime's watcher watches it first: ./folder-watch.mjs addDirs).
+ * about to be read (the runtime's watcher watches it first: ./folder-watch.mjs addDirs), `tell(dir, level)` each as it was (readLevel's
+ * answer: quick open's names, ./folder-names.mjs). `above(dir)`: the names of a folder above `dir`, for whoever has them already (a batch's
+ * levels, ./folder-news.mjs: many folders come in one).
  */
-export async function scanFolder(root, { settings = {}, rules = rulesOf(root, settings), dir = "", limit = SCAN_FOLDERS, signal = null, gate = null, key = root, before = null } = {}) {
+export async function scanFolder(root, { settings = {}, rules = rulesOf(root, settings), dir = "", limit = MOST_FOLDERS, signal = null, gate = null, key = root, before = null, tell = null, above: namesOf = null } = {}) {
   // The .gitignore files of the folders above `dir`, which say what below them counts.
   const above = dir ? dir.split("/") : [];
   for (let at = 0; at < above.length; at++) {
     const parent = above.slice(0, at).join("/");
-    const names = await fs.readdir(path.join(root, ...above.slice(0, at))).catch(() => []);
+    const names = await (namesOf ? namesOf(parent) : fs.readdir(path.join(root, ...above.slice(0, at))).catch(() => []));
     await rules.load(parent, names);
   }
   const levels = new Map();
   const read = (at, options) => {
     before?.(at);
-    return readLevel(root, at, rules, { ...options, order: true }).then((level) => {
+    return readLevel(root, at, rules, { ...options, order: true }).then(({ others, passed, ...level }) => {
       levels.set(at, level);
+      tell?.(at, { ...level, others, passed });
       return level;
     });
   };
-  const discovery = createDiscovery({ root, rules, read, gate, key, budget: limit, start: dir, signal });
+  // What it found, given out by the discovery a few hundred levels at a time as they are read (all of 100,000 at once: a quarter of a second in one turn).
+  const found = { files: [], dirs: [], workspaces: [], custom: [], extra: 0, gitignored: 0 };
+  const gather = () => {
+    const some = discovery.drain();
+    for (const kind of ["files", "dirs", "workspaces", "custom"]) for (const each of some[kind]) found[kind].push(each);
+    found.extra += some.extra;
+    found.gitignored += some.gitignored;
+  };
+  const discovery = createDiscovery({ root, rules, read, gate, key, budget: limit, start: dir, signal, onLevel: () => { if (discovery.heldCount() >= LEVEL_YIELD) gather(); } });
   await discovery.settled();
-  const found = discovery.drain();
+  gather();
   const left = discovery.unresolvedMap();
   discovery.close();
   const cancelled = Boolean(signal?.aborted);
-  const { docs, dirs, workspaces } = depthFirst(dir, levels, found);
+  const { docs, dirs, workspaces } = await depthFirst(dir, levels, found);
   const gaps = [];
   for (const [at, reason] of left) if (!cancelled || reason !== "pending") gaps.push({ path: at, reason: reason === "pending" ? "budget" : reason });
   gaps.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   if (cancelled) gaps.push({ path: "", reason: "cancelled" });
   const partial = gaps.map((gap) => gap.path);
   const obsidian = await fs.stat(path.join(root, ".obsidian")).then((stat) => stat.isDirectory(), () => false);
-  return { docs, folders: foldersHolding([...docs].map(([relative, format]) => listedPath(relative, format))), workspaces, gitignored: found.gitignored, obsidian, cut: gaps.some((gap) => gap.reason === "budget"), partial, gaps, complete: partial.length === 0, extra: found.extra, dirs, custom: new Map(found.custom ?? []), ...(cancelled ? { cancelled } : {}) };
+  return withFolders({ docs, workspaces, gitignored: found.gitignored, obsidian, cut: gaps.some((gap) => gap.reason === "budget"), partial, gaps, complete: partial.length === 0, extra: found.extra, dirs, custom: new Map(found.custom), ...(cancelled ? { cancelled } : {}) });
+}
+
+// `read` (scanFolder's answer) with its `folders`, made as they are asked for: a folder of 100,000 folders' take a while, and few ask.
+// (Here, not in scanFolder: a function made there would keep every level it read for as long as its answer is kept.)
+function withFolders(read) {
+  let folders = null;
+  return Object.defineProperty(read, "folders", { enumerable: true, configurable: true, get: () => (folders ??= foldersHolding([...read.docs].map(([relative, format]) => listedPath(relative, format)))) });
 }
 
 // What a discovery found (`found`: its drain()), in the order a walk depth first from `start` lists it, each level (`levels`: the
 // folder's readLevel answer, with its `order`) as the system listed it: { docs: Map, dirs: [], workspaces: [] }. A stack, not a
-// recursion (a folder of thousands of levels deep).
-function depthFirst(start, levels, found) {
+// recursion (a folder of thousands of levels deep); the server's turn given every few thousand of them.
+async function depthFirst(start, levels, found) {
   const files = new Map(found.files);
   const drained = new Set(found.dirs);
   const kept = new Set(found.workspaces);
@@ -439,7 +517,9 @@ function depthFirst(start, levels, found) {
     stack.push({ order: level.order ?? [], next: 0 });
   };
   enter(start);
+  let walked = 0;
   while (stack.length) {
+    if (++walked % (LEVEL_YIELD * 10) === 0) await new Promise((resolve) => setImmediate(resolve));
     const top = stack[stack.length - 1];
     if (top.next >= top.order.length) {
       stack.pop();
@@ -462,8 +542,14 @@ function depthFirst(start, levels, found) {
 export function foldersHolding(paths) {
   const folders = new Set();
   for (const relative of paths) {
-    const parts = relative.split("/");
-    for (let at = 1; at < parts.length; at++) folders.add(parts.slice(0, at).join("/"));
+    const fresh = []; // the nearest first; one in already has those above it in
+    for (let at = relative.lastIndexOf("/"); at >= 0; at = relative.lastIndexOf("/", at - 1)) {
+      const folder = relative.slice(0, at);
+      if (folders.has(folder)) break;
+      fresh.push(folder);
+      if (!at) break;
+    }
+    while (fresh.length) folders.add(fresh.pop());
   }
   return folders;
 }
@@ -486,12 +572,38 @@ export function foldersHolding(paths) {
  * the settings hide (`hidden`: 显示哪些格式) are counted as none, as the column lists none of them (a hidden .html a Gallery document by
  * its first 8 KB, with `heads`, counted).
  * `coverage` (①, coverageOf's): what of it the count did not read (the card says it under the count, not in its tip alone).
+ *
+ * A count is given PREVIEW_MOST ms (`most`) and no longer, and no time once nobody waits for it (`signal`: the card's request
+ * gone): { counted: false } then, at once, and nothing else said of the folder (添加文件夹… adds it all the same). The read
+ * stops between its folders and between two batches of names (createDiscovery's `signal`, readDirents'); what the system is
+ * still answering ends on its own and is not asked again.
  */
-export async function previewFolder(root, settings = { exclude: [], gitignore: true }, { heads = false } = {}) {
-  const { docs: found, gitignored, cut, workspaces, gaps } = await scanFolder(root, { settings });
+export async function previewFolder(root, settings = { exclude: [], gitignore: true }, { heads = false, signal = null, most = PREVIEW_MOST } = {}) {
+  const late = AbortSignal.timeout(most);
+  const stop = signal ? AbortSignal.any([signal, late]) : late;
+  const none = { counted: false };
+  if (stop.aborted) return none;
+  let gaveUp;
+  const over = new Promise((resolve) => stop.addEventListener("abort", (gaveUp = () => resolve(none)), { once: true }));
+  const counting = countFolder(root, settings, heads, stop).then((count) => count ?? none, (error) => {
+    if (stop.aborted) return none;
+    throw error;
+  });
+  try {
+    return await Promise.race([counting, over]);
+  } finally {
+    stop.removeEventListener("abort", gaveUp);
+  }
+}
+
+// previewFolder's count, whole; null where `signal` stopped it.
+async function countFolder(root, settings, heads, signal) {
+  const { docs: found, gitignored, cut, workspaces, gaps, cancelled } = await scanFolder(root, { settings, signal });
+  if (cancelled) return null;
   // An Obsidian vault's folder (the vault, or since K2 a folder of one added alone: vaultOf).
   const obsidian = Boolean(await vaultOf(root));
-  const hinted = heads ? await hintedFormats(root, found) : null;
+  const hinted = heads ? await hintedFormats(root, found, { signal }) : null;
+  if (signal.aborted) return null;
   const hidden = new Set(settings.hidden ?? []);
   const docs = new Map([...found].filter(([relative, format]) => !hidden.has(hinted?.get(relative) ?? format)));
   const parents = new Set([...docs].map(([relative, format]) => listedPath(relative, format)).map((relative) => (relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "")));
@@ -600,32 +712,72 @@ export async function detectDialect(root) {
   return { obsidian: true, wikilinks: true, breaks: app.strictLineBreaks !== true, ...(attachments ? { attachments } : {}), ...(vault.up ? { vault: Array(vault.up).fill("..").join("/") } : {}) };
 }
 
+/** How many folders a walk for names reads at once (namedIn). */
+const NAMED_AT_ONCE = 8;
+
+// The files of folder `root` called as `names` say (a Set, lower case), `most` of each at most: a Map of each name found to its
+// paths. One walk for them all, breadth first, NAMED_AT_ONCE folders read at once, over once every name has its `most`.
+async function namedIn(root, names, { settings = {}, rules = rulesOf(root, settings), limit = MOST_FOLDERS, most = 2 } = {}) {
+  const found = new Map();
+  let full = 0;
+  const queue = [""];
+  const entriesOf = (relative) => fs.readdir(path.join(root, ...relative.split("/").filter(Boolean)), { withFileTypes: true }).catch(() => []);
+  for (let at = 0; at < queue.length && at < limit && full < names.size; ) {
+    const some = queue.slice(at, Math.min(limit, at + NAMED_AT_ONCE));
+    at += some.length;
+    const read = await Promise.all(some.map(entriesOf));
+    for (const [each, relative] of some.entries()) {
+      if (relative && read[each].some((entry) => entry.name.toLowerCase() === "gallery.json")) continue;
+      await rules.load(relative, read[each].map((entry) => entry.name));
+      for (const entry of read[each]) {
+        const folder = entry.isDirectory();
+        const name = folder ? null : entry.name.toLowerCase();
+        if (entry.isSymbolicLink() || (!folder && !names.has(name))) continue;
+        const child = relative ? `${relative}/${entry.name}` : entry.name;
+        if (rules.check(child, folder)) continue;
+        if (folder) {
+          if (!tooDeep(child)) queue.push(child);
+        } else if (entry.isFile() && (found.get(name)?.length ?? 0) < most) {
+          if (!found.has(name)) found.set(name, []);
+          found.get(name).push(child);
+          if (found.get(name).length === most) full++;
+        }
+      }
+    }
+  }
+  rules.rest?.();
+  return found;
+}
 /**
  * The files of folder `root` called `name` (upper and lower case alike), where a column would look (the same
  * rules: no dot names, no build folders, no .gitignore'd paths, no links, no workspace inside), at most `most` of
- * them, read at most `limit` folders: [relative path (posix)]. An embed's picture written by its name alone
- * (Obsidian's ![[图.png]]) is found so. Reads only.
+ * them, the nearest to the root first, every folder looked through (as far as a read goes: MOST_FOLDERS, DEEPEST):
+ * [relative path (posix)]. An embed's picture written by its name alone (Obsidian's ![[图.png]]) is found so. Reads only.
  */
-export async function filesNamed(root, name, { settings = {}, rules = rulesOf(root, settings), limit = SCAN_FOLDERS, most = 2 } = {}) {
+export async function filesNamed(root, name, options = {}) {
   const wanted = String(name).toLowerCase();
-  const found = [];
-  let read = 0;
-  const queue = [""];
-  while (queue.length && found.length < most && read < limit) {
-    const relative = queue.shift();
-    read++;
-    const entries = await fs.readdir(path.join(root, ...relative.split("/").filter(Boolean)), { withFileTypes: true }).catch(() => []);
-    const names = entries.map((entry) => entry.name);
-    if (relative && names.some((each) => each.toLowerCase() === "gallery.json")) continue;
-    await rules.load(relative, names);
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-      const child = relative ? `${relative}/${entry.name}` : entry.name;
-      const folder = entry.isDirectory();
-      if (rules.check(child, folder)) continue;
-      if (folder) queue.push(child);
-      else if (entry.isFile() && entry.name.toLowerCase() === wanted) found.push(child);
+  return (await namedIn(root, new Set([wanted]), options)).get(wanted) ?? [];
+}
+/**
+ * The same for somebody who asks for many (the runtime: each picture and link of a page by its name alone): find(name). One walk at a
+ * time: the names asked while one is on its way are looked for together by the next, so that a page of a hundred such names goes through
+ * a folder of 100,000 folders twice, not a hundred times. `now()`: { settings, rules } as they are when a walk begins.
+ */
+export function createNameFinder(root, now) {
+  let next = null; // the walk to come: { names, answer }
+  let last = Promise.resolve();
+  return (name) => {
+    const wanted = String(name).toLowerCase();
+    if (!next) {
+      const names = new Set();
+      const answer = last.then(() => {
+        next = null;
+        return namedIn(root, names, now());
+      });
+      next = { names, answer };
+      last = answer.catch(() => {});
     }
-  }
-  return found;
+    next.names.add(wanted);
+    return next.answer.then((found) => found.get(wanted) ?? []);
+  };
 }

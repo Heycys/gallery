@@ -302,8 +302,23 @@ export function createKit({ descriptions }) {
     today ??= now.toDateString();
     clockTimer = global.setTimeout(tick, 60_000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 5);
   }
+  // A page its workbench keeps out of sight (data-doc-resting on <html>: src/editor/page/resting.mjs) costs nothing: no block's
+  // interval runs and the clock is not told; shown again (doc-live-active), the clock tells what it missed at once.
+  const atRest = () => document.documentElement.hasAttribute("data-doc-resting");
+  let missed = false;
+  global.addEventListener("doc-live-active", (event) => {
+    if (event.detail === false || !missed) return;
+    missed = false;
+    tick();
+  });
+  // The kinds of the workspace's data the page's blocks have read (context.workspace.query), put in the set asked with: the server
+  // listens for them while the page rests. (An event: DocKit holds what a document's script may use, and this is the editor's.)
+  global.addEventListener("doc-kinds-read", (event) => {
+    for (const instance of instances.values()) for (const kind of instance.kinds ?? []) event.detail.add(kind);
+  });
   function tick() {
     clockTimer = 0;
+    if (atRest()) return void (missed = true);
     const day = new Date().toDateString();
     const detail = day === today ? "minute" : "day";
     today = day;
@@ -402,7 +417,7 @@ export function createKit({ descriptions }) {
       }
       const id = set.call(global, () => {
         if (once) timers.delete(id);
-        if (ended()) return;
+        if (ended() || (!once && atRest())) return;
         try {
           guarded(instance, host, run, "ran a timer");
         } catch (error) {

@@ -5,7 +5,8 @@ import { JSDOM } from "jsdom";
 
 // An AI answer's cards pasted (0.5.2, docs/editor.md "Visual cards of an AI answer"): src/shared/visual/cards.mjs's converter on four
 // cards of its shapes written for this test (a ring and bars, a list of settings, a receipt of an {#each} above three numbers, a
-// quadrant drawn in SVG), what it takes as a card and what not, the cards it cannot read; its HTML held to the rules a visual
+// quadrant drawn in SVG), what it takes as a card and what not, the cards drawn without what it does not know (0.5.4: a button, a
+// field, an expression), the cards it cannot read; its HTML held to the rules a visual
 // block's sanitizer keeps (the plan's 4.6, checked here; and by the sanitizer's own report, src/shared/visual/report.mjs visualReport); and a
 // paste of an answer through import/read.mjs, toBlocks, and a Markdown page's degrade (tests/unit/fixtures/paste/ai-widgets.md).
 
@@ -48,7 +49,7 @@ stroke-width text-anchor text-decoration text-rendering transform transform-orig
 id class style lang role width height x y x1 x2 y1 y2 cx cy r rx ry fx fy fr d points viewbox preserveaspectratio pathlength dx dy rotate textlength
 lengthadjust offset gradientunits gradienttransform spreadmethod patternunits patterncontentunits patterntransform markerwidth markerheight refx refy
 orient markerunits clippathunits maskunits maskcontentunits`.split(/\s+/));
-const PROPERTY = /^(?:display|flex(?:-[a-z]+)?|grid(?:-[a-z]+)?|gap|row-gap|column-gap|align-[a-z]+|justify-[a-z]+|place-[a-z]+|order|box-sizing|width|height|min-(?:width|height)|max-(?:width|height)|aspect-ratio|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|overflow(?:-[a-z]+)?|position|top|right|bottom|left|inset|z-index|color|background|background-color|border(?:-[a-z]+)*|outline(?:-[a-z]+)?|box-shadow|opacity|transform|transform-origin|visibility|font-size|font-weight|font-style|font-variant-numeric|line-height|letter-spacing|text-align|text-decoration(?:-[a-z]+)?|text-transform|white-space|word-break|overflow-wrap|text-overflow|vertical-align|list-style-type|list-style-position|border-collapse|border-spacing|table-layout|fill(?:-[a-z]+)?|stroke(?:-[a-z]+)?|stop-[a-z]+|text-anchor|dominant-baseline|--[\w-]+)$/;
+const PROPERTY = /^(?:display|flex(?:-[a-z]+)?|grid(?:-[a-z]+)?|gap|row-gap|column-gap|align-[a-z]+|justify-[a-z]+|place-[a-z]+|order|box-sizing|width|height|min-(?:width|height)|max-(?:width|height)|aspect-ratio|object-(?:fit|position)|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|overflow(?:-[a-z]+)?|position|top|right|bottom|left|inset|z-index|color|background|background-color|border(?:-[a-z]+)*|outline(?:-[a-z]+)?|box-shadow|opacity|transform|transform-origin|visibility|font-size|font-weight|font-style|font-variant-numeric|line-height|letter-spacing|text-align|text-decoration(?:-[a-z]+)?|text-transform|white-space|word-break|overflow-wrap|text-overflow|vertical-align|list-style-type|list-style-position|border-collapse|border-spacing|table-layout|fill(?:-[a-z]+)?|stroke(?:-[a-z]+)?|stop-[a-z]+|text-anchor|dominant-baseline|--[\w-]+)$/;
 const VALUE = /^[A-Za-z0-9\s#%.,()\-+*/!]*$/;
 const FUNCTIONS = /^(?:var|calc|min|max|clamp|rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix|light-dark|(?:repeating-)?(?:linear|radial|conic)-gradient|repeat|minmax|fit-content|translate[XYZ3d]*|rotate[XYZ3d]*|scale[XYZ3d]*|skew[XY]?|matrix(?:3d)?)$/i;
 const declarationsOk = (text, where) => {
@@ -85,7 +86,8 @@ function keptWhole(markup, what) {
       } else if (name === "href") {
         assert.equal(tag, "a", what);
         assert.match(attribute.value, /^(?:https?:|mailto:)/, `${what}: a link's address`);
-      } else assert.ok(["class", "id", "title", "lang", "dir", "role", "width", "height"].includes(name) || /^aria-[a-z-]+$/.test(name), `${what}: <${tag} ${name}> is kept`);
+      } else if (tag === "img" && ["src", "alt"].includes(name)) continue; // (the sanitizer's to keep: safe.mjs picture())
+      else assert.ok(["class", "id", "title", "lang", "dir", "role", "width", "height"].includes(name) || /^aria-[a-z-]+$/.test(name), `${what}: <${tag} ${name}> is kept`);
       if (name === "class") assert.ok(attribute.value.split(/\s+/).every((each) => !/^(?:doc|ge|gallery|report)-|^katex/.test(each)), `${what}: no class of Gallery's`);
     }
   }
@@ -235,6 +237,75 @@ const checked = (name) => {
   assert.equal(html("<card>\r\n  <text>甲</text>\r\n</card>"), html("<card>\n  <text>甲</text>\n</card>"));
 }
 
+// ---------- what it does not know: the card drawn, that alone degraded and said (0.5.4) ----------
+
+// The card without its <style>, its lines trimmed and joined; what it says is left out; both held to a visual block's rules.
+const degraded = (text, phrases, what = text.slice(0, 60)) => {
+  const made = convertCard(text);
+  assert.ok(made.html, `drawn all the same: ${what}: ${made.failed}`);
+  assert.deepEqual(made.dropped, phrases, `what it says of ${what}`);
+  keptWhole(made.html, what);
+  keptBySanitizer(made.html, what);
+  return made.html.slice(made.html.indexOf("</style>") + 9).split("\n").map((line) => line.trim()).join("");
+};
+const inCard = (text, phrases, what) => /^<div class="card">([\s\S]*)<\/div>$/.exec(degraded(`<card>${text}</card>`, phrases, what))[1];
+// The review's three (2026-12-22): a button, an expression, and a picture each cost the whole card, title and words with them.
+{
+  const card = degraded('<card><title>报名情况</title><text>还差两位志愿者</text><Button label="报名"/></card>', ["<Button> 的动作"]);
+  assert.equal(card, '<div class="card"><div class="title">报名情况</div><div class="text">还差两位志愿者</div><span class="button">报名</span></div>', "a button drawn as one no press answers, the rest as ever");
+  assert.equal(inCard('<text>{done ? "完成" : "进行中"}</text>', ['{done ? "完成" : "进行中"} 的结果']), '<div class="text">{done ? "完成" : "进行中"}</div>', "an expression as it is written");
+  assert.equal(inCard('<Image src="pics/a.png" alt="合影" size={48} fit="cover" radius="full"/><img src="https://example.com/b.png" aspectRatio="16/9">', []),
+    '<img class="image" style="width: 48px; height: 48px; border-radius: 9999px; object-fit: cover" src="pics/a.png" alt="合影"><img class="image" style="aspect-ratio: 16 / 9" src="https://example.com/b.png" alt="">', "pictures, their addresses the sanitizer's to keep");
+}
+// Buttons: what one holds, its icons (Lucide's alone), primary in the accent's color, whole width, a pill; its action none.
+assert.equal(inCard('<Button style="primary" iconStart="check" iconEnd="no-such-picture" pill block onClickAction={() => go("}")}>去<badge>新</badge></Button>', ["<Button> 的动作"]).replace(/<svg [^>]*aria-label="check">[\s\S]*?<\/svg>/, "[check]"),
+  '<span class="button" style="width: 100%; border-radius: 9999px; color: var(--doc-accent)">[check]去 <span class="badge">新</span></span>');
+// Any other tag taken off: what it holds kept, its label where it holds nothing; the vocabulary in any case.
+assert.equal(inCard('<Form onSubmitAction={{type: "go"}}><Checkbox label="带*雨伞*"/><Select options={[1, 2]} placeholder="选场地"/><Text value="正文"/><Row><Col>一</Col></Row></Form><Spinner/>', ["<Form>", "onSubmitAction", "<Checkbox>", "<Select>", "<Spinner>"]),
+  '<div class="text">带*雨伞*</div><div class="text">选场地</div><div class="text">正文</div><div class="row"><div class="box"><div class="text">一</div></div></div>');
+assert.equal(inCard("<text>甲<br>乙</text><Card><text>套一张</text></Card>", []), '<div class="text">甲乙</div><div class="card"><div class="text">套一张</div></div>');
+// Expressions: a string or a number its value, a name no {#each} gives and an {#each} of no list as written, {#if}'s marks too; in
+// code and bold words; one of an attribute leaves the attribute out; braces amid words words; comments nothing.
+assert.equal(inCard('<text>{"字*面*"}{" "}{3}{null} `{a*b}` **{x}** 半个 } 和 { {/* 注释 { */}<!-- 注释 --></text>', ["{a*b} 的结果", "{x} 的结果"]), '<div class="text">字*面* 3 <code>{a*b}</code> <strong>{x}</strong> 半个 } 和 {</div>');
+assert.equal(inCard("{#if ready}<text>好</text>{:else}<text>再等等</text>{/if}", ["{#if ready} 的结果"]), '<div class="text">{#if ready}</div><div class="text">好</div><div class="text">{:else}</div><div class="text">再等等</div><div class="text">{/if}</div>');
+assert.equal(inCard("{#each rows as row}<badge>{row.name}</badge>{/each}", ["{#each rows as row} 的结果", "{row.name} 的结果"]), '<div class="text">{#each rows as row}</div><span class="badge">{row.name}</span><div class="text">{/each}</div>');
+assert.equal(inCard("{#each load() as row}<divider/>{/each}", ["{#each load() as row} 的结果"]), '<div class="text">{#each load() as row}</div><div class="divider"></div><div class="text">{/each}</div>');
+assert.equal(inCard("<box width={w * 2} padding={2} {...rest}><Button label={ok ? 1 : 2}/></box>", ["{w * 2} 的结果", "{...rest}", "{ok ? 1 : 2} 的结果", "<Button> 的动作"]), '<div class="box" style="padding: 8px"><span class="button">{ok ? 1 : 2}</span></div>');
+assert.equal(inCard("<text>{it's}</text>", ["{it's} 的结果"]), `<div class="text">{it's}</div>`, "an apostrophe opens no string");
+// Actions, scripts, and what SVG may not hold: out, what they hold with them where it is no words; nothing of them runs or loads.
+assert.equal(inCard('<row onClickAction={{type: "open"}}><box onclick="run()">x</box></row><script>if (a < b) { alert("</div>") }</script><iframe src="https://example.com"><text onclick="y">里面</text></iframe>', ["onClickAction", "onclick", "<script>", "<iframe>"]), '<div class="row"><div class="box"><div class="text">x</div></div></div>');
+for (const name of ["foreignObject", "image", "use", "animate", "set", "filter", "script"]) assert.equal(inCard(`<svg><${name}><text>里面</text></${name}><circle r="2"/></svg>`, [`<${name}>`]), '<svg style="flex: none; max-width: 100%; height: auto"><circle r="2"/></svg>', `SVG's ${name}`);
+assert.equal(inCard('<svg><a xlinkHref="https://example.com"><rect xlinkHref="#a" fill="url(https://example.com/x)" stroke="url(#b)"/><text>{n + 1}*</text></a></svg>', ["<a>", "{n + 1} 的结果", "xlinkHref", "fill 的值"]),
+  '<svg style="flex: none; max-width: 100%; height: auto"><rect stroke="url(#b)"/><text>{n + 1}*</text></svg>', "SVG's addresses out, a link's drawing kept, its words as written");
+assert.deepEqual(convertCard("<card>\u00010\u0002<text>{x + 1}</text></card>").html.match(/<div class="text">.*?<\/div>/g), ['<div class="text">0</div>', '<div class="text">{x + 1}</div>'], "its own marks for words set apart are never the text's");
+{
+  // What is said: each once, a hundred at most, a long one cut short; in English on an English page, as the kit puts it in English.
+  const many = convertCard(`<card>${Array.from({ length: 150 }, (_, i) => `<X${i}/>`).join("")}${`<text>{a + ${"b".repeat(80)}}</text>`.repeat(3)}</card>`).dropped;
+  assert.ok(many.length === 101 && many.at(-1) === "…");
+  const { dropped: [long] } = convertCard(`<card><text>{a + ${"b".repeat(80)}}</text></card>`);
+  assert.equal(long, `{a + ${"b".repeat(34)}… 的结果`);
+  const said = '<card><Select/><Button onClick={go}/><text>{n 的 m}</text><svg><rect fill="url(x)"/></svg></card>';
+  const chinese = convertCard(said).dropped;
+  speakIn("en");
+  assert.deepEqual(convertCard(said).dropped, ["<Select>", "<Button>'s action", "the result of {n 的 m}", "fill value"]);
+  speakIn("zh");
+  const { droppedInEnglish } = await import("../../src/shared/visual/safe.mjs");
+  assert.deepEqual(chinese.map(droppedInEnglish), ["<Select>", "<Button>'s action", "the result of {n 的 m}", "fill value"]);
+}
+
+// ---------- a badge alone: a card of its own (the acceptance of 0.5.4: six of the ten blocks of the user's example) ----------
+
+for (const [text, drawn] of [
+  ['<badge color="danger">必须修改</badge>', '<span class="badge" style="color: var(--doc-danger)">必须修改</span>'],
+  ["\n<Badge>普通</Badge>\n", '<span class="badge">普通</span>'],
+]) {
+  const made = convertCard(text);
+  assert.deepEqual(made.dropped, [], text);
+  assert.ok(made.html?.includes(".badge { display: inline-block;") && made.html.trim().endsWith(drawn), `a badge alone drawn as a card's: ${JSON.stringify(made)}`);
+}
+assert.match(convertCard('<badge>一</badge>\n<badge>二</badge>').failed, /不是一张卡片/, "two badges are no card");
+assert.match(convertCard("<text>一段</text>").failed, /不是一张卡片/, "nor is another tag alone");
+
 // ---------- what it cannot read: the whole card kept as written ----------
 
 const failed = (text) => {
@@ -242,33 +313,39 @@ const failed = (text) => {
   assert.ok(!made.html && typeof made.failed === "string" && made.failed, `not converted: ${text.slice(0, 60)}`);
   return made.failed;
 };
-assert.equal(failed('<card>\n  <Button label="去看看"/>\n</card>'), "第 2 行的 <Button>", "a tag outside the vocabulary, where");
-assert.equal(failed("<card><Card></Card></card>"), "第 1 行的 <Card>", "the vocabulary lowercase alone");
-assert.equal(failed('<card><text>{done ? "是" : "否"}</text></card>'), '第 1 行的表达式 {done ? "是" : "否"}', "an expression");
-assert.match(failed("<card>{#if ready}<text>好</text>{/if}</card>"), /^第 1 行的表达式 \{#if ready\}$/);
-assert.match(failed("<card><text>{count * 2}</text></card>"), /表达式/);
-assert.match(failed("<card><text>{missing}</text></card>"), /表达式 \{missing\}/, "a reference to no item");
-assert.equal(failed('<card><row onClickAction={{type: "open"}}><text>x</text></row></card>'), "第 1 行的动作 onClickAction", "an action");
-assert.match(failed("<card><box onclick=\"run()\">x</box></card>"), /动作 onclick/);
-assert.equal(failed("<card><svg><script>alert(1)</script></svg></card>"), "第 1 行 SVG 里的 <script>", "SVG's script");
-for (const name of ["foreignObject", "image", "use", "animate", "set", "filter", "a"]) assert.match(failed(`<card><svg><${name}/></svg></card>`), new RegExp(`SVG 里的 <${name}>`), `SVG's ${name}`);
-assert.match(failed('<card><svg><rect xlinkHref="#a"/></svg></card>'), /地址 xlinkHref/, "an address in SVG");
-assert.match(failed('<card><svg><rect fill="url(https://example.com/x)"/></svg></card>'), /地址 url\(https/, "url() to elsewhere in SVG");
 assert.equal(failed("<card><box><text>x</text></card>"), "<box> 没有闭合", "a tag not closed");
 assert.equal(failed("<card><text>x</box></text></card>"), "<text> 没有闭合", "closed out of turn");
 assert.equal(failed("<card>{#each [1, 2] as n}<text>{n}</text></card>"), "{#each} 没有闭合");
 assert.match(failed("<card><text>x</text></card>\n<card></card>"), /不是一张卡片/, "two cards are no card");
 assert.match(failed('<card><text title="no end>x</text></card>'), /引号没有结束/);
-assert.match(failed("<card><text>a } b</text></card>"), /认不出/);
+assert.equal(failed("<card>\n<text a=>x</text></card>"), "第 2 行认不出：>x</text></card>", "a tag that is none, where");
+assert.equal(failed("<card><Foo><text>x</text></card>"), "<Foo> 没有闭合", "of a tag outside the vocabulary too");
+assert.equal(failed("<card></text></card>"), "<card> 没有闭合");
+assert.equal(failed("<card>{/each}</card>"), "<card> 没有闭合");
+assert.equal(failed("<card><script>x</card>"), "<script> 没有闭合");
 assert.equal(failed(`<card>${"<box>".repeat(CARD_LIMITS.depth)}${"</box>".repeat(CARD_LIMITS.depth)}</card>`), "嵌套超过 32 层", "deeper than its bound");
 assert.ok(convertCard(`<card>${"<box>".repeat(CARD_LIMITS.depth - 1)}${"</box>".repeat(CARD_LIMITS.depth - 1)}</card>`).html, "as deep as its bound");
 assert.equal(failed(`<card>{#each [${Array.from({ length: 201 }, (_, i) => i).join(",")}] as n}<text>{n}</text>{/each}</card>`), "{#each} 超过 200 项");
 const many = `[${Array.from({ length: 100 }, (_, i) => i).join(",")}]`;
 assert.equal(failed(`<card>{#each ${many} as a}{#each ${many} as b}<divider/>{/each}{/each}</card>`), "展开后超过 5000 个元素", "more elements than its bound once written out");
+// A small text that would write out without end: its items counted whatever they hold, its words and values by their length; a
+// value nested deeper than a card is none; marks that never end read in one pass. (A page with such a card draws it as it opens.)
+{
+  const items = `[${Array.from({ length: 200 }, (_, i) => i % 10).join(",")}]`;
+  const nested = (inner, levels) => Array.from({ length: levels }).reduce((held) => `{#each ${items} as a}${held}{/each}`, inner);
+  const at = performance.now();
+  for (const inner of ["", " ", "x", "<Foo/>", "{a}"]) assert.equal(failed(`<card>${nested(inner, 20)}</card>`), "展开后超过 5000 个元素", `twenty {#each} of 200 around ${JSON.stringify(inner)}`);
+  assert.equal(failed(`<card>${nested(`<text>${"字 ".repeat(5000)}</text>`, 1)}</card>`), "展开后超过 256 KB");
+  assert.equal(failed(`<card>${nested(`<text>{${"n+".repeat(5000)}1}</text>`, 1)}</card>`), "展开后超过 256 KB", "an expression as written counted too");
+  const deep = convertCard(`<card gap={${"[".repeat(40000)}${"]".repeat(40000)}}><text>x</text></card>`);
+  assert.ok(deep.html && deep.dropped.length === 1, "a value nested without end is an expression, not an error");
+  for (const mark of ["[", "`", "**a ", "*a ", "_a ", "{", "{'", "{\"a", "{/*", "<!--", "{x's "]) assert.ok(convertCard(`<card><text>${mark.repeat(Math.floor(60000 / mark.length))}</text></card>`).html, `marks that never end: ${mark}`);
+  assert.ok(performance.now() - at < 20000, `read in ${Math.round(performance.now() - at)} ms`);
+}
 assert.equal(failed(`<card>\n${"<divider/>\n".repeat(CARD_LIMITS.lines)}</card>`), "卡片超过 400 行或 100 KB");
 assert.equal(failed(`<card><text>${"字".repeat(40 * 1024)}</text></card>`), "卡片超过 400 行或 100 KB");
 speakIn("en");
-assert.equal(failed('<card>\n  <Button label="go"/>\n</card>'), "<Button> on line 2", "said in English too");
+assert.equal(failed('<card>\n  <Button label="go>\n</card>'), "a quote not closed on line 2", "said in English too");
 speakIn("zh");
 
 // ---------- where cards are: cardRegions ----------
@@ -325,14 +402,20 @@ const brief = (blocks) => blocks.map((b) => b.type + (b.type === "code" ? `(${b.
 const expected = "heading2 paragraph code(gallery) table paragraph bullets[item item] code(gallery-card) numbers[item item] paragraph";
 {
   const { read, blocks } = pasted({ "text/plain": answer });
-  assert.equal(brief(blocks), expected, "a paragraph, a card a visual block, the table, a badge, the lists, a card it cannot read, a citation's line");
-  assert.equal(read.failedCards, 1, "the card kept as written counted (the paste says so)");
+  assert.equal(brief(blocks), expected, "a paragraph, a card a visual block, the table, a badge, the lists, a card of a button, a citation's line");
+  assert.equal(read.failedCards, undefined, "both drawn: nothing for the paste to say");
   const [visual, kept] = blocks.filter((block) => block.type === "code");
   assert.ok(visual.text.startsWith("<style>\n.card {") && visual.text.includes("报名情况"), "the card's HTML");
   assert.equal(visual.showTitle, false, "no title row (a Markdown page writes a bare ```gallery)");
   keptWhole(visual.text, "the pasted card");
   keptBySanitizer(visual.text, "the pasted card");
-  assert.equal(kept.text, answer.slice(answer.indexOf("<card>\n  <Button"), answer.indexOf("</card>", answer.indexOf("<Button")) + 7), "a card it cannot read kept as written, to the character");
+  assert.equal(kept.text, answer.slice(answer.indexOf("<card>\n  <Button"), answer.indexOf("</card>", answer.indexOf("<Button")) + 7), "a card whose HTML would not hold all of it kept as written, to the character");
+  assert.equal(kept.showTitle, false);
+  assert.match(convertCard(kept.text).html, /<span class="button">立即报名<\/span>/, "which the page draws");
+  // One whose tags do not pair: an html code block of its text as written, which the paste says.
+  const broken = "<card>\n  <row>\n  <text>一</text>\n</card>";
+  const { read: unread, blocks: [code] } = pasted({ "text/plain": `${broken}\n\n正文` });
+  assert.deepEqual([unread.failedCards, code.language, code.text], [1, "html", broken]);
   assert.equal(blocks[4].html, '<strong><span class="doc-text-orange">待确认</span></strong>', "a badge on its line its words bold in its color");
   assert.equal(blocks[3].rows.length, 3, "the table as it is");
   assert.deepEqual(blocks[5].blocks.map((item) => item.html), ["场地钥匙找前台拿", "结束后记得关灯"], "the list after it as it is");
@@ -400,4 +483,4 @@ const expected = "heading2 paragraph code(gallery) table paragraph bullets[item 
 
 globalThis.DOMParser = saved.DOMParser;
 globalThis.Node = saved.Node;
-console.log(`Checked an AI answer's cards pasted (src/shared/visual/cards.mjs): four cards of its shapes (a ring and bars, settings, a receipt of an {#each}, a quadrant in SVG) as HTML of the vocabulary's rules and Gallery's variables, words between tags, inline badges and icons, every attribute of the vocabulary, the plan's 4.6 rules on all and the sanitizer's own report empty on ${reported.length}, 29 cards it cannot read kept whole (one said in English), 16 texts no card, badges' colors, Lucide's icons, the route serving them to the page, and a paste of an answer (a visual block, a gallery-card block, a badge colored, a citation out; with HTML beside it, CRLF, U+2028, on a Markdown page), pasted Markdown's gallery fences.`);
+console.log(`Checked an AI answer's cards pasted (src/shared/visual/cards.mjs): four cards of its shapes (a ring and bars, settings, a receipt of an {#each}, a quadrant in SVG) as HTML of the vocabulary's rules and Gallery's variables, words between tags, inline badges and icons, every attribute of the vocabulary, the plan's 4.6 rules on all and the sanitizer's own report empty on ${reported.length}, buttons, pictures, fields, expressions, actions and scripts degraded alone and said, the cards it cannot read kept whole (one said in English), texts that would write out without end, 16 texts no card, badges' colors, Lucide's icons, the route serving them to the page, and a paste of an answer (a visual block, a gallery-card block, a badge colored, a citation out; with HTML beside it, CRLF, U+2028, on a Markdown page), pasted Markdown's gallery fences.`);

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Icon } from '../../components/Icon';
 import type { MenuEntry } from '../../components/Menu';
 import { openMenu, usePopoverOwner } from '../../components/Popover';
@@ -27,9 +27,8 @@ import { clock } from './MediaView';
  *   开着两个以上标签时是标签条（TabBar.tsx）。分屏时每栏一条顶栏（用户 2026-12-18 第 88 条，features/topbar/barPane.ts）：这一条是它那一栏的（pane），
  *   那一栏自己有两个以上标签时才是标签条，只有一个时就是面包屑。
  * - 右边：这一栏的视图的工具（视图用 createPortal 放进这里的 .file-view-tools：FileView.tsx 交给它自己那一栏的顶栏，分屏时两栏的工具各在各的顶栏上），最后是「···」。
- *   窄的时候工具按顶栏的宽收（顶栏是容器 file-bar：image-view.css、pdf.css）；标签条放不下时图片的工具也照这个次序先收（useSqueeze：
- *   用户 2026-12-17 照推荐定的“桌面版标签放不下时，图片的工具先收起背景和 − ＋”，网页版的标签条一样；− ＋ 中间的比例跟着一起收，不单独留一个），
- *   收到最后仍放不下的，标签条横着滚。PDF 的工具不参与（它们只按顶栏的宽收）。
+ *   窄的时候 PDF 的工具按顶栏的宽收（顶栏是容器 file-bar：pdf.css）。图片的顶栏上没有工具：在图底部的 bar 上（PictureBar.tsx；用户 2026-12-22：“关于图片，
+ *   顶栏不用塞那么多功能选项”），所以图片的标签条有整条顶栏的宽，放不下就横着滚。
  * - 「···」（fileMenuEntries）：和文档的「更多」一样分组：用默认程序打开（像文档的「在外部编辑器中打开」）/ 复制路径、复制相对路径、在文件夹中显示 /
  *   导入为文档（PDF，像文档的「转换为」）/ 底部是元信息（照 CSV、JSONL、Excel 的「更多」底部：格式、尺寸、页数、时长、大小，下一行修改时间；FileFoot）。
  * 文件视图把它那一栏显示的文件、facts、视图说的（页数、时长、视频的尺寸）记在 fileBarStore（一栏一份），顶栏照它那一栏的读
@@ -125,7 +124,7 @@ function FileFoot({ slug, name, pane }: { slug: string; name: string; pane?: Pan
 
 /**
  * 文件的「···」：复制路径（单独查看的文件不能换成相对路径）/ 在文件夹中显示（不在原处时没有）、用默认程序打开（预览类、在原处时）/
- * 导入为文档（PDF）/ 底部的元信息。顶栏的「···」和全屏时视图自己那一行的「···」是这一份。pane：哪一栏的（元信息照它的视图），不给是焦点栏
+ * 导入为文档（PDF）/ 底部的元信息。pane：哪一栏的（元信息照它的视图），不给是焦点栏
  */
 export function fileMenuEntries(slug: string, pane?: PaneId): MenuEntry[] {
   const { id, rel } = fileParts(slug);
@@ -148,7 +147,7 @@ export function fileMenuEntries(slug: string, pane?: PaneId): MenuEntry[] {
 }
 
 /**
- * 图片、PDF 把工具放在各自的槽里。窄栏时只列 CSS 实际收起来的按钮，沿用按钮自己的动作、提示和禁用状态。
+ * PDF 把工具放在自己那一栏的槽里。窄栏时只列 CSS 实际收起来的按钮，沿用按钮自己的动作、提示和禁用状态。
  * 在打开菜单时读一遍，不需要为每个工具再监听宽度。
  */
 function foldedFileTools(header: HTMLElement | null): MenuEntry[] {
@@ -171,54 +170,6 @@ function focusView(at?: PaneId) {
   pane.querySelector<HTMLElement>('.file-view .image-view, .file-view iframe, .file-view video, .file-view audio')?.focus({ preventScroll: true });
 }
 
-/** 标签条放不下时图片的工具收到第几级（image-view.css [data-squeeze]）：1 收起背景和 − ＋（连中间的比例），2 再收起翻图的计数，3 再收起 ‹ ›；和窄窗口时按顶栏的宽收的次序一样 */
-const SQUEEZE_MOST = 3;
-
-/**
- * 标签条放不下时（标签加起来比它宽：TabBar.tsx 的 .over 量的那一条）先收工具，再让标签条横着滚：每次从不收量起，一级一级往上收到放得下为止
- * （都收了仍放不下就停在最后一级），所以地方够了（窗口宽了、侧栏收起、关了标签）就一级级回来，不会来回跳。顶栏的宽变了、标签和名字变了、
- * 工具换了（焦点栏换了文件）都重量；不是标签条（单标签的面包屑）时不收
- */
-function useSqueeze(tabbed: boolean) {
-  const bar = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const header = bar.current;
-    if (!header) return;
-    const set = (level: number) => {
-      const said = level ? String(level) : null;
-      if (header.getAttribute('data-squeeze') !== said) {
-        if (said) header.setAttribute('data-squeeze', said);
-        else header.removeAttribute('data-squeeze');
-      }
-    };
-    if (!tabbed) {
-      set(0);
-      return;
-    }
-    const fit = () => {
-      const strip = header.querySelector<HTMLElement>('.tb-left .doc-tabs');
-      let level = 0;
-      for (; strip && level < SQUEEZE_MOST; level++) {
-        set(level);
-        if (strip.scrollWidth <= strip.clientWidth + 1) break;
-      }
-      set(strip ? level : 0);
-    };
-    fit();
-    const sized = new ResizeObserver(fit);
-    sized.observe(header);
-    const changed = new MutationObserver(fit);
-    // 右边整块（工具槽，加上晚到的「N 个引用」）：它变宽了标签条就窄了
-    for (const part of header.querySelectorAll('.tb-left, .tb-right')) changed.observe(part, { childList: true, subtree: true, characterData: true });
-    return () => {
-      sized.disconnect();
-      changed.disconnect();
-      set(0);
-    };
-  }, [tabbed]);
-  return bar;
-}
-
 /**
  * 文件视图（和信息页）的顶栏：left 是侧栏收起时的展开按钮那几个（Topbar.tsx leftControls），tabbed：换成标签条；
  * sideBySide：两栏并排时按各自宽度收起工具，只有显示标签条的一栏常显底部分隔线（topbar.css）。
@@ -233,7 +184,7 @@ export function FileTopbar({ slug, left, tabbed, sideBySide = false, pane, place
   const { id, rel } = fileParts(slug);
   const name = rel.slice(rel.lastIndexOf('/') + 1);
   const folder = folderOf(id, rel, ws);
-  const bar = useSqueeze(tabbed);
+  const bar = useRef<HTMLElement>(null);
   return (
     <header ref={bar} className={cls('topbar', 'tb-file', place, tabbed && 'tb-tabbed', sideBySide && 'tb-split')}>
       <div className="tb-left">

@@ -2,7 +2,7 @@ import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { DOCS_MOST, KEYS_MOST, VIEW_BLOCKS, VIEW_STATE_KEY, blockKeysOf, startViewState, viewStateOf } from "../../src/editor/page/view-state.mjs";
-import { VIEW_FOLD, VIEW_HEIGHT, VIEW_LINES, VIEW_WRAP, codeFileOf, codeFoldedNow, codeHeightNow, codeLinesNow, codeViewOf, codeWrapsNow, fitCodeView as fitCode, setCodeView } from "../../src/shared/code-view.mjs";
+import { VIEW_FOLD, VIEW_HEIGHT, VIEW_LINES, VIEW_VISUAL, VIEW_WRAP, codeFileOf, codeFoldedNow, codeHeightNow, codeLinesNow, codeViewOf, codeWrapsNow, fitCodeView as fitCode, setCodeView } from "../../src/shared/code-view.mjs";
 import { shortHash } from "../../src/shared/view-keys.mjs";
 import { codeTextOf as codeOf } from "../../src/editor/components/code/index.mjs";
 
@@ -77,6 +77,7 @@ const kept = (storage) => JSON.parse(storage.get(VIEW_STATE_KEY));
   assert.deepEqual(fitCode({ fold: true, wrap: "no", lines: "2 7", height: "120px" }), { fold: true, lines: "2 7", height: "120px" });
   assert.deepEqual(fitCode({ lines: "x", height: "9px" }), null, "folded lines not as data-folded-lines writes them, a height out of range");
   assert.deepEqual(fitCode({ lines: "", height: "" }), { lines: "", height: "" }, "none folded, no height of its own: kept (over a file's)");
+  assert.deepEqual([fitCode({ height: "none", visual: "card" }), fitCode({ visual: "source" })], [{ height: "none", visual: "card" }, null], "every line shown, HTML code as its card: kept; its code is its own look");
 }
 
 // ---------- block keys ----------
@@ -135,7 +136,7 @@ const edits = (page) => collectEdits(page.document, page.baselines, page.layout)
   const [open, folded] = page.document.querySelectorAll(".doc-code");
   assert.deepEqual([codeFoldedNow(open), codeWrapsNow(open), codeLinesNow(open), codeHeightNow(open)], [false, true, "", ""], "a block of no state of its own: as its file says");
   assert.deepEqual([codeFoldedNow(folded), codeWrapsNow(folded), codeLinesNow(folded), codeHeightNow(folded)], [true, false, "1", "120px"]);
-  assert.deepEqual(codeFileOf(folded), { fold: true, wrap: false, lines: "1", height: "120px" });
+  assert.deepEqual(codeFileOf(folded), { fold: true, wrap: false, lines: "1", height: "120px", visual: "js" }, "what each part is kept against: the look, its language");
 
   assert.equal(setCodeView(open, { fold: true, wrap: false, lines: "1", height: "200px" }), true);
   assert.deepEqual([codeFoldedNow(open), codeWrapsNow(open), codeLinesNow(open), codeHeightNow(open)], [true, false, "1", "200px"], "the reader's over the file's");
@@ -268,6 +269,33 @@ const edits = (page) => collectEdits(page.document, page.baselines, page.layout)
     page.window.document.querySelector("main").append(made2.firstElementChild);
     page.view.persist();
     assert.equal(kept(storage).docs["doc-1"]["d:新的#0"], undefined, "a new disclosure's open is no reader's state (it opens to be filled in)");
+    page.view.stop();
+
+    // Someone else's write takes blocks out and puts others in their places: what a block shows of this opening alone (its card or
+    // its code: hold) goes to the block of its language that fits it best, one to one; to none where none is put in.
+    const look = (language, code) => `<div class="doc-code" data-language="${language}"><div class="doc-code-title"></div><pre><code>${code}</code></pre></div>`;
+    page = load(`${look("gallery", "&lt;p&gt;one&lt;/p&gt;")}${look("gallery", "&lt;p&gt;two&lt;/p&gt;")}${look("html", "&lt;p&gt;three&lt;/p&gt;")}`, "doc-3");
+    const [one, two, three] = page.codes;
+    one.setAttribute(VIEW_VISUAL, "source");
+    two.setAttribute(VIEW_VISUAL, "source");
+    three.setAttribute(VIEW_VISUAL, "card");
+    const give = page.view.hold();
+    const put = (markup) => {
+      const holder = page.window.document.createElement("div");
+      holder.innerHTML = markup;
+      return holder.firstElementChild;
+    };
+    const [added, newTwo, newOne] = [put(look("gallery", "&lt;div&gt;added&lt;/div&gt;")), put(look("gallery", "&lt;p&gt;two, changed&lt;/p&gt;")), put(look("gallery", "&lt;p&gt;one, changed&lt;/p&gt;"))];
+    one.replaceWith(added, newOne);
+    two.replaceWith(newTwo);
+    three.remove(); // none put in its place
+    give();
+    assert.deepEqual([added, newOne, newTwo].map((each) => each.getAttribute(VIEW_VISUAL)), [null, "source", "source"], "each look on the block of its language most like it, a block added besides none");
+    const none = load(BODY, "doc-3");
+    none.view.hold()(); // nothing of this opening: nothing done
+    none.view.stop();
+    page.view.persist();
+    assert.equal(kept(storage)?.docs["doc-3"], undefined, "a visual block's code shown is kept of no document");
     page.view.stop();
 
     // Another document: none of it.

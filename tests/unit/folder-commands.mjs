@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away as the process ends: its commands' registries hold files.db open until then)
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -29,7 +29,7 @@ import { statusLines } from "../../src/cli/status.mjs";
 // revert and history by what such a file has (its text alone, read only, no versions), one past 20 MB never read.
 
 const run = promisify(execFile);
-const root = await fs.mkdtemp(path.join(os.tmpdir(), "folder-commands-"));
+const root = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "folder-commands-")));
 const data = path.join(root, "data");
 const workspace = path.join(root, "ws");
 const notes = path.join(root, "notes");
@@ -144,7 +144,7 @@ try {
   const id = /（(fp-[a-z2-7]{26})）/.exec(lines[1])[1];
   assert.equal(await exists(workspace), false, "gallery folder makes no workspace");
   assert.equal((await gallery(["folder", "add", notes])).stdout.trim().startsWith("已经添加过："), true, "added before: said, exit 0");
-  for (const [target, words] of [[path.join(notes, "sub"), "互相包含"], [data, "Gallery 自己存数据的文件夹"], [path.join(root, "nowhere"), "找不到这个文件夹"], [path.join(notes, "a.md"), "这是一个文件"]]) {
+  for (const [target, words] of [[path.join(notes, "sub"), "它已经在「notes」那一栏里了"], [data, "Gallery 自己存数据的文件夹"], [path.join(root, "nowhere"), "找不到这个文件夹"], [path.join(notes, "a.md"), "这是一个文件"]]) {
     result = await gallery(["folder", "add", target]);
     assert.equal(result.code, 1, `${target}: refused`);
     assert.ok(result.stderr.includes(words), result.stderr);
@@ -567,7 +567,6 @@ try {
     } catch {}
   }
   await new Promise((resolve) => setTimeout(resolve, 300));
-  await fs.rm(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
 console.log("Checked the commands of local folders: gallery folder add (the card's preview, its refusals, no workspace made), list and remove (the registry alone, Gallery's state kept); gallery read of a .md (every line numbered, its head, the outline and a section by their lines, the map and a block, the text as it is, json, html refused, its address, CRLF and a BOM, a file the column passes over); gallery check of Markdown (the front matter, ** beside Chinese punctuation, two line endings, what the view makes read-only, links and pictures not there, an Obsidian vault's [[links]] and ![[pictures]], the exit codes); gallery history of a .md (versions, --show, --changes, --restore) and gallery revert of one; gallery list with the folders and --folder; gallery status of a .md open in a real server: the selection and the caret by the file's lines; a plain text file's (MF-1: .txt, .json, .yaml) read as its text (json: title, format, text), no blocks and no HTML (exit 1), past 20 MB never read (exit 1), a .txt or .log with no syntax to check (exit 0), a JSON's syntax checked; a YAML's syntax checked within the command's own budget (one past the page's, a hundred errors: FAIL, exit 1), one past 20 MB or not UTF-8 said as not checked (a skip line, 下一步), checked by its path, a path of one refused by open with the address to give, the commands said by its path; a .txt's (MF-3), a JSON's (MF-7) and a YAML's (MF-8) versions listed as a data file's and no review.");

@@ -2,11 +2,12 @@
 //
 // Before it, each level of the column (`folder/tree`) copied the folder's whole registry, kept the documents of that level and
 // counted every document's folders, depth after depth: a level of ten documents cost as much as the folder's 160,000 records.
-// The index keeps what a level asks for by parent, made once from the records and changed as they change: the documents of a
-// level, the folders under a folder, how many documents a folder holds at any depth. A level is then only its own rows.
+// The index keeps what a level asks for by parent, changed as the records change: the documents of a level, the folders under a
+// folder, how many documents a folder holds at any depth. A level is then only its own rows, and a change its own rows and the
+// folders above it (0.5.4: before, each change went over every record again).
 //
-// It is pure: no disk, no registry. Its owner (the folder's runtime) hands it the registry's records (`sync`, `rebuild`) and the
-// folders Gallery made (made.json's); what each record is shown as, and whether the column lists it, is the owner's word
+// It is pure: no disk, no registry. Its owner (./folder-tree-feed.mjs, the folder runtime's) says which records changed (`take`) and
+// the folders Gallery made (made.json's); what each record is shown as, and whether the column lists it, is the owner's word
 // (`listed`, `shown`). What it answers is the same as the column's rules of before:
 //   - a document is in the level of its listed path's parent (an old Gallery document's listed path is its folder's: `listedPath`);
 //   - the folders the column lists are those holding a document it lists (each folder above it) and those Gallery made (each
@@ -20,226 +21,198 @@
 
 const parentOfPath = (relative) => (relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "");
 
-// The folders above `relative` (a listed path: each prefix but the path itself), nearest the root first.
-const foldersAbove = (relative) => {
-  const out = [];
-  for (let at = relative.indexOf("/"); at >= 0; at = relative.indexOf("/", at + 1)) out.push(relative.slice(0, at));
-  return out;
-};
-
 // How many levels' marks are kept before they are let go (dirsSince then null: the workbench reads every level it has).
 const MARKS_KEPT = 20000;
 
 /**
- * The tree's index (see above). `listedPath(path, format)`: the path the column lists a record by (folder-scan.mjs's);
+ * The tree's index (see above), empty. `listedPath(path, format)`: the path the column lists a record by (folder-scan.mjs's);
  * `parentOf(relative)`: its folder's ("" the root); `listed(record)`: whether the column lists record `{ id, path, format }`
  * (its format shown, not a migration's left file); `shown(record)`: the format its row shows (an .html its first 8 KB declare a
  * Gallery document shown as one). `observer` (2.1 of the plan, quick open's names: ./folder-names.mjs): told each record the column
- * lists as it comes in (`added(record)`) and goes (`removed(record)`: gone, moved, of a format hidden now), and `cleared()` before a
- * rebuild adds them all again, so that what it keeps of them follows the index change by change, never the whole registry read again.
+ * lists as it comes in (`added(record)`) and goes (`removed(record)`: gone, moved, of a format hidden now), so that what it keeps of
+ * them follows the index change by change, never the whole registry read again. `instead(record)`: the id of the row a record that comes
+ * takes the place of, or null (a file listed with no record of its own until it is used, 0.5.4: ./folder-light.mjs): gone as this one is
+ * there, so that no answer has the file twice, however many are taken in and in whatever order.
  */
-export function createTreeIndex({ listedPath = (relative) => relative, parentOf = parentOfPath, listed = () => true, shown = (record) => record.format, observer = null } = {}) {
-  let byId = new Map(); // record id -> { doc, path, parent, listed, shown, counted, seq (its place among the records) }
-  let byParent = new Map(); // level -> Set of the ids of the records there (listed or not)
-  let holds = new Map(); // folder -> how many listed documents below it and made folders at or below it (listed while > 0)
-  let counts = new Map(); // folder -> how many listed documents below it it counts (none in an assets/ folder)
-  let kids = new Map(); // level -> Set of the folders right in it
-  let made = new Set();
+export function createTreeIndex({ listedPath = (relative) => relative, parentOf = parentOfPath, listed = () => true, shown = (record) => record.format, observer = null, instead = () => null } = {}) {
+  const rows = new Map(); // record id -> { doc, path (its listed one), node (its level's), listed, shown }
+  // A folder ("" the root): `up` the one it is in; `ids` the records right in it, listed or not; `kids` the folders right in it that the
+  // column lists; `holds` how many listed documents below it and made folders at or below it (listed while > 0); `counts` how many of
+  // those documents it counts (none in an assets/ folder: `assets`, whether it is one or in one); `below` how many of the folders kept
+  // are right in it. Only those with something of these are kept.
+  const root = { path: "", up: null, ids: null, kids: null, holds: 0, counts: 0, below: 0, assets: false };
+  const nodes = new Map([["", root]]);
+  let held = 0; // how many folders the column lists
+  const made = new Set();
   const revisions = new Map();
   let version = 0;
   const marks = new Map(); // level -> the version that last changed its rows
   let floor = 0; // marks before it let go
-  let marking = 0; // the version the change on its way marks with
-  let current = null; // the levels marked by the change on its way
-  let quiet = false; // a rebuild's adding: nothing marked, nothing counted as a change
+  let current = null; // the levels marked by the change on its way, with version + 1; null: a quiet one's
 
-  const mark = (dir) => {
-    if (quiet) return;
-    for (let at = dir; ; at = parentOf(at)) {
-      if (marks.get(at) === marking && current.has(at)) break; // marked with each one above it already
-      marks.set(at, marking);
-      current.add(at);
-      if (at === "") break;
+  const nodeOf = (dir) => {
+    const known = nodes.get(dir);
+    if (known) return known;
+    const up = nodeOf(parentOf(dir));
+    const node = { path: dir, up, ids: null, kids: null, holds: 0, counts: 0, below: 0, assets: up.assets || dir.slice(dir.lastIndexOf("/") + 1).toLowerCase() === "assets" };
+    nodes.set(dir, node);
+    up.below += 1;
+    return node;
+  };
+  // `node`, and those above it, no longer kept where nothing is left of them.
+  const letGo = (node) => {
+    for (let at = node; at.up && !at.ids && !at.holds && !at.below; at = at.up) {
+      nodes.delete(at.path);
+      at.up.below -= 1;
     }
   };
-  const bump = (dir) => {
-    if (!quiet) revisions.set(dir, (revisions.get(dir) ?? 0) + 1);
+  const mark = (node) => {
+    if (!current) return;
+    for (let at = node; at && !current.has(at.path); at = at.up) { // (one marked already: each one above it too)
+      current.add(at.path);
+      marks.set(at.path, version + 1);
+    }
   };
   // A level's members changed: its revision, and its rows and those of the levels above it (their counts) marked.
-  const touch = (dir) => {
-    bump(dir);
-    mark(dir);
+  const touch = (node) => {
+    if (!current) return;
+    revisions.set(node.path, (revisions.get(node.path) ?? 0) + 1);
+    mark(node);
   };
-  const hold = (folder, delta) => {
-    const before = holds.get(folder) ?? 0;
-    const after = before + delta;
-    if (after > 0) holds.set(folder, after);
-    else holds.delete(folder);
-    if (before > 0 === after > 0) return;
-    const parent = parentOf(folder);
-    let set = kids.get(parent);
-    if (after > 0) {
-      if (!set) kids.set(parent, (set = new Set()));
-      set.add(folder);
+  const hold = (node, by) => {
+    const before = node.holds;
+    node.holds += by;
+    if (before > 0 === node.holds > 0) return;
+    const { up } = node;
+    if (node.holds > 0) {
+      (up.kids ??= new Set()).add(node);
+      held += 1;
     } else {
-      set?.delete(folder);
-      if (set && !set.size) kids.delete(parent);
-      counts.delete(folder);
-      mark(folder); // its own level gone: read again (none there now)
+      up.kids.delete(node);
+      if (!up.kids.size) up.kids = null;
+      held -= 1;
+      mark(node); // its own level gone: read again (none there now)
     }
-    touch(parent);
+    touch(up);
   };
-  const entryOf = (doc) => {
-    const at = listedPath(doc.path, doc.format);
-    return { doc, path: at, parent: parentOf(at), listed: Boolean(listed(doc)), shown: shown(doc), counted: !inAssets(at) };
-  };
-  const view = folderView(() => holds);
-  const same = (a, b) => a.path === b.path && a.listed === b.listed && a.shown === b.shown && a.doc.path === b.doc.path && a.doc.format === b.doc.format;
-  const add = (entry) => {
-    byId.set(entry.doc.id, entry);
-    let set = byParent.get(entry.parent);
-    if (!set) byParent.set(entry.parent, (set = new Set()));
-    set.add(entry.doc.id);
-    if (!entry.listed) return;
-    observer?.added(entry.doc);
-    touch(entry.parent);
-    for (const folder of foldersAbove(entry.path)) {
-      hold(folder, 1);
-      if (entry.counted) counts.set(folder, (counts.get(folder) ?? 0) + 1);
+  // One listed document more or fewer in level `node`: the folders down to it.
+  const weigh = (node, by) => {
+    for (let at = node; at.up; at = at.up) {
+      if (!node.assets) at.counts += by;
+      hold(at, by);
     }
   };
-  const remove = (entry) => {
-    byId.delete(entry.doc.id);
-    const set = byParent.get(entry.parent);
-    set?.delete(entry.doc.id);
-    if (set && !set.size) byParent.delete(entry.parent);
-    if (!entry.listed) return;
-    observer?.removed(entry.doc);
-    touch(entry.parent);
-    for (const folder of foldersAbove(entry.path)) {
-      if (entry.counted) {
-        const left = (counts.get(folder) ?? 0) - 1;
-        if (left > 0) counts.set(folder, left);
-        else counts.delete(folder);
-      }
-      hold(folder, -1);
+  const same = (row, doc, at) => row.path === at && row.listed === Boolean(listed(doc)) && row.shown === shown(doc) && row.doc.path === doc.path && row.doc.format === doc.format;
+  // Record `id` as `doc` says (null: none of the folder's any more). What came is there before what went is gone, so that a folder whose
+  // one document is another now is no folder gone and come.
+  const put = (id, doc) => {
+    const was = rows.get(id) ?? null;
+    const at = doc ? listedPath(doc.path, doc.format) : null;
+    if (was && doc && same(was, doc, at)) {
+      was.doc = doc;
+      return;
     }
-  };
-  const addMade = (dir) => {
-    made.add(dir);
-    for (const folder of [...foldersAbove(dir), dir]) hold(folder, 1);
-  };
-  const removeMade = (dir) => {
-    made.delete(dir);
-    for (const folder of [...foldersAbove(dir), dir]) hold(folder, -1);
-  };
-  const begin = () => {
-    marking = version + 1;
-    current = new Set();
-  };
-  const end = () => {
-    const dirs = current;
-    current = null;
-    const changed = dirs.size > 0;
-    if (changed) version = marking;
-    if (marks.size > MARKS_KEPT) {
-      marks.clear();
-      floor = version;
+    if (was) {
+      was.node.ids.delete(id);
+      if (!was.node.ids.size) was.node.ids = null;
+      if (was.listed) observer?.removed(was.doc);
     }
-    return { dirs, changed };
+    const row = doc ? { doc, path: at, node: nodeOf(parentOf(at)), listed: Boolean(listed(doc)), shown: shown(doc) } : null;
+    if (row) {
+      rows.set(id, row);
+      (row.node.ids ??= new Set()).add(id);
+      if (row.listed) observer?.added(doc);
+    } else rows.delete(id);
+    const before = row && instead(doc);
+    if (row?.listed) {
+      touch(row.node);
+      weigh(row.node, 1);
+    }
+    if (before && rows.has(before)) put(before, null);
+    if (!was) return;
+    if (was.listed) {
+      if (!row?.listed || row.node !== was.node) touch(was.node);
+      weigh(was.node, -1);
+    }
+    letGo(was.node);
   };
+  const putMade = (dir, by) => {
+    const node = nodeOf(dir);
+    for (let at = node; at.up; at = at.up) hold(at, by);
+    letGo(node);
+  };
+  const view = Object.freeze({
+    has: (folder) => (nodes.get(folder)?.holds ?? 0) > 0,
+    get size() {
+      return held;
+    },
+    *keys() {
+      for (const node of nodes.values()) if (node.holds > 0) yield node.path;
+    },
+    [Symbol.iterator]: () => view.keys(),
+    values: () => view.keys(),
+    forEach(each) {
+      for (const folder of view.keys()) each(folder, folder, view);
+    },
+  });
 
   return {
     /**
-     * The records now (`records`: [{ id, path, format }], the folder store's list) and the folders Gallery made (`madeDirs`) taken
-     * in, record by record against what the index had: { dirs (the levels whose rows changed), changed }.
+     * Records `ids` (each its id) taken in as `docOf(id)` says they are now ({ id, path, format }, or null: gone), and the folders
+     * Gallery made (`madeDirs`; null: as they were). `quiet`: the first making, of what nobody read before: no level marked, no version.
+     * { dirs (the levels whose rows changed), changed }.
      */
-    sync(records, madeDirs = []) {
-      begin();
-      const seen = new Set();
-      let seq = 0;
-      for (const doc of records) {
-        if (seen.has(doc.id)) continue;
-        seen.add(doc.id);
-        const next = entryOf(doc);
-        next.seq = seq++;
-        const before = byId.get(doc.id);
-        if (before && same(before, next)) {
-          before.doc = doc;
-          before.seq = next.seq;
-          continue;
-        }
-        if (before) remove(before);
-        add(next);
-      }
-      if (seen.size !== byId.size) for (const [id, entry] of [...byId]) if (!seen.has(id)) remove(entry);
-      const wanted = new Set(madeDirs);
-      for (const dir of [...made]) if (!wanted.has(dir)) removeMade(dir);
-      for (const dir of wanted) if (!made.has(dir)) addMade(dir);
-      return end();
-    },
-    /**
-     * Made again from nothing (what the column lists may have changed for every record: the formats it hides, the hints, a
-     * migration's left files folded, a whole read of the folder), then compared with what it had: { dirs, changed } as sync's.
-     */
-    rebuild(records, madeDirs = []) {
-      const old = { byId, holds, counts };
-      byId = new Map();
-      byParent = new Map();
-      holds = new Map();
-      counts = new Map();
-      kids = new Map();
-      made = new Set();
-      observer?.cleared();
-      quiet = true;
+    take(ids, docOf, madeDirs = null, { quiet = false } = {}) {
+      current = quiet ? null : new Set();
+      const dirs = current ?? new Set();
       try {
-        let seq = 0;
-        for (const doc of records) {
-          if (byId.has(doc.id)) continue;
-          const entry = entryOf(doc);
-          entry.seq = seq++;
-          add(entry);
+        for (const id of ids) put(id, docOf(id));
+        if (madeDirs) {
+          const wanted = new Set(madeDirs);
+          for (const dir of wanted) if (!made.has(dir)) {
+            made.add(dir);
+            putMade(dir, 1);
+          }
+          for (const dir of [...made]) if (!wanted.has(dir)) {
+            made.delete(dir);
+            putMade(dir, -1);
+          }
         }
-        for (const dir of new Set(madeDirs)) addMade(dir);
       } finally {
-        quiet = false;
+        current = null;
+        if (dirs.size) version += 1;
+        if (marks.size > MARKS_KEPT) {
+          marks.clear();
+          floor = version;
+        }
       }
-      begin();
-      for (const [id, entry] of byId) {
-        const was = old.byId.get(id);
-        if (was && same(was, entry)) continue;
-        if (was?.listed) touch(was.parent);
-        if (entry.listed) touch(entry.parent);
-      }
-      for (const [id, was] of old.byId) if (!byId.has(id) && was.listed) touch(was.parent);
-      for (const folder of holds.keys()) if (!old.holds.has(folder)) touch(parentOf(folder));
-      for (const folder of old.holds.keys()) {
-        if (holds.has(folder)) continue;
-        touch(parentOf(folder));
-        mark(folder);
-      }
-      for (const [folder, count] of counts) if (old.counts.get(folder) !== count) mark(parentOf(folder));
-      for (const folder of old.counts.keys()) if (!counts.has(folder)) mark(parentOf(folder));
-      return end();
+      return { dirs, changed: dirs.size > 0 };
     },
+    /** Whether record `id` as `doc` says it is now (null: gone) is another than the one it has: what take would change. */
+    differs(id, doc) {
+      const row = rows.get(id);
+      return doc ? !row || !same(row, doc, listedPath(doc.path, doc.format)) : Boolean(row);
+    },
+    /** The ids of the records it has, listed or not (as they are while they are gone through). */
+    ids: () => rows.keys(),
     /**
-     * The records the column lists in level `dir` ([{ id, path, format }], in the records' order: what the level sorts by name
-     * keeps them so where two names are one); `all`: every record there, listed or not.
+     * The records the column lists in level `dir` ([{ id, path, format }], by their paths: what the level sorts by name keeps them so
+     * where two names are one); `all`: every record there, listed or not.
      */
     docsIn(dir, { all = false } = {}) {
       const out = [];
-      for (const id of byParent.get(dir) ?? []) {
-        const entry = byId.get(id);
-        if (entry && (all || entry.listed)) out.push(entry);
+      for (const id of nodes.get(dir)?.ids ?? []) {
+        const row = rows.get(id);
+        if (all || row.listed) out.push(row.doc);
       }
-      return out.sort((a, b) => a.seq - b.seq).map((entry) => entry.doc);
+      return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.id < b.id ? -1 : 1));
     },
     /** The folders right in level `dir` (their paths). */
-    foldersIn: (dir) => [...(kids.get(dir) ?? [])],
+    foldersIn: (dir) => [...(nodes.get(dir)?.kids ?? [])].map((node) => node.path),
     /** How many documents folder `folder` lists below it, at any depth (none in an assets/ folder). */
-    count: (folder) => counts.get(folder) ?? 0,
+    count: (folder) => nodes.get(folder)?.counts ?? 0,
     /** Whether the column lists folder `folder`. */
-    has: (folder) => holds.has(folder),
+    has: view.has,
     /** The folders the column lists (a set's has, size and iteration; read only). */
     folders: () => view,
     /** How many times level `dir`'s members changed. */
@@ -257,7 +230,11 @@ export function createTreeIndex({ listedPath = (relative) => relative, parentOf 
     },
     /** How many records it holds (listed or not). */
     get size() {
-      return byId.size;
+      return rows.size;
+    },
+    /** How many folders it keeps something of (the tests': none left behind). */
+    get kept() {
+      return nodes.size;
     },
   };
 }
@@ -271,17 +248,25 @@ const NOTES_KEPT = 50000;
  * it (② of the file tree's plan: settle compared the whole listing before and after each batch, a JSON of 160,000 paths twice).
  * A set of the same value and a delete of no key change nothing. `version` counts the changes; `changedSince(version)` gives the
  * keys whose value is another now than it was at that version (a key deleted and set again as it was is none), null where the
- * notes were let go; `forget()` lets them go (the one reader, settle, marks its start). `replaceAll(entries)` makes it `entries`,
- * in their order, noting only what differs (a whole read of the folder that found what it held: nothing changed).
+ * notes were let go; `forget()` lets them go (settle marks its start), but those since the version `keep(version, reader)` was last
+ * told by each reader that goes on from one look to the next: the FileRegistry's reconcile, which goes over what changed since the
+ * listing it last took in, and the runtime's own (what a take looks at again, what the extras go by); none takes another's.
+ * `replaceAll(entries, breath)` makes it `entries` (a Map, or [key, value] pairs), in their order, noting only what differs (a whole read
+ * of the folder that found what it held: nothing changed): gone over with turns given (`breath`: { due(), taken() }; none: in one go),
+ * then made so at once.
  */
 export class ListingMap extends Map {
   #notes = [];
   #floor = 0;
   #count = 0;
+  #kept = new Map(); // reader -> the version it read last
   #note(key) {
     this.#notes.push([key, super.has(key) ? super.get(key) : ABSENT]);
     this.#count += 1;
-    if (this.#notes.length > NOTES_KEPT) this.forget();
+    if (this.#notes.length > NOTES_KEPT) {
+      this.#kept.clear();
+      this.forget();
+    }
   }
   // Made empty (`new ListingMap()`): the Map constructor's entries would be set before the notes are there.
   set(key, value) {
@@ -298,20 +283,43 @@ export class ListingMap extends Map {
     for (const key of super.keys()) this.#note(key);
     super.clear();
   }
-  /** It made `entries` ([key, value] pairs), in their order. */
-  replaceAll(entries) {
-    const next = new Map(entries);
-    for (const key of super.keys()) if (!next.has(key)) this.#note(key);
-    for (const [key, value] of next) if (!super.has(key) || super.get(key) !== value) this.#note(key);
-    super.clear();
-    for (const [key, value] of next) super.set(key, value);
+  /** It made `entries` (above). */
+  async replaceAll(entries, breath = { due: () => false }) {
+    const next = entries instanceof Map ? entries : new Map(entries);
+    for (;;) {
+      const at = this.#count;
+      const differ = [];
+      let moved = next.size !== super.size;
+      const order = next.keys();
+      for (const key of super.keys()) {
+        if (breath.due()) await breath.taken();
+        if (!next.has(key)) differ.push(key);
+        if (!moved && order.next().value !== key) moved = true;
+      }
+      for (const [key, value] of next) {
+        if (breath.due()) await breath.taken();
+        if (!super.has(key) || super.get(key) !== value) differ.push(key);
+      }
+      if (this.#count !== at) continue; // it changed meanwhile: gone over again
+      for (const key of differ) this.#note(key);
+      if (moved) super.clear();
+      for (const [key, value] of moved ? next : differ.map((key) => [key, next.get(key)])) super.set(key, value);
+      return;
+    }
   }
   get version() {
     return this.#count;
   }
   forget() {
-    this.#notes = [];
-    this.#floor = this.#count;
+    let from = this.#count;
+    for (const version of this.#kept.values()) if (version >= this.#floor && version < from) from = version;
+    if (from === this.#floor) return;
+    this.#notes = this.#notes.slice(from - this.#floor);
+    this.#floor = from;
+  }
+  /** What changed since `version` is asked for later by `reader`: forget() leaves those notes (until they are too many). */
+  keep(version, reader = "registry") {
+    this.#kept.set(reader, version);
   }
   changedSince(since) {
     if (since < this.#floor) return null;
@@ -324,28 +332,4 @@ export class ListingMap extends Map {
     for (const [key, before] of first) if ((super.has(key) ? super.get(key) : ABSENT) !== before) out.add(key);
     return out;
   }
-}
-
-// Whether listed path `relative` is in an attachments' assets/ folder (any part of its folders so named, in any case): the sidebar
-// lists none of them, so no folder counts it.
-const inAssets = (relative) => {
-  const parts = relative.split("/");
-  for (let at = 0; at < parts.length - 1; at++) if (parts[at].toLowerCase() === "assets") return true;
-  return false;
-};
-
-// The read-only view of the folders the column lists (`holdsOf`: the index's map now).
-function folderView(holdsOf) {
-  return Object.freeze({
-    has: (folder) => holdsOf().has(folder),
-    get size() {
-      return holdsOf().size;
-    },
-    keys: () => holdsOf().keys(),
-    values: () => holdsOf().keys(),
-    [Symbol.iterator]: () => holdsOf().keys(),
-    forEach(each) {
-      for (const folder of holdsOf().keys()) each(folder, folder, this);
-    },
-  });
 }

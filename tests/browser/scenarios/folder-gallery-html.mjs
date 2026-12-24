@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { headOf } from "../../../src/formats/gallery-html/index.mjs";
+import { locateFiles } from "../folder-locate.mjs";
 import { addByCommand } from "./folder-sidebar.mjs";
 
 // A Gallery document that is one .html of a local folder (2a of the unified folders; docs/folders.md
@@ -428,8 +429,10 @@ export async function folderGalleryHtmlFiles(t, context) {
   const { folder } = await openFolder(t, context, { "pages/pics.html": PICS });
   const target = path.join(root, "pages", "pics.html");
   const file = () => fs.readFile(target, "utf8");
-  const listed = await t.page.evaluate(async (id) => (await (await fetch(`/~${id}/__gallery/folder/tree?dir=pages`)).json()).documents, folder.id);
-  const doc = listed.find((each) => each.path === "pages/pics.html");
+  // Its file id asked for by its path: right after the folder is added the level's answer may still have it by its name alone
+  // (docs/folders.md "A level from its names").
+  const doc = { id: (await locateFiles(new URL(t.home()).port, folder.id, ["pages/pics.html"]))["pages/pics.html"] };
+  t.check(Boolean(doc.id), "the document located");
   await t.page.goto(docPage(t, folder, doc.id), { waitUntil: "load" });
   await t.ready();
   await t.page.waitForFunction(() => [...document.querySelectorAll("main img")].every((img) => img.complete), { timeout: 10000 }).catch(() => {});

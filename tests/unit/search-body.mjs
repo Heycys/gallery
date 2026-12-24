@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createDocumentStates } from "../../src/server/document-states.mjs";
 import { createFolderIndex } from "../../src/server/folder-index.mjs";
+import { openSearchBase } from "../../src/server/search-base.mjs";
 import { createFolderRuntime } from "../../src/server/folder-runtime.mjs";
 import { QUERY_MOST, findIn, reportLines, tidyLine, tidyQuery } from "../../src/shared/search.mjs";
 
@@ -14,7 +15,7 @@ import { QUERY_MOST, findIn, reportLines, tidyLine, tidyQuery } from "../../src/
 // Markdown file alike, and the index kept the cut lines. Here: the two rules apart (a line whole, a query at QUERY_MOST, never half a
 // character), a hit's snippet the few words around it however long its line, a folder's search finding the words at the 101st and
 // the 1001st character of a paragraph, a file's long name found whole by its name (quick open) and its title, and an index kept
-// before (version 2, its lines cut) read again.
+// before (a JSON of the lines: cut in version 2) read again from the files, and taken away (0.5.4: the database is search-index.mjs's).
 
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-search-body-"));
 const write = async (file, text) => {
@@ -119,13 +120,13 @@ try {
   assert.equal(named.results[0].score > 900, true, "as its whole stem");
   assert.deepEqual(await found(longB.slice(0, -3)), [longB], "搜索文档: the one titled so");
   assert.deepEqual(await found(longA.slice(0, -3)), [longA]);
-  // What the index keeps (cache/search/<folder id>.json of the data folder): the lines whole.
+  // What the index keeps (cache/search/<folder id>.db of the data folder): the lines whole.
   server.close();
   await runtime.close();
   open = false;
-  const kept = JSON.parse(await fs.readFile(path.join(createDocumentStates().cache("search"), "5eb0d1.json"), "utf8"));
-  assert.equal(kept.version, 3, "the index's version: 3");
-  assert.deepEqual(kept.docs[galleryId].lines.slice(-PARAGRAPHS.length), PARAGRAPHS, "its paragraphs' lines whole");
+  const kept = openSearchBase(path.join(createDocumentStates().cache("search"), "5eb0d1.db"));
+  assert.deepEqual(kept.lines([...kept.docs()].find((doc) => doc.id === galleryId).row).slice(-PARAGRAPHS.length), PARAGRAPHS, "its paragraphs' lines whole");
+  kept.close();
 } finally {
   if (open) {
     server.close();
@@ -133,7 +134,7 @@ try {
   }
 }
 
-// ---------- an index kept before (version 2, its lines cut at 100): read again ----------
+// ---------- an index kept before (a JSON: version 2, its lines cut at 100): read again from the files, the JSON taken away ----------
 {
   const file = path.join(temporary, "old", "note.md");
   await write(file, `${PARAGRAPHS[0]}\n`);
@@ -142,7 +143,8 @@ try {
   const cut = PARAGRAPHS[0].slice(0, 100);
   await write(cache, JSON.stringify({ version: 2, docs: { "f-old": { path: "note.md", size: stat.size, mtime: stat.mtimeMs, title: "note", lines: [cut], chips: false } } }));
   const store = { list: () => [{ id: "f-old", path: "note.md", format: "markdown" }], fileOf: () => file, write: (target, text) => fs.writeFile(target, text) };
-  const open = () => createFolderIndex({ store, file: cache, options: (doc) => ({ doc: doc.id }), logger: { warn() {} } });
+  const base = cache.replace(/json$/, "db");
+  const open = () => createFolderIndex({ store, file: base, options: (doc) => ({ doc: doc.id }), logger: { warn() {} } });
   const ask = async (index, words) => {
     for (let tries = 0; tries < 100; tries += 1) {
       const answer = await index.search(words, { wait: 200 });
@@ -154,8 +156,10 @@ try {
   assert.deepEqual(await ask(old, "贰"), ["f-old"], "the words past the 100th character found");
   assert.equal(old.reads, 1, "the file read again, though its size and time are those kept");
   await old.close();
-  const rebuilt = JSON.parse(await fs.readFile(cache, "utf8"));
-  assert.deepEqual([rebuilt.version, rebuilt.docs["f-old"].lines], [3, [PARAGRAPHS[0]]], "kept again as version 3, the line whole");
+  assert.equal(await fs.stat(cache).catch(() => null), null, "the JSON gone");
+  const rebuilt = openSearchBase(base);
+  assert.deepEqual([...rebuilt.docs()].map((doc) => rebuilt.lines(doc.row)), [[PARAGRAPHS[0]]], "kept again, the line whole");
+  rebuilt.close();
   const again = open();
   assert.deepEqual(await ask(again, "贰"), ["f-old"]);
   assert.equal(again.reads, 0, "kept as it is now: not read again");

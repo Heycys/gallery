@@ -42,7 +42,8 @@ function itemWords(item) {
  * done, block, path, nth }], `path` the headings above it (their words, the outermost first: an h2 under
  * an h1 of the body, the document's title never one), `nth` which of the to-dos of the same words under
  * the same path it is (0 the first). With `at`, each says where its <li> starts in `text` too (`at`, the
- * offset of its start tag), which the editor's units name it by (source/units.mjs elStart).
+ * offset of its start tag), which the editor's units name it by (source/units.mjs elStart). Another
+ * reading of the same text raises FACTS_VERSION (../server/folder-facts.mjs: kept across starts).
  */
 export function todosOf(text, { at = false } = {}) {
   const root = parse(String(text), { sourceCodeLocationInfo: at });

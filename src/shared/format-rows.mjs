@@ -48,6 +48,9 @@ import { TEXT_LIMITED_LIMIT } from "./text-tiers.mjs";
 //                      builder's mac.fileAssociations and to the installer's ProgIDs by tests/unit/desktop-assoc.mjs
 //   register           when a file of it gets a record of the FileRegistry: "scan" (the folder's scan lists it) or "open"
 //                      (only when it is opened by name)
+//   machine            (optional: true on the rows of a plain text file, a JSON and a YAML) whether programs write files of it by the
+//                      thousand: in a folder of very many files one of these gets its record only once it is used
+//                      (src/server/folder-light.mjs, docs/folders.md "Files used"); the notes' and the tables' rows never say it
 //   index              what the search reads of it: "full" (its words), "name" (its name alone), "none"
 //   large              what a file past its limits is: "raw" (its raw text, read only), "view" (shown, not edited), "window"
 //                      (read a window at a time, edited), "tiers" (the text surface's tiers: src/shared/text-tiers.mjs), null
@@ -276,6 +279,7 @@ export const FORMATS = frozen([
     language,
     open: frozen({ external: "system", desktop: true, associate: true }),
     register: "scan",
+    machine: true,
     index: "full",
     large: "tiers",
     hideable: true,

@@ -11,10 +11,11 @@
 // left of its number that folds it, the lines inside hidden (data-folded-lines).
 // A visual block (可视化块, 0.5.2) is a code block of data-language="gallery" whose code is empty or starts with `<`: its
 // code is HTML, CSS and SVG, which the kit draws (src/render/kit/visual.js), cleaned (src/shared/visual/safe.mjs), in a
-// div.doc-visual after its pre (generated, data-doc-dev: no editor or export takes it, no other component starts in it), a
-// line under it (.doc-visual-note, generated) saying what it does not show or that it is too large to draw. It shows its
-// drawing alone; its </> (.doc-code-source, in its toolbar) shows its code above the drawing, the reader's alone
-// (data-ge-view-visual on the page that edits, src/shared/code-view.mjs; data-doc-visual-source elsewhere, the kit's).
+// div.doc-visual after its pre (generated, data-doc-dev: no editor or export takes it, no other component starts in it). It shows
+// that card or its code, one at a time (0.5.4), the button in its toolbar (.doc-code-source) going from one to the other in its
+// place, the reader's alone (data-ge-view-visual on the page that edits, src/shared/code-view.mjs; data-doc-visual-look elsewhere,
+// the kit's); one too large to draw shows its code, a line above it (.doc-visual-note, generated) saying so. A code block of
+// HTML, SVG or XML that draws something has the same button, its code shown first.
 export default {
   id: "code",
   category: "block",
@@ -38,10 +39,12 @@ export default {
   classes: ["doc-code", "doc-code-title", "doc-code--folded", "doc-code--nowrap", "doc-code--notitle"],
   runtime: {
     generated: [".doc-code-fold", ".doc-code-range", ".doc-code-tools", ".doc-visual", ".doc-visual-note"],
-    // A visual block's source shown on a page that does not edit it (the kit's </>, src/shared/code-view.mjs VISUAL_SOURCE).
-    attrs: { ".doc-code": ["data-doc-visual-source"] },
-    // doc-code-more: the editor's "…" in its toolbar (0.5.2); doc-code-source: a visual block's </>; doc-visual*: what its
-    // drawing's frame and its line carry (data-doc-visual its number on the page, the scope its styles are prefixed with).
-    internal: ["doc-code-lines", "doc-code-line*", "doc-code-content", "doc-code-toolbar", "doc-code-language", "doc-code-separator", "doc-code-copy*", "doc-code-wrap*", "doc-code-more", "doc-code-source", "data-line-number", "doc-visual*", "data-doc-visual", "data-doc-visual-empty", "data-doc-visual-limited"],
+    // The look the reader chose on a page that does not edit it (src/shared/code-view.mjs VISUAL_LOOK).
+    attrs: { ".doc-code": ["data-doc-visual-look"] },
+    // doc-code-more: the editor's "…" in its toolbar (0.5.2); doc-code-source: the switch between its card and its code
+    // (data-doc-look the one a press shows); doc-visual*: what its card's frame and its line carry (data-doc-visual its number on
+    // the page, the scope its styles are prefixed with); data-doc-code-measured: its bar's while its scrollbar is measured;
+    // data-doc-hold: the box of nothing at the page's foot that holds the scroll where the page grew too short for it (code-bar.js).
+    internal: ["doc-code-lines", "doc-code-line*", "doc-code-content", "doc-code-toolbar", "doc-code-language", "doc-code-separator", "doc-code-copy*", "doc-code-wrap*", "doc-code-more", "doc-code-source", "data-line-number", "doc-visual*", "data-doc-visual", "data-doc-visual-empty", "data-doc-look", "data-doc-code-measured", "data-doc-hold"],
   },
 };

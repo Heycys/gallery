@@ -1,6 +1,6 @@
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { CACHE_FILE, FRESH, RELEASES_PAGE, RETRY, TIMEOUT, cacheDirectory, checkOff, installerName, npmSettings, claimCheck, stale, readCache, refreshEnv, refreshWaited, registryOf, releasesUrl, upgradeRun } from "../cli/updates.mjs";
+import { CACHE_FILE, FRESH, RELEASES_PAGE, REPOSITORY, RETRY, TIMEOUT, cacheDirectory, checkOff, installerName, npmSettings, claimCheck, stale, readCache, refreshEnv, refreshWaited, registryOf, releasesUrl, upgradeRun } from "../cli/updates.mjs";
 import { DISTRIBUTIONS } from "../shared/distribution.mjs";
 import { distribution as here } from "../shared/paths.mjs";
 import { galleryVersion } from "../shared/preview-server.mjs";
@@ -15,10 +15,11 @@ import { compareVersions, RELEASED } from "../shared/versions.mjs";
 // - desktop: GitHub's latest release (`releasesUrl`), its installer for this platform looked for by name (`installerName`). The
 //   desktop app's window asks GitHub itself, through the system's proxy (desktop/main/updates.cjs, the same outcome: releaseOutcome
 //   here and there, held to each other by tests/unit/desktop-updates.mjs); this route answers a page of the app's server opened in a
-//   browser, and a window whose shell has no checkUpdates.
+//   browser, and a window whose shell has no checkUpdates. GitHub's API allows an address sixty requests an hour without a sign-in:
+//   past that (403, 429) the releases' page is asked instead, which answers without the installer's digest (askPage).
 // - npx, dev: nothing is asked (npx takes the newest itself; a source checkout is no release).
-// GALLERY_UPDATE_FEED (the tests' alone) stands in for npm's registry and GitHub's API; GALLERY_TEST_DISTRIBUTION (the tests' alone)
-// makes the server of a checkout answer about and updates as one of another distribution.
+// GALLERY_UPDATE_FEED (the tests' alone) stands in for npm's registry, GitHub's API and its releases' page; GALLERY_TEST_DISTRIBUTION
+// (the tests' alone) makes the server of a checkout answer about and updates as one of another distribution.
 
 /** The answer's shape version: a field is only ever added. */
 export const UPDATES_VERSION = 1;
@@ -70,19 +71,74 @@ export function releaseOutcome(release, { version, platform, arch, env = process
   return { state: "newer", latest: tag, page, installer, download: trustedLink(asset.browser_download_url, env), size: Number.isFinite(asset.size) ? asset.size : null };
 }
 
+/** The releases' pages for a person: GitHub's (RELEASES_PAGE), or the test feed's in their place (<feed>Heycys/gallery/releases), never the two mixed. */
+export function releasesPage(env = process.env) {
+  const feed = env.GALLERY_UPDATE_FEED;
+  return feed ? `${feed.endsWith("/") ? feed : `${feed}/`}${REPOSITORY}/releases` : RELEASES_PAGE;
+}
+
+/** The version whose release page `location` (a redirect of <pages>/latest) is: exactly <pages>/tag/v<version> (RELEASED), nothing before or after; else null. */
+function taggedVersion(location, pages) {
+  try {
+    const address = new URL(location, `${pages}/latest`).href;
+    const tag = new URL(`${pages}/tag/v`).href;
+    const version = address.startsWith(tag) ? address.slice(tag.length) : "";
+    return RELEASED.test(version) ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One HEAD whose redirect is read, not followed, with `fetchImpl` (Node's fetch; Electron's cannot: desktop/main/updates.cjs netHop): { status, location }. */
+const hopOf = (fetchImpl) => async (url, init) => {
+  const response = await fetchImpl(url, { ...init, method: "HEAD", redirect: "manual" });
+  return { status: response.status, location: response.headers.get("location") };
+};
+
 /**
- * GitHub asked once (`fetchImpl`, `GITHUB_TIMEOUT`): releaseOutcome of its answer; "refused" when it says 403 or 429 (its limit of
- * sixty an hour for an address), "latest" when there is no release (404), "offline" for no answer, another status or no JSON.
+ * The second way, after the API's 403 or 429 (desktop/main/updates.cjs askPage, the same): <pages>/latest redirects to the latest
+ * release's page, whose address names its version, and GitHub counts neither against the API's limit. When that version is newer, a
+ * HEAD of this platform's installer (its redirect to GitHub's file host followed) says whether it is there (404: "noInstaller") and
+ * its size. releaseOutcome's shape and `via: "page"`; null when this way does not answer either. No digest comes this way: the app's
+ * installer (desktop/main/install-update.cjs) asks the API for it, as before, so a page offers the manual download.
  */
-export async function askGitHub({ version, platform, arch, env = process.env, fetchImpl = fetch, timeout = GITHUB_TIMEOUT }) {
+async function askPage({ version, platform, arch, env, fetchImpl, hop, signal }) {
+  const pages = releasesPage(env);
+  const headers = { "User-Agent": "Gallery" };
+  const { status, location } = await hop(`${pages}/latest`, { signal, headers });
+  const latest = status >= 300 && status < 400 && location ? taggedVersion(location, pages) : null;
+  if (!latest) return null;
+  const found = { state: "latest", latest, page: `${pages}/tag/v${latest}`, installer: null, download: null, size: null, via: "page" };
+  if (compareVersions(latest, version) <= 0) return found;
+  const installer = installerName(latest, platform, arch);
+  if (!installer) return { ...found, state: "noInstaller" };
+  const download = `${pages}/download/v${latest}/${installer}`;
+  const response = await fetchImpl(download, { method: "HEAD", signal, headers });
+  if (response.status === 404) return { ...found, state: "noInstaller", installer };
+  if (!response.ok) return null;
+  const size = Number(response.headers.get("content-length"));
+  return { ...found, state: "newer", installer, download, size: Number.isSafeInteger(size) && size > 0 ? size : null };
+}
+
+/**
+ * GitHub asked once (`fetchImpl`, `GITHUB_TIMEOUT`): releaseOutcome of its API's answer; "latest" when there is no release (404),
+ * "offline" for no answer, another status or no JSON. On 403 or 429 alone (the API's limit of sixty an hour for an address, which
+ * those behind one proxy share) the releases' page is asked instead (askPage; `hop`: one request whose redirect is read), and it is
+ * "refused" only when that does not answer either. `timeout` and a half bounds both ways together: 12 seconds for who clicked.
+ */
+export async function askGitHub({ version, platform, arch, env = process.env, fetchImpl = fetch, hop = hopOf(fetchImpl), timeout = GITHUB_TIMEOUT }) {
   const none = { latest: null, page: null, installer: null, download: null, size: null };
+  const whole = AbortSignal.timeout(Math.round(timeout * 1.5));
   let response;
   try {
     response = await fetchImpl(releasesUrl(env), { signal: AbortSignal.timeout(timeout), headers: { Accept: "application/vnd.github+json", "User-Agent": "Gallery" } });
   } catch {
     return { state: "offline", ...none };
   }
-  if (response.status === 403 || response.status === 429) return { state: "refused", ...none };
+  if (response.status === 403 || response.status === 429) {
+    const found = await askPage({ version, platform, arch, env, fetchImpl, hop, signal: whole }).catch(() => null);
+    return found ?? { state: "refused", ...none };
+  }
   if (response.status === 404) return { state: "latest", ...none };
   if (!response.ok) return { state: "offline", ...none };
   try {
@@ -137,20 +193,21 @@ export async function askNpm({ version, env = process.env, now = false, refresh 
 
 // GitHub's answer kept for the background (this server's own memory): a day, an hour for what is not settled yet (offline,
 // refused, and noInstaller: a release is published before its installers are built and put on it, twenty to thirty minutes
-// later), and only for the version, platform and architecture it was for.
+// later) and for what came by the releases' page (via: the API is asked again an hour later, for the in-app update's turn), and
+// only for the version, platform and architecture it was for.
 const githubChecks = new Map();
 const SHORT_LIVED = new Set(["offline", "refused", "noInstaller"]);
-/** How long an answer of this state is kept for the background (desktop/main/updates.cjs keptFor, held equal by a test). */
-export const keptFor = (state) => (SHORT_LIVED.has(state) ? RETRY : FRESH);
-const keptFresh = (kept, at) => at - kept.checked >= 0 && at - kept.checked < keptFor(kept.outcome.state);
+/** How long an answer of this state, come this way (`via`), is kept for the background (desktop/main/updates.cjs keptFor, held equal by a test). */
+export const keptFor = (state, via) => (via || SHORT_LIVED.has(state) ? RETRY : FRESH);
+const keptFresh = (kept, at) => at - kept.checked >= 0 && at - kept.checked < keptFor(kept.outcome.state, kept.outcome.via);
 /** Forget both completed and pending checks (the tests'). */
 export const forgetGitHub = () => githubChecks.clear();
 
 /**
  * What GET /__gallery/updates answers: { ok, updates (UPDATES_VERSION), source, distribution, version, platform, arch, state, latest,
- * command, download, installer, size, page, checked }. `now`: 检查更新… asked (the registry or GitHub asked at once, whatever
- * GALLERY_NO_UPDATE_CHECK says: the user asked); else the background's (有新版本 beside 设置): "off" under GALLERY_NO_UPDATE_CHECK, CI or
- * NO_UPDATE_NOTIFIER, "unknown" while npm's answer is not in. `state` beside the sources' own: "npx" and "dev" (nothing asked).
+ * command, download, installer, size, page, checked }, and `via: "page"` when GitHub's answer came by its releases' page (askPage).
+ * `now`: 检查更新… asked (the registry or GitHub asked at once, whatever GALLERY_NO_UPDATE_CHECK says: the user asked); else the
+ * background's (有新版本 beside 设置): "off" under GALLERY_NO_UPDATE_CHECK, CI or NO_UPDATE_NOTIFIER, "unknown" while npm's answer is not in. `state` beside the sources' own: "npx" and "dev" (nothing asked).
  * `command` (npm, newer): what updates it, `gallery update` (upgradeRun). Never throws.
  */
 export async function updatesOf({ now = false, distribution = servedDistribution(), version = galleryVersion, platform = process.platform, arch = process.arch, env = process.env, at = Date.now(), fetchImpl = fetch, refresh = refreshWaited } = {}) {

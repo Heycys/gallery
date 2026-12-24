@@ -2,7 +2,7 @@ import { allocateColumnWidths } from "./auto-column-widths.ts";
 import { elementFor, inferColumnSemantics, joinCodeRuns, splitCodeRuns, wrapperOf } from "./cells.js";
 import { WIDE, clearAcross } from "./across.js";
 import { markEdges } from "./edges.js";
-import { applyLayoutDefaults, fontsChange, forgetMeasures, idleLayout, layoutObservers, layouts, pendingLayouts, queueLayout, refreshLayout } from "./layout.js";
+import { applyLayoutDefaults, fontsChange, forgetMeasures, idleLayout, layoutObservers, layouts, pendingLayouts, putOff, queueLayout, refreshLayout } from "./layout.js";
 import { controllers, heldOrder, makeSortable } from "./sort.js";
 
 // The kit's tables (/kit/tables.js, an esbuild bundle of this folder; docs/render.md, "Table layout
@@ -116,7 +116,7 @@ global.DocKit.component({
           // formula lay it out again too (its formulas' cells are measured every time).
           const change = fontsChange(table, detail);
           if (change === "words") forgetMeasures(table);
-          if (change) queueLayout(table);
+          if (change && !putOff(table)) queueLayout(table);
         } else if (reason !== "content" || detail.some((record) => !ownChange(record))) {
           // Its content changed (the page editor's rows, header row, words): its numeric columns
           // and sort controls read again (nothing changes when nothing has to), and it is laid out

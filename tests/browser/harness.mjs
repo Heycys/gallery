@@ -23,6 +23,7 @@ import { addShipped as addShippedTo, recordOf, shippedBlock, writeRecord } from 
 import { skippedName } from "../../src/server/folder-scan.mjs";
 import { locateFiles } from "./folder-locate.mjs";
 import { SYSTEM_TEMP } from "../sweep-temp.mjs";
+import { emptyOnDisk } from "../registry-records.mjs";
 
 // `run` (synchronous) with this process's environment set for that moment as the studio's servers and commands have it (its
 // GALLERY_ASSETS_DIR and GALLERY_DATA_DIR), and put back after it whatever happened. For the shared modules that place the global
@@ -114,6 +115,9 @@ function withFacts(text, { title, icon, description, look } = {}) {
 }
 // Commands and servers use test-owned registry data, never the user's registry.
 process.env.GALLERY_DATA_DIR ||= path.join(os.tmpdir(), "gallery-browser-data");
+// Nor do they find what is installed on this machine: the desktop app, npm's gallery and npm, the agents' skills
+// (src/cli/skill-record.mjs installsHome).
+process.env.GALLERY_INSTALLS_HOME ||= path.join(process.env.GALLERY_DATA_DIR, "installs");
 // Test servers open no browser by themselves (GALLERY_NO_BROWSER), and nothing of the system at all, a reader's 在文件夹中显示 and
 // external editor included (GALLERY_NO_SYSTEM_OPEN: src/workbench/reveal.mjs).
 process.env.GALLERY_NO_BROWSER ||= "1";
@@ -404,7 +408,7 @@ export async function createStudio() {
   const docPathOf = (slug) => adopted.get(slug) ?? folderDoc(slug);
   // The studio's reset, before each scenario: its folder's registration taken away (the server closes its runtime,
   // projects.mjs reconcile, within the half second it looks at folders.json), everything Gallery keeps in the data folder but the
-  // server's own (its announcement, lease and token) and the asset folder taken away, the studio's folder as the fixtures are and
+  // server's own (its announcement, lease and token; the files' records, which it has open, emptied) and the asset folder taken away, the studio's folder as the fixtures are and
   // nothing else, the notes closed (hints.json), the folder registered again under a new id (folders.json, its state folder's
   // settings.json, the default folder's mark: nothing made by ensureDefaultFolder at a server's start). The file ids are asked once
   // the server runs (mapFolder).
@@ -424,8 +428,15 @@ export async function createStudio() {
     await fs.cp(path.join(projectRoot, "tests", "fixtures", "components"), path.join(assets, "components"), { recursive: true });
     await fs.rm(path.join(root, "exports"), { recursive: true, force: true, maxRetries: 5 });
     if (await fs.stat(path.join(data, "server.json")).catch(() => null)) await sleep(Math.max(0, 700 - (Date.now() - away)));
-    for (const name of await fs.readdir(data).catch(() => [])) {
-      if (!DATA_KEPT.has(name)) await fs.rm(path.join(data, name), { recursive: true, force: true, maxRetries: 5 });
+    // The 写作偏好 have records of their own (src/server/preferences-runtime.mjs), open too once a scenario showed one: Windows
+    // takes no file away that is open (2026-12-25: every scenario after such a one stopped before it began).
+    const preferences = path.join(data, "writing-preferences");
+    for (const folder of [data, preferences]) {
+      for (const name of await fs.readdir(folder).catch(() => [])) {
+        const at = path.join(folder, name);
+        if (at !== preferences && !(folder === data && DATA_KEPT.has(name)) && !name.startsWith("files.db")) await fs.rm(at, { recursive: true, force: true, maxRetries: 5 });
+      }
+      await emptyOnDisk(folder);
     }
     await fs.mkdir(studio, { recursive: true });
     for (const name of await fs.readdir(studio)) {
@@ -520,6 +531,18 @@ export async function createStudio() {
         if (!localStorage.getItem("gallery:preferences") && !localStorage.getItem("html-report-studio:preferences")) localStorage.setItem("gallery:preferences", JSON.stringify({ editFrame: true, showChanges: false }));
       } catch {}
     });
+    // The workbench says which pages it keeps out of sight (t.docFrames, below), each time that changes: one put away or shown again,
+    // one let go (its frame taken out: no attribute changes then), and none as it is loaded (a reload lets them all go).
+    await page.evaluateOnNewDocument((mark) => {
+      if (window.top !== window) return;
+      let said = null;
+      const say = () => {
+        const kept = JSON.stringify([...document.querySelectorAll("iframe[data-warm]")].map((frame) => new URL(frame.src).pathname));
+        if (kept !== said) console.debug(mark + (said = kept));
+      };
+      say();
+      new MutationObserver(say).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-warm"] });
+    }, KEPT_MARK);
     // GALLERY_TEST_PULL=off: someone else's write always shown by loading the page anew, its pull off (the editor's
     // switch, page/pull/apply.mjs pullOn), for a run to compare with the pull on.
     if (process.env.GALLERY_TEST_PULL === "off") await page.evaluateOnNewDocument(() => { try { localStorage.setItem("gallery-edit:pull", "off"); } catch {} });
@@ -600,16 +623,19 @@ export async function createStudio() {
   };
 }
 
+const KEPT_MARK = "gallery test: pages kept ";
 // What a scenario works with: the page, the studio's files and server, and small helpers.
 // `studio`: the studio's folder and registration ({ root: its folder, project: its project id, fileIdOf(slug), fileIds, docPathOf, adopted }).
 function createTest({ page, root, port, launch, restart, originals, studio }) {
   let failures = 0;
   const errors = [];
   const posts = [];
+  let kept = new Set(); // the paths of the pages the workbench keeps out of sight now
   page.on("dialog", (dialog) => dialog.accept());
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
     const text = message.text();
+    if (text.startsWith(KEPT_MARK)) { kept = new Set(JSON.parse(text.slice(KEPT_MARK.length))); return; }
     // A missing favicon, the commit endpoint's answers (409 busy, 403 after a lost token) and the
     // export's (422: a document that fails its checks is not exported) are expected; so are
     // requests breaking off while a scenario restarts the server or takes the page offline.
@@ -659,6 +685,9 @@ function createTest({ page, root, port, launch, restart, originals, studio }) {
     posts,
     sleep,
     get failures() { return failures; },
+    // The documents' pages in the workbench, without those it keeps out of sight (docs/workbench.md "Kept pages"): the one shown, and
+    // the one loading over it on a switch. page.frames() has the kept ones too.
+    docFrames: () => page.frames().filter((frame) => !frame.isDetached() && frame.url().includes("/generated/") && !kept.has(new URL(frame.url()).pathname)),
     check(ok, label, detail = "") {
       if (!ok) failures++;
       console.log(`  ${ok ? "PASS" : "FAIL"} ${label}${detail && !ok ? ` — ${detail}` : ""}`);

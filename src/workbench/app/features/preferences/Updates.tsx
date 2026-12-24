@@ -67,7 +67,7 @@ export function UpdateResultView() {
     : !result || (!check && !hasUpdate(result)) ? 'idle'
     : result.state === 'unknown' || result.state === 'off' ? 'offline' : result.state;
   const error = phase === 'error' && (!install?.latest || install.latest === result?.latest) ? reason ?? 'network' : null;
-  const manual = !native || phase === 'manual';
+  const manual = !native || phase === 'manual' || result?.via === 'page';
   const retry = state === 'offline' || state === 'refused';
   const statusKnown = !native || !!install;
   // Keep keyboard focus in the dialog when a completed action removes its own button.

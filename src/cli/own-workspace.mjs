@@ -12,10 +12,10 @@ import { defaultFolderMark, oldLayoutOf } from "../server/default-folder.mjs";
 // examine, a test) reads 我的文档 and the registry where that environment names them.
 
 /**
- * What 我的文档 is now: { root, state, reason?, lost? } (`state` "registered"; "coming": no server has started yet, the first one makes it
+ * What 我的文档 is now: { root, state, reason?, other?, lost? } (`state` "registered"; "coming": no server has started yet, the first one makes it
  * (src/server/default-folder.mjs ensureDefaultFolder: no mark yet); "old": an old workspace there, not migrated; "removed": the user
  * took it off the sidebar (the registry's forgotten folders hold it, or the mark says so); "refused": Gallery's first start could not
- * register it (the mark's `reason`: folderRefusal's, or "file"); "unregistered": never registered at this path (the first start
+ * register it (the mark's `reason` and `other`: folderRefusal's, or "file"); "unregistered": never registered at this path (the first start
  * marked another default folder: GALLERY_DEFAULT_WORKSPACE named another then), or, with `lost`, its registration lost (the mark names
  * it, the registry holds it nowhere: the user removed nothing).
  * 5a-H (14th): "removed" is said only of what the user did.
@@ -30,7 +30,7 @@ export function myDocumentsState({ env = process.env } = {}) {
   const named = (folder) => typeof folder === "string" && (keys.has(folderKey(folder)) || keys.has(folderKey(canonicalRoot(folder) ?? folder)));
   const here = named(mark.root);
   if (registry.forgotten.some((entry) => named(entry.root)) || (here && mark.how === "removed")) return { root, state: "removed" };
-  if (here && mark.how === "refused") return { root, state: "refused", reason: typeof mark.reason === "string" ? mark.reason : null };
+  if (here && mark.how === "refused") return { root, state: "refused", reason: typeof mark.reason === "string" ? mark.reason : null, ...(typeof mark.other === "string" ? { other: mark.other } : {}) };
   if (oldLayoutOf(root)) return { root, state: "old" };
   return here ? { root, state: "unregistered", lost: true } : { root, state: "unregistered" };
 }
@@ -39,7 +39,9 @@ export function myDocumentsState({ env = process.env } = {}) {
 const REFUSED = {
   file: "那里是一个文件，不是文件夹",
   missing: "找不到它，或者读不了它",
-  overlap: "它和一个已经添加的文件夹互相包含",
+  overlap: "它和一个已经添加的文件夹互相包含", // (a mark of before 0.5.4, which does not say which of the two is inside the other)
+  around: "它在一个已经添加的文件夹里面，那一栏里就有它",
+  inside: "它里面有文件夹已经单独添加了，先移除那一栏再添加它，历史版本和批注会跟过来",
   home: "它是整个用户文件夹",
   drive: "它是整个磁盘",
   data: "它是 Gallery 存数据的文件夹",
@@ -48,7 +50,8 @@ const REFUSED = {
   legacy: "它是旧版 Gallery 的文件夹",
 };
 /** Why 我的文档 is not in the sidebar, as a state of myDocumentsState says it (not "registered", "coming" nor "old"): words to follow 我的文档：. */
-export function notListedSaid({ root, state, reason = null, lost = false }) {
+export function notListedSaid({ root, state, reason: why = null, other = null, lost = false }) {
+  const reason = why === "overlap" && REFUSED[other] ? other : why;
   if (state === "removed") return `已从侧栏移除（用户移除的；${root} 里的文件还在，用户要时 gallery folder add "${root}" 放回侧栏）`;
   if (state === "refused") return `没有放进侧栏：${root}${reason && REFUSED[reason] ? ` ${REFUSED[reason]}` : " Gallery 第一次启动时没能添加它"}`;
   if (lost) return `${root} 不在侧栏里（不是用户移除的：本机的文件夹登记里没有它了；用户要时 gallery folder add "${root}" 放回侧栏）`;

@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isFileId } from "../core/ids.mjs";
 import { said, saying } from "../shared/i18n/index.mjs";
-import { UNDO_FOR, itemOf } from "./document-lifecycle.mjs";
+import { UNSAID, lookAt, mayBeThereSync } from "../shared/there.mjs";
+import { UNDO_FOR, itemOf, unsaidSaid, unseenOf } from "./document-lifecycle.mjs";
 import { namedPlainly, reachedPlainly } from "./document-writes.mjs";
 import { dimOf } from "./folder-entries.mjs";
 import { looseItemOf } from "./folder-store.mjs";
@@ -115,13 +115,14 @@ export function placesIn(text, after, places) {
 /**
  * A folder's batches (above). What it is given is its runtime's: `root`, `side(more)` (its FolderSide), the server's
  * `lifecycle`, `store()` (its folder store, made once the runtime is open), `order` and `folderMeta` (order.json, meta.json),
- * `docsMoved(list)`, `treeChanged()` (what it lists read again and the workbench told, for a move of no document),
+ * `docsMoved(list)`, `treeChanged(folders?)` (what it lists read again and the workbench told, for a move of no document; `folders` [{ from, to }] those that moved),
  * `passedPart(relative, directory)` (the part of a path its column passes over: its rules alone, as a move's 撤销 has read
  * them), `listed()` (the folders it lists), `pagesOf(dirs)` (of those folders, the ones paired with a page: { [dir]: the page }, for
  * 移动到…'s list), `orderDirs(dirs)` (those folders in the order the sidebar draws them: 移动到…'s list; none, by their paths), `hold(ids, task)` (`task` holding its tree and those documents), `readEntry(id)`
- * and `listedEntry(entry)` (Gallery's trash), `settle()` (what a refused delete leaves read again), `logger`.
+ * and `listedEntry(entry)` (Gallery's trash), `settle()` (what a refused delete leaves read again), `use(paths)` (0.5.4: files it lists with
+ * no record yet given one: a move is a use, a delete none), `logger`.
  */
-export function createFolderBatch({ root, side, lifecycle, store, order, folderMeta, docsMoved, treeChanged, passedPart, listed, pagesOf = async () => ({}), orderDirs = null, hold, readEntry, listedEntry, settle = async () => {}, logger = console }) {
+export function createFolderBatch({ root, side, lifecycle, store, order, folderMeta, docsMoved, treeChanged, passedPart, listed, pagesOf = async () => ({}), orderDirs = null, hold, readEntry, listedEntry, settle = async () => {}, use = async () => {}, logger = console }) {
   const batches = new Map();
   const prune = () => {
     for (const [id, batch] of batches) if (!batch.running && Date.now() - batch.at > UNDO_FOR) batches.delete(id);
@@ -130,7 +131,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
   };
   const no = (status, reason, message, extra = {}) => [status, { ok: false, reason, ...saying(message), ...extra }];
   const absolute = (relative) => path.join(root, ...relative.split("/").filter(Boolean));
-  const exists = (relative) => existsSync(absolute(relative));
+  const exists = (relative) => mayBeThereSync(absolute(relative)); // (what the disk does not say of now is not gone: ../shared/there.mjs)
   const warn = (what) => (error) => logger.warn?.(`[gallery] ${root}: ${what} not written: ${error.message}`);
   const linkers = () => store().list().filter((doc) => LINKERS.has(doc.format)).map((doc) => doc.id);
 
@@ -155,6 +156,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
       if (!record || record.gone || record.path !== to) return refused(409, "moved", said("「{0}」已经不在移过去的地方了，没有撤销", nameOf(to)));
     }
     if (kept.kind === "dir" && !exists(kept.dest)) return refused(409, "moved", said("「{0}」已经不在移过去的地方了，没有撤销", nameOf(kept.dest)));
+    for (const at of [kept.dest, ...(kept.dir ? [kept.dir.to] : [])]) if ((await lookAt(absolute(at))) === UNSAID) return refused(409, "unmove", unsaidSaid(nameOf(at)), true);
     if (kept.dir && !(await fs.stat(absolute(kept.dir.to)).catch(() => null))?.isDirectory()) return refused(409, "moved", said("「{0}」已经不在移过去的地方了，没有撤销", nameOf(kept.dir.to)));
     if (kept.dir && exists(kept.dir.from)) return refused(409, "taken", said("「{0}」原来的位置已经有同名的了，没有撤销", nameOf(kept.dir.from)), true);
     // loose-files: a file no document is, back only while the file where the move put it is that one (its inode).
@@ -175,7 +177,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
         try {
           folderBack = await files.renameDir(kept.dir.to, kept.dir.from);
         } catch (error) {
-          return refused(409, "unmove", said("没能撤销：{0}", error.message), true);
+          return refused(409, "unmove", error.code === "UNSAID" ? unsaidSaid(nameOf(kept.dir.to)) : said("没能撤销：{0}", error.message), true);
         }
         if (!folderBack) return refused(409, "taken", said("「{0}」原来的位置已经有同名的了，没有撤销", nameOf(kept.dir.from)), true);
       }
@@ -197,7 +199,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
         // Told by the watcher as a document where it went (a file of a format the column lists, moved out of where it passes over):
         // its record follows it now, never the store's door for a file no document is.
         if (kept.kind === LOOSE && error.code === "FENCE") return refused(409, "registered", said("「{0}」移过去以后成了 Gallery 认得的文档，没有撤销", nameOf(kept.dest)));
-        return (await forward()) ?? refused(409, "unmove", said("没能撤销：{0}", error.message), true);
+        return (await forward()) ?? refused(409, "unmove", error.code === "UNSAID" ? unsaidSaid(nameOf(kept.dest)) : said("没能撤销：{0}", error.message), true);
       }
       if (!moved) return (await forward()) ?? refused(409, "taken", said("「{0}」原来的位置已经有同名的了，没有撤销", nameOf(kept.from)), true);
       made();
@@ -235,7 +237,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
     const pairs = moves.flatMap(({ from, dest, dir }) => [{ from, dest }, ...(dir ? [{ from: dir.from, dest: dir.to }] : [])]);
     const forward = movesOf(pairs.map(({ from, dest }) => ({ from, to: dest })));
     const reverse = movesOf(pairs.map(({ from, dest }) => ({ from: dest, to: from })));
-    const docsNow = store().list();
+    const docsNow = store().list({ light: true });
     const docsThen = docsNow.map((doc) => ({ ...doc, path: forward(doc.path) ?? doc.path }));
     const there = (relative) => exists(relative) || Boolean(reverse(relative) && exists(reverse(relative)));
     const linking = own.linking();
@@ -282,6 +284,11 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
     : said("「{0}」在依赖或构建输出的文件夹里（例如 node_modules），不能批量移动或删除", name));
   const refuse = (entry, reason, message) => ({ ...entry, verdict: "refused", reason, message });
 
+  // An item looked at, refused where whose file it is is not said now (the lifecycle's waitingAt).
+  const saidOr = (entry, quiet) => {
+    const waits = entry.verdict === "ok" && entry.kind !== LOOSE ? quiet(entry.path) : null;
+    return waits ? refuse(entry, waits.reason, waits.message) : entry;
+  };
   // One item of a plan as it is now: { key, kind, name, path, verdict, reason?, message?, fileId? (a document's), seen? (a
   // folder's itemOf), files? (what a folder holds) }.
   async function look(own, key, kind, value) {
@@ -301,7 +308,8 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
     const dim = dimOf(value);
     if (dim) return refuse(entry, "dim", dimSaid(dim, entry.name));
     if (inVersionStore(value)) return refuse(entry, "readonly", dimSaid("vcs", entry.name));
-    const stat = await fs.lstat(absolute(value)).catch(() => null);
+    const stat = await lookAt(absolute(value));
+    if (stat === UNSAID) return refuse(entry, "unsaid", unsaidSaid(entry.name));
     if (!stat) return refuse(entry, "missing", "找不到这个文件夹");
     if (stat.isSymbolicLink() || !(await reachedPlainly(root, absolute(value)))) return refuse(entry, "link", said("「{0}」是一个链接（快捷方式），或者在链接里面：不能批量移动或删除", entry.name));
     // Another spelling of a folder's name (GIT~1, an 8.3 short name: namedPlainly) is no folder's: never past the looks by name above.
@@ -325,7 +333,8 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
     const dim = dimOf(parentOf(value));
     if (dim) return refuse(entry, "dim", dimSaid(dim, entry.name));
     if (inVersionStore(value)) return refuse(entry, "readonly", dimSaid("vcs", entry.name));
-    const stat = await fs.lstat(absolute(value)).catch(() => null);
+    const stat = await lookAt(absolute(value));
+    if (stat === UNSAID) return refuse(entry, "unsaid", unsaidSaid(entry.name));
     if (!stat) return refuse(entry, "missing", "找不到这个文件");
     if (stat.isSymbolicLink() || !(await reachedPlainly(root, absolute(value)))) return refuse(entry, "link", said("「{0}」是一个链接（快捷方式），或者在链接里面：不能批量移动或删除", entry.name));
     const seen = await looseItemOf(absolute(value));
@@ -349,9 +358,14 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
       const key = `${kind}:${item[kind]}`;
       if (!keyed.has(key)) keyed.set(key, { key, kind, value: item[kind] });
     }
+    // Folders no read reached yet read first (docs/folders.md "A folder never read").
+    const chosen = [...keyed.values()];
+    const missed = await lifecycle.readFirst(own, { fileIds: chosen.filter((item) => item.kind === "doc").map((item) => item.value), dirs: chosen.filter((item) => item.kind === "dir" && item.value && goodPath(item.value)).map((item) => item.value), ...(op === "move" ? { into: to } : {}) });
+    if (op === "move") await use([...keyed.values()].filter(({ kind }) => kind === LOOSE).map(({ value }) => value));
     const looked = new Map();
+    const quiet = await lifecycle.waitingAt(own, chosen.map((item) => (item.kind === "doc" ? store().recordOf(item.value)?.path : item.kind === "dir" ? item.value : null)).filter(Boolean));
     for (const { key, kind, value } of keyed.values()) {
-      const entry = await look(own, key, kind, value);
+      const entry = saidOr(await look(own, key, kind, value), quiet);
       // A file that is a document now (lookFile's `was`), chosen besides as that document: once, as the document chosen.
       const had = looked.get(entry.key);
       if (!had || (had.was && !entry.was)) looked.set(entry.key, entry);
@@ -372,7 +386,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
       const folder = along.pair ? along.pair.dir : joinPath(parentOf(entry.path), along.folder);
       const seen = await itemOf(absolute(folder));
       if (!seen) continue;
-      Object.assign(entry, { with: folder, withName: nameOf(folder), withSeen: seen, subpages: store().list().filter((doc) => under(doc.path, folder) && doc.path !== folder).length });
+      Object.assign(entry, { with: folder, withName: nameOf(folder), withSeen: seen, subpages: store().list({ light: true }).filter((doc) => under(doc.path, folder) && doc.path !== folder).length });
       if (along.ask) entry.mixed = { folder: along.folder, others: along.others, names: along.names, ...(along.cut ? { cut: true } : {}) };
       for (const other of entries) if (other !== entry && !other.covered && other.path && under(other.path, folder)) Object.assign(other, { covered: folder, coveredBy: entry.key });
     }
@@ -411,8 +425,9 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
     let ask = null;
     if (op === "move" && live.length) {
       const moves = live.flatMap((entry) => [{ from: entry.path, to: joinPath(to, entry.name) }, ...(entry.with ? [{ from: entry.with, to: joinPath(to, entry.withName) }] : [])]);
-      const others = (await lifecycle.relinkPlan(own, moves, { own: new Set(ids) }).catch(() => [])).filter((entry) => !entry.own);
-      impact.links = { count: others.length, names: others.slice(0, 5).map(({ from }) => nameOf(from)) };
+      const notes = lifecycle.notesOf(own);
+      const others = (await lifecycle.relinkPlan(own, moves, { own: new Set(ids), notes }).catch(notes.broke)).filter((entry) => !entry.own);
+      impact.links = { count: others.length, names: others.slice(0, 5).map(({ from }) => nameOf(from)), ...notes.said(), ...missed };
       // batch-ui: the plain pages of them (never written, relinkPlan's `page`), counted apart for the question's words.
       const pages = others.filter((entry) => entry.page).length;
       if (pages) impact.links.pages = pages;
@@ -423,7 +438,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
     }
     if (op === "trash" && live.length) {
       const references = await lifecycle.referencesOfMany(own, ids, live.flatMap((entry) => [entry.path, ...(entry.with ? [entry.with] : [])]));
-      impact.links = { count: references.links, names: references.names };
+      impact.links = { count: references.links, names: references.names, ...unseenOf(references), ...missed };
       impact.favorites = references.favorites;
       impact.collections = references.collections;
       // The bin asked once of the column's root (D12's note: never an item at a time, a PowerShell each on Windows); whether it
@@ -519,7 +534,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
           if (each.dir) await folderMeta.moveDirs(each.dir.from, each.dir.to).catch(warn("meta.json"));
         }
         if (inside.length) await docsMoved(inside);
-        else await treeChanged();
+        else await treeChanged(info.items.filter((each) => each.kind === "dir").map(({ from, dest }) => ({ from, to: dest })));
       },
     }), {
       items: todo.map((entry) => (entry.kind === "doc" ? { key: entry.key, fileId: entry.fileId, path: entry.path, ...(entry.with && batch.folder !== "without" ? { folder: { dir: entry.with, seen: entry.withSeen } } : {}) } : entry.kind === LOOSE ? { key: entry.key, file: entry.path, seen: entry.seen } : { key: entry.key, dir: entry.path, seen: entry.seen })),
@@ -539,7 +554,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
         files: done.files,
       };
     }
-    return [200, { ok: true, batch: batch.id, results: results(batch), undo: Boolean(batch.undo), updated: done.updated, missed: done.missed, propsLeft: done.propsLeft ?? [] }];
+    return [200, { ok: true, batch: batch.id, results: results(batch), undo: Boolean(batch.undo), ...unseenOf(done), updated: done.updated, missed: done.missed, propsLeft: done.propsLeft ?? [] }];
   }
 
   async function runTrash(batch, todo, { limitMB, gallery, confirms }) {
@@ -721,7 +736,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
   return {
     plan, run, status, cancel, undo, dirs, unmoveOne, settleBack, linksBack,
     // What a selection moved into another column (./folder-batch-across.mjs) looks at its items by, as a plan here does.
-    look, passedAt,
+    look, saidOr, passedAt, use,
     /** A batch still kept (the tests'). */
     batchOf: (id) => batches.get(id) ?? null,
   };

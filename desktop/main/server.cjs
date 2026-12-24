@@ -23,6 +23,7 @@ const path = require("node:path");
 const { openAnswer, originOf } = require("./rules.cjs");
 
 const RUNNING = 90_000; // a command's longest (gallery open waits up to 60 s for a server to answer)
+const ASKING = 30_000; // the server's own answer to a file to open (open.cjs), its longest: the command is run after it
 
 // The clean launcher: WshShell.Run starts a program with ShellExecuteEx, so that it inherits none of the handles of the process that
 // started wscript (which ends as soon as the program does). Hidden (0), waited for (true); its exit code is wscript's.
@@ -57,6 +58,7 @@ function createServer({ node, cli, env = process.env, data, launcherFile, log, p
   const childEnv = { ...env, GALLERY_NO_BROWSER: "1" };
   delete childEnv.ELECTRON_RUN_AS_NODE;
   let last = null; // the last answer that was ok
+  let verified = null; // { port, token, pid } of the server found last, once it answered as its announcement says (found): whom ask asks
 
   /**
    * One `gallery` command with the app's Node: { code, stdout, stderr, ms }. Its pipes are let go of when it exits, not when they close.
@@ -116,6 +118,11 @@ function createServer({ node, cli, env = process.env, data, launcherFile, log, p
    * null. Nothing is started.
    */
   async function found(ms = 1500, record = announcement(), initial = false) {
+    const answer = await announced(ms, record, initial);
+    verified = answer?.ok ? { port: record.port, token: record.token, pid: record.pid } : null; // (as it ends: a file being opened meanwhile asks the one it found)
+    return answer;
+  }
+  async function announced(ms, record, initial) {
     if (!Number.isInteger(record?.port) || !Number.isInteger(record.pid) || typeof record.token !== "string") return null;
     const address = `http://127.0.0.1:${record.port}/`;
     try {
@@ -139,6 +146,29 @@ function createServer({ node, cli, env = process.env, data, launcherFile, log, p
       return null;
     }
   }
+
+  /**
+   * POST `route` { body } of the server found last (its announcement checked against its own answer: `verified`), as a gallery command
+   * asks it (its token, its own Host and Origin): { status, answer (its JSON, or null) }, or null when none was found, or it gave
+   * no answer within `timeout` ms. Opening a file asks it so (open.cjs openOne), where starting a command took 0.3 to 0.9 s of its time.
+   * The token goes to that port of 127.0.0.1 alone, never into the log nor to a page.
+   */
+  async function ask(route, body, { timeout = ASKING } = {}) {
+    if (!verified) return null;
+    const host = `127.0.0.1:${verified.port}`;
+    try {
+      const response = await fetch(`http://${host}${route}`, {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(timeout),
+        headers: { "Content-Type": "application/json", Origin: `http://${host}`, "X-Gallery-Token": verified.token }, body: JSON.stringify(body),
+      });
+      return { status: response.status, answer: await response.json().catch(() => null) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** The server found last as one word, its port and its process (another process is another server, its workbench perhaps another), or null. */
+  const identity = () => (verified ? `${verified.port}/${verified.pid}` : null);
 
   // A program run so that it inherits nothing of this process (Windows): resolves to its exit code, or null when it did not run.
   function exitOf(program, args) {
@@ -251,7 +281,7 @@ function createServer({ node, cli, env = process.env, data, launcherFile, log, p
     return said.code === 0;
   }
 
-  return { run, open, initial, ensure, found, stop, origin: () => originOf(last?.address ?? ""), last: () => last };
+  return { run, open, initial, ensure, found, ask, identity, stop, origin: () => originOf(last?.address ?? ""), last: () => last };
 }
 
 module.exports = { createServer, systemPrograms, LAUNCHER, SERVICE_PROTOCOL };

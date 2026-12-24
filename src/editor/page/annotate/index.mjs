@@ -2322,6 +2322,8 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   return {
     /** Whether `node` is the margin's (a card, a marker): the editor's own keys, presses and clipboard leave it alone. */
     holds: (node) => Boolean(node?.closest?.(".ge-note-layer")),
+    /** The version of the 批注 the page shows, as the server says it (null: not read yet). */
+    version: () => (reading ? version : null),
     /** The page is ready: what the server holds is read, in the background. */
     start() {
       reading ??= read();

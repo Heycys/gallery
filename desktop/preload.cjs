@@ -232,7 +232,8 @@ const asAddress = (address) => (typeof address === "string" ? address.slice(0, 8
 const asPoint = (at) => (at && typeof at === "object" ? { x: Number(at.x), y: Number(at.y) } : null);
 const windowKinds = {
   /** "main" (a window with the sidebar) or "mini" (the small window the system's files open in when 设置 says so). */
-  windowKind: said("gallery-window") === "mini" ? "mini" : "main",
+  // (a window made as the small one, kept ready, may be a main one by the time this page loads: 0.5.4, index.cjs makeTabWindow)
+  windowKind: said("gallery-window") === "mini" && ipcRenderer.sendSync("desktop:window-kind") === "mini" ? "mini" : "main",
   /**
    * Opens a main window of its own on `address` (the workbench's own on the server: its origin, the path /, its ?… and #…), made by
    * the app with nothing of this page's (no opener, an empty session storage). `at` ({ x, y }: the page's screenX and screenY, a tab let
@@ -254,6 +255,28 @@ const windowKinds = {
   openedFiles: () => ipcRenderer.invoke("desktop:opened-files").then((answer) => (answer === "mini" ? "mini" : "tab"), () => "tab"),
   /** Sets it ("tab" or "mini"; anything else is refused), kept by the app for its next starts. Resolves to whether it was set. */
   setOpenedFiles: (way) => ipcRenderer.invoke("desktop:set-opened-files", way === "mini" || way === "tab" ? way : "").then((answer) => answer === true, () => false),
+};
+
+// ---- 0.5.4: the small window kept ready (desktop/main/spare.cjs; docs/desktop.md "The small window kept ready") ----------------------
+// Added with apiVersion 5, alongside the rest (nothing above changed; the workbench asks for it by name).
+const spareWindow = {
+  /**
+   * What this window shows now, said by a small window's page: "nothing" (it stands with no document, listening with onOpenAddress: a
+   * window kept ready may be given a file) or "document" (what it was given is drawn: a window waiting for that is shown). Anything
+   * else is not sent; a page that never says either is shown and left as before.
+   */
+  windowShows: (what) => {
+    if (what === "nothing" || what === "document") ipcRenderer.send("desktop:window-shows", what);
+  },
+  /**
+   * A tab is on its way out of this window (dragged to the window's edge, its menu open), so that a main window is made ready for it
+   * now, unseen, on `address` (as openWindow's, with ?waiting=… in it: the workbench opens nothing there until it is given an address);
+   * or no longer (null: back in the window, Esc, the menu closed). openWindow then takes that one. Said for nothing, it costs a window
+   * nobody sees for some seconds. Added with apiVersion 6 (docs/desktop.md "The main window made ready for a tab").
+   */
+  readyWindow: (address) => {
+    ipcRenderer.send("desktop:ready-window", asAddress(address));
+  },
 };
 
 // ---- 0.5.2: files dragged out of the window (desktop/main/drag-out.cjs; docs/desktop.md "Dragging files out") ---------------------
@@ -288,8 +311,9 @@ if (!opaque) contextBridge.exposeInMainWorld("galleryDesktop", {
   ...fileAssociation, // FA5
   ...windowKinds, // 0.5.2's windows
   ...fileDrags, // 0.5.2's drag out
-  /** The shape of this interface: 1 is the first (0.5.0), 2 added skillCommand, 3 the windows' six (0.5.2), 4 the drag out's two (0.5.2). Only ever raised, as functions are added. */
-  apiVersion: 4,
+  ...spareWindow, // 0.5.4's small window kept ready
+  /** The shape of this interface: 1 is the first (0.5.0), 2 added skillCommand, 3 the windows' six (0.5.2), 4 the drag out's two (0.5.2), 5 windowShows (0.5.4), 6 readyWindow (0.5.4). Only ever raised, as functions are added. */
+  apiVersion: 6,
   /** The installed app supplies a command string for the clipboard, never a shell execution API. */
   skillCommand: () => ipcRenderer.invoke("desktop:skill-command").then(value => typeof value === "string" ? value : null, () => null),
   /** The desktop app's own version (the server's may be newer: GET /__gallery/about says that one). */

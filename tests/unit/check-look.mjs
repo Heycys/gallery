@@ -5,6 +5,7 @@ import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { promisify } from "node:util";
 import { LOOKED } from "../../src/editor/components/registry.mjs";
 import { STAND_IN, blocksToLook, lookedBlocks, nextLooked, readLooked } from "../../src/cli/check-look.mjs";
@@ -152,7 +153,7 @@ let looked = "the text-only checks and a browser that does not start";
     // Its file id, the folder's record of it (the check took the file in: the light mount, src/cli/markdown-docs.mjs fileNamed):
     // its state folder's qa/ keeps the look.
     const shards = await fs.readdir(path.join(data, "folders"));
-    const records = Object.entries(JSON.parse(await fs.readFile(path.join(data, "folders", shards[0], "files.json"), "utf8")).files);
+    const records = Object.entries(recordsOnDisk(data, shards[0]));
     const fileId = records.find(([, record]) => record.relativePath === "look.html")?.[0];
     assert.ok(shards.length === 1 && fileId, `the folder's record of look.html: ${JSON.stringify(records)}`);
     const lookFolder = path.join(data, "documents", fileId, "qa", "look");

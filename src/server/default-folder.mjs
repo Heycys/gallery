@@ -169,6 +169,7 @@ export async function ensureDefaultFolder({ env = process.env, now = Date.now(),
   }
   if (stored[DEFAULT_FOLDER_MARK]) return { did: "kept", root };
   const at = new Date(now).toISOString();
+  const refusedBy = ({ reason, other }) => ({ reason, ...(other ? { other } : {}) });
   const marked = async (how, more = {}) => {
     await writeMark(settings, { root, at, how, ...more });
     return { did: how, root, ...more };
@@ -199,7 +200,7 @@ export async function ensureDefaultFolder({ env = process.env, now = Date.now(),
   const refusal = await folderRefusal(root, { registry });
   if (refusal && refusal.reason !== "added") {
     if (made) await fs.rmdir(root).catch(() => {});
-    return marked("refused", { reason: refusal.reason });
+    return marked("refused", refusedBy(refusal));
   }
   const starter = path.join(root, fileWords(STARTER, language).name);
   try {
@@ -212,7 +213,7 @@ export async function ensureDefaultFolder({ env = process.env, now = Date.now(),
     added = await addFolder(root, { now });
   } catch (error) {
     if (!error.refusal) throw error;
-    return marked("refused", { reason: error.refusal.reason });
+    return marked("refused", refusedBy(error.refusal));
   }
   log(`the default folder ${root} registered (${added.id})`);
   return marked(added.added ? (empty ? "made" : "registered") : "existing", { id: added.id });

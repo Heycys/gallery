@@ -115,7 +115,7 @@ async function shownFrame(t, src, timeout = 15000) {
     for (const frame of t.page.frames()) {
       if (frame === t.page.mainFrame() || frame.isDetached()) continue;
       const element = await frame.frameElement().catch(() => null);
-      if (!element || !(await element.evaluate((node, src) => node.isConnected && node.classList.contains("report-frame") && !node.hasAttribute("data-pending") && (!src || node.getAttribute("src") === src), src).catch(() => false))) continue;
+      if (!element || !(await element.evaluate((node, src) => node.isConnected && node.classList.contains("report-frame") && !node.hasAttribute("data-pending") && (!src || node.getAttribute("src")?.replace("?ahead", "") === src), src).catch(() => false))) continue;
       if (await frame.evaluate(() => Boolean(document.querySelector("[data-doc-ready]")) && document.documentElement.hasAttribute("data-ge-save")).catch(() => false)) found = frame;
     }
     return Boolean(found);
@@ -139,7 +139,7 @@ async function frameWith(t, selector, timeout = 15000) {
 }
 // One frame left (the page before gone).
 async function settled(t) {
-  await until(t, () => t.page.evaluate(() => document.querySelectorAll("iframe.report-frame").length <= 1), 6000);
+  await until(t, () => t.page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length <= 1), 6000);
 }
 const pagePath = (t, slug) => `/~${t.project}/generated/${t.fileId(slug)}.html`;
 

@@ -6,6 +6,7 @@ import fsp from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { fileURLToPath } from "node:url";
 
 // Preview grants (the media plan's P7, docs/folders.md "A file looked at by itself"): a picture, a PDF, a sound or a video opened by its
@@ -352,7 +353,7 @@ try {
   assert.equal(answer.address, `http://127.0.0.1:${port}/#~${answer.grant}`);
   assert.ok(answer.notes.some((line) => line.includes("只单独查看这一个文件")), answer.notes.join("\n"));
   assert.deepEqual(JSON.parse(readFileSync(path.join(cliData, "previews.json"), "utf8")).previews.map((each) => each.id), [answer.grant]);
-  assert.equal(existsSync(path.join(cliData, "loose", "files.json")), false, "no document opened by itself");
+  assert.deepEqual(recordsOnDisk(cliData), {}, "no document opened by itself");
   // No 演示视图 (said, opened as it is), no place in a picture.
   answer = JSON.parse(gallery(["open", "draw.svg", "--present", "--json", "--no-browser"]).stdout);
   assert.ok(answer.notes.some((line) => line.includes("演示视图只给 Gallery 文档")) && !answer.address.includes("?present"), answer.notes.join("\n"));

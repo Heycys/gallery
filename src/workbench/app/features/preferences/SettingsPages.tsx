@@ -16,6 +16,7 @@ import { iconOfFile } from '../preview/kinds';
 import { ChoiceGroup, Row, Switch, WidthSlider, outline, useOption, useOutlineWidth, useTrashLimit } from './SettingControls';
 import { SkillInstall } from './SkillInstall';
 import { refreshStartup, setStartup, startupStore } from './startup';
+import { CopiesView } from './Copies';
 import { UpdateResultView } from './Updates';
 import { hasUpdate, updateStore } from './update-check';
 import { openWritingPreferences, writingDialog } from './WritingPreferences';
@@ -85,8 +86,8 @@ export function Appearance({ hints }: PageProps) {
   return <>
     <div className="theme-setting" data-setting="theme" style={{
       '--rail-share': 100 * width / (660 + width) + '%',
-      // 预览里条目的间隔跟着列表密度，三档等差（侧栏的行 26、30、34：sidebar.css）
-      '--rail-gap': { compact: '3px', regular: '5px', roomy: '7px' }[density],
+      // 预览里条目的间隔跟着列表密度（侧栏的行 24、26、30：sidebar.css）
+      '--rail-gap': { compact: '2px', regular: '3px', roomy: '5px' }[density],
     } as CSSProperties}>
       <h3>{t('主题')}</h3>
       <ChoiceGroup label={t('主题')} options={themes} value={theme} change={id => setTheme(id === 'system' ? null : id)}
@@ -346,6 +347,7 @@ export function About({ hints }: PageProps) {
       <span>Gallery</span>{version && <small>v{version}</small>}
     </div>
     <UpdateResultView />
+    <CopiesView />
     <div className="settings-service" data-setting="connection" tabIndex={-1}>
       <span>{t('本地服务')}</span><span>{hints.connection}</span>
     </div>

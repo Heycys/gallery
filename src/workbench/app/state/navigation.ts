@@ -25,6 +25,7 @@ import { takeHandoff } from './windowHandoff';
 import { tabHistory, type HistoryEntry } from './tabHistory';
 import { formatById } from '../../../shared/format-rows.mjs';
 import { revealLine } from './revealLine';
+import { miniWindow, stopWaiting, waitingWindow } from '../windowKind';
 import { firstFolderDoc, folderAddressWaits, learnFolderAddress, learnFolderDoc, revealFolderEntry } from './folders';
 import { PROJECT_ID, isFolderId } from '../../../shared/project-id.mjs';
 import { PREVIEW_GRANT_ID, isPreviewGrantId } from '../../../shared/project-id.mjs';
@@ -997,6 +998,9 @@ function ensureCurrent() {
   const quit = cur.current?.kind === 'document' && leaving.has(cur.current.slug) ? cur.current.slug : null;
   if (cur.current && ((!quit && stays(ws, cur.current)) || keptGone(cur.current))) return;
   const rawHash = readHash();
+  // 桌面版的小窗口，地址里没有文档、也没打开过什么：外壳备着的那一个（state/spareWindow.ts），空着等它给地址，不打开首页的自定义页；
+  // 为拖出来的标签备着的主窗口（waitingWindow）也等着，它的 # 说的那一篇在交来以前只在后台载入
+  if (!cur.current && (waitingWindow() || (!rawHash && miniWindow()))) return;
   const hash = quit && hashNames(rawHash, cur.current!) ? '' : rawHash;
   const wantedLine = readLine();
   const asked = pageOfHash(hash);
@@ -1298,6 +1302,11 @@ export async function openAddress(address: string): Promise<boolean> {
   const handed = takeHandoff(url.search, url.hash, () => openPage({ hash }, 'new'));
   if (handed) await handed;
   else await openPage({ hash }, 'new');
+  // 为拖出来的标签备着的窗口（waitingWindow），交来的没打开成（文件刚没了）：它已经在屏幕上了，照一个新窗口打开首页，不空着
+  if (waitingWindow()) {
+    stopWaiting();
+    if (!navStore.get().current) ensureCurrent();
+  }
   return true;
 }
 

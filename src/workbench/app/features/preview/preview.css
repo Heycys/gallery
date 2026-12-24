@@ -1,7 +1,7 @@
 /* 文件视图（媒体查看 P3，FileView.tsx）：一栏里竖排，视图（或出错页、占位）占满；它的名字、工具和 ··· 在顶栏上（FileBar.tsx，用户 2026-12-16：只有一行顶栏） */
 .file-view { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bacPri); }
 /* 顶栏上放视图的工具的地方（FileBar.tsx FileTopbar）：工具挨着，和后面的 ··· 之间和 CSV 的工具（.tb-data）一样多 2px；没有工具时不占地方。
-   顶栏是一个容器（file-bar）：窄的时候视图的工具按顶栏的宽收（image-view.css、pdf.css） */
+   顶栏是一个容器（file-bar）：窄的时候 PDF 的工具按顶栏的宽收（pdf.css）。图片的工具不在这里：在图底部的 bar 上（PictureBar.tsx，用户 2026-12-22） */
 .topbar.tb-file { container: file-bar / inline-size; }
 .tb-file-tools { margin-right: 2px; }
 /* 顶栏窄了、工具占了右边的时候，面包屑先截文件名：前面的文件夹一级（这里只有一级）不跟着缩，名字照原样显示，
@@ -9,18 +9,10 @@
    连省略号都没有（视觉检查 2026-12-16：960、700 宽时只剩“p”）。面包屑占满左边那块，40% 才是按左边那块算的 */
 .tb-file .crumbs { flex: 1 1 0; }
 .tb-file .crumb-wrap:not(:last-child) .crumb { flex-shrink: 0; max-width: min(220px, 40%); }
-/* 看图全屏时视图上面的一行（全屏铺满窗口，顶栏被盖住：FileView.tsx FileHead）：种类图标、文件名（扩展名淡一点）；右边是工具和 ···。
-   高和顶栏一样，没有底色、没有边框（Notion 那样平的），下面一条和顶栏滚动后同样淡的线。它也是 file-bar 容器（工具照它的宽收） */
-.file-view-head { flex: none; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--borSec); container: file-bar / inline-size; }
-.file-view-icon { flex: none; display: inline-flex; color: var(--icoSec); }
-.file-view-icon svg { width: 18px; height: 18px; stroke-width: 1.75; }
-.file-view-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
-.file-view-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; color: var(--texPri); }
-.file-view-ext { color: var(--texTer); font-weight: 400; }
 .file-view-tools { flex: none; display: flex; align-items: center; gap: 2px; }
 .file-view-tools:empty { display: none; }
-.file-view-head .icon-btn, .tb-file-tools .icon-btn { color: var(--icoPri); }
-.file-view-head .icon-btn.menu-open { background: var(--fill); }
+.tb-file-tools .icon-btn { color: var(--icoPri); }
+.file-view-tools .icon-btn:disabled { color: var(--texDis); background: none; cursor: default; }
 .file-view-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .file-view-wait { flex: 1; }
 

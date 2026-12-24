@@ -10,7 +10,9 @@
 // The small window (0.5.2, windows.cjs; docs/desktop.md "The small window") is kept here too, its kind with it, so that a file handed
 // over goes to the window that holds it whatever its kind; but it is never written (a window for a quick look, not brought back at
 // the next start: its files are in 临时文件), and closing it forgets it. A main window closed while only small windows stay open is
-// kept (forgetOnClose): the small window's back arrow, the Dock's icon and a second start open it again with its tabs.
+// kept (forgetOnClose): the small window's back arrow, the Dock's icon and a second start open it again with its tabs. A start that
+// opens the small window alone (0.5.4: Gallery not running, a file handed over for the small window) opens none of the last start's
+// windows: they are held (hold), in every write as they were, until one of those three opens them, else for the next start.
 //
 // Pure but for the file (no Electron): tests/unit/desktop-session.mjs runs it in Node.
 const fs = require("node:fs");
@@ -248,15 +250,21 @@ function forgetOnClose(kind, { quitting = false, mainsLeft = 0 } = {}) {
 
 /**
  * The main windows the session keeps that are not open (`open`: a Set of the open windows' ids): [[id, entry]], in the session's order.
- * Only the last main window closed while small windows stayed open is such (forgetOnClose), or every one on macOS once the last closed.
+ * Only the last main window closed while small windows stayed open is such (forgetOnClose), or every one on macOS once the last closed,
+ * or the last start's that this one held (isHeld).
  */
 function closedMains(windows, open) {
   return (Array.isArray(windows) ? windows : []).filter(([id, entry]) => entry?.kind !== "mini" && !open.has(id));
 }
 
+/** Whether `id` is that of a window of the last start held and never opened (createSession's hold): no window of Electron's has one. */
+const isHeld = (id) => id < 0;
+
 /**
  * The session of the app: `file` (session.json), `log`.
  * - read(): the windows the file holds (normalized), [] when there is none or it is not one (said in the log);
+ * - hold(windows): windows read() gave that this start does not open (isHeld): kept as they are and written with the others, so that
+ *   no write of this run loses them; nothing is written for it. closedMains gives them, drop(id) as one is opened;
  * - put(id, { tabs, hash, place, kind }): what window `id` holds now (tabs: as a page sent them, normalized here: a page's that is not
  *   tabs is dropped, what was kept stays; kind "main" or "mini", kept in memory only, "main" until said); written soon (save);
  * - tabsOf(id): window `id`'s tabs as kept (the page asks for them as it starts: takeTabs);
@@ -280,6 +288,14 @@ function createSession({ file, log = () => {}, delay = 300 }) {
     const { windows, bad } = parseSession(text);
     if (bad) log(`session: ${path.basename(file)} is not a session (${bytes(text)} bytes): the app starts as with none`);
     return windows;
+  }
+
+  let held = 0;
+  function hold(windows) {
+    for (const each of Array.isArray(windows) ? windows : []) {
+      held -= 1;
+      kept.set(held, { tabs: each.tabs ?? null, hash: each.hash ?? null, place: each.place ?? null, kind: "main" });
+    }
   }
 
   function put(id, { tabs, hash, place, kind } = {}) {
@@ -349,7 +365,7 @@ function createSession({ file, log = () => {}, delay = 300 }) {
     timer.unref?.();
   }
 
-  return { read, put, tabsOf, has, drop, save, flush: write, windows: () => [...kept.entries()] };
+  return { read, hold, put, tabsOf, has, drop, save, flush: write, windows: () => [...kept.entries()] };
 }
 
 /**
@@ -371,5 +387,5 @@ function windowsHolding(windows, fileId) {
   return [...found.filter((each) => each.active), ...found.filter((each) => !each.active)].map((each) => each.id);
 }
 
-module.exports = { createSession, normalizeTabs, parseSession, hashOf, placeOf, forgetOnClose, closedMains, VERSION, MOST_TABS, MOST_WINDOWS, MOST_BYTES, MOST_HASH, MOST_FILE };
+module.exports = { createSession, normalizeTabs, parseSession, hashOf, placeOf, forgetOnClose, closedMains, isHeld, VERSION, MOST_TABS, MOST_WINDOWS, MOST_BYTES, MOST_HASH, MOST_FILE };
 module.exports.windowsHolding = windowsHolding;

@@ -14,7 +14,7 @@ const launcher = path.join(packageRoot, JSON.parse(await fs.readFile(path.join(p
 const home = path.join(root, 'home'); // 我的文档 (GALLERY_DEFAULT_WORKSPACE)
 const assets = path.join(root, 'assets');
 const extensions = path.join(assets, 'extensions');
-const env = { ...process.env, GALLERY_LANGUAGE: 'zh', GALLERY_DEFAULT_WORKSPACE: home, GALLERY_DATA_DIR: path.join(root, 'data'), GALLERY_ASSETS_DIR: assets, GALLERY_SYSTEM_TRASH: path.join(root, 'system-trash'), GALLERY_NO_AUTOSTART: '1', GALLERY_NO_UPDATE_CHECK: '1', GALLERY_NO_BROWSER: '1', GALLERY_NO_SYSTEM_OPEN: '1', GALLERY_NO_PREVIEW: '1', GALLERY_NO_PACKS: '1', GALLERY_NO_DEFAULT_HOME: '1', GALLERY_NO_WELCOME: '1', TEMP: root, TMP: root, TMPDIR: root };
+const env = { ...process.env, GALLERY_LANGUAGE: 'zh', GALLERY_DEFAULT_WORKSPACE: home, GALLERY_DATA_DIR: path.join(root, 'data'), GALLERY_ASSETS_DIR: assets, GALLERY_INSTALLS_HOME: path.join(root, 'installs'), GALLERY_SYSTEM_TRASH: path.join(root, 'system-trash'), GALLERY_NO_AUTOSTART: '1', GALLERY_NO_UPDATE_CHECK: '1', GALLERY_NO_BROWSER: '1', GALLERY_NO_SYSTEM_OPEN: '1', GALLERY_NO_PREVIEW: '1', GALLERY_NO_PACKS: '1', GALLERY_NO_DEFAULT_HOME: '1', GALLERY_NO_WELCOME: '1', TEMP: root, TMP: root, TMPDIR: root };
 const run = (...args) => promisify(execFile)(process.execPath, [launcher, ...args], { env, windowsHide: true, timeout: 120000 }).then(answer => ({ code: 0, text: answer.stdout + answer.stderr }), error => ({ code: error.code, text: (error.stdout ?? '') + (error.stderr ?? '') }));
 try {
   const created = await run('extension', 'new', 'demo', '演示', '--ui', '--server'); assert.equal(created.code, 0, created.text);

@@ -936,7 +936,8 @@ for (const name of ["read-after", "read-before", "noread", "throws"]) {
     const stop = new AbortController();
     const response = await fetch(`http://127.0.0.1:${server.address().port}/__gallery/events?slug=${doc}`, { signal: stop.signal });
     assert.equal(response.status, 200);
-    return () => stop.abort();
+    // The answer kept with its end: one nobody holds is closed by the collector (undici cancels its body), a page gone the test never closed.
+    return Object.assign(() => stop.abort(), { response });
   };
   const settled = async (test) => {
     for (const end = Date.now() + 8000; !test(); await new Promise((resolve) => setTimeout(resolve, 50))) if (Date.now() > end) return false;

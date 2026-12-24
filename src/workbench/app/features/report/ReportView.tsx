@@ -17,9 +17,9 @@ import { extensionEntry, extensionUnreadable, navStore, openDraftPlace, openPage
 import { DEFAULT_RATIO, DIVIDER, clampRatio, foldsAt, otherSlot, paneWidths, splitStore, warmBudget, type PaneId, type SplitState } from '../../state/split';
 import { closeSide, focusPane, focusSide, keysTo, swapSides } from '../../state/splitNav';
 import { focusFree } from '../../session/frames';
-import { caretIn, leftPage, recall, type LeftView } from '../../state/recall';
+import { RECALL_FOR, caretIn, leftPage, recall, type LeftView } from '../../state/recall';
 import { keyEntry, keyFace, tabKey, tabsStore, type TabFace } from '../../state/tabs';
-import { takeHand, type Hand } from '../../state/doc-sessions';
+import { fileOfKey, takeHand, type Hand } from '../../state/doc-sessions';
 import { showFace } from '../../state/sourceView';
 import { desktopWindow } from '../../state/tabOpen';
 import { toggleSidebar } from '../../state/sidebar';
@@ -45,6 +45,10 @@ import { t } from '../../../../shared/i18n/index.mjs';
 import { FileView } from '../preview/FileView';
 import { TabMissing } from './TabMissing';
 import { editHere, splitRoleFor, watchSplitRoles } from '../../state/splitHand';
+import { holdPresser } from '../../state/ahead';
+import { keepFor, overRoom, roomNow } from './keep';
+import { OPENED } from '../../../../shared/session.mjs';
+import { earlyPage } from '../../early/taken';
 
 // 同一个文件的两种视图并排时，焦点栏写、另一栏跟着（分屏 split-live，state/splitHand.ts）
 watchSplitRoles();
@@ -540,7 +544,8 @@ interface Page {
   slug: string; frame: HTMLIFrameElement; conn: SessionConnection;
   /** 请重新显示时滚到的位置（again） */ asked?: { x: number; y: number };
   /** 交给它的读者上次离开它的地方（recall.ts），换上之前放到那里 */ view?: LeftView | null;
-  /** 热页（keepsWarm）：到时丢掉它的计时器 */ warmTimer?: number;
+  /** 热页（keepsPage）：到时丢掉它的计时器、它有多少个元素、离开时文件在哪里、页面歇下了没有（rest 的回答） */
+  warmTimer?: number; count?: number; rel?: string; resting?: Promise<boolean>;
 }
 
 /**
@@ -568,31 +573,23 @@ function placeAt(frame: HTMLIFrameElement, view: LeftView) {
 
 interface Next extends Page {
   timer: number; stop: () => void; hadFocus: boolean; /** 报告区顶上等的时候的细线（.report-loading） */ line: HTMLElement;
-  /** 换回来的热页（warmBack）：换上之前又换走时回到热页里，不移除；换上以后焦点照读者离开它时（光标在它里面）回去 */ warm?: boolean; back?: LeftView | null;
+  /** 换回来的热页（warmBack）：换上之前又换走时回到热页里，不移除；换上以后叫醒它（wake），焦点照读者离开它时（光标在它里面）回去 */ warm?: boolean; back?: LeftView | null;
 }
 
 /**
- * 热页（C2 `tab-warm`，计划 Q24；docs/workbench.md「Kept pages」）：带着标签量下来，1 MB 的 Markdown 来回切每次要几秒才能用
- * （打开它要先把整页准备成可编辑的），Gallery 文档、表格、网页都在半秒内。所以只给 Markdown：换标签时离开的那一页（桌面版、浏览器版一样），
- * 是 Markdown 的文档视图、它的标签还开着、连着、没有在等的字（没有在等停顿或正在保存、没有卡片、连得上服务、文件没在外面改过）、
- * 没请过重新显示、不是换视图交接给它的只读页、不是原文降级页时（keepsWarm），不移除，藏起来留着（data-warm）；换回它的标签时
- * 直接换上（warmBack），不重新载入，读者停在离开时那里。最多 WARM_MOST 个（最近离开的），到 warmFor 的期限还没回来的丢掉。
- * 浏览器版从用户 2026-12-17 第 46 条起也有标签，照同一条规矩留。
- * - 会话摘下来（sessionStore attachSession 的 keepPrevious：不断开，只是不再是显示着的那一页，它说的状态不进顶栏）；换回来时挂上。
- *   离开时它照常回答了 prepare-close（navigation.ts 的 goTo），留着的时候不能操作（inert），没有字会在它里面等着。
- * - 它的事件流照旧开着：文件被别人改了它照常取进，要重新显示时（onReload）丢掉它，回来时重新载入。算在同一个地址最多 6 条连接里：
- *   工作台 1 条、显示着的 1 条、换的时候后台载入的 1 条、热页 1 条，还剩 2 条给别的请求，不随标签数涨。
- * - 它说的提示不显示（读者看不到它）；主题换了照常告诉它。标签关了、换了条目（tabsStore 里没有它的键了）、报告区拆掉时丢掉（移除，
- *   pagehide 里它照常存崩溃缓冲）。
+ * 热页（docs/workbench.md「Kept pages」）：刚离开的几页不移除，藏起来留着（data-warm），回去时直接换上，不重新载入，读者停在离开时那里。
+ * 0.5.3 及以前只留一个、只留还开在标签里的 Markdown；在侧栏里点来点去（只有一个标签）时一个都不留，每次都从头载入。
+ * - 留哪些（keepsPage）：Markdown 和 Gallery 文档的文档视图，连着、没有在等的字（没有在等停顿或正在保存、没有卡片、连得上服务、
+ *   文件没在外面改过）、没请过重新显示、不是换视图交接给它的只读页、不是原文降级页；而且页面自己会歇着（有 rest 这个命令：
+ *   src/editor/page/resting.mjs）。表格、文本、普通网页、自定义页没有，照旧移除：普通网页在里面的沙盒框里跑作者自己的脚本和声音，
+ *   外面停不下来；另外几种各有各的事件流，重新载入本来就快。
+ * - 留多少（keep.ts）：最多 5 个、合起来 4 万个元素；很重的（2 万个元素起）只留一个、一分钟。机器内存小时少留，分屏时不留（warmBudget 0）。
+ * - 留着的不占连接：页面歇下时关掉自己的事件流，由服务替它听着（src/server/page-rest.mjs；同一个地址最多 6 条连接）；动画、定时器、声音也停。
+ * - 回去时先问页面它还是不是文件现在的样子（rested）：文件、改名移动、页面块、图片、字体与布局，有一样变了，或者服务不认得它了（重启过），
+ *   就丢掉它、在后台重新载入，和没留过一样；读者看不到旧的闪一下。没变才换上，再叫醒它（wake：自己接着听）。
+ * - 从头开始的规矩不变（recall.ts）：该从头开始的那次不用留着的，重新载入。
+ * - 文件不在列表里了、改名或移动了、报告区拆掉时丢掉（移除，pagehide 里它照常存崩溃缓冲）。
  */
-const WARM_MOST = 1;
-const WARM_FOR = 10 * 60 * 1000;
-// 同为 1 MB，纯段落约 2,400 个元素，混合文档约 48,000 个（热页多占约 630 MB），密集表格约 120,000 个。
-// 只在切走时看一次页面规模。较重的页面留一分钟供来回对照，之后仍可从标签回到原位置。
-function warmFor(frame: HTMLIFrameElement) {
-  const count = frame.contentDocument?.getElementsByTagName('*').length ?? 0;
-  return count >= 20_000 ? 60_000 : WARM_FOR;
-}
 
 /**
  * 报告页的 iframe 由这里直接管理，不经 React（ReportFrame 一挂上就建一个，卸下时全部移除）。显示着的页面之外，
@@ -628,8 +625,11 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
   const recallHere = (slug: string) => recall(slug, isFocus() ? {} : { tab: splitStore.get().other?.tab });
   /** 读者在这一栏里做了什么（页面里按下、聚焦，页面转来快捷键、要打开链接、换视图）：分屏时它成为焦点栏（state/splitNav.ts focusPane；单栏什么也不做） */
   const focusHere = () => { if (!isFocus()) focusPane(pane); };
-  /** 现在能留几个热页：单栏 WARM_MOST，分屏 0 */
-  const warmMost = () => Math.min(WARM_MOST, warmBudget(splitStore.get()));
+  /** 现在能留多少热页：单栏照这台机器（keep.ts），分屏 0 个 */
+  const warmRoom = () => {
+    const room = roomNow();
+    return { ...room, most: warmBudget(splitStore.get(), room.most) };
+  };
   let shown: Page | null = null;
   let next: Next | null = null;
   /** 显示着的页面请过重新显示（它已经停下，不再保存）：换走它期间不理，回到它时再载入 */
@@ -643,7 +643,15 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
   let first = true;
   /** 重新显示的第一个页面最多等它这么久就显示 */
   let revealTimer = 0;
-  /** 留着的热页（见上 WARM_MOST），先离开的在前 */
+  /** 按下一行时先载入的那一页（press，state/ahead.ts）：点击成了就用它（apply），不然丢掉 */
+  let ahead: { slug: string; frame: HTMLIFrameElement; conn: SessionConnection } | null = null;
+  const dropAhead = () => {
+    if (!ahead) return;
+    ahead.conn.dispose();
+    ahead.frame.remove();
+    ahead = null;
+  };
+  /** 留着的热页（见上），先离开的在前 */
   let warm: Page[] = [];
   const isWarm = (frame: HTMLIFrameElement) => warm.some(page => page.frame === frame);
   /** 丢掉一个热页：断开会话，移除它的框 */
@@ -653,43 +661,86 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     page.conn.dispose();
     page.frame.remove();
   };
-  /** 标签关了、换了条目（tabsStore 变了时），文件不在了（进了回收站、文件夹移除了：工作区的列表里没有它，workspaceStore 变了时）的热页丢掉 */
+  /** 多出来的丢掉（keep.ts：先离开的先走） */
+  const fitWarm = () => {
+    for (const page of overRoom(warm.map(page => ({ page, count: page.count ?? 0 })), warmRoom())) dropWarm(page.page);
+  };
+  /** 等空下来再丢（最多一秒）：移除一页大的要几十到几百毫秒，不压在换上另一页的那一刻 */
+  const fitSoon = () => {
+    const idle: typeof window.requestIdleCallback | undefined = window.requestIdleCallback; // Safari 没有
+    if (idle) idle(fitWarm, { timeout: 1000 });
+    else window.setTimeout(fitWarm, 300);
+  };
+  /** 文件不在了（进了回收站、文件夹移除了：工作区的列表里没有它），或者改了名、移到了别处的热页丢掉（workspaceStore 变了时） */
   const trimWarm = () => {
     if (!warm.length) return;
-    const keys = new Set(tabsStore.get().tabs.map(tab => tabKey(tab.target)));
     const listed = workspaceStore.get().reports;
-    for (const page of [...warm]) if (!keys.has(page.slug) || !listed[keyEntry(page.slug)]) dropWarm(page);
+    for (const page of [...warm]) if (!listed[page.slug] || (listed[page.slug].rel ?? '') !== page.rel) dropWarm(page);
   };
-  /** 离开的这一页能不能留成热页（见上） */
-  const keepsWarm = (page: Page, to: string) => {
-    if (!warmMost() || asked || page.slug === to || isPageKey(page.slug) || keyFace(page.slug) || page.frame.hasAttribute('data-hand')) return false;
-    if (workspaceStore.get().reports[keyEntry(page.slug)]?.format !== 'markdown') return false;
-    if (!tabsStore.get().tabs.some(tab => tabKey(tab.target) === page.slug)) return false;
+  /** 一个页面现在说的（会话的快照） */
+  const saidBy = (page: Page) => {
     let now: SessionSnapshot | null = null;
     page.conn.subscribe(snapshot => { now = snapshot; })();
-    const said = now as SessionSnapshot | null;
-    if (!said?.connected || said.bar?.fallback) return false;
+    return now as SessionSnapshot | null;
+  };
+  /** 离开的这一页能不能留着（见上）；stopped：它请过重新显示 */
+  const keepsPage = (page: Page, to: string, stopped: boolean) => {
+    if (disposed || !warmRoom().most || stopped || page.slug === keyEntry(to) || isPageKey(page.slug) || keyFace(page.slug) || page.frame.hasAttribute('data-hand')) return false;
+    const format = workspaceStore.get().reports[page.slug]?.format;
+    if (format !== 'markdown' && format !== 'gallery-html') return false;
+    const said = saidBy(page);
+    if (!said?.connected || said.bar?.fallback || !said.commands.includes('rest')) return false;
     const { editing, pending, saving, offline, conflicts, changed } = said.flags;
     return editing && !pending && !saving && !offline && !conflicts && !changed;
   };
-  /** 离开的这一页留成热页：藏起来（和后台载入的一样透明、不接点击，不能操作），最近的在后面，多了丢最先离开的 */
+  /**
+   * 离开的这一页留着：藏起来（和后台载入的一样透明、不接点击，不能操作），大小定住（窗口、侧栏变宽时它不跟着重新排版），请它歇着；
+   * 它说不行（嵌着别人的网页，或者文件这时已经不是它显示的）就移除
+   */
   const warmUp = (page: Page) => {
-    page.frame.inert = true;
-    page.frame.setAttribute('data-pending', '');
-    page.frame.setAttribute('data-warm', '');
+    for (const same of warm.filter(each => each.slug === page.slug)) dropWarm(same);
+    const { frame } = page;
+    const { width, height } = frame.getBoundingClientRect();
+    frame.inert = true;
+    frame.setAttribute('data-pending', '');
+    frame.setAttribute('data-warm', '');
+    if (width && height) Object.assign(frame.style, { width: `${width}px`, height: `${height}px`, inset: '0 auto auto 0' });
     page.asked = undefined;
     page.view = null;
-    page.warmTimer = window.setTimeout(() => dropWarm(page), warmFor(page.frame));
+    page.count = frame.contentDocument?.getElementsByTagName('*').length ?? 0;
+    page.rel = workspaceStore.get().reports[page.slug]?.rel ?? '';
+    const inTab = tabsStore.get().tabs.some(tab => tabKey(tab.target) === page.slug);
+    page.warmTimer = window.setTimeout(() => dropWarm(page), keepFor(page.count, inTab, RECALL_FOR));
     warm.push(page);
-    while (warm.length > warmMost()) dropWarm(warm[0]);
+    page.resting = page.conn.command('rest', {}, 5000).then(answer => answer.ok);
+    void page.resting.then(rests => { if (!rests && warm.includes(page)) dropWarm(page); });
+    fitSoon();
   };
-  /** 换回一个热页：从热页里拿出来，当作已经画好的后台页（不再透明是在 swap 里），换上之前读者离开它的地方只用来放回焦点 */
-  const warmBack = (page: Page, hadFocus: boolean): Next => {
+  /** 从热页里拿出来（还藏着） */
+  const takeWarm = (page: Page) => {
     warm = warm.filter(each => each !== page);
     clearTimeout(page.warmTimer);
     page.frame.removeAttribute('data-warm');
     page.frame.title = view.dataset.title ?? page.frame.title;
-    return { slug: page.slug, frame: page.frame, conn: page.conn, hadFocus, stop: () => {}, timer: 0, line: document.createElement('div'), view: null, warm: true, back: recallHere(page.slug) };
+  };
+  /** 拿出来的热页还是不是文件现在的样子（页面去问服务；连不上服务时照样显示，和开着的页面一样）。没答上来：不算 */
+  const stillFresh = async (page: Page) => {
+    if (!(await page.resting)) return false;
+    const answer = await page.conn.command('rested', {}, 1500);
+    return answer.ok && (answer as { fresh?: boolean }).fresh === true;
+  };
+  /** 热页要显示了：大小照旧跟着报告区；大小变过、或者藏着的时候丢了滚动位置的，放回读者离开时那里 */
+  const unfreeze = (frame: HTMLIFrameElement, left: LeftView | null | undefined) => {
+    const before = frame.getBoundingClientRect();
+    Object.assign(frame.style, { width: '', height: '', inset: '' });
+    const now = frame.getBoundingClientRect();
+    const moved = Math.abs((frame.contentWindow?.scrollY ?? 0) - (left?.y ?? 0)) > 1;
+    if (left && (moved || Math.abs(before.width - now.width) > 0.5 || Math.abs(before.height - now.height) > 0.5)) placeAt(frame, left);
+  };
+  /** 换回一个热页：当作已经画好的后台页（不再透明是在 swap 里） */
+  const warmBack = (page: Page, left: LeftView): Next => {
+    takeWarm(page);
+    return { slug: page.slug, frame: page.frame, conn: page.conn, resting: page.resting, hadFocus: false, stop: () => {}, timer: 0, line: document.createElement('div'), view: null, warm: true, back: left };
   };
   /** 每个页面说过的底部面板占到离框底多高：显示着的那个的，加上框底到窗口底的距离，是提示条要让开的 */
   const rooms = new WeakMap<HTMLIFrameElement, number>();
@@ -704,20 +755,29 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     if (shown?.frame === frame) placeToast();
   };
 
-  /** 一页的 iframe：文件夹里的文档载入它的文件夹的运行时给的页面（previewUrl） */
-  const makeFrame = (slug: string, hidden: boolean, title: string, left: LeftView | null = null) => {
-    const frame = document.createElement('iframe');
+  /**
+   * 一页的 iframe：文件夹里的文档载入它的文件夹的运行时给的页面（previewUrl）。工作台打开时地址说的那一页，脚本来之前就在载入了
+   * （early/start.ts）：焦点栏的第一页就是它、直接显示（或回到读者的位置，那个框一开始就拿着同一个位置：另一个窗口移过来的标签）、没有别的要一开始
+   * 就交给页面的（换视图的交接、跟着另一栏）时用那个框，不然丢掉它。pressed：按下一行时先载入的（press）
+   */
+  const makeFrame = (slug: string, hidden: boolean, title: string, left: LeftView | null = null, pressed = false) => {
+    // 换视图交接给这一页的那一手（取走一次，B2）：页面照它定能不能编辑（shared/handover.mjs draftsGate）
+    const hand = isPageKey(slug) || pressed ? null : takeHand(slug);
+    // 同一个文件的另一种视图在另一栏写着（分屏 split-live）：这一页一开始就跟着（src/editor/page/split-follow.mjs roleGiven）
+    const follows = !isPageKey(slug) && splitRoleFor(pane, slug) === 'follow';
+    const early = isFocus() ? earlyPage((hidden && !left) || hand || follows ? null : previewUrl(slug), view, left) : null;
+    const frame = early ?? document.createElement('iframe');
     frame.className = 'report-frame';
     frame.title = title;
     if (hidden) frame.setAttribute('data-pending', '');
-    if (left) frame.setAttribute('data-view', JSON.stringify(left)); // 页面开始时取走（kept-view.mjs handedView）
-    // 换视图交接给这一页的那一手（取走一次，B2）：页面照它定能不能编辑（shared/handover.mjs draftsGate）
-    const hand = isPageKey(slug) ? null : takeHand(slug);
+    if (left && !early) frame.setAttribute('data-view', JSON.stringify(left)); // 页面开始时取走（kept-view.mjs handedView）；early 的已经给过了
     if (hand) frame.setAttribute('data-hand', JSON.stringify(hand));
-    // 同一个文件的另一种视图在另一栏写着（分屏 split-live）：这一页一开始就跟着（src/editor/page/split-follow.mjs roleGiven）
-    if (!isPageKey(slug) && splitRoleFor(pane, slug) === 'follow') frame.setAttribute('data-split-role', 'follow');
+    if (follows) frame.setAttribute('data-split-role', 'follow');
     frame.addEventListener('load', () => hearReader(frame));
-    frame.src = handedUrl(slug, hand);
+    if (early) { hearReader(early); return early; }
+    // 按下时先载入的（press）：编辑器等它真的打开了才开始，服务也不当作打开（src/editor/page/ahead.mjs）
+    if (pressed) frame.setAttribute('data-ahead', '');
+    frame.src = pressed ? `${previewUrl(slug)}?ahead` : handedUrl(slug, hand);
     view.append(frame);
     return frame;
   };
@@ -836,7 +896,7 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     clearTimeout(pending.timer);
     pending.stop();
     pending.line.remove();
-    if (rewarm && pending.warm && !disposed) { warmUp({ slug: pending.slug, frame: pending.frame, conn: pending.conn }); return; }
+    if (rewarm && pending.warm && !disposed && warmRoom().most) { warmUp({ slug: pending.slug, frame: pending.frame, conn: pending.conn }); return; }
     pending.conn.dispose();
     pending.frame.remove();
   };
@@ -847,17 +907,50 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
    * 等的时候报告区顶上有一条细线（写作偏好的对话框的那一条，.pref-loading）：0.3 秒还没换上才出来，快的时候什么也看不到；换上、丢掉时拿走
    */
   function load(slug: string, hadFocus: boolean, title: string, left: LeftView | null = null): Next {
-    const frame = makeFrame(slug, true, title, left);
+    const early = ahead?.slug === slug ? ahead : null;
+    if (early) ahead = null;
+    const frame = early?.frame ?? makeFrame(slug, true, title, left);
     if (!hadFocus) frame.setAttribute('data-no-focus', ''); // 焦点在别处（对话框、输入框）：它恢复光标时不把焦点抢过去
     const line = document.createElement('div');
     line.className = 'pref-loading report-loading';
     line.setAttribute('role', 'progressbar');
     line.setAttribute('aria-label', t('正在读取文档…'));
     view.append(line);
-    const pending: Next = { slug, frame, conn: connect(slug, frame), hadFocus, stop: () => {}, timer: 0, line, view: left };
+    const pending: Next = { slug, frame, conn: early?.conn ?? connect(slug, frame), hadFocus, stop: () => {}, timer: 0, line, view: left };
+    if (early) open(frame, title, left);
     pending.timer = window.setTimeout(() => void swapWhenLeft(pending), SWAP_TIMEOUT);
     if (slug !== shown?.slug) pending.stop = watchDrawn(frame, () => void swapWhenLeft(pending));
     return pending;
+  }
+
+  const sayOpened = (frame: HTMLIFrameElement) => {
+    try {
+      const win = frame.contentWindow as (Window & typeof globalThis) | null;
+      win?.dispatchEvent(new win.Event(OPENED));
+    } catch { /* 还没载入：它开始时看 data-ahead */ }
+  };
+  /** 按下时先载入的那一页真的打开了：交给它读者离开时的地方。它的编辑器等换上、画出来以后才开始（editNow），不和换上抢主线程；最多等半秒多 */
+  function open(frame: HTMLIFrameElement, title: string, left: LeftView | null) {
+    frame.title = title;
+    if (left) frame.setAttribute('data-view', JSON.stringify(left));
+    frame.setAttribute('data-ahead', 'open');
+    sayOpened(frame);
+    window.setTimeout(() => editNow(frame), 600);
+  }
+  /** 先载入的那一页的编辑器开始 */
+  function editNow(frame: HTMLIFrameElement) {
+    if (!frame.isConnected || !frame.hasAttribute('data-ahead')) return;
+    frame.removeAttribute('data-ahead');
+    sayOpened(frame);
+  }
+
+  /** 换回来的热页：还是文件现在的样子就换上，不然丢掉它、重新载入（旧的那一页还显示着，读者看不到它变） */
+  async function backWhenFresh(pending: Next) {
+    const fresh = await stillFresh(pending);
+    if (next !== pending) return;
+    if (fresh) return swapWhenLeft(pending);
+    drop(pending);
+    next = load(pending.slug, pending.hadFocus, view.dataset.title ?? '', pending.back ?? null);
   }
 
   // 要移除的旧页面先回答了 prepare-close（还在等的修改存好了，最多 1.5 秒），再换上；同一份重新显示时，
@@ -895,7 +988,7 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
   view.addEventListener('wheel', forwardWheel, { passive: false });
 
   function swap() {
-    const { slug, frame, conn, timer, stop, hadFocus, line, view: left, back } = next!;
+    const { slug, frame, conn, timer, stop, hadFocus, line, view: left, back, warm: kept } = next!;
     clearTimeout(timer);
     stop();
     line.remove();
@@ -903,18 +996,21 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     const old = shown;
     // 键盘这时在旧页面里（分屏里跟着的那一栏重新显示，读者在它还能操作的时候点进去打字：again 的 live）：换上的页面接着拿键盘
     const holding = Boolean(old) && document.activeElement === old!.frame;
-    // 旧页面留成热页（keepsWarm，在 asked 清掉之前看）：会话只摘下、不断开
-    const keep = old ? keepsWarm(old, slug) : false;
+    // 旧页面留着（keepsPage，在 asked 清掉之前看）：会话只摘下、不断开
+    const keep = old ? keepsPage(old, slug, asked) : false;
+    if (kept) unfreeze(frame, back);
     if (left) placeAt(frame, left); // 第一帧就在读者离开时那里
     frame.removeAttribute('data-pending');
     frame.inert = false;
+    if (frame.hasAttribute('data-ahead')) void painted(frame).then(() => editNow(frame));
     shown = { slug, frame, conn, view: left };
     asked = false;
     placeToast(); // 换上的页面说过的面板
     attachSession(keyEntry(slug), conn, { pane, keepPrevious: keep }); // 旧页面的会话随之断开（留成热页的只摘下）
     // 旧页面马上移除（它在 pagehide 里存崩溃缓冲、试最后一次保存）。试过先藏起来、画出新页面后再移除：
     // 量下来新页面并没有更早出现（差别在误差以内，要存的 prepare-close 已经存过），旧页面却多活一会儿，
-    // 占着一条连接（它的 EventSource；同一个地址最多 6 条），新页面的编辑器模块少一条连接下载。留成热页的除外（见上 WARM_MOST）
+    // 占着一条连接（它的 EventSource；同一个地址最多 6 条），新页面的编辑器模块少一条连接下载。留着的除外（见上「热页」）
+    if (kept) void conn.command('wake');
     if (old && keep) warmUp(old);
     else old?.frame.remove();
     if (!hadFocus && !holding) focusBack(frame, left ?? back);
@@ -941,7 +1037,7 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
   // 某个页面请工作台重新显示它（live：见 again）
   function reload(frame: HTMLIFrameElement, live = false) {
     if (disposed) return;
-    // 热页的文件变了、它要重新显示：丢掉，回到它的标签时重新载入
+    // 热页的文件变了、它要重新显示（还没歇下时）：丢掉，回到它时重新载入
     const kept = warm.find(page => page.frame === frame);
     if (kept) { dropWarm(kept); return; }
     if (shown?.frame === frame) {
@@ -963,16 +1059,59 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
   function clear() {
     if (next) { drop(next, { rewarm: true }); next = null; }
     if (!shown) return;
-    const old = shown;
+    const [old, stopped] = [shown, asked];
     shown = null;
     asked = false;
     old.frame.inert = true;
     old.frame.setAttribute('data-pending', '');
     placeToast();
     void left(old.conn).then(() => {
-      if (paneConnection(pane) === old.conn) detachSession(keyEntry(old.slug), { pane });
-      else old.conn.dispose();
-      old.frame.remove();
+      // 看的是网页、信息页：离开的这一页也留着（这期间又打开了它的，那一页是重新载入的，不留第二份）
+      const keep = shown?.slug !== old.slug && next?.slug !== old.slug && keepsPage(old, NONE, stopped);
+      if (paneConnection(pane) === old.conn) detachSession(keyEntry(old.slug), { pane, keep });
+      else if (!keep) old.conn.dispose();
+      if (keep) warmUp(old);
+      else old.frame.remove();
+    });
+  }
+
+  /**
+   * 第一个页面：直接显示，边载入边显示；工作台自己重新显示的那一页（kept）在后台载入，回到读者的位置、画好再显示（见上）；
+   * 回到读者离开它时那里的（left：中间显示的是扩展的条目）也在后台载入，画出来就放好、显示（和换上一样）
+   */
+  function showFirst(slug: string, left: LeftView | null, kept = false) {
+    const frame = makeFrame(slug, kept || Boolean(left), view.dataset.title ?? '', left);
+    if (!isFocus()) frame.setAttribute('data-no-focus', ''); // 分屏恢复时的另一栏：它自己恢复光标时不把键盘拿过去
+    if (kept || left) {
+      frame.setAttribute('data-no-focus', ''); // 光标等焦点回到页面时再回来
+      revealTimer = window.setTimeout(() => reveal(frame), SWAP_TIMEOUT);
+    }
+    shown = { slug, frame, conn: connect(slug, frame), view: left };
+    if (left) revealWatch = watchDrawn(frame, () => reveal(frame));
+    attachSession(keyEntry(slug), shown.conn, { pane });
+  }
+
+  /** 什么都没显示（信息页、网页）时回到一个热页：还是文件现在的样子就显示它，不然照第一个页面重新载入 */
+  function showWarm(page: Page, left: LeftView) {
+    takeWarm(page);
+    const { slug, frame, conn } = page;
+    shown = { slug, frame, conn, view: null, resting: page.resting };
+    attachSession(keyEntry(slug), conn, { pane });
+    void stillFresh(page).then(fresh => {
+      if (shown?.frame !== frame || disposed) return; // 又换走了：它在换上别的那一刻照旧留着或移除
+      if (!fresh) {
+        shown = null;
+        detachSession(keyEntry(slug), { pane });
+        frame.remove();
+        showFirst(slug, left);
+        return;
+      }
+      unfreeze(frame, left);
+      frame.removeAttribute('data-pending');
+      frame.inert = Boolean(next); // 正在换到另一份
+      void conn.command('wake');
+      placeToast();
+      focusBack(frame, left);
     });
   }
 
@@ -982,34 +1121,18 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     if (disposed) return;
     const kept = first && isFocus() && shownBefore(DOC, navigationType()) === slug && keepLeft(slug);
     first = false;
+    // 打开的是同一个文件的另一种视图（源码）：留着的文档视图不要了，读者的字从这里起由那一种视图写（shared/handover.mjs），回来时按交接重新载入
+    for (const page of warm.filter(each => each.slug !== slug && each.slug === keyEntry(slug))) dropWarm(page);
+    if (ahead && (ahead.slug !== slug || !shown)) dropAhead(); // 按下的是别的一行，或者没有可以叠在下面的页面
     if (slug === NONE) { clear(); return; }
-    const warmed = warm.find(page => page.slug === slug);
-    if (!shown && warmed) {
-      // 什么都没显示（信息页、网页）时回到一个热页：直接显示它
-      warm = warm.filter(each => each !== warmed);
-      clearTimeout(warmed.warmTimer);
-      warmed.frame.removeAttribute('data-warm');
-      warmed.frame.removeAttribute('data-pending');
-      warmed.frame.inert = false;
-      shown = { slug, frame: warmed.frame, conn: warmed.conn, view: null };
-      attachSession(keyEntry(slug), warmed.conn, { pane });
-      placeToast();
-      focusBack(warmed.frame, recallHere(slug));
-      return;
-    }
     if (!shown) {
-      // 第一个页面：直接显示，边载入边显示；工作台自己重新显示的那一页在后台载入，回到读者的位置、画好再显示（见上）；
-      // 回到读者离开它时那里的（中间显示的是扩展的条目）也在后台载入，画出来就放好、显示（和换上一样）
       const left = kept ? null : recallHere(slug);
-      const frame = makeFrame(slug, kept || Boolean(left), view.dataset.title ?? '', left);
-      if (!isFocus()) frame.setAttribute('data-no-focus', ''); // 分屏恢复时的另一栏：它自己恢复光标时不把键盘拿过去
-      if (kept || left) {
-        frame.setAttribute('data-no-focus', ''); // 光标等焦点回到页面时再回来
-        revealTimer = window.setTimeout(() => reveal(frame), SWAP_TIMEOUT);
+      const warmed = warm.find(page => page.slug === slug);
+      if (warmed && left) showWarm(warmed, left);
+      else {
+        if (warmed) dropWarm(warmed); // 该从头开始
+        showFirst(slug, left, kept);
       }
-      shown = { slug, frame, conn: connect(slug, frame), view: left };
-      if (left) revealWatch = watchDrawn(frame, () => reveal(frame));
-      attachSession(keyEntry(slug), shown.conn, { pane });
       return;
     }
     if (next?.slug === slug) return; // 已经在后台载入它
@@ -1022,15 +1145,31 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     }
     if (next) { drop(next, { rewarm: true }); next = null; }
     shown.frame.inert = true;
-    // 回到一个热页：它已经画好，旧页面回答了 prepare-close 就换上（swapWhenLeft），不重新载入
+    // 回到一个热页：它已经画好，文件没变过、旧页面回答了 prepare-close 就换上（backWhenFresh），不重新载入
+    const left = recallHere(slug);
     const back = warm.find(page => page.slug === slug);
-    if (back) {
-      next = warmBack(back, false);
-      void swapWhenLeft(next);
+    if (back && left) {
+      next = warmBack(back, left);
+      void backWhenFresh(next);
       return;
     }
-    next = load(slug, false, view.dataset.title ?? '', recallHere(slug));
+    if (back) dropWarm(back); // 该从头开始（recall.ts）：重新载入
+    next = load(slug, false, view.dataset.title ?? '', left);
   }
+
+  // 读者在一行上按下了（state/ahead.ts）：先载入它；松开成了点击，apply 用它，不然 release 丢掉。
+  // 按文件认，不按键认：同一个文件的另一种视图（源码）正显示着、正在换上时不先载入，那里刚打的字还没写进文件，先载入的是没有这些字的旧正文；
+  // 等点击照换视图的交接走（字交出来了才载入，takeHand）
+  const unpress = holdPresser(pane, {
+    press(slug) {
+      dropAhead();
+      if (disposed || !shown || splitStore.get().other || [shown, next, ...warm].some(page => page && fileOfKey(page.slug) === fileOfKey(slug))) return;
+      const frame = makeFrame(slug, true, view.dataset.title ?? '', null, true);
+      ahead = { slug, frame, conn: connect(slug, frame) };
+    },
+    release: dropAhead,
+    has: slug => [shown, next, ahead, ...warm].some(page => page?.slug === slug),
+  });
 
   // 读者离开显示着的那一页（打开的换成了别的）：在哪里记下（recall.ts）。在打开的一换就读，在 show 之前：打开网页链接时报告区
   // 跟着就藏起来（.off），藏起来的页面读不出它滚到了哪里。后台已经在载入另一份的，读者离开它时记过了
@@ -1049,15 +1188,15 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     if (next) void next.conn.command('theme', { theme: theme() });
     for (const page of warm) void page.conn.command('theme', { theme: theme() });
   });
-  // 标签关了、换了条目、文件不在了：它的热页丢掉
-  const unsubTabs = tabsStore.subscribe(trimWarm);
+  // 文件不在了、改名移动了：它的热页丢掉
   const unsubListed = workspaceStore.subscribe(trimWarm);
   // 进了分屏：不留热页（warmBudget 0），已有的丢掉
   // 这一页正在后台重新载入、原来拿着键盘，这时焦点换到了另一栏：它恢复光标时不把键盘拿过去（焦点又回来了，换上时照样给它，swap）
   // 进出分屏：页面转来的快捷键多出（少了）Ctrl/⌘+1、Ctrl/⌘+2，每个页面再告诉一次（keysToTell）
   let splitKeys = splitStore.get().other !== null;
   const unsubSplit = splitStore.subscribe(() => {
-    while (warm.length > warmMost()) dropWarm(warm[0]);
+    if (splitStore.get().other) dropAhead();
+    fitWarm();
     if (next?.hadFocus && !isFocus()) next.frame.setAttribute('data-no-focus', '');
     const now = splitStore.get().other !== null;
     if (now === splitKeys) return;
@@ -1105,7 +1244,8 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
       view.removeEventListener('wheel', forwardWheel);
       unsubNav();
       unsubTheme();
-      unsubTabs();
+      unpress();
+      dropAhead();
       unsubListed();
       unsubSplit();
       unsubTitle();

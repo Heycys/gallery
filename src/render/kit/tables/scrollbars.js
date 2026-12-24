@@ -25,12 +25,13 @@ export { setStyle };
 
 const global = globalThis;
 const MIN_THUMB = 28; // px: the least of every thumb Gallery draws (src/shared/scrollbar/style.mjs THUMB_LEAST; 24 until 2026-12-17)
-const scrollbars = new WeakMap(); // wrapper -> { node, table, frame, x, y, shown, axes, noted, reach, width, wide, queued, notes }
+const scrollbars = new WeakMap(); // wrapper -> { node, table, frame, x, y, shown, axes, noted, reach, width, wide, queued, notes, waits }
 
 // `notes: false`: what the frame hides is not said on it (writeNotes): a frame of a drawing whose columns scroll
 // by design (a database's table view), which gallery qa reads as no table of the document's. With it, `table` may be
 // any element whose size is what scrolls (a database's board, a row of columns): its right edge fades until its end.
-export function drawScrollbars(wrapper, table, {notes = true} = {}) {
+// `waits()`: whether its table's first layout is put off, which places them then.
+export function drawScrollbars(wrapper, table, {notes = true, waits = () => false} = {}) {
   if (scrollbars.has(wrapper)) return;
   // An exported view copy has none (ui.js); a layer left from an earlier run is taken over.
   let node = wrapper.querySelector(':scope > .doc-scrollbars');
@@ -61,7 +62,7 @@ export function drawScrollbars(wrapper, table, {notes = true} = {}) {
     if (!found) node.append(bar.element);
     return bar;
   };
-  const bars = {node, table, frame, y:rail('y'), x:rail('x'), shown, axes:{}, noted:'', reach:0, width:0, wide:false, queued:0, notes};
+  const bars = {node, table, frame, y:rail('y'), x:rail('x'), shown, axes:{}, noted:'', reach:0, width:0, wide:false, queued:0, notes, waits};
   scrollbars.set(wrapper, bars);
   // As it scrolls, only whether its right edge still fades is said again (data-more), read once a frame; the
   // thumbs follow the scroll by themselves.
@@ -76,10 +77,22 @@ export function drawScrollbars(wrapper, table, {notes = true} = {}) {
   // The frame's size and the table's (rows, widths, a Sheet or disclosure shown) set the thumbs. The
   // first layout places them (refreshLayout, which the table's mount queues), and the observer
   // does as it starts watching: nothing is placed before the table has its columns.
-  const observer = new ResizeObserver(() => placeScrollbars(wrapper));
-  observer.observe(wrapper);
-  observer.observe(table);
+  for (const element of [wrapper, table]) {
+    frameOf.set(element, wrapper);
+    watchSizes().observe(element);
+  }
 }
+
+// One observer of every frame's size and its table's (0.5.4; each frame had one of its own): those whose sizes changed in
+// one frame are all read before any is written, as the tables laid out in one frame are (measureScrollbars). A write between
+// two reads had the browser lay the page out for each: 200 tables of a 300 KB Markdown file, 500 ms. One whose table waits for
+// its first layout (layout.js putOff) is placed by that layout.
+const frameOf = new WeakMap(); // the element watched -> its frame
+let sizeObserver = null;
+const watchSizes = () => sizeObserver ??= new ResizeObserver(entries => {
+  const frames = new Set(entries.map(({target}) => frameOf.get(target)).filter(wrapper => wrapper && !scrollbars.get(wrapper).waits()));
+  for (const place of [...frames].map(wrapper => measureScrollbars(wrapper))) place?.();
+});
 
 // Each overflowing axis's rail and thumb. The track runs along the part of the edge that
 // scrolls: not the header row, a sticky first column or a header column (they stay), not the rounded corners, not the other

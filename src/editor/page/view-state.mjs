@@ -15,7 +15,8 @@ import { local } from "./storage.mjs";
 // height }, { open }), `own(element)` (the reader's, where it is not the file's, or null), `apply(element, state)` (what is kept of
 // it drawn, what does not fit passed over), `note(element)` (its file's state marked as it first shows, where the page cannot read
 // it again later: a disclosure's open), `attributes` (the page's attributes a change of it is seen by), `toggles` (seen by its
-// toggle event: a disclosure).
+// toggle event: a disclosure), `carry` (what of its look is of this opening alone, for the block someone else's write puts in its
+// place: a visual block's code shown).
 //
 // Kept under one key of localStorage, VIEW_STATE_KEY: { v: 1, docs: { [documentKey(slug)]: { [block key]: state } } }, the
 // document by its file's identity (documentKey: the folder and the file id, which a rename or a move keeps; the outline's and
@@ -117,7 +118,8 @@ export const blockKeyOf = (element, all) => blockKeysOf(all.includes(element) ? 
 /**
  * The reading state of the page of document `slug`, in `root` (its main): applied as it starts (the file's first, then what this
  * browser keeps), kept as the reader changes it (each change seen, written a moment later and as the page goes), applied to the
- * blocks someone else's write put in (arrived). Returns { arrived(element), persist(), stop() }.
+ * blocks someone else's write put in (arrived), and what is of this opening alone carried to the blocks it puts in place of
+ * others (hold). Returns { arrived(element), hold(), persist(), stop() }.
  */
 export function startViewState({ slug, root = document.querySelector("main"), storage = local } = {}) {
   const store = viewStateOf(slug, storage);
@@ -125,7 +127,7 @@ export function startViewState({ slug, root = document.querySelector("main"), st
   const seen = new WeakSet(); // the blocks applied (as the page started, or as a write put them in)
   let timer = null;
   let applying = false;
-  if (!root || READING.length === 0) return { arrived() {}, persist() {}, stop() {} };
+  if (!root || READING.length === 0) return { arrived() {}, hold: () => () => {}, persist() {}, stop() {} };
 
   const blocks = () => [...root.querySelectorAll(VIEW_BLOCKS)];
 
@@ -213,6 +215,35 @@ export function startViewState({ slug, root = document.querySelector("main"), st
   const gone = () => { if (timer !== null || Object.keys(store.all()).length > 0) persist(); };
   addEventListener("pagehide", gone);
 
+  // Before someone else's write is taken in: what each block's component carries of this opening alone (`carry`). Returns what
+  // gives it, once the write is in: a block gone from the page gives its own to the block put in that fits it best, one to one.
+  function hold() {
+    const were = blocks();
+    const taken = [];
+    for (const element of were) {
+      const carry = specOf(element)?.carry;
+      const what = carry?.take(element);
+      if (what) taken.push({ element, carry, what });
+    }
+    if (taken.length === 0) return () => {};
+    const before = new Set(were);
+    return () => {
+      const fresh = blocks().filter((element) => !before.has(element));
+      for (const { element, carry, what } of taken) {
+        if (element.isConnected) continue; // it stands where it did, what it shows with it
+        let heir = null;
+        let most = -1;
+        for (const each of fresh) {
+          const fits = specOf(each)?.carry === carry ? carry.fits(what, each) : -1;
+          if (fits > most) [heir, most] = [each, fits];
+        }
+        if (!heir) continue;
+        fresh.splice(fresh.indexOf(heir), 1);
+        carry.give(heir, what);
+      }
+    };
+  }
+
   applyNew(blocks());
 
   // The units someone else's write put in (page/commit.mjs: those a pull made of the file), applied together once it is done.
@@ -234,6 +265,7 @@ export function startViewState({ slug, root = document.querySelector("main"), st
       }
       arrivals.push(element, ...element.querySelectorAll(VIEW_BLOCKS));
     },
+    hold,
     /** Written now (the tests'; the page writes a moment after a change, and as it goes). */
     persist,
     stop() {

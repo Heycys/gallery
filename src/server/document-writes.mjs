@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { folderKey } from "../shared/folders.mjs";
+import { saysGone } from "../shared/there.mjs";
 
 // The disk writes of a document's file, the DocumentService's alone (./document-service.mjs; docs/folders.md "Writes", "Writing a data file"): a format plans, the service checks the plan's fence, the
 // place and the grant, and these write. Moved here in 1c out of the folder store (./folder-store.mjs write and splice, stages
@@ -342,34 +343,53 @@ export { moveNoReplace } from "../shared/files.mjs";
  * `root` down to it, nor the file itself, a link (a symbolic link; Node takes Windows' junction for one too), and the real path
  * of its folder the real path of `root` or inside it (a root that is a link itself, a folder the reader added so, followed). A
  * part that is not there (a file to be made, a folder gone) is no link: what is written there fails on its own. False for a
- * path outside `root`, and for a part whose look fails otherwise (EACCES: nothing known, nothing let through). The review of
+ * path outside `root`, and for a part whose look fails otherwise (EACCES: nothing known, nothing let through; `unsaid`: what is
+ * answered then, for who takes a file for gone on a no: ../shared/there.mjs). The review of
  * MF-3, its first: the folder scan never lists what is behind a link (folder-scan.mjs), but a folder of a document's path
  * swapped for a junction to one outside, before the watcher's batch takes it in, would have Gallery read and write the file
- * of the same name out there.
+ * of the same name out there. `dirs` (a Map, one question's over many files: ./texts-read.mjs): what a folder on the way
+ * answered is taken again for the files beside each other, for a second (DIRS_FOR); the file itself is always looked at.
  */
-export async function reachedPlainly(root, target, { platform = process.platform } = {}) {
+export async function reachedPlainly(root, target, { platform = process.platform, unsaid = false, dirs = null } = {}) {
   const base = path.resolve(root);
   const absolute = path.resolve(target);
   const relative = path.relative(base, absolute);
   if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return false;
+  const dir = path.dirname(relative);
+  let way = dirs?.get(dir);
+  if (!way || way.until < Date.now()) {
+    way = { until: Date.now() + DIRS_FOR, said: folderPlainly(base, dir === "." ? "" : dir, platform) };
+    dirs?.set(dir, way);
+  }
+  const said = await way.said;
+  if (said !== true) return said === null ? unsaid : false;
+  try {
+    return !(await fs.lstat(absolute)).isSymbolicLink();
+  } catch (error) {
+    return saysGone(error) ? true : unsaid;
+  }
+}
+const DIRS_FOR = 1000;
+// reachedPlainly of a folder's own part of the way (`dir` from `base`, "" itself): true, false, or null where the disk does not say.
+async function folderPlainly(base, dir, platform) {
   let at = base;
-  for (const part of relative.split(path.sep)) {
+  for (const part of dir ? dir.split(path.sep) : []) {
     at = path.join(at, part);
     let stat;
     try {
       stat = await fs.lstat(at);
     } catch (error) {
-      if (error.code === "ENOENT" || error.code === "ENOTDIR") break;
-      return false;
+      if (saysGone(error)) break;
+      return null;
     }
     if (stat.isSymbolicLink()) return false;
   }
   let real;
   let realRoot;
   try {
-    [real, realRoot] = await Promise.all([fs.realpath(path.dirname(absolute)), fs.realpath(base)]);
+    [real, realRoot] = await Promise.all([fs.realpath(path.join(base, dir)), fs.realpath(base)]);
   } catch (error) {
-    return error.code === "ENOENT" || error.code === "ENOTDIR";
+    return saysGone(error) ? true : null;
   }
   const [inner, outer] = [folderKey(real, platform), folderKey(realRoot, platform)];
   return inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);

@@ -6,6 +6,7 @@ import path from "node:path";
 import { browserSaid, openBrowser } from "./browser-open.mjs";
 import { distribution, packageRoot, projectRoot, release, viteConfigFile } from "../shared/paths.mjs";
 import { serviceLocation } from "../shared/service-location.mjs";
+import { openFactsOf } from "../shared/open-facts.mjs";
 import { findPreviewServer, galleryVersion, portIsFree, previewServerFor, readAnnouncement } from "../shared/preview-server.mjs";
 
 // Commands reuse the sole service announced in <data>/server.json. When none answers, start
@@ -91,9 +92,7 @@ export async function openFacts(result) {
   };
   const [info, about, announced] = await Promise.all([ask("/__gallery/workspace/info"), ask("/__gallery/about"), readAnnouncement({ ask: false }).catch(() => null)]);
   const pid = info?.server?.pid ?? result.pid ?? null;
-  return {
-    ok: true,
-    address: addressOf(result.port),
+  return openFactsOf({
     port: result.port,
     pid,
     keeper: announced?.pid === pid && Number.isInteger(announced?.keeper) ? announced.keeper : null,
@@ -104,7 +103,7 @@ export async function openFacts(result) {
     replaced: result.replaced ?? null,
     movedFrom: result.movedFrom ?? null,
     data: info?.server?.data ?? layout.data,
-  };
+  });
 }
 /** gallery open --json's line when it fails: { ok: false, reason, message }, exit 1. */
 export function openFailed(reason, message) {

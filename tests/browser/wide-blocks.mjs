@@ -385,7 +385,7 @@ export const wideBlockScenarios = {
       await page.goto(`${t.home()}#${t.link("wideb")}`, { waitUntil: "load" });
       await page.waitForFunction((shown) => {
         const frame = document.querySelector("iframe.report-frame:not([data-pending])");
-        return frame?.getAttribute("src") === shown && frame.contentDocument?.querySelector("[data-doc-ready]") && frame.contentDocument.querySelector("html[data-ge-save]");
+        return frame?.getAttribute("src")?.replace("?ahead", "") === shown && frame.contentDocument?.querySelector("[data-doc-ready]") && frame.contentDocument.querySelector("html[data-ge-save]");
       }, { timeout: 20000 }, shown);
       await t.sleep(600);
     };

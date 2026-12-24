@@ -531,7 +531,7 @@ const withPlain = createFormatRegistry([...galleryFormats.adapters, plainText], 
   };
   assert.deepEqual(await callers(/createEditEngine\(/), ["editor/service.mjs", "server/document-service.mjs"], "an edit engine is made by the DocumentService alone (no runtime makes its own)");
   assert.deepEqual(await callers(/\bspliceFile\(/), ["server/document-service.mjs", "server/document-writes.mjs"], "a data file's bytes written by the DocumentService alone");
-  assert.deepEqual(await callers(/\bwriteWhole\(/), ["server/document-service.mjs", "server/document-writes.mjs", "server/folder-store.mjs"], "a whole text over a user's file: the service's, and the store's for the folder's own files (which refuses a document's)");
+  assert.deepEqual(await callers(/\bwriteWhole\(/), ["server/document-service.mjs", "server/document-writes.mjs", "server/folder-store.mjs", "server/picture-write.mjs"], "a whole file over a user's file: the service's, the store's for the folder's own files (which refuses a document's), and a picture turned or cropped (0.5.4: a png, jpeg or webp by its name and its bytes, never a document)");
 }
 
 // ---------- the version's four parts ----------

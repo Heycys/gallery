@@ -186,7 +186,8 @@ export function createFrontBar({ slug, token = null, readonly = false, isEditing
     else delete more.dataset.diff;
   }
   const sizes = typeof ResizeObserver === "function" ? new ResizeObserver(() => fitFront()) : null;
-  document.fonts?.ready.then(() => fitFront());
+  // Fonts still loading say so as they come in. (Not document.fonts.ready: once it has resolved, reading it has the browser
+  // work out the whole page's styles and layout there and then, 250 ms on 300 KB of Markdown as the editor starts.)
   document.fonts?.addEventListener?.("loadingdone", () => fitFront());
   // The type's size and the page's look (字号, 字体与布局) change the line's room as much as the window does.
   new MutationObserver(() => requestAnimationFrame(fitFront)).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-doc-theme", ...Object.values(LOOK_ATTRIBUTES)] });

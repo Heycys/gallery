@@ -12,6 +12,7 @@ import { SearchModal } from './features/search/SearchModal';
 import { TransferHost } from './features/transfer/TransferDialogs';
 import { AgentSendHost } from './features/annotate/AgentSend';
 import { WritingPreferencesHost } from './features/preferences/WritingPreferences';
+import { followCopies } from './features/preferences/copies-state';
 import { followUpdateCheck } from './features/preferences/update-check';
 import { PresentationHost } from './features/present/Presentation';
 import { IsolatedPreviewHost } from './features/isolated/IsolatedPreview';
@@ -78,6 +79,8 @@ export function App() {
     const unfollowUpdates = followUpdates();
     // 设置旁的更新入口。长时间在前台或回到这个标签页时，每小时至多查一次本地缓存。
     const unfollowUpdateCheck = followUpdateCheck();
+    // 桌面版和命令行的版本不一样时，设置旁的提醒：文档画出来、浏览器空下来以后问一次（features/preferences/copies-state.ts）
+    const unfollowCopies = followCopies();
     // 桌面版的窗口里：关窗口、退出之前先交出还在等的修改；菜单的「新建文档」「添加文件夹…」「检查更新…」（desktop.ts）；浏览器里什么都不做
     const unfollowDesktop = followDesktop();
     // 别的标签页、桌面版的别的窗口换了界面的语言（设置 › 语言）：这一页也照新的语言重新载入（workspace/commands.ts followLanguage）
@@ -91,6 +94,7 @@ export function App() {
       unfollow();
       unfollowUpdates();
       unfollowUpdateCheck();
+      unfollowCopies();
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('beforeunload', onBeforeUnload);
     };

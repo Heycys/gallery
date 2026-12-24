@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { openFolder } from "./folder-env.mjs";
 import { ORDER_MOST, moveKeys, moveSteps } from "../../src/server/folder-order.mjs";
-import { LEVEL_KEYS_MOST, LEVEL_PAGE_MOST, createLevelPages, levelAsked } from "../../src/server/folder-level-pages.mjs";
+import { LEVEL_FIND_MOST, LEVEL_KEYS_MOST, LEVEL_PAGE_MOST, createLevelPages, levelAsked } from "../../src/server/folder-level-pages.mjs";
 import { byName } from "../../src/server/folder-entries.mjs";
 
 // ④ of the 0.5.2 file tree's plan, the server's half (docs/folders.md "A level by pages"): a level of either view a page at a time
@@ -131,7 +131,9 @@ const drawnKeys = (level) => [
 {
   const ask = (query) => levelAsked(new URLSearchParams(query));
   assert.deepEqual(ask(""), { ok: true, view: "documents", dir: "", start: 0, limit: 200, keys: false, version: null, find: null });
-  assert.deepEqual(ask("view=all&dir=a/b&start=400&limit=50&version=v.1&find=dir:a/b/c"), { ok: true, view: "all", dir: "a/b", start: 400, limit: 50, keys: false, version: "v.1", find: "dir:a/b/c" });
+  assert.deepEqual(ask("view=all&dir=a/b&start=400&limit=50&version=v.1&find=dir:a/b/c"), { ok: true, view: "all", dir: "a/b", start: 400, limit: 50, keys: false, version: "v.1", find: ["dir:a/b/c"] });
+  assert.deepEqual(ask("find=dir:a&find=&find=doc:x").find, ["dir:a", "doc:x"], "several: the first that is there (0.5.4)");
+  assert.equal(ask(Array.from({ length: LEVEL_FIND_MOST + 1 }, (_, at) => `find=dir:${at}`).join("&")).reason, "find");
   assert.equal(ask("view=tree").reason, "view");
   assert.equal(ask("fields=all").reason, "fields");
   for (const bad of ["start=-1", "start=1.5", "limit=0", `limit=${LEVEL_PAGE_MOST + 1}`, "limit=x"]) assert.equal(ask(bad).reason, "page", bad);
@@ -208,6 +210,8 @@ const drawnKeys = (level) => [
     assert.deepEqual([found.status, found.body.index, found.body.version], [200, index, paged.version], `found at ${index}`);
   }
   assert.equal((await at.get("/__gallery/folder/level?view=documents&dir=&find=doc:aaaaaaaaaaaaaaaaaaaaaaaaaa")).status, 404);
+  const several = (await at.get(`/__gallery/folder/level?view=documents&dir=&find=doc:aaaaaaaaaaaaaaaaaaaaaaaaaa&find=${encodeURIComponent(drawn[4000])}&find=${encodeURIComponent(drawn[3])}`)).body;
+  assert.deepEqual([several.index, several.key], [4000, drawn[4000]], "of several, the first that is there, not the first in the level");
   assert.equal((await at.get("/__gallery/folder/level?view=documents&dir=&find=dir:报告")).body.index, drawn.indexOf(`doc:${report.id}`), "a page's subpages' folder found as its page's row");
   const appendix = at.idOf("报告/附录.md");
   const where = (await at.get(`/__gallery/folder/where?view=documents&key=doc:${appendix}`)).body;

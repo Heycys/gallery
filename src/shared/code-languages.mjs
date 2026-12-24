@@ -4,14 +4,12 @@
 // pasted from Notion (the page editor's clipboard/import/to-blocks.mjs) and the editor's tests.
 
 /**
- * In the order the language menu lists them; id: what data-language holds; words: what finds it. `gallery` is the visual block
- * (可视化块, 0.5.2): a code block of that language whose code is empty or starts with `<` the kit draws as HTML, CSS and SVG
- * (src/render/kit/visual.js); its code is colored as HTML. Only a block's own data-language says it, never 自动识别 (no title's
- * extension, no look of its code: code-grammars.mjs autoLanguage).
+ * In the order the language menu lists them; id: what data-language holds; words: what finds it. The words of a visual block's
+ * fence (visualLanguage, below) are none of them (the user, 2026-12-22: 语法就语法): such a block's code is HTML, and the header
+ * and the menu name it so.
  */
 export const LANGUAGES = [
   { id: 'text', name: '纯文本', words: 'text plain txt 纯文本 chunwenben cwb' },
-  { id: 'gallery', name: '可视化块', words: 'gallery 可视化 keshihua ksh visual' },
   { id: 'bash', name: 'Bash', words: 'bash shell sh zsh shellscript' },
   { id: 'css', name: 'CSS', words: 'css' },
   { id: 'html', name: 'HTML', words: 'html htm' },
@@ -42,13 +40,24 @@ export const languageId = (name) => {
 /** Whether the kit knows a language by this name. */
 export const knownLanguage = (name) => LANGUAGES.some((language) => language.id === languageId(name));
 
-/** The language of a visual block (可视化块): what its data-language holds, any case. */
+/**
+ * The language of a visual block (可视化块, 0.5.2): a code block whose data-language (any case; a Markdown fence ```gallery) says
+ * its code is HTML, CSS and SVG to be drawn as a card (src/render/kit/visual.js), its code colored as HTML.
+ */
 export const VISUAL_LANGUAGE = 'gallery';
-/** Whether a language (any case) is the visual block's. */
-export const visualLanguage = (name) => languageId(name) === VISUAL_LANGUAGE;
+/**
+ * The language of an AI answer's card kept as it was written (```gallery-card, as a paste leaves one its HTML does not hold all
+ * of): drawn as a visual block where the converter reads it (src/shared/visual/cards.mjs convertCard), its file as it is.
+ */
+export const CARD_LANGUAGE = 'gallery-card';
+/**
+ * Whether a language (any case) is one of a visual block's two: its block shows as its card until the reader asks for its code.
+ * Only a block's own data-language says one, never 自动识别 (no title's extension, no look of its code: code-grammars.mjs autoLanguage).
+ */
+export const visualLanguage = (name) => [VISUAL_LANGUAGE, CARD_LANGUAGE].includes(languageId(name));
 
 /**
- * The language code looks like: one of LANGUAGES but text and gallery (HTML looks like HTML), or null when it looks like none of them
+ * The language code looks like: one of LANGUAGES but text, or null when it looks like none of them
  * (or is too short to tell). What a code block without a language of its own is highlighted as.
  */
 export function guessLanguage(text) {

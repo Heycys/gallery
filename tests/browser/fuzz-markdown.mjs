@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { hashOf } from "../../src/editor/source.mjs";
 import { view } from "../../src/formats/markdown/index.mjs";
+import { unopenedCode } from "./fuzz-codes.mjs";
 
 // `npm run test:fuzz -- <seed> <count> <steps> --markdown` (stage P3a of the local folders;
 // docs/testing.md "Editing at random"): a local folder's Markdown note made at random (headings, paragraphs, lists, a
@@ -10,8 +11,9 @@ import { view } from "../../src/formats/markdown/index.mjs";
 // Backspace, the caret moved to another block, undo and redo, Ctrl+S or a pause), and between the steps writes outside
 // (as an Agent, Obsidian or git writes the whole file): a few lines given words of their own (e1y, e2y…), a block taken
 // out, two blocks swapped, the whole written again changed in one line, an old copy of the file from a few steps before
-// written over it, the file emptied and written whole a moment later (stage P3b: a writer that truncates first). What
-// must hold:
+// written over it, the file emptied and written whole a moment later (stage P3b: a writer that truncates first). Halfway and
+// after the last step, by a generator of its own (the steps are a seed's as they were), one step more on a code block no press
+// has opened (0.5.4, fuzz-codes.mjs): something done around it, saved, then a word typed in its code. What must hold:
 //   - the file always reads as Markdown (its view made), its units' shadow ids never twice (the page served, the table);
 //   - every word of the reader's an old copy took out of the file is held on a card or back in the file, once the page
 //     has heard the write (its revert check: 恢复我的 / 用文件里的);
@@ -243,8 +245,9 @@ function shape() {
       if (child.closest("[data-doc-dev]") || child.matches("header, script, style, .doc-code-fold, .doc-code-tools, .doc-visual, .doc-visual-note, .ge-conflicts, .ge-note-layer")) continue; // (a 可视化块's picture: the kit's, none of the file's)
       const tag = child.localName;
       if (["p", "h1", "h2", "h3", "h4", "li", "pre"].includes(tag)) {
-        // (A code block's gutter, the editor's, drawn once the block is edited: none of its words.)
-        const own = [...child.childNodes].filter((kid) => !(kid.nodeType === 1 && (kid.matches(HELD) || kid.matches("[data-doc-dev]")))).map((kid) => kid.textContent).join("").replace(/\xa0/g, " ").replace(/\s+/g, " ").trim();
+        // (A code block's gutter, the editor's, drawn once the block is edited: none of its words. Its white space neither: the
+        // lines the kit draws of one not opened have no line breaks between them.)
+        const own = [...child.childNodes].filter((kid) => !(kid.nodeType === 1 && (kid.matches(HELD) || kid.matches("[data-doc-dev]")))).map((kid) => kid.textContent).join("").replace(/\xa0/g, " ").replace(/\s+/g, tag === "pre" ? "" : " ").trim();
         const kids = walk(child);
         const look = tag === "li" || tag === "pre" ? "" : [...child.classList].filter((name) => /^doc-(?:align-(?:center|right)|indent-[1-8])$/.test(name)).sort().join(" ");
         if (own || kids.length) out.push(`${tag}${look ? `{${look}}` : ""}:${own}${kids.length ? `[${kids.join(",")}]` : ""}`);
@@ -979,7 +982,33 @@ export async function markdownSession(t, seed, steps = 40, { source = false, not
 
   const claimed = new Set(); // the reader's words cards saying a block was deleted outside showed, checked once each
   await into(0.5, false);
+  const codes = generator(seed * 6007 + 29);
+  let coded = 0;
+  const codeStep = async () => {
+    let op;
+    try {
+      op = await unopenedCode(t, codes, {
+        word: () => {
+          const word = nextWord();
+          typed.push(word.trim());
+          return word;
+        },
+        touch,
+        unsure: () => { unsure = true; },
+      });
+    } catch (error) {
+      op = `code failed: ${error.message}`;
+      await t.ready().catch(() => {}); // a page shown anew meanwhile
+    }
+    if (op === null) return; // none on the page
+    if (op.endsWith("typed in")) coded += 1;
+    ops.push(op);
+    snapshots.push(await read());
+    const errors = pageErrors();
+    if (errors.length > 0) problem ??= `a page error after ${op}: ${errors.join(" | ")}`;
+  };
   for (let step = 0; step < steps && !problem; step++) {
+    if (step === Math.floor(steps / 2)) await codeStep();
     const noting = annotating && random() < 0.2; // --notes: a step of 批注 (one more draw)
     const roll = random();
     let op;
@@ -1060,6 +1089,8 @@ export async function markdownSession(t, seed, steps = 40, { source = false, not
     const errors = pageErrors();
     if (errors.length > 0) problem ??= `a page error after step ${step} (${op}): ${errors.join(" | ")}`;
   }
+
+  if (!problem) await codeStep();
 
   // The end: everything saved or held.
   if (!problem) {
@@ -1159,6 +1190,7 @@ export async function markdownSession(t, seed, steps = 40, { source = false, not
   if (annotating && !problem) await notesAtEnd();
   if (loads > 0) notes.push(`the page loaded again ${loads} time(s)`);
   notes.push(`${counted.kept} commit spans held to their untouched units' bytes, ${counted.dropped} saved words an old copy took out`);
+  notes.push(`${coded} code block(s) no press had opened typed in`);
   if (source) notes.push(`${sourced} word(s) typed in the source view`);
   return { problem, ops, file: (await read()).replace(/\n/g, "⏎"), notes };
 }

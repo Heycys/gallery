@@ -10,6 +10,7 @@ import { createProjects } from "./projects.mjs";
 import { installShippedIconThemes } from "./icon-themes.mjs";
 import { devServes } from "./request-guard.mjs";
 import { sourceWatched } from "./app-routes.mjs";
+import { earlyScript, withEarlyScript } from "../workbench/early-script.mjs";
 
 // The Vite dev-server plugin of npm run dev:local and of the servers the gallery commands start in a
 // source checkout (src/cli/server-process.mjs): the service's routes (./projects.mjs: the app host and the folders' runtimes,
@@ -51,11 +52,15 @@ export function reportPreview() {
       // What this server is: one a gallery command started (GALLERY_SERVER_KIND=cli, src/cli/server-process.mjs),
       // which gallery stop stops, or npm run dev's, stopped where it runs.
       const kind = process.env.GALLERY_SERVER_KIND === "cli" ? "cli" : "dev";
+      // The page's first script (../workbench/early-script.mjs), bundled at the first page asked for, again when a file of it changed.
+      let early = null;
+      const earlyText = () => (early ??= earlyScript({ minify: false }).catch((error) => { early = null; throw error; }));
+      server.watcher.on("all", (event, file) => { void early?.then(({ files }) => { if (files.includes(path.resolve(file))) early = null; }, () => {}); });
       const routes = createProjects({
         logger: server.config.logger,
         kind,
         // The workbench's page, Vite's way (/@vite/client and the React refresh preamble added).
-        workbenchPage: async (url, request) => server.transformIndexHtml(url, await fs.readFile(workbenchPage, "utf8"), request.originalUrl),
+        workbenchPage: async (url, request) => server.transformIndexHtml(url, withEarlyScript(await fs.readFile(workbenchPage, "utf8"), (await earlyText()).text), request.originalUrl),
         closeServer: async () => {
           server.httpServer?.closeAllConnections?.();
           await server.close();

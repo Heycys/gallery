@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import nodeFs from "node:fs";
 import fs from "node:fs/promises";
-import nodeModule from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { isFileId, isFolderId, newFileId, newFolderId, nativeIdOf } from "../../src/core/ids.mjs";
@@ -12,6 +11,7 @@ import { isPlace } from "../../src/core/documents/place.mjs";
 import { STATE_KINDS } from "../../src/core/documents/state.mjs";
 import { createDocumentStates } from "../../src/server/document-states.mjs";
 import { MISSING_KEPT, contentEvidence, createFileRegistry, evidenceAt, probeCase } from "../../src/server/file-registry.mjs";
+import { openRegistryStoreSync } from "../../src/server/registry-store.mjs";
 import { scanFolder } from "../../src/server/folder-scan.mjs";
 import { openFolderStore } from "../../src/server/folder-store.mjs";
 import { migrateAlone, migrateFolderState, needsFolderMigration } from "../../src/server/state-migration.mjs";
@@ -22,6 +22,8 @@ import { pageId, pagesOfLink } from "../../src/shared/page-links.mjs";
 import { folderProjectId } from "../../src/shared/project-id.mjs";
 import { serviceLocation } from "../../src/shared/service-location.mjs";
 import { withLock } from "../../src/shared/file-lock.mjs";
+import { changeOnDisk, recordsOnDisk } from "../registry-records.mjs";
+import { SYSTEM_TEMP } from "../sweep-temp.mjs";
 
 // Stage 1b: the path
 // service, the FolderRegistry (random ids kept, real paths, no folder in another, aliases told, a folder moved known by its
@@ -32,7 +34,8 @@ import { withLock } from "../../src/shared/file-lock.mjs";
 // (its record, done again harmlessly, taken up after a cut, only while no server runs, its data come back moved too). The
 // review of 1b (H1, H2, M1 to M6, L1 to L9) is checked case by case below, each where its system is.
 
-const temporary = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-file-registry-")));
+// (In the system's temporary folder, the user's own: elsewhere Windows may refuse to make a folder tell case apart, and says so with exit code 0.)
+const temporary = removedAtExit(await fs.mkdtemp(path.join(SYSTEM_TEMP, "gallery-file-registry-")));
 const write = async (file, text) => {
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, text);
@@ -231,7 +234,7 @@ try {
   const record = registry.get(a);
   assert.deepEqual([record.folderId, record.relativePath, record.format, record.state], [folder, "a.md", "markdown", "present"]);
   assert.ok(record.evidence.size === 4 && record.evidence.ino && record.evidence.dev && Number.isFinite(record.evidence.mtimeMs), "its evidence: size, time, inode, device");
-  assert.ok(nodeFs.existsSync(path.join(data, "folders", folder, "files.json")), "kept in the folder's shard (folders/<folder id>/files.json)");
+  assert.equal(recordsOnDisk(data, folder)[a]?.relativePath, "a.md", "written down among the folder's (<data>/files.db)");
   assert.equal(nodeFs.existsSync(path.join(notes, ".gallery")), false, "nothing in the user's folder");
   assert.ok(isPlace(registry.placeOf(a)) && registry.placeOf(a).sourcePath === file("a.md") && registry.placeOf(a).resourceRoot === canonicalRoot(notes), "its place: from its folder's root (the FolderRegistry's) and its path");
 
@@ -356,20 +359,21 @@ try {
   // Evidence alone kept in memory, written within a few seconds and as the registry closes.
   registry.touch(late.fileId, { sha256: "0".repeat(64) });
   await registry.flush();
-  assert.equal(JSON.parse(await fs.readFile(path.join(data, "folders", folder, "files.json"), "utf8")).files[late.fileId].evidence.sha256, "0".repeat(64));
-  // A shard that does not read, and none before it: set aside, never written over; its folder's files found again as new ones.
+  assert.equal(recordsOnDisk(data, folder)[late.fileId].evidence.sha256, "0".repeat(64));
+  // A files.json of 0.5.3 that does not read, and none before it: put away, never written over; its folder's files found again as new ones.
   {
     const broken = path.join(temporary, "broken-data");
     await write(path.join(broken, "folders", folder, "files.json"), "{not json");
     const fresh = createFileRegistry({ data: broken, logger: quiet });
     assert.deepEqual(fresh.records(folder), []);
-    assert.ok((await fs.readdir(path.join(broken, "folders", folder))).some((name) => name.startsWith("files.json.unread-")), "kept beside");
+    assert.equal(await fs.readFile(path.join(broken, "folders", folder, "files.json.before-0.5.4"), "utf8"), "{not json", "kept beside");
+    await fresh.close();
   }
-  // A loose file (opened by itself): its own shard, by its absolute path; its place's root the assets/ beside it (2b: 6.9's smallest scope).
+  // A loose file (opened by itself): a record of no folder, by its absolute path; its place's root the assets/ beside it (2b: 6.9's smallest scope).
   const loose = path.join(temporary, "loose.md");
   await write(loose, "loose\n");
   const looseRecord = await registry.register({ folderId: null, relativePath: loose, evidence: await evidenceAt(loose), format: "markdown" });
-  assert.ok(nodeFs.existsSync(path.join(data, "loose", "files.json")) && registry.at(null, loose).fileId === looseRecord.fileId);
+  assert.ok(recordsOnDisk(data)[looseRecord.fileId]?.relativePath === loose && registry.at(null, loose).fileId === looseRecord.fileId);
   assert.equal(registry.placeOf(looseRecord.fileId).resourceRoot, path.join(temporary, "assets"), "the smallest scope: itself and the assets/ beside it");
   assert.equal(registry.placeOf(looseRecord.fileId).baseDir, temporary, "its references read from its folder");
 
@@ -641,56 +645,53 @@ try {
     await withLock(lockFile, async () => {});
     assert.ok(Date.now() - started < 2000, "untouched for minutes: taken over");
 
-    // A shard another process wrote under it (its lock taken from a hung holder) while this one's stamp of it did not change:
-    // the write over a text not read is refused, the shard read again, the change made again; both changes kept.
+    // Another process's write between what a change was worked out of and its own write (a record it was worked out of renamed): that one is
+    // refused, the other's taken in, the change made again; both changes kept. (One of other files alone: file-registry-mend.mjs.)
     const warned = [];
-    const b = await bench("m2", { logger: { warn: (line) => warned.push(line), info() {} } });
+    let between = null; // (what comes in just before the next write)
+    const open = (options) => {
+      const store = openRegistryStoreSync(options);
+      return Object.create(store, { write: { value: async (changes) => (await between?.(), store.write(changes)) } });
+    };
+    const b = await bench("m2", { logger: { warn: (line) => warned.push(line), info() {} }, open });
     await write(b.at("a.md"), "a\n");
     await b.sync();
-    const shardPath = path.join(b.data, "folders", b.folderId, "files.json");
-    const realStat = nodeFs.statSync;
-    nodeFs.statSync = (target, ...rest) => (path.resolve(String(target)) === path.resolve(shardPath) ? { size: 1, mtimeMs: 1 } : realStat(target, ...rest));
-    nodeModule.syncBuiltinESMExports();
-    try {
-      await b.reg.register({ folderId: b.folderId, relativePath: "one.md" });
-      const theirs = JSON.parse(await fs.readFile(shardPath, "utf8"));
-      const foreign = newFileId();
-      theirs.files[foreign] = { relativePath: "theirs.md", format: "markdown", evidence: {}, state: "present", nativeId: null, created: new Date().toISOString(), revision: "000000000000" };
-      await fs.writeFile(shardPath, `${JSON.stringify(theirs, null, 1)}\n`);
-      await b.reg.register({ folderId: b.folderId, relativePath: "two.md" });
-      const after = JSON.parse(await fs.readFile(shardPath, "utf8"));
-      assert.deepEqual(Object.values(after.files).map((each) => each.relativePath).sort(), ["a.md", "one.md", "theirs.md", "two.md"], "the other process's record and this one's change, both");
-      assert.ok(warned.some((line) => line.includes("written by another process meanwhile")), "said");
-    } finally {
-      nodeFs.statSync = realStat;
-      nodeModule.syncBuiltinESMExports();
-    }
-    // Telling 6000 gone from 6000 come, nothing alike: linear (it runs inside the shard's lock).
+    const one = (await b.reg.register({ folderId: b.folderId, relativePath: "one.md" })).fileId;
+    const foreign = newFileId();
+    between = async () => {
+      between = null;
+      await changeOnDisk(b.data, b.folderId, (records) => ({ [one]: { ...records[one], relativePath: "one more.md" }, [foreign]: { relativePath: "theirs.md", format: "markdown", evidence: {}, state: "present", nativeId: null, created: new Date().toISOString(), revision: "000000000000" } }));
+    };
+    await b.reg.register({ folderId: b.folderId, relativePath: "two.md" });
+    assert.deepEqual(Object.values(recordsOnDisk(b.data, b.folderId)).map((each) => each.relativePath).sort(), ["a.md", "one more.md", "theirs.md", "two.md"], "the other process's changes and this one's, both");
+    assert.deepEqual(b.reg.records(b.folderId).map((each) => each.relativePath).sort(), ["a.md", "one more.md", "theirs.md", "two.md"], "and here");
+    assert.ok(warned.some((line) => line.includes("another process wrote the files' records meanwhile")), "said");
+    // Telling 6000 gone from 6000 come, nothing alike: linear (nothing else is answered meanwhile).
     const many = (n, base, sha) => Array.from({ length: n }, (_, at) => ({ fileId: `c${at}`, relativePath: `${base}${at}.md`, evidence: { ino: String(base === "p" ? 9e6 + at : 1e6 + at), dev: "1", size: at, mtimeMs: at, sha256: `${sha}${at}`, nativeId: null }, recent: true }));
     started = performance.now();
     matchFiles(many(6000, "c", "s"), many(6000, "p", "t"));
     assert.ok(performance.now() - started < 1000, `matchFiles linear (${Math.round(performance.now() - started)} ms)`);
   }
 
-  // ---------- L2, L3: a shard's previous version; Gallery's own write written at once ----------
+  // ---------- L2, L3: the records' backup; Gallery's own write written at once ----------
   {
-    const b = await bench("l2");
+    const b = await bench("l2", { server: true }); // (a server's: the day's backup made as it closes)
     await write(b.at("x.md"), "x\n");
     await b.sync();
     const x = b.idAt("x.md");
     await write(b.at("y.md"), "y\n");
     await b.sync();
-    const shardPath = path.join(b.data, "folders", b.folderId, "files.json");
-    assert.ok(nodeFs.existsSync(`${shardPath}.prev`), "the version a write replaces kept beside it");
-    const kept = await fs.readFile(`${shardPath}.prev`, "utf8");
-    await write(b.at("z.md"), "z\n");
-    await b.sync();
-    assert.equal(await fs.readFile(`${shardPath}.prev`, "utf8"), kept, "once a process: a later write leaves it (an autosave of a large folder writes the shard once)");
-    await fs.writeFile(shardPath, "{torn");
+    await b.reg.close();
+    const stored = path.join(b.data, "files.db");
+    const backups = async () => (await fs.readdir(b.data)).filter((name) => name.startsWith("files.db.backup-"));
+    assert.equal((await backups()).length, 1, "the day's backup kept beside it");
+    await fs.writeFile(stored, "{torn");
+    for (const beside of ["-wal", "-shm"]) await fs.rm(`${stored}${beside}`, { force: true });
     const again = createFileRegistry({ data: b.data, rootOf: () => b.root, logger: quiet });
-    assert.equal(again.at(b.folderId, "x.md")?.fileId, x, "a shard that does not read: its previous version read instead, its ids kept");
-    assert.ok(JSON.parse(await fs.readFile(shardPath, "utf8")).files[x], "and put back in its place");
-    assert.ok((await fs.readdir(path.dirname(shardPath))).some((name) => name.startsWith("files.json.unread-")), "the torn one kept beside");
+    assert.equal(again.at(b.folderId, "x.md")?.fileId, x, "a database that does not read: its backup read instead, its ids kept");
+    assert.ok(recordsOnDisk(b.data, b.folderId)[x], "and put back in its place");
+    assert.ok((await fs.readdir(b.data)).some((name) => name.startsWith("files.db.unread-")), "the torn one kept beside");
+    await again.close();
 
     const c = await bench("l3");
     await write(c.at("a.md"), "v1\n");
@@ -705,6 +706,50 @@ try {
     await fs.rename(c.at("a.md"), c.at("b.md"));
     const made = await c.sync({ full: true });
     assert.deepEqual([c.idAt("b.md"), made.moved.map((each) => each.by)], [it, ["inode"]], "saved, ended at once, renamed while off: known by the inode its save wrote");
+  }
+
+  // ---------- a server's start reads the records in slices: the same as read at once, whoever asks meanwhile ----------
+  {
+    const b = await bench("slices");
+    const record = (relativePath) => ({ relativePath, format: "markdown", evidence: { size: 1 }, state: "present", nativeId: null, created: "2026-12-23T00:00:00.000Z", revision: "000000000000" });
+    await changeOnDisk(b.data, b.folderId, () => Object.fromEntries(Array.from({ length: 3000 }, (_, at) => [newFileId(), record(`n${at}.md`)])));
+    const told = (reg) => JSON.stringify(reg.records(b.folderId));
+    const atOnce = told(b.reg);
+    assert.equal(b.reg.records(b.folderId).length, 3000);
+    const server = (options = {}) => createFileRegistry({ data: b.data, rootOf: () => b.root, logger: quiet, server: true, ...options });
+    // On a clock of the test's own, 5 ms gone at each look at it: these 3,000 are read within one slice (16 ms) on a quick machine,
+    // which owes nobody a turn. The store then gives one each 500 rows (2 looks, its slice 8 ms), the registry's laying down of
+    // them one each 256 (4 looks 64 apart, its slice 20 ms), twice over (by their first letters, then each group).
+    let laid = 0;
+    let sliced = server({ pace: { turn: () => { laid++; return new Promise((resolve) => setImmediate(resolve)); } } });
+    let turns = 0;
+    let on = true;
+    const tick = () => { turns++; if (on) setImmediate(tick); };
+    let clock = 0;
+    performance.now = () => (clock += 5);
+    try {
+      setImmediate(tick);
+      await sliced.load();
+    } finally {
+      delete performance.now; // the prototype's again
+      on = false;
+    }
+    assert.ok(laid >= 20 && turns - laid >= 5, `the event loop had its turns as the rows were read and as they were laid down (${turns}, ${laid} of them the latter's)`);
+    assert.equal(told(sliced), atOnce, "every record, in the same order (their ids')");
+    await sliced.close();
+    // Asked for while it is read: answered whole, and a change made then stays.
+    sliced = server();
+    const loading = sliced.load();
+    for (let at = 0; at < 3; at++) await new Promise((resolve) => setImmediate(resolve));
+    const one = b.idAt("n7.md");
+    assert.equal(sliced.get(one)?.relativePath, "n7.md", "one asked for meanwhile");
+    await sliced.update(one, { format: "text" });
+    await loading;
+    assert.equal(sliced.get(one).format, "text", "a change made meanwhile");
+    assert.equal(sliced.records(b.folderId).length, 3000);
+    assert.equal(recordsOnDisk(b.data, b.folderId)[one].format, "text", "and written");
+    await sliced.close();
+    await b.reg.close();
   }
 
   // ---------- L4: the trash: the file moved first, its records after ----------
@@ -801,6 +846,21 @@ try {
     assert.deepEqual([noTime.pairs, noTime.unsure.fileIds.size], [[], 1], "a disk that keeps no time of making: its inode alone not enough");
     const old = matchFiles([{ fileId: "x", relativePath: "o.md", evidence: ev({ ino: "7", dev: "1", size: 3, mtimeMs: 1, birthtimeNs: "100" }) }], [{ relativePath: "n.md", evidence: ev({ ino: "7", dev: "1", size: 9, mtimeMs: 2, birthtimeNs: "100" }) }]);
     assert.deepEqual([old.pairs, old.unsure.fileIds.size], [[], 1], "one gone before: its inode alone not enough");
+    // (0.5.4: a burst of changes tells that it is gone, and its new name is found a moment after.)
+    const justGone = (birthtimeNs) => matchFiles([{ fileId: "x", relativePath: "o.md", justGone: true, evidence: ev({ ino: "7", dev: "1", size: 3, mtimeMs: 1, birthtimeNs: "100" }) }], [{ relativePath: "n.md", evidence: ev({ ino: "7", dev: "1", size: 9, mtimeMs: 2, birthtimeNs }) }]);
+    assert.deepEqual([justGone("100").pairs, justGone("200").pairs], [[{ fileId: "x", relativePath: "n.md", by: "inode" }], []], "one gone a moment before: its inode and its time of making, as one gone in this batch");
+    // (Two records of one file, the first given up a moment before: the one that went in this batch is it, and the other is left.)
+    const two = matchFiles([
+      { fileId: "before", relativePath: "p.md", justGone: true, evidence: ev({ ino: "7", dev: "1", size: 3, mtimeMs: 1, birthtimeNs: "100" }) },
+      { fileId: "now", relativePath: "o.md", recent: true, evidence: ev({ ino: "7", dev: "1", size: 4, mtimeMs: 2, birthtimeNs: "100" }) },
+    ], [{ relativePath: "n.md", evidence: ev({ ino: "7", dev: "1", size: 9, mtimeMs: 5, birthtimeNs: "100" }) }]);
+    assert.deepEqual(two.pairs, [{ fileId: "now", relativePath: "n.md", by: "inode" }], "the one gone in this batch first");
+    // (One file at two names, both given up a moment before: which it is at another name is not known, but one back at its own path is itself.)
+    const linked = { ino: "7", dev: "1", size: 3, mtimeMs: 1, birthtimeNs: "100" };
+    const went = (fileId, relativePath) => ({ fileId, relativePath, justGone: true, missingSince: new Date(1000).toISOString(), evidence: ev(linked) });
+    const own = [{ fileId: "p", relativePath: "p.md", by: "path" }];
+    assert.deepEqual(matchFiles([went("p", "p.md")], ["n.md", "p.md"].map((relativePath) => ({ relativePath, evidence: ev({ ...linked, size: 9, mtimeMs: 5 }) })), { now: 2000 }), { pairs: own, unsure: { fileIds: new Set(), paths: new Set() } }, "two names now");
+    assert.deepEqual(matchFiles([went("p", "p.md"), went("o", "o.md")], [{ relativePath: "n.md", evidence: ev({ ...linked, size: 9, mtimeMs: 5 }) }, { relativePath: "p.md", evidence: ev({ ...linked, ino: "8", size: 0 }) }], { now: 2000 }).pairs, own, "two names before");
     // The native tier (the reviews' M3, the user's 9.7, 5th): a record gone in this batch by its Native ID alone; one gone before
     // with its name, path or content alike too, else both pending.
     const nativeOld = matchFiles([{ fileId: "x", relativePath: "a/o.html", evidence: ev({ nativeId: "u1" }) }], [{ relativePath: "b/n.html", evidence: ev({ nativeId: "u1" }) }]);
@@ -921,7 +981,7 @@ try {
     assert.match(now.folders[0].identity, /^\d+:\d+$/, "its root's identity kept");
     const fresh = path.join(old, "folders", cutId);
     assert.ok(nodeFs.existsSync(path.join(fresh, "settings.json")) && !nodeFs.existsSync(path.join(fresh, "project.json")) && !nodeFs.existsSync(path.join(fresh, "docs.json")), "settings.json; no docs.json");
-    const shard = JSON.parse(await fs.readFile(path.join(fresh, "files.json"), "utf8")).files;
+    const shard = recordsOnDisk(old, cutId);
     const ids = entry.docs;
     assert.ok(Object.values(ids).every(isFileId) && Object.keys(ids).length === 3, "each doc id a new file id");
     assert.deepEqual([shard[ids["doc-aaaaaaaa"]].relativePath, shard[ids["doc-aaaaaaaa"]].created, shard[ids["doc-bbbbbbbb"]].placeholder, shard[ids["doc-cccccccc"]].state, shard[ids["doc-cccccccc"]].trashed], ["a.md", "2026-12-05T01:00:00.000Z", "sub/b.md", "missing", "e1-abc"], "path, birth, placeholder, the trash's");
@@ -941,7 +1001,7 @@ try {
     assert.ok(record.finished && record.folders[0].done, "its record");
     assert.equal(await migrateFolderState({ data: old, logger: quiet }), null, "done again: nothing to do");
     assert.equal(needsFolderMigration({ data: old }), false);
-    // The registry reads the moved shard: the runtime's documents as they were, by their new ids.
+    // The registry reads the moved records: the runtime's documents as they were, by their new ids.
     const after = createFileRegistry({ data: old, rootOf: () => oldRoot, logger: quiet });
     assert.equal(after.at(cutId, "a.md")?.fileId, ids["doc-aaaaaaaa"]);
     assert.equal(folderKey(after.placeOf(ids["doc-aaaaaaaa"]).sourcePath), folderKey(path.join(oldRoot, "a.md")));
@@ -961,7 +1021,7 @@ try {
     const back = again.folders[0];
     assert.deepEqual([foldersOf(await fs.readFile(path.join(old, "folders.json"), "utf8")).folders.map((each) => each.id), back.docs["doc-dddddddd"], back.docs["doc-aaaaaaaa"]], [[cutId], ids["doc-bbbbbbbb"], ids["doc-aaaaaaaa"]], "the same folder id; a document of a path known keeps its file id");
     const n = back.docs["doc-eeeeeeee"];
-    assert.ok(isFileId(n) && JSON.parse(await fs.readFile(path.join(fresh, "files.json"), "utf8")).files[n].relativePath === "n.md", "one made meanwhile: a new record");
+    assert.ok(isFileId(n) && recordsOnDisk(old, cutId)[n].relativePath === "n.md", "one made meanwhile: a new record");
     assert.equal(await fs.readFile(path.join(createDocumentStates({ data: old }).for(n).history, "1.md"), "utf8"), "# N, written by the old Gallery\n", "its history moved in");
     assert.deepEqual((await fs.readdir(createDocumentStates({ data: old }).for(ids["doc-aaaaaaaa"]).history)).sort(), ["1.md", "2.md"], "a version kept by the old Gallery joined to the history moved before, file by file");
     assert.ok(!back.left.some((each) => each.includes("history")), "nothing of the history left aside");
@@ -989,7 +1049,23 @@ try {
       process.env.GALLERY_DATA_DIR = was;
     }
   }
+
+  // ---------- a flush, or the registry closing, waits for a write under way: what it wrote is on the disk after ----------
+  {
+    const b = await bench("flush-waits");
+    await fs.writeFile(b.at("a.md"), long("a"));
+    await b.sync();
+    const id = b.idAt("a.md");
+    for (let turns = 0; turns < 60; turns++) {
+      const sha256 = turns.toString(16).padStart(64, "0");
+      const writing = b.reg.written(id, { ...(await evidenceAt(b.at("a.md"))), sha256 }); // (its write starts, and is caught at each point of it)
+      for (let turn = 0; turn < turns; turn++) await new Promise((resolve) => setImmediate(resolve));
+      await (turns === 59 ? b.reg.close() : b.reg.flush());
+      assert.equal(recordsOnDisk(b.data, b.folderId)[id].evidence.sha256, sha256, `asked ${turns} turns into a write: on the disk once it answers`);
+      await writing;
+    }
+  }
 } finally {
   await fs.rm(temporary, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 }
-console.log("Checked stage 1b's identity and state: the path service's three roots, a folder id of src/shared/ the core's shape, the FolderRegistry's random kept ids, real roots, aliases, two adds at once judged under its lock, a folder renamed or forgotten and moved known by its root's identity; the FileRegistry telling each file by its evidence (renamed and moved by its inode, replaced atomically at its path keeping its revision, moved across volumes by its content, deleted and made again at its path, put back under its name, copied outside a new one, two of one content pending both ways, Gallery's own rename as said), what is no evidence (an empty file, a template's lines, a present file's words), a file edited while Gallery was off and renamed while it runs, renamed and written in one batch on a stable disk, another Gallery document at a known one's path never taking its Native ID, a folder away or read in part giving nothing up, names of two cases or two normalisations two files, its lock judged by its holder, a shard written under it read again and the change made again, telling linear, a shard's previous version, Gallery's own write written at once, the trash's order, page ids alike said, missing records dropped after a while, conflicting paths, a junction inside never followed, another process's records, a loose file's shard; matchFiles' rules; two data folders on one Gallery document each their own file id; the DocumentStateStore; a folder store over the registry; a command reading alone while a server runs; and the one-time move of the local folders' data, taken up after a cut, done again harmlessly, moved again when an old Gallery wrote it back, by a command only while no server runs.");
+console.log("Checked stage 1b's identity and state: the path service's three roots, a folder id of src/shared/ the core's shape, the FolderRegistry's random kept ids, real roots, aliases, two adds at once judged under its lock, a folder renamed or forgotten and moved known by its root's identity; the FileRegistry telling each file by its evidence (renamed and moved by its inode, replaced atomically at its path keeping its revision, moved across volumes by its content, deleted and made again at its path, put back under its name, copied outside a new one, two of one content pending both ways, Gallery's own rename as said), what is no evidence (an empty file, a template's lines, a present file's words), a file edited while Gallery was off and renamed while it runs, renamed and written in one batch on a stable disk, another Gallery document at a known one's path never taking its Native ID, a folder away or read in part giving nothing up, names of two cases or two normalisations two files, the shared lock judged by its holder, another process's write under a change taken in and the change made again, telling linear, the records' backup, Gallery's own write written at once, the trash's order, page ids alike said, missing records dropped after a while, conflicting paths, a junction inside never followed, another process's records, a loose file's record; matchFiles' rules; two data folders on one Gallery document each their own file id; the DocumentStateStore; a folder store over the registry; a command reading alone while a server runs; and the one-time move of the local folders' data, taken up after a cut, done again harmlessly, moved again when an old Gallery wrote it back, by a command only while no server runs.");

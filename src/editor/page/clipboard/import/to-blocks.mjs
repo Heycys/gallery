@@ -1,5 +1,5 @@
 import { escapeMarkup, escapeText } from "../../../../shared/escape.mjs";
-import { knownLanguage, languageId } from "../../../../shared/code-languages.mjs";
+import { knownLanguage, languageId, visualLanguage } from "../../../../shared/code-languages.mjs";
 import { iconKind, validIcon } from "../../../../shared/emoji/icon-value.mjs";
 import { isTaskStatus } from "../../../../shared/components/markdown.mjs";
 import { isCalloutKind } from "../../../../shared/components/callout.mjs";
@@ -150,7 +150,7 @@ const CELL_NUMBER = /^[ \t]*(\d{1,9})[.\uff0e\u3002)\uff09][ \t\u00a0\u3000]+(.*
 
 // A language's display name (languages.mjs) as the kit names it (src/shared/code-languages.mjs: "Shell" is bash,
 // "TypeScript" typescript); one the kit does not know: none, 自动识别 (the kit's guess).
-const kitLanguage = (name) => (knownLanguage(name) ? languageId(name) : undefined);
+const kitLanguage = (name) => (knownLanguage(name) || visualLanguage(name) ? languageId(name) : undefined);
 
 // What a block holds at most (own/blocks.mjs checks the same for the clipboard's own data).
 const MAX_TEX = 20000;

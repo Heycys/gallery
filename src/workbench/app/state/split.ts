@@ -209,8 +209,8 @@ function withAside(state: SplitState, target: TabTarget, tabs: TabsState): Split
 
 // ---------- 预算 ----------
 
-/** 能留几个热页（离开了、藏着的 Markdown 页，ReportView.tsx keepsWarm）：分屏时 0，单栏时 1 */
-export const warmBudget = (state: SplitState) => (state.other ? 0 : 1);
+/** 能留几个离开了、藏着的页面（ReportView.tsx keepsPage）：单栏时 whole（这台机器能留的，features/report/keep.ts），分屏时 0（另一栏就是活着、显示着的页面） */
+export const warmBudget = (state: SplitState, whole: number) => (state.other ? 0 : whole);
 /** 一个窗口里能留几个在线网页（LinkView.tsx）：单栏时 whole（现在的数），分屏时每栏只留当前那一个 */
 export const linkBudget = (state: SplitState, whole: number) => (state.other ? 1 : whole);
 

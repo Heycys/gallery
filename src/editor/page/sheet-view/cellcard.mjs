@@ -15,15 +15,16 @@ import { t } from "../../../shared/i18n/index.mjs";
 //     gone, as a press elsewhere, the keys moving on).
 // A card that comes by itself is a look alone: a press on it is the cell's under it (the cells under it as near as ever). Never
 // over its own cell: under it, above where there is no room under it, inside the window; it follows the cell as the sheet
-// scrolls (out of view: not shown, back as it comes back). A range: no card, its address inside its bottom-right corner (the
-// chip: what the cell bar's address box said of a range, B2:D5), over the range's own cells, never over a cell's words outside
-// it nor the scrollbar and the foot under the cells (the visual check of 2026-12-17: under the corner it hid the next row's
-// number, and at the view's bottom it sat on the scrollbar). `ask(sheet, r, c)` the cell's answer (the sheet's own row and column).
+// scrolls (out of view: not shown, back as it comes back). A range: no card, its address straight under its last cell (the chip:
+// what the cell bar's address box said of a range, B2:D5), its right at the range's: on none of the cells chosen, the ones being
+// looked at (0.5.4, the user's 2026-12-23: inside the corner it stood on the cell left of the last one, whose words it hid), and
+// never on the scrollbar and the foot under the cells (the visual check of 2026-12-17: at the view's bottom it sat on the
+// scrollbar). `ask(sheet, r, c)` the cell's answer (the sheet's own row and column).
 
 const formulaShown = (text) => `=${String(text).replace(/_xl(fn|ws|udf)\./g, "")}`;
 const GAP = 4; // px between the card and the cell
 const EDGE = 8; // px the card keeps from the window's edges
-const INSET = 3; // px the range's chip keeps inside the range's corner (a row of 26 px, the chip of 20: as much above it)
+const INSET = 3; // px the range's chip keeps from its last row's edges where it stands in that row (a row of 26 px, the chip of 20)
 
 /** What the card says of an answer: { value, result, note, formula, empty }. */
 export function saidOf(answer) {
@@ -116,10 +117,9 @@ export function createCellCard({ root, ask, cellNow, rangeNow, cutNow, areaNow =
     card.style.left = `${Math.round(left)}px`;
     card.style.top = `${Math.round(top)}px`;
   }
-  // Where the chip stands: inside the range's bottom-right corner (the range's part in view: `rangeNow` cuts it to the panes, so
-  // never on the scrollbar or the foot), over the range's own cells. Where that is the cell the keys are at (a range pressed or
-  // stretched to its bottom-right), to its left in the range's last row, else above it, so that its words show; a range with no
-  // room for it (two narrow cells): under it, above it where the cells have no room under it.
+  // Where the chip stands: under the range's last cell, its right at the range's (the range's part in view: `rangeNow` cuts it to
+  // the panes). Where the cells' view has no room under it (its last row, a range going on past it): right of that cell, in its
+  // row; no room there either (whole rows): inside the range's corner, above the cell the keys are at where that is it.
   function placeChip() {
     if (!rangeLabel) return void (chip.hidden = true);
     const at = rangeNow();
@@ -128,20 +128,17 @@ export function createCellCard({ root, ask, cellNow, rangeNow, cutNow, areaNow =
     chip.hidden = false;
     const wide = chip.offsetWidth;
     const tall = chip.offsetHeight;
-    const cursor = cellNow();
-    const fits = (left, top) => left >= at.left - 0.5 && top >= at.top + INSET - 0.5;
-    const over = (left, top) => Boolean(cursor && left < cursor.right && left + wide > cursor.left && top < cursor.bottom && top + tall > cursor.top);
-    let left = at.right - INSET - wide;
-    let top = at.bottom - INSET - tall;
-    if (over(left, top)) {
-      if (fits(cursor.left - INSET - wide, top)) left = cursor.left - INSET - wide;
-      else if (fits(left, cursor.top - INSET - tall)) top = cursor.top - INSET - tall;
-    }
-    if (!fits(left, top) || over(left, top)) {
-      const area = areaNow();
-      left = at.right - wide;
-      top = at.bottom + GAP;
-      if (top + tall > area.bottom - GAP) top = Math.max(area.top + GAP, at.top - GAP - tall);
+    const area = areaNow();
+    let left = at.right - wide;
+    let top = at.bottom + GAP;
+    if (top + tall > area.bottom) {
+      left = at.right + GAP;
+      top = at.bottom - INSET - tall;
+      if (left + wide > area.right) {
+        left = at.right - INSET - wide;
+        const cursor = cellNow();
+        if (cursor && left < cursor.right && left + wide > cursor.left && top < cursor.bottom && top + tall > cursor.top) top = Math.max(area.top + GAP, cursor.top - INSET - tall);
+      }
     }
     left = Math.max(EDGE, Math.min(left, innerWidth - wide - EDGE));
     chip.style.left = `${Math.round(left)}px`;

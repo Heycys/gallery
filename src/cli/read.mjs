@@ -148,7 +148,6 @@ async function readGalleryHtml(asked, doc) {
   const { sharedFileRegistry } = await import("../server/file-registry.mjs");
   const { bareFolderId } = await import("../shared/project-id.mjs");
   const registry = sharedFileRegistry();
-  await registry.load();
   const record = named.folder ? registry.at(bareFolderId(named.folder.id), named.folder.relative) : registry.at(null, named.file);
   const slug = doc.docId ?? record?.fileId ?? path.basename(named.file);
   const place = makePlace({ fileId: slug, folderId: named.folder ? bareFolderId(named.folder.id) : null, sourcePath: named.file, baseDir: path.dirname(named.file), resourceRoot: named.folder ? named.folder.root : path.join(path.dirname(named.file), "assets"), locationRevision: String(record?.revision ?? "0"), ...(named.folder ? { relativePath: named.folder.relative } : {}) });

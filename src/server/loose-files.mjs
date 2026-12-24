@@ -3,7 +3,7 @@ import path from "node:path";
 // Files opened by themselves (2b; docs/folders.md "Files opened by
 // themselves"): a Gallery document that gallery new or gallery open names in no registered folder. Only that file is taken:
 // no folder of it is registered (no git root, nothing else of its folder read), its record is the FileRegistry's loose shard's
-// (loose/files.json: folderId null, its absolute path), its state the DocumentStateStore's as any document's
+// (folderId null, its absolute path), its state the DocumentStateStore's as any document's
 // (documents/<file id>/). Its runtime is a folder runtime of the folder it is in, in single-file mode (folder-runtime.mjs
 // `single`: that one file listed and watched, its resources read from its assets/ alone), at the project id fp-<its file id>
 // (a file id has a folder id's shape and is never one: both are 128 random bits); the workbench lists it under 单独打开的文件.
@@ -31,7 +31,7 @@ export function looseRegistry(files, fileId) {
   const mine = (relative) => typeof relative === "string" && nameOf() !== null && relative === nameOf();
   const absolute = (relative) => path.join(rootOf(), ...String(relative).split("/"));
   const refuse = (what) => Promise.reject(Object.assign(new Error(`a file opened by itself is one file: ${what}`), { code: "FENCE" }));
-  return Object.freeze({
+  const view = Object.freeze({
     data: files.data,
     load: () => files.load(),
     get: (id) => (id === fileId ? shown(record()) : files.get(id)),
@@ -39,6 +39,14 @@ export function looseRegistry(files, fileId) {
     records: (folderId) => (folderId === fileId && record() ? [shown(record())] : []),
     // No count of its structure: what reads it reads its one record each time (folder-store.mjs structure(), ② of the file tree).
     structure: () => null,
+    changedSince: () => null,
+    pathsSince: () => null,
+    ids: (folderId) => (folderId === fileId && record() ? [fileId] : []),
+    // Never a very large folder (folder-light.mjs): its one file has its record.
+    holds: (folderId, relative) => view.at(folderId, relative) !== null,
+    leftBy: () => [],
+    noted: () => null,
+    note: async () => {},
     register: async ({ relativePath, evidence = null, format = null, placeholder = false }) => {
       if (!mine(relativePath)) return refuse(relativePath);
       return shown(await files.update(fileId, { state: "present", ...(evidence ? { evidence } : {}), ...(format ? { format } : {}), ...(placeholder ? { placeholder: absolute(relativePath) } : {}) }));
@@ -86,6 +94,7 @@ export function looseRegistry(files, fileId) {
     // runtime's own library reads through this view when no server's library is given (folder-runtime.mjs libraryOf).
     pageAddresses: (projects) => files.pageAddresses?.(projects),
   });
+  return view;
 }
 
 /** The loose files the registry `files` keeps (its loose shard, not trashed): [{ fileId, file (absolute), name, format, state }]. */

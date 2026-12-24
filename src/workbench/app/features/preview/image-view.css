@@ -1,7 +1,8 @@
-/* 看图（媒体查看 P4，ImageView.tsx）：文件视图里图片的那一种。区域铺满顶栏下面，图片画在正中，CSS transform 缩放和移动 */
+/* 看图（媒体查看 P4，ImageView.tsx）：文件视图里图片的那一种。区域铺满顶栏下面，图片画在正中，CSS transform 缩放和移动；底部居中的 bar 和区域并排，浮在它上面 */
+.image-view-space { flex: 1; min-height: 0; position: relative; }
 .image-view {
   --checkA: light-dark(#ffffff, #2a2a29); --checkB: light-dark(#ecebe8, #1f1f1e);
-  flex: 1; min-height: 0; position: relative; overflow: hidden; outline: none; touch-action: none; user-select: none;
+  position: absolute; inset: 0; overflow: hidden; outline: none; touch-action: none; user-select: none;
   background-color: var(--bacPri);
 }
 /* 背景（工作台的偏好 imageBackdrop）：棋盘格 16px 一格，深浅两种主题各一组灰；白、黑是纯色，不跟主题 */
@@ -14,49 +15,79 @@
 .image-view[data-backdrop="black"] { background: #000000; }
 .image-view.movable { cursor: grab; }
 .image-view.dragging { cursor: grabbing; }
-.image-view-img { position: absolute; display: block; max-width: none; max-height: none; transform-origin: center; pointer-events: none; }
+/* 看到的那一块（转过、裁过的大小），里面是整张图：转、裁都是摆它（ImageView.tsx laid） */
+.image-view-pic { position: absolute; transform-origin: center; pointer-events: none; }
+.image-view-pic.cropped { overflow: hidden; }
+.image-view-img { display: block; max-width: none; max-height: none; transform-origin: 0 0; }
 /* 按钮、键、双击缩放有一点过渡；滚轮、拖动跟手，没有 */
-.image-view-img.glide { transition: transform 140ms var(--easeOut); }
-@media (prefers-reduced-motion: reduce) { .image-view-img.glide { transition: none; } }
+.image-view-pic.glide { transition: transform 140ms var(--easeOut); }
+@media (prefers-reduced-motion: reduce) { .image-view-pic.glide { transition: none; } }
 /* 放到 2 倍（按 1∶1 算）以上：一个像素画成一格，看清真实的像素 */
 .image-view-img.pixelated { image-rendering: pixelated; }
 
-/* 顶栏右边的工具（全屏时在视图自己那一行）：几组之间多留一点，组里挨着；按钮照工作台的（没有边框，平时没有底，光标移入灰色） */
-.image-view-group { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; }
-.file-view-tools .icon-btn:disabled { color: var(--texDis); background: none; cursor: default; }
-.image-view-at { min-width: 52px; text-align: center; font-size: 13px; color: var(--texSec); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.image-view-percent { min-width: 52px; height: 28px; padding: 0 6px; border-radius: var(--r-ctl); font-size: 13px; color: var(--texPri); font-variant-numeric: tabular-nums; text-align: center; }
-.image-view-percent:hover { background: var(--bacIntTra); }
-.image-view-percent:active:not(:disabled), .image-view-percent.menu-open { background: var(--bacPre); }
-.image-view-percent:focus-visible { background: var(--bacTerTra); }
-.image-view-percent:disabled { color: var(--texDis); background: none; cursor: default; }
-/* 背景：三个小方块成一组，选中的那个底色深一档 */
-.image-view-backdrop { width: 26px; height: 28px; border-radius: var(--r-ctl); display: inline-flex; align-items: center; justify-content: center; }
-.image-view-backdrop:hover { background: var(--bacIntTra); }
-.image-view-backdrop[aria-pressed="true"] { background: var(--bacTerTra); }
-.image-view-backdrop:active { background: var(--bacPre); }
-.image-view-backdrop:focus-visible { background: var(--bacTerTra); }
-.image-view-swatch { width: 14px; height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--borStrTra); }
-.image-view-backdrop[data-backdrop="checker"] .image-view-swatch {
-  background-color: #ffffff; background-image: conic-gradient(#c9c7c2 25%, transparent 0 50%, #c9c7c2 0 75%, transparent 0); background-size: 7px 7px;
+/* 底部居中悬浮的一条 bar（PictureBar.tsx；用户 2026-12-22：“直接在底部居中悬浮有一个圆角矩形的功能bar就好”）：浮层的底色和阴影，不带边框线，图拖到它下面也看得清。
+   按钮照工作台的：平时没有底，指针移上灰色，按下深一档。各处的宽（按钮 28、间隔 2、内边 6、比例 56、分隔线连间隔 11、计数一个字 8）和收起的算法是一份
+   （src/shared/picture-edit.mjs BAR、barHolds），改这里也改那里；它离底 16、高 40（ImageView.tsx FOOT）。放它的那一层不接指针 */
+.image-bar-place { position: absolute; left: 0; right: 0; bottom: 16px; z-index: 2; display: flex; justify-content: center; pointer-events: none; }
+.image-bar {
+  display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px; box-sizing: border-box; pointer-events: auto; user-select: none; white-space: nowrap;
+  background: var(--popBac); border-radius: var(--r-card); box-shadow: var(--shadowCard); transition: transform 160ms var(--easeOut);
 }
-.image-view-backdrop[data-backdrop="white"] .image-view-swatch { background: #ffffff; }
-.image-view-backdrop[data-backdrop="black"] .image-view-swatch { background: #000000; }
-/* 新版本读不出来：底部的提示条上站着（notices.ts），这里没有它的样子 */
+.image-bar .icon-btn { flex: none; color: var(--icoPri); }
+.image-bar .icon-btn:disabled { color: var(--texDis); background: none; cursor: default; }
+.image-bar .icon-btn.menu-open { background: var(--bacPre); }
+/* 裁剪、旋转、背景、复制的线条是 20 格的，和菜单里的一样大 */
+.image-bar .icon-btn:is([data-bar="crop"], [data-bar="turn"], [data-bar="backdrop"], [data-bar="copy"], [data-bar="leave-full"]) svg { width: 18px; height: 18px; }
+.image-bar-rule { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--borPriTra); }
+.image-bar-count { flex: none; padding: 0 2px; font-size: 13px; color: var(--texSec); font-variant-numeric: tabular-nums; }
+.image-bar-percent { flex: none; min-width: 50px; height: 28px; padding: 0 5px; border-radius: var(--r-ctl); font-size: 13px; color: var(--texPri); font-variant-numeric: tabular-nums; text-align: center; }
+.image-bar-shapes { display: flex; align-items: center; gap: 2px; }
+.image-bar-shape { flex: none; height: 28px; padding: 0 9px; border-radius: var(--r-ctl); font-size: 13px; color: var(--texSec); font-variant-numeric: tabular-nums; }
+.image-bar-shape[aria-pressed="true"] { background: var(--bacTerTra); color: var(--texPri); font-weight: 500; }
+:is(.image-bar-percent, .image-bar-shape):hover:not(:disabled) { background: var(--bacIntTra); }
+:is(.image-bar-percent, .image-bar-shape):is(:active:not(:disabled), .menu-open) { background: var(--bacPre); }
+:is(.image-bar-percent, .image-bar-shape):focus-visible { outline: none; background: var(--bacTerTra); }
+.image-bar-percent:disabled { color: var(--texDis); background: none; cursor: default; }
+.image-bar .dialog-btn { flex: none; height: 28px; padding: 0 10px; font-size: 13px; }
+.image-bar .dialog-btn + .dialog-btn { margin-left: 2px; }
+/* 从 bar 上打开的菜单站在整条 bar 上面，不压着它（菜单是按那个按钮摆的，按钮离 bar 的顶 6px） */
+.menu.image-bar-menu { margin-top: -8px; }
+@media (prefers-reduced-motion: reduce) { .image-bar { transition: none; } }
 
-/* 顶栏窄了（小窗口；容器 file-bar 是顶栏，全屏时是视图那一行：preview.css；量的是顶栏去掉窗口按钮那一块以后的宽）：先收起背景和 − +，
-   再收起翻图的计数，最窄时连 ‹ › 也收起（←/→ 照样翻），把地方留给面包屑和标签；比例、复制、全屏一直在 */
-@container file-bar (max-width: 640px) {
-  .image-view-backdrops, .image-view-step { display: none; }
+/* 裁剪的框（PictureCrop.tsx）：在图上，框外面压暗；四角和四边中间是白的短线（照图片块的裁剪），指针落得到的地方比画出来的大 */
+.image-crop { position: absolute; }
+.image-crop-shade { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.image-crop-shade > span { position: absolute; box-shadow: 0 0 0 9999px rgb(0 0 0 / 52%); }
+.image-crop-frame { position: absolute; cursor: move; outline: none; touch-action: none; box-shadow: 0 0 0 1px rgb(255 255 255 / 85%), 0 0 0 2px rgb(0 0 0 / 25%); }
+/* 正在拖：三分线，好对着构图 */
+.image-crop-frame.dragging::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(to right, transparent calc(100% / 3 - .5px), rgb(255 255 255 / 55%) 0 calc(100% / 3 + .5px), transparent 0 calc(200% / 3 - .5px), rgb(255 255 255 / 55%) 0 calc(200% / 3 + .5px), transparent 0),
+    linear-gradient(to bottom, transparent calc(100% / 3 - .5px), rgb(255 255 255 / 55%) 0 calc(100% / 3 + .5px), transparent 0 calc(200% / 3 - .5px), rgb(255 255 255 / 55%) 0 calc(200% / 3 + .5px), transparent 0);
 }
-@container file-bar (max-width: 480px) { .image-view-at { display: none; } }
-@container file-bar (max-width: 420px) { .image-view-through { display: none; } }
-/* 标签条放不下时也照这个次序收（FileBar.tsx useSqueeze 量了写在顶栏上：1 背景和 − + 连中间的比例，2 再加计数，3 再加 ‹ ›；用户 2026-12-17 照推荐定的：
-   “桌面版标签放不下时，图片的工具先收起背景和 − ＋”，网页版的标签条一样；比例单独留在标签旁边像一个孤零零的标签，所以跟着 − + 一起收，一起回来），
-   地方够了就回来；收到最后仍放不下的，标签条横着滚。上面窄顶栏的规则照旧留着比例（窄窗口里它是调大小的唯一入口） */
-.topbar.tb-file[data-squeeze] :is(.image-view-backdrops, .image-view-zoom) { display: none; }
-.topbar.tb-file:is([data-squeeze="2"], [data-squeeze="3"]) .image-view-at { display: none; }
-.topbar.tb-file[data-squeeze="3"] .image-view-through { display: none; }
+.image-crop-handle { position: absolute; width: 22px; height: 22px; }
+.image-crop-handle::after { content: ""; position: absolute; box-sizing: border-box; filter: drop-shadow(0 0 1px rgb(0 0 0 / 60%)); }
+.image-crop-handle:is([data-at="nw"], [data-at="ne"], [data-at="sw"], [data-at="se"])::after { width: 14px; height: 14px; border: 0 solid #fff; }
+.image-crop-handle[data-at="nw"] { left: -9px; top: -9px; cursor: nwse-resize; }
+.image-crop-handle[data-at="ne"] { right: -9px; top: -9px; cursor: nesw-resize; }
+.image-crop-handle[data-at="sw"] { left: -9px; bottom: -9px; cursor: nesw-resize; }
+.image-crop-handle[data-at="se"] { right: -9px; bottom: -9px; cursor: nwse-resize; }
+.image-crop-handle[data-at="nw"]::after { left: 6px; top: 6px; border-width: 3px 0 0 3px; }
+.image-crop-handle[data-at="ne"]::after { right: 6px; top: 6px; border-width: 3px 3px 0 0; }
+.image-crop-handle[data-at="sw"]::after { left: 6px; bottom: 6px; border-width: 0 0 3px 3px; }
+.image-crop-handle[data-at="se"]::after { right: 6px; bottom: 6px; border-width: 0 3px 3px 0; }
+.image-crop-handle:is([data-at="n"], [data-at="s"]) { left: 13px; right: 13px; width: auto; height: 14px; cursor: ns-resize; }
+.image-crop-handle:is([data-at="e"], [data-at="w"]) { top: 13px; bottom: 13px; height: auto; width: 14px; cursor: ew-resize; }
+.image-crop-handle[data-at="n"] { top: -7px; }
+.image-crop-handle[data-at="s"] { bottom: -7px; }
+.image-crop-handle[data-at="w"] { left: -7px; }
+.image-crop-handle[data-at="e"] { right: -7px; }
+.image-crop-handle:is([data-at="n"], [data-at="s"])::after { left: calc(50% - 9px); width: 18px; height: 3px; background: #fff; max-width: 100%; }
+.image-crop-handle:is([data-at="e"], [data-at="w"])::after { top: calc(50% - 9px); width: 3px; height: 18px; background: #fff; max-height: 100%; }
+.image-crop-handle[data-at="n"]::after { top: 4px; }
+.image-crop-handle[data-at="s"]::after { bottom: 4px; }
+.image-crop-handle[data-at="w"]::after { left: 4px; }
+.image-crop-handle[data-at="e"]::after { right: 4px; }
 
 /* 全屏：窗口进了全屏，这一栏的文件视图铺满它（在菜单、提示、提示条下面：它们照常浮在上面）；记号在栏上，翻图时新的视图接着铺满 */
 [data-image-full] .file-view, .file-view[data-image-full] { position: fixed; inset: 0; z-index: 900; }

@@ -206,6 +206,44 @@ assert.equal(open.MOST, 20, "20 at once (Explorer asks the person first from 15 
   await withIds.open(["C:\\a\\a.md"], { how: "Finder", find: true });
   assert.deepEqual(seen.map(({ how }) => how), ["Finder"], "Finder's");
 }
+// 0.5.4: the server asked itself first (server.cjs ask), the command run only where it gives no answer of the command's: its line of
+// JSON (200) and its refusal (409) taken as the command's own; a server with no such route, a refused request, an odd or no answer:
+// the command, as before.
+{
+  const route = "/__gallery/workspace/open-file";
+  const asked = [];
+  const commands = [];
+  const seen = [];
+  const lines = [];
+  const logged = [];
+  const answers = {
+    "ok.md": { status: 200, answer: { ok: true, address: `${origin}/#~fp-x/ok`, format: "markdown", fileId: "b".repeat(26) } },
+    "picture.png": { status: 200, answer: { ok: true, address: `${origin}/#~fp-x?file=picture.png`, format: null, preview: "image" } },
+    "refused.md": { status: 409, answer: { ok: false, reason: "refused", message: "the server said no" } },
+    "elsewhere.md": { status: 200, answer: { ok: true, address: "http://127.0.0.1:9999/#~x/y" } },
+    "no-route.md": { status: 404, answer: { ok: false, reason: "missing" } },
+    "token.md": { status: 403, answer: { ok: false, reason: "token" } },
+    "broken.md": { status: 500, answer: null },
+    "odd.md": { status: 200, answer: { ok: true } },
+    "words.md": { status: 409, answer: { ok: false, reason: "busy" } },
+    "silent.md": null,
+  };
+  const direct = open.createOpener({
+    server: {
+      ensure: async () => ({ ok: true }),
+      ask: async (at, body) => { asked.push([at, body]); return answers[path.win32.basename(body.path)]; },
+      run: async (args, options) => { commands.push([path.win32.basename(args[1]), options?.env?.GALLERY_NO_START]); return { code: 0, stdout: `${JSON.stringify({ ok: true, address: `${origin}/#~fp-x/by-command` })}\n` }; },
+    },
+    serverOrigin: () => origin, show: (address, _target, { fileId }) => seen.push([address.slice(origin.length), fileId]), tell: (said) => lines.push(...said), words: WORDS.en, log: (line) => logged.push(line), check: (file) => ({ file }),
+  });
+  const files = Object.keys(answers).map((name) => `C:\\a\\${name}`);
+  await direct.open(files, { how: "second start", find: true });
+  assert.deepEqual(asked, files.map((file) => [route, { path: file }]), "each file's path asked of the server, in order, and nothing else");
+  assert.deepEqual(commands, ["no-route.md", "token.md", "broken.md", "odd.md", "words.md", "silent.md"].map((name) => [name, "1"]), "the command only where the server gave no answer of the command's, and starting none");
+  assert.deepEqual(seen, [["/#~fp-x/ok", "b".repeat(26)], ["/#~fp-x?file=picture.png", null], ...Array(6).fill(["/#~fp-x/by-command", null])]);
+  assert.deepEqual(lines, ["C:\\a\\refused.md: the server said no", "C:\\a\\elsewhere.md: the address is not the window's server's (http://127.0.0.1:9999)"], "a refusal is said as the command's");
+  assert.equal(logged.filter((line) => /did not open .* itself \((?:404|403|500|200|409|no answer)\): gallery open asked/.test(line)).length, 6, logged.join(" | "));
+}
 // `more`: files of the burst left out already (createBurst), said with the batch's; a batch of none but them says them alone.
 ran.length = 0;
 told.length = 0;
@@ -242,31 +280,41 @@ function clock() {
   const time = clock();
   const batches = [];
   const burst = open.createBurst({ open: (files, options) => batches.push({ at: time.now(), files, ...options }), timers: time.timers, now: time.now });
-  // Three within 250 ms of one another: one batch, 250 ms after the last, in their order.
+  // Three within 250 ms of one another: the first at once (0.5.4), the others one batch, 250 ms after the last, in their order.
   burst.add(["a.md"], "second start");
   time.to(100);
   burst.add(["b.md"], "second start");
   time.to(200);
   burst.add(["c.md", "", 7], "second start");
   time.to(449);
-  assert.deepEqual(batches, [], "nothing yet: the burst goes on");
+  assert.deepEqual(batches, [{ at: 0, files: ["a.md"], how: "second start", more: 0 }], "the first file waits for none; the rest not yet: the burst goes on");
   time.to(450);
-  assert.deepEqual(batches, [{ at: 450, files: ["a.md", "b.md", "c.md"], how: "second start", more: 0 }], "one batch, in order");
+  assert.deepEqual(batches.slice(1), [{ at: 450, files: ["b.md", "c.md"], how: "second start", more: 0 }], "one batch, in order");
   assert.equal(time.pending(), 0, "no timer left once the burst ended");
-  // A burst that goes on: its first batch no later than 1 s after its first file, the next ones each 1 s at most, the last once quiet.
+  // One alone: opened at once, and nothing after it; one more just after the burst ended is a first again.
   batches.length = 0;
-  for (let at = 1000; at <= 2400; at += 200) {
+  time.to(600);
+  burst.add(["alone.md"], "Finder");
+  assert.deepEqual(batches, [{ at: 600, files: ["alone.md"], how: "Finder", more: 0 }]);
+  time.to(850);
+  assert.deepEqual([batches.length, time.pending()], [1, 0], "no batch of none after it");
+  burst.add(["next.md"], "second start");
+  assert.deepEqual(batches[1], { at: 850, files: ["next.md"], how: "second start", more: 0 });
+  time.to(999);
+  // A burst that goes on: its first at once, then a batch no later than 1 s after its own first file, the last once quiet.
+  batches.length = 0;
+  for (let at = 1400; at <= 2800; at += 200) {
     time.to(at);
     burst.add([`${at}.md`], "Finder");
   }
   time.to(4000);
-  assert.deepEqual(batches.map(({ at, files, how }) => [at, files, how]), [[2000, ["1000.md", "1200.md", "1400.md", "1600.md", "1800.md"], "Finder"], [2650, ["2000.md", "2200.md", "2400.md"], "Finder"]], JSON.stringify(batches));
+  assert.deepEqual(batches.map(({ at, files, how }) => [at, files, how]), [[1400, ["1400.md"], "Finder"], [2600, ["1600.md", "1800.md", "2000.md", "2200.md", "2400.md"], "Finder"], [3050, ["2600.md", "2800.md"], "Finder"]], JSON.stringify(batches));
   // 25 at once (one second start's command line): 20 opened, 5 said.
   batches.length = 0;
   time.to(5000);
   burst.add(Array.from({ length: 25 }, (_, index) => `${index}.md`));
   time.to(6000);
-  assert.deepEqual(batches.map(({ at, files, more }) => [at, files.length, files[19], more]), [[5250, 20, "19.md", 5]]);
+  assert.deepEqual(batches.map(({ at, files, more }) => [at, files.length, files[19], more]), [[5000, 20, "19.md", 0], [5250, 0, undefined, 5]]);
   // At most 20 of a burst in all, its batches together: the rest said once, as it ends (a batch of none).
   batches.length = 0;
   for (let at = 7000; at <= 8800; at += 200) {
@@ -274,7 +322,7 @@ function clock() {
     burst.add([`${at}-1.md`, `${at}-2.md`, `${at}-3.md`]);
   }
   time.to(12_000);
-  assert.deepEqual(batches.map(({ at, files, more }) => [at, files.length, more]), [[8000, 15, 0], [9000, 5, 0], [9050, 0, 10]], JSON.stringify(batches.map(({ at, files, more }) => [at, files.length, more])));
+  assert.deepEqual(batches.map(({ at, files, more }) => [at, files.length, more]), [[7000, 3, 0], [8200, 15, 0], [9050, 2, 10]], JSON.stringify(batches.map(({ at, files, more }) => [at, files.length, more])));
   // A burst after: 20 again.
   batches.length = 0;
   burst.add(["again.md"]);

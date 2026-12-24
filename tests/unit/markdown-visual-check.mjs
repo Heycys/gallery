@@ -15,7 +15,8 @@ import { projectRoot } from "../../src/shared/paths.mjs";
 // Markdown file", src/formats/markdown/check.mjs): a ```gallery fence whose text is empty or starts with "<" is named 可视化块 (not
 // 代码块) and checked by the same function the page draws it with (src/shared/visual/report.mjs visualReport): what the page does
 // not show is a fix, a block past the page's bounds is a fix (the page shows its source), a ```gallery-card fence (an AI answer's
-// card nothing converted) is a note, and so is a card's tags written bare in the text; a fence of the same word whose text starts
+// card kept as it was written) is a 可视化块 too, checked as its converted HTML: a note of what its card does not show, or, one the
+// converter cannot read, of why; and so is a card's tags written bare in the text; a fence of the same word whose text starts
 // otherwise (another tool's), a fence of another language, a card in a code block, indented, unclosed or inside words say nothing.
 // Then the commands as an Agent runs them on a file: the four lines worded as a person reads them, each with the lines of its
 // block, nothing failing (exit 0, "fix lines first"), and --map's name for the block.
@@ -36,15 +37,17 @@ const fence = (language, body, mark = "```") => `${mark}${language}\n${body}\n${
   assert.deepEqual(names(fence("gallery title=\"示意\" showtitle=false", "\n  <p>x</p>")), ["可视化块"], "its fence's other words do not matter");
   assert.deepEqual(names("```gallery\n```"), ["可视化块"], "an empty one is the page's 空的可视化块");
   assert.deepEqual(names(fence("gallery", "name: some plugin's yaml")), ["代码块"], "text not starting with <: another tool's code block");
-  assert.deepEqual(names(fence("gallery-card", "<card><text>x</text></card>")), ["代码块"], "a card nothing converted is a code block");
+  assert.deepEqual(names(fence("gallery-card", "<card><text>x</text></card>")), ["可视化块"], "a card kept as it was written, which the page converts and draws");
+  assert.deepEqual(names(fence("gallery-card", "<card><Button>x</Button></card>")), ["可视化块"], "one of a button too");
+  assert.deepEqual(names(fence("gallery-card", "<card><row><text>x</text></card>")), ["代码块"], "one the converter cannot read: a code block");
   assert.deepEqual(names(fence("html", "<div>x</div>")), ["代码块"], "another language");
   assert.deepEqual(names("```\n<div>x</div>\n```"), ["代码块"], "no language");
   assert.deepEqual(names("- 项\n\n  ```gallery\n  <b>x</b>\n  ```\n"), ["列表", "列表项", "可视化块"], "in a list item too");
   assert.deepEqual(names("> ```gallery\n> <b>x</b>\n> ```\n"), ["引用", "可视化块"], "in a quote too");
   // What the tag carries, for the findings: the block's language and text as the view holds it (a & < > come back as written).
   const [tag] = findingsOf(fence("gallery", "<p title=\"a & b\">1 &lt; 2</p>")).tags;
-  assert.deepEqual([tag.language, tag.visual, tag.source], ["gallery", true, "<p title=\"a & b\">1 &lt; 2</p>"]);
-  assert.deepEqual(findingsOf(fence("python", "x = 1")).tags.map((each) => [each.language, each.visual, each.source]), [["python", false, null]]);
+  assert.deepEqual([tag.language, tag.visual, tag.drawn], ["gallery", true, "<p title=\"a & b\">1 &lt; 2</p>"]);
+  assert.deepEqual(findingsOf(fence("python", "x = 1")).tags.map((each) => [each.language, each.visual, each.drawn, each.unread]), [["python", false, null, null]]);
 }
 
 // ---------- what the page does not show: a fix ----------
@@ -112,14 +115,21 @@ const fence = (language, body, mark = "```") => `${mark}${language}\n${body}\n${
 
 // ---------- an AI answer's card: a note ----------
 {
-  const card = fence("gallery-card", "<card>\n  <text>hi</text>\n</card>");
+  assert.deepEqual(findingsOf(fence("gallery-card", "<card>\n  <text>hi</text>\n</card>")).findings, [], "a card the page converts and draws: nothing to say");
+  // Drawn without some of it: what, the converter's and the sanitizer's, each once.
+  const part = fence("gallery-card", "<card>\n  <Button onClickAction={go}>hi</Button>\n  <text>{a ? 1 : 2}</text>\n  <Image src=\"http://example.com/a.png\"/>\n</card>");
+  const [lost, ...none1] = findingsOf(`# 标题\n\n${part}\n`).findings;
+  assert.deepEqual([lost.level, none1.length], ["note", 0]);
+  assert.match(lost.message, /^这张卡片里有 Gallery 画不出来的东西：<Button> 的动作、\{a \? 1 : 2\} 的结果、http: 图片。.*```gallery.*不用改$/);
+  assert.equal(`# 标题\n\n${part}\n`.slice(lost.start, lost.end), part);
+  const card = fence("gallery-card", "<card>\n  <row>\n  <text>hi</text>\n</card>");
   const [note] = findingsOf(`# 标题\n\n${card}\n`).findings;
   assert.equal(note.level, "note");
-  assert.match(note.message, /没转换的 ChatGPT 卡片.*「转换为可视化块」.*不用改/);
+  assert.match(note.message, /Gallery 认不出的写法（<row> 没有闭合）.*显示成代码.*```gallery 围栏.*不用改/);
   assert.equal(`# 标题\n\n${card}\n`.slice(note.start, note.end), card, "the note spans the fence");
   // The card's tags written bare among the text: neither Gallery nor GitHub draws them.
   const bare = "# 标题\n\n<card>\n  <row>\n    <text>一</text>\n  </row>\n</card>\n\n正文。\n";
-  const found = findingsOf(bare).findings.filter((each) => /ChatGPT 卡片的写法/.test(each.message));
+  const found = findingsOf(bare).findings.filter((each) => /AI 回答里卡片的写法/.test(each.message));
   assert.equal(found.length, 1, JSON.stringify(findingsOf(bare).findings));
   assert.equal(found[0].level, "note");
   assert.ok(found[0].message.includes("```gallery"), found[0].message);
@@ -135,7 +145,7 @@ const fence = (language, body, mark = "```") => `${mark}${language}\n${body}\n${
     "<Card>\n  <Text>x</Text>\n</Card>\n",
     "<badge color=\"danger\">高</badge>\n",
   ];
-  for (const text of none) assert.deepEqual(findingsOf(text).findings.filter((each) => /ChatGPT/.test(each.message)), [], `no card: ${JSON.stringify(text)}`);
+  for (const text of none) assert.deepEqual(findingsOf(text).findings.filter((each) => /卡片的写法/.test(each.message)), [], `no card: ${JSON.stringify(text)}`);
 }
 
 // ---------- the commands ----------
@@ -168,7 +178,7 @@ const fence = (language, body, mark = "```") => `${mark}${language}\n${body}\n${
       "```", "",                                                    // 12-13
       "```gallery-card",                                            // 14
       "<card>",                                                     // 15
-      "  <text>卡片</text>",                                         // 16
+      "  <Button>卡片</Button></row>",                               // 16
       "</card>",                                                    // 17
       "```", "",                                                    // 18-19
       "<card>",                                                     // 20
@@ -184,8 +194,8 @@ const fence = (language, body, mark = "```") => `${mark}${language}\n${body}\n${
     const found = out.filter((line) => /^(?:fix|note) /.test(line));
     assert.equal(found.length, 3, result.stdout);
     assert.match(found[0], /^fix a\.md:5-8: 可视化块里有 Gallery 不显示的东西：onclick、<script>。/);
-    assert.match(found[1], /^note a\.md:14-18: 这是没转换的 ChatGPT 卡片：/);
-    assert.match(found[2], /^note a\.md:20-22: 这是 ChatGPT 卡片的写法（<card>…<\/card>）/);
+    assert.match(found[1], /^note a\.md:14-18: 这一块里有 Gallery 认不出的写法（/);
+    assert.match(found[2], /^note a\.md:20-22: 这几行是 AI 回答里卡片的写法（<card>…<\/card>）/);
     assert.match(result.stdout, /Checked 1 Markdown file: 1 passed, 0 failed\.\n下一步：nothing failed, but first do what the fix line above says and run gallery check again/);
     // gallery read --map names it 可视化块, the plain one with the same word 代码块.
     result = await gallery(["read", "a.md", "--map"]);

@@ -288,7 +288,7 @@ const ago = async (at, relative, seconds) => {
     await at.close();
   }
   const kept = JSON.parse(await fs.readFile(cache, "utf8"));
-  assert.equal(kept.version, 1);
+  assert.equal(kept.version, 2);
   assert.equal(Object.keys(kept.docs).length, 4, "every source kept, one of no link by its time alone");
   assert.equal(kept.docs[c].length, 1, "a source of no link: its time alone");
   at = await openFolder({ root, id });

@@ -360,11 +360,11 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
   const QUIET_MS = 150;
   // A file an Agent writes, settled as the edit service says (settle.mjs: its wait the quiet left since its last write), held
   // while `half(text)` says so; `cost`: what each telling takes (ms).
-  const sim = ({ most, stretch = 0, cost = 0, half = () => false, tellResult = () => undefined }) => {
+  const sim = ({ most, delay = 10, stretch = 0, cost = 0, half = () => false, tellResult = () => undefined }) => {
     const file = { text: "v0", mtime: Date.now() - 60000 };
     const told = [];
     const announce = createAnnouncer({
-      delay: 10,
+      delay,
       recheck: 100,
       most,
       stretch,
@@ -420,6 +420,22 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
     for (let index = 1; index < early.length; index++) assert.ok(early[index].at - early[index - 1].ended >= most - 15, `then every ${most} ms (${shown(early)})`);
     for (const each of early) assert.match(each.text, /^v\d+$/, "each the text the file held then");
     assert.ok(early.every((each, index) => index === 0 || Number(each.text.slice(1)) > Number(early[index - 1].text.slice(1))), `the newest each time (${shown(early)})`);
+  }
+
+  // Writes closer together than the moment a look waits (`delay`, longer here than the whole run): each puts the look off, never
+  // past `most`, so the run is told while it goes on all the same (0.5.4: told nothing until it stopped, once the folder's batches
+  // came quicker than `delay`).
+  {
+    const run = sim({ most: 400, delay: 5000 });
+    const start = Date.now();
+    let last = start;
+    for (let n = 1; Date.now() - start < 1200; n++) {
+      run.write(`v${n}`);
+      last = Date.now();
+      await sleep(20);
+    }
+    const early = run.told.filter((each) => each.early && each.at <= last);
+    assert.ok(early.length >= 1 && early[0].at - start >= 400 - 15, `writes closer than the look's delay told while they go on, not before 400 ms (${shown(run.told)})`);
   }
 
   // A file held for a while (half written, written again and again), then whole: its quiet waited for, its run started again
@@ -521,11 +537,11 @@ ${panels.map((key) => `  <div data-doc-sheet="${key}"><p>${key} 的回答</p></d
 }
 
 // A folder's Markdown document an Agent writes 100 ms apart for 5 s, a page listening (its event stream): its pages told while
-// the run goes on (MOST 2000 after its start, settle's quiet 300 ms here), once more when it is quiet; one version kept for the
+// the run goes on (MOST 2000 after its start; settle's quiet 900 ms here, so that a busy machine's stall between two writes is no quiet), once more when it is quiet; one version kept for the
 // run (its last), however often its page is served and its review read meanwhile (as each telling is taken in), one edit counted in the record of
 // edits (the Agent's), as before the cap.
 {
-  const folder = await openFolder({ files: { "笔记.md": "# 笔记\n\n第 0 段。\n" }, settling: { quiet: 300 } });
+  const folder = await openFolder({ files: { "笔记.md": "# 笔记\n\n第 0 段。\n" }, settling: { quiet: 900 } });
   const { statePaths } = await import("../../src/core/documents/state.mjs");
   const today = new Date().toISOString().slice(0, 10);
   const activity = async () => {

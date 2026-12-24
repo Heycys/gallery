@@ -6,6 +6,7 @@ import { spec } from "./rich.mjs";
 import { isTaskStatus, readHighlightLine } from "../../../../shared/components/markdown.mjs";
 import { oneEmoji } from "../../../../shared/emoji/icon-value.mjs";
 import { readCalloutLine } from "../../../../shared/components/callout.mjs";
+import { CARD_LANGUAGE } from "../../../../shared/code-languages.mjs";
 import { badgeOf, cardRegions, convertCard } from "../../../../shared/visual/cards.mjs";
 
 // Markdown and plain text as block specs, read line by line straight into blocks (no HTML between).
@@ -165,8 +166,10 @@ export const fromMarkdown = (text, { statuses = false } = {}) => parseLines(text
 // visual cards (docs/editor.md "Visual cards of an AI answer"): fromMarkdown, and before it what ChatGPT's copy of an answer
 // writes besides Markdown, outside fenced code:
 //   - a card (src/shared/visual/cards.mjs cardRegions: <card …> at a line's start up to its </card>) a code block of language
-//     gallery holding its HTML (convertCard: a visual block, ```gallery on a Markdown page), or, one the converter cannot read, of
-//     language gallery-card holding its text as it is, not a character lost (`failed` counts them); its lines a paragraph of
+//     gallery holding its HTML (convertCard: a visual block, ```gallery on a Markdown page); one whose HTML does not hold all of
+//     it (a button, a field, an expression: `dropped`) of language gallery-card holding its text as it is, not a character lost,
+//     which the page draws as well as it can; one the converter cannot read (its tags do not pair, it is too large) of language
+//     html, its text as it is too (`failed` counts them); its lines a paragraph of
 //     their own first, a placeholder, so that the lists, numbers and tables around it read as they do without it;
 //   - a badge alone on its line (<badge color="danger">先处理</badge>, badgeOf) its words bold in its color (one of the nine:
 //     a Markdown page writes the color as it writes any, <span style="color: …">);
@@ -193,8 +196,8 @@ export function fromPastedMarkdown(text, { statuses = false } = {}) {
     } else {
       const converted = convertCard(piece);
       if (converted.failed) failed++;
-      const code = converted.failed ? piece : converted.html;
-      made.set(key, spec("code", [[code]], { fence: converted.failed ? "gallery-card" : "gallery", showTitle: false }));
+      const whole = !converted.failed && converted.dropped.length === 0;
+      made.set(key, spec("code", [[whole ? converted.html : piece]], { fence: converted.failed ? "html" : whole ? "gallery" : CARD_LANGUAGE, showTitle: false }));
     }
     replaced += `${source.slice(at, region.start)}${key}`;
     at = region.end;

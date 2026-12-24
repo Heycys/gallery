@@ -33,6 +33,7 @@ import { EMPTY_STYLE, emptyWordsScript, showEmpty } from "./components/placehold
 import { HOST_NAMES, KIND_NAMES } from "./components/registry.mjs";
 import { TOKENS } from "./page/look.mjs";
 import { MARGIN_STYLE, earlyMarginScript } from "./page/margin.mjs";
+import { editorStartScript } from "./page/early-start.mjs";
 
 // Local endpoints behind in-place editing in `npm run dev:local`: the page's commits (autosave)
 // and an export's hand-in of a report (what the export is made of, in memory: nothing written since 2a), which gallery export asks for while this
@@ -392,7 +393,7 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     snapshots.delete(version);
     snapshots.set(version, source);
     while (snapshots.size > maxSnapshots) snapshots.delete(snapshots.keys().next().value);
-    store(version, source, slug);
+    if (slug !== null) store(version, source, slug); // (null: a page made ahead of its opening, in memory alone)
   };
 
   // A snapshot from memory, or from disk after a restart (checked against its version).
@@ -505,6 +506,8 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     // both (`at`): its quiet is the time since its last write as it was read, however long the server took to come back to it.
     const at = settle.now();
     const source = await readSource(file);
+    // (Its file renamed by another program, its new place not told yet: as one half written, in a moment there again.)
+    if (source === null && documents.away?.(slug)) return { source, held: true, signs: ["away"], wait: POLL, own: false };
     const mtime = (await fs.stat(file).catch(() => null))?.mtimeMs ?? 0;
     return { source, ...settle.judge(slug, { source, mtime, at }) };
   }
@@ -587,13 +590,15 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
   // without them (page/kit.mjs), so that the page has every file a load of it would (5a-Y: the pull, kitMissing).
   const blockKit = (kitTags) => Object.fromEntries(COMPONENTS.filter((component) => (component.assets ?? []).length > 0).map((component) => [component.id, kitTags(component.assets)]).filter(([, tags]) => tags.length > 0));
 
-  function preview(slug, source, { editor = EDITOR_ENTRY, kitTags = () => [] } = {}) {
+  // `ahead`: a page made before the reader opened the document (src/server/folder-runtime.mjs aheadRoute, ?ahead): its version in memory
+  // alone, nothing of it on disk until it is opened (opened, below).
+  function preview(slug, source, { editor = EDITOR_ENTRY, kitTags = () => [], ahead = false } = {}) {
     const tests = refsOf(slug);
     // Its scan, the one kept of this text when there is one, kept for its first commit (keepScanOf).
     const scope = scanScope();
     const { html, map } = withRefs(tests, () => withScans(() => instrument(source), scope));
     keepScanOf(slug, scope, source);
-    remember(map.version, source, slug);
+    remember(map.version, source, ahead ? null : slug);
     const catalog = currentCatalog();
     // A format whose documents hold no package's block (a local folder's Markdown) offers none; its page's map says its
     // profile (`profile`: "markdown", what its page offers, stage P2b's).
@@ -606,8 +611,12 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     // `outside`: someone else's write is 外部修改 to the page (a local folder's: an Agent, Obsidian, an editor alike).
     const payload = scriptJson({ slug, token, ...packMap(map), components, kit: blockKit(kitTags), hidden: catalog.settings.hidden, ...(format.profile ? { profile: format.profile } : {}), ...(tests ? { rule: tests.told ?? tests.name } : {}), ...(dialect ? { dialect } : {}), ...(format.outside ? { outside: true } : {}), ...(guessed?.length ? { guessed } : {}) });
     const snippet = `<script type="application/json" id="doc-edit-map" data-doc-dev>${payload}</script>
-  <script data-doc-dev>document.currentScript.remove(); import(${scriptJson(editor)});</script>`;
-    const head = `<style data-doc-dev>.doc-display { display: none; }</style>
+  <script data-doc-dev>${editorStartScript(scriptJson(editor))}</script>`;
+    // The first of it: nothing of the page is laid out before its end is read (its map, the snippet's first), which it is held
+    // out of sight until anyway (render/kit/styles/base.css): a frame come while a long one was still being read laid out the part
+    // of it there was (150 ms of a 300 KB Markdown's 900). A browser that does not know it does as before.
+    const head = `<link rel="expect" href="#doc-edit-map" blocking="render" data-doc-dev>
+  <style data-doc-dev>.doc-display { display: none; }</style>
   <style data-doc-dev data-ge-palette>${TOKENS}</style>
   <style data-doc-dev>${EMPTY_STYLE}</style>
   <script data-doc-dev>${emptyWordsScript()}</script>
@@ -688,7 +697,7 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     const seal = (source) => createHmac("sha256", token).update(`${slug}\n${source}`).digest("hex").slice(0, 32);
     for (let attempt = 1; ; attempt++) {
       const { source: current, held } = await settled(slug);
-      if (current === null) return [404, { ok: false, reason: "missing" }];
+      if (current === null && !held) return [404, { ok: false, reason: "missing" }];
       // Half written (written again while the commit waited its turn): it waits outside the queue again.
       if (held) return Date.now() < until ? AGAIN : [409, { ok: false, reason: "busy", message: BUSY }];
       // A file no longer of the format its page edits (a Gallery HTML file whose declaration went: a plain page now, 6.3): the
@@ -895,7 +904,7 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     if (!Array.isArray(items) || items.length === 0 || items.length > TODO_MOST) return [400, { ok: false, reason: "body" }];
     return settledRun({ slug }, async (body, until) => {
       const { source, held } = await settled(slug);
-      if (source === null) return [404, { ok: false, reason: "missing", message: "找不到这份文档" }];
+      if (source === null && !held) return [404, { ok: false, reason: "missing", message: "找不到这份文档" }];
       if (held) return Date.now() < until ? AGAIN : [409, { ok: false, reason: "busy", message: BUSY }];
       const { text } = shown(source, slug, { file: true });
       const spots = locateTodos(slug, source, text, items);
@@ -934,7 +943,7 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     if (typeof slug !== "string" || !slugPattern.test(slug) || typeof format.properties !== "function") return [400, { ok: false, reason: "body" }];
     for (let attempt = 1; ; attempt++) {
       const { source: current, held } = await settled(slug);
-      if (current === null) return [404, { ok: false, reason: "missing" }];
+      if (current === null && !held) return [404, { ok: false, reason: "missing" }];
       if (held) return Date.now() < until ? AGAIN : [409, { ok: false, reason: "busy", message: BUSY }];
       keepTaken(slug, current);
       const out = await format.properties(current, slug, body);
@@ -978,7 +987,7 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     if (!documents.valid(slug)) return { ok: false, reason: "missing" };
     for (let attempt = 1; ; attempt++) {
       const { source: current, held } = await whenTaken(slug, Date.now() + 3000);
-      if (current === null) return { ok: false, reason: "missing" };
+      if (current === null && !held) return { ok: false, reason: "missing" };
       if (held) return { ok: false, reason: "busy" };
       keepTaken(slug, current);
       noted(slug, reviews.look(slug, current)); // a write no announcement told yet (a command with no server): the Agent's still, under review (5a-I), as renameReport takes it
@@ -1130,7 +1139,7 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     if (!format.revert && action !== "accept") return [409, { ok: false, reason: "format", message: "这种文档还不能撤回外部修改" }];
     const file = sourceOf(slug);
     const { source: current, held } = await settled(slug);
-    if (current === null) return [404, { ok: false, reason: "missing" }];
+    if (current === null && !held) return [404, { ok: false, reason: "missing" }];
     if (held) return Date.now() < until ? AGAIN : [409, { ok: false, reason: "busy", message: BUSY }];
     if (action === "undo") return undoWrite(slug, undo, current, by);
     keepTaken(slug, current);
@@ -1342,7 +1351,7 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
     const by = agent === true ? "agent" : "reader";
     const file = sourceOf(slug);
     const { source: current, held } = await settled(slug);
-    if (current === null) return [404, { ok: false, reason: "missing", message: "找不到这份文档" }];
+    if (current === null && !held) return [404, { ok: false, reason: "missing", message: "找不到这份文档" }];
     if (held) return Date.now() < until ? AGAIN : [409, { ok: false, reason: "busy", message: BUSY }];
     if (action === "undo") return undoWrite(slug, undo, current, by);
     keepTaken(slug, current);

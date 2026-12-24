@@ -1,4 +1,4 @@
-import os from "node:os";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 
 // What a Gallery skill says of itself, and where the agents read skills: shared by gallery skill
@@ -6,11 +6,62 @@ import path from "node:path";
 // the version into a skill's SKILL.md) and gallery --version (./updates.mjs, which reads it back and
 // so imports nothing heavier than Node's own modules: --version stays as fast as Node's start).
 
-/** The agents a skill is written for: their name, their home (the env's, else the user's folder) and their folder in a project. */
-export const AGENTS = {
-  claude: { name: "Claude Code", home: (env) => env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), project: ".claude" },
-  codex: { name: "Codex", home: (env) => env.CODEX_HOME || path.join(os.homedir(), ".codex"), project: ".codex" },
+/**
+ * The home in which Gallery looks for what is installed on the machine (the agents' skills here; the desktop app, npm's global
+ * packages and npm itself: ./update-target.mjs): USERPROFILE on Windows, HOME elsewhere, as `env` says it, never asked of the system,
+ * so that an env made up by a test reaches no real home: null when it names none, and then nothing is looked for. GALLERY_INSTALLS_HOME
+ * (the tests' and a sandbox's) names another home, and nothing outside it is looked at (looksAt): not the agents' own variables below,
+ * not the PATH's folders.
+ */
+export function installsHome(env = process.env, platform = process.platform) {
+  const named = env.GALLERY_INSTALLS_HOME || (platform === "win32" ? env.USERPROFILE : env.HOME);
+  return named && path.isAbsolute(named) ? path.resolve(named) : null;
+}
+/** Whether a folder may be looked at for what is installed: any (whole) one, or GALLERY_INSTALLS_HOME's alone. */
+export const looksAt = (env) => (folder) => {
+  if (!path.isAbsolute(folder)) return false;
+  const way = env.GALLERY_INSTALLS_HOME ? path.relative(path.resolve(env.GALLERY_INSTALLS_HOME), folder) : "";
+  return !way.startsWith("..") && !path.isAbsolute(way);
 };
+const homeOf = (env, variable, name) => {
+  const named = env[variable];
+  if (named && looksAt(env)(path.resolve(named))) return named;
+  const home = installsHome(env);
+  return home && path.join(home, name);
+};
+
+/** The agents a skill is written for: their name, their home (the env's, else in the user's folder: null when the env names none) and their folder in a project. */
+export const AGENTS = {
+  claude: { name: "Claude Code", home: (env) => homeOf(env, "CLAUDE_CONFIG_DIR", ".claude"), project: ".claude" },
+  codex: { name: "Codex", home: (env) => homeOf(env, "CODEX_HOME", ".codex"), project: ".codex" },
+};
+
+// Where the other tools read a user's skills, in the home: <tool>/skills for every folder of a dot name (~/.factory, ~/.agents,
+// ~/.cursor…) and of ~/.config, and these few that keep them deeper. Checked against the folders the "skills" installer
+// (npx skills add -g) writes to.
+const DEEPER = [".gemini/config/skills", ".gemini/antigravity/skills", ".gemini/antigravity/global_skills", ".gemini/antigravity-cli/skills", ".astrbot/data/skills", ".snowflake/cortex/skills"];
+const NO_TOOL = new Set([".config", ".Trash"]);
+
+/**
+ * The folders in `home` where a tool may hold a skill named gallery: <tool's skills>/gallery, there or not (a listing of the home and
+ * of ~/.config; whose skill it holds is for the reader to say: ./updates.mjs skillScan). [] with no home.
+ */
+export function toolSkillFolders(home) {
+  if (!home) return [];
+  const folders = (parent) => {
+    try {
+      return readdirSync(parent, { withFileTypes: true }).filter((entry) => entry.isDirectory() || entry.isSymbolicLink()).map(({ name }) => name).sort();
+    } catch {
+      return [];
+    }
+  };
+  const config = path.join(home, ".config");
+  return [
+    ...folders(home).filter((name) => name.startsWith(".") && !NO_TOOL.has(name)).map((name) => path.join(home, name, "skills")),
+    ...folders(config).map((name) => path.join(config, name, "skills")),
+    ...DEEPER.map((skills) => path.join(home, ...skills.split("/"))),
+  ].map((skills) => path.join(skills, "gallery"));
+}
 
 /** The `name` of a SKILL.md's front matter (its text), or null. */
 export function skillNameOf(text) {

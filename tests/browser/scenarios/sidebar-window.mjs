@@ -8,7 +8,7 @@ import { toastsSeen, watchToasts } from "./doc-notices.mjs";
 // paging, src/shared/tree-rows.mjs columnWindow, mergeLevelPage), in a 1280×800 window.
 // - sidebarWindow (全部文件 of a folder with B/ of 6,001 files and A/ of 402): B opened three times, each within 60 ms of the click to its
 //   rows drawn (timed as 1.2 timed it: animation frames, a frame after the first row), its file rows drawn at most what the sidebar shows and
-//   8 more each side (37 for 21), the column a few hundred elements, opened again too; scrolled to its end, file06000.py shown; scrolled
+//   8 more each side (43 for 27), the column a few hundred elements, opened again too; scrolled to its end, file06000.py shown; scrolled
 //   through it, the long tasks counted (said, not checked); the middle: placeholders, then the rows once their page is read. Shift from
 //   row 2 to row 300 of A: the rows not drawn in it chosen, a collapsed folder's files not, a chosen folder's rows not again; a second
 //   local folder's column, 收藏 and a collection above it, then a section above it growing: the rows drawn cover what is in view of the
@@ -53,7 +53,7 @@ const drawnNow = (t, folder, prefix = "") => t.page.evaluate((selector, prefix) 
     rows: rows.length,
     under: prefix ? rows.filter((row) => row.dataset.path.startsWith(prefix)).length : rows.length,
     waits: node?.querySelectorAll(".row-wait").length ?? 0,
-    view: Math.ceil((scroller?.clientHeight ?? 0) / 31),
+    view: Math.ceil((scroller?.clientHeight ?? 0) / 27),
     elements: node?.querySelectorAll("*").length ?? 0,
   };
 }, section(folder), prefix);
@@ -88,7 +88,7 @@ const inView = (t, selector) => t.page.evaluate((selector) => {
 const scrollToIndex = (t, folder, index) => t.page.evaluate(async (selector, index) => {
   const scroller = document.querySelector(".sb-scroll");
   const rows = document.querySelector(`${selector} .folder-rows`);
-  scroller.scrollTop += rows.getBoundingClientRect().top - scroller.getBoundingClientRect().top + index * 31;
+  scroller.scrollTop += rows.getBoundingClientRect().top - scroller.getBoundingClientRect().top + index * 27;
   for (let frame = 0; frame < 3; frame++) await new Promise((resolve) => requestAnimationFrame(resolve));
 }, section(folder), index);
 
@@ -169,7 +169,8 @@ export async function sidebarWindow(t, helpers) {
   const folder = await addFolder(t, helpers, root, first.id);
   await t.page.waitForSelector(rowOf(folder, "说明.md"), { timeout: 25000 });
   await t.page.evaluate(async (id) => (await import("/src/workbench/app/state/tree.ts")).setAllFiles(id, true), folder.id);
-  t.check(await waitFor(t, () => has(t, rowOf(folder, "B")), 15000), "全部文件: B's row");
+  // (全部文件 drawn: 文档 lists B too, by its name, until it is read and found to hold no document, and that row goes)
+  t.check(await waitFor(t, async () => (await t.page.evaluate(async (id) => (await import("/src/workbench/app/state/treeModel.ts")).drawnAllOf(id), folder.id)) && has(t, rowOf(folder, "B")), 15000), "全部文件: B's row");
   await t.page.evaluate((selector) => { const scroller = document.querySelector(".sb-scroll"); scroller.scrollTop += document.querySelector(selector).getBoundingClientRect().top - scroller.getBoundingClientRect().top; }, section(folder));
 
   await t.page.click(rowOf(folder, "B"));
@@ -223,7 +224,19 @@ export async function sidebarWindow(t, helpers) {
   t.check((await barCount(t)).includes("296"), "…the bar says 296", await barCount(t));
   await t.page.keyboard.press("Escape");
   await waitFor(t, async () => !(await selection(t)).mode, 2000);
-  await scrollToIndex(t, folder, 0);
+  // The rows changed in the moment between a scroll and its event (a page of a level read just then): the scroll stays, never put back to
+  // where the rows were before it (it was, 2026-12-24: the top, then row 296 again)
+  const kept = await t.page.evaluate(async (id, sel) => {
+    const { foldersStore } = await import("/src/workbench/app/state/folders.ts");
+    const scroller = document.querySelector(".sb-scroll"), rows = document.querySelector(`${sel} .folder-rows`);
+    const from = Math.round(scroller.scrollTop);
+    scroller.scrollTop += rows.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const to = Math.round(scroller.scrollTop);
+    foldersStore.set((s) => ({ ...s, entries: { ...s.entries, [id]: { ...s.entries[id], A: { ...s.entries[id].A } } } }));
+    for (let frame = 0; frame < 6; frame++) await new Promise((resolve) => requestAnimationFrame(resolve));
+    return { from, to, now: Math.round(scroller.scrollTop) };
+  }, folder.id, section(folder));
+  t.check(kept.from - kept.to > 2000 && Math.abs(kept.now - kept.to) <= 1, "a level read again right after a scroll, before its event: the scroll stays", say(kept));
   await t.page.waitForSelector(rowOf(folder, "A"), { timeout: 5000 }); // the window draws A again a frame or more after the scroll, on a busy machine more
   await t.page.click(rowOf(folder, "A"));
   await waitFor(t, () => t.page.evaluate((prefix) => !document.querySelector(`.row[data-path^="${prefix}"]`), "A/"), 5000);
@@ -309,7 +322,7 @@ export async function sidebarWindowSpeed(t, helpers) {
   console.log(`  numbers: folder/level asked: ${asked.join("; ")}`);
   console.log(`  numbers (${release ? "release" : "development"}): B of 6,001 files opened in ${times.join(", ")} ms; drawn ${drawn.map((one) => `${one.under} of its rows (${one.slots} slots, ${one.elements} elements, ${one.view} rows in view)`).join("; ")}`);
   t.check(times.every((ms) => ms <= most), `B of 6,001 files opened, first and again: within ${most} ms each (${release ? "the release's build" : "the development server"}; 0.5.1: 290, 213, 235)`, say(times));
-  t.check(drawn.every((one) => one.windowed && one.under <= one.view + 2 * BUFFER && one.view <= 25), "…its rows drawn: those in view and 8 more each side at most (37 for 21)", say(drawn));
+  t.check(drawn.every((one) => one.windowed && one.under <= one.view + 2 * BUFFER && one.view <= 29), "…its rows drawn: those in view and 8 more each side at most (43 for 27)", say(drawn));
   t.check(drawn.every((one) => one.elements < 1500), "…the column a few hundred elements, opened again too (not thousands)", say(drawn));
 
 }
@@ -326,7 +339,11 @@ export async function sidebarWindowDocs(t, helpers) {
   await openWindow(t, helpers.openHome);
   await watchToasts(t);
   const folder = await addFolder(t, helpers, root);
-  await t.page.waitForSelector(rowOf(folder, "doc00000.md"), { timeout: 30000 });
+  // (registered: a rename waits for the folder's first read, and its rows are there by their names before it is done since 0.5.4)
+  // (The page opened shows the open document's row, 我的文档's, which is below this column: once it has, back up to the column's first row.)
+  await t.page.waitForSelector(".sb-scroll .row.folder-doc.selected", { timeout: 30000 });
+  await t.sleep(500);
+  t.check(await waitFor(t, async () => { await scrollToIndex(t, folder, 0); return has(t, `${rowOf(folder, "doc00000.md")}[data-pick^="doc:"]`); }, 60000), "the column's first row, registered");
   await t.page.evaluate((selector) => { const scroller = document.querySelector(".sb-scroll"); scroller.scrollTop += document.querySelector(selector).getBoundingClientRect().top - scroller.getBoundingClientRect().top; }, section(folder));
   const first = await drawnNow(t, folder);
   t.check(first.windowed && first.rows <= first.view + 2 * BUFFER, "6,001 documents: the rows in view and 8 more each side drawn", say(first));
@@ -347,6 +364,8 @@ export async function sidebarWindowDocs(t, helpers) {
   const back = await t.page.evaluate(() => { const field = document.querySelector(".row-rename"); return field ? { value: field.value ?? field.textContent, focused: document.activeElement === field || field.contains(document.activeElement) } : { active: document.activeElement?.className }; });
   t.check(back?.focused && String(back.value).startsWith("a-"), "scrolled back: the field still there and focused", say(back));
   await t.page.keyboard.press("Enter");
+  // (The first rename of a folder reads all its notes for the links to write again, eight at once: docs/folders.md "Eight notes at
+  // once". One after another these 6,001 took 33 s on a busy machine.)
   t.check(await waitFor(t, () => fs.stat(path.join(root, "a-doc00003.md")).then(() => true, () => false), 8000), "Enter: the file renamed", say({ files: (await fs.readdir(root)).filter((name) => name.includes("doc00003")), toasts: await toastsSeen(t) }));
   t.check(await waitFor(t, () => has(t, rowOf(folder, "a-doc00003.md")), 8000), "…its row so named (first now)");
   // (the column's open row: the first Shift+click below chooses from it to the row clicked)
@@ -434,7 +453,8 @@ export async function sidebarWindowDocs(t, helpers) {
   t.check(await waitFor(t, () => placed(), 8000), "dragged again");
   await t.restart();
   await helpers.openHome(t);
-  await t.page.waitForSelector(rowOf(folder, "doc00000.md"), { timeout: 30000 });
+  // (as at the start: the page opened scrolls to the open document's row, below this column, and its first row is drawn no more)
+  t.check(await waitFor(t, async () => { await scrollToIndex(t, folder, 0).catch(() => {}); return has(t, rowOf(folder, "doc00000.md")); }, 30000), "after a restart: the column's first row");
   t.check(await near() && await placed(), "after a restart: the order kept", say(await drawnOrder(t, folder)));
 
   // The 6,000th document opened from the search: the sidebar scrolled to its row
@@ -458,6 +478,13 @@ export async function sidebarWindowDocs(t, helpers) {
     await t.sleep(300);
     head = await t.page.evaluate((selector) => { const r = document.querySelector(`${selector} .sec-head`).getBoundingClientRect(); return { x: Math.round(r.left + 60), y: Math.round(r.top + r.height / 2) }; }, section(folder));
   }
+  // (what the server said of it and when, for a failure below: the sidebar looks for the row 6 s from the answer)
+  const said = { from: Date.now() };
+  t.page.on("response", async (response) => {
+    if (!/\/folder\/drop(?:\?|$)/.test(response.url())) return;
+    said.after = Date.now() - said.from;
+    said.answer = await response.text().catch(() => null);
+  });
   const cdp = await t.page.createCDPSession();
   try {
     const data = { items: [], files: [dropped], dragOperationsMask: 1 };
@@ -469,7 +496,7 @@ export async function sidebarWindowDocs(t, helpers) {
     await cdp.detach().catch(() => {});
   }
   t.check(await waitFor(t, () => fs.stat(path.join(root, "doc03000b.md")).then(() => true, () => false), 8000), "dropped: the file copied into the folder", say({ head, at: await t.page.evaluate((x, y) => document.elementFromPoint(x, y)?.outerHTML.slice(0, 200), head.x, head.y), toasts: await toastsSeen(t) }));
-  t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(`${selector}[data-dropped]`)), rowOf(folder, "doc03000b.md")), 10000), "…its row read, drawn and lit");
+  t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(`${selector}[data-dropped]`)), rowOf(folder, "doc03000b.md")), 10000), "…its row read, drawn and lit", say({ ...said, now: Date.now() - said.from, row: await has(t, rowOf(folder, "doc03000b.md")), toasts: await toastsSeen(t) }));
   t.check(await inView(t, rowOf(folder, "doc03000b.md")), "…in view");
 }
 

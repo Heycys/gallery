@@ -39,6 +39,10 @@ export async function folderPage(t, { openHome, waitFor, workbenchPost }) {
   const frame = await folderFrame(t, waitFor, library, doc);
   t.check(Boolean(frame), "opened in the workbench's frame, under its folder's address");
   if (!frame) return;
+  // (The view is there before its editor has started, and the bar and the tab say the file's name until the page has told its title: on a busy
+  // machine a second or more)
+  await waitFor(t, () => frame.evaluate(() => Boolean(document.querySelector("html[data-ge-save]"))).catch(() => false), 20000);
+  await waitFor(t, () => t.page.evaluate(() => document.title === "Plan · Gallery"), 10000);
   const page = await frame.evaluate(() => ({
     title: document.querySelector(".doc-title")?.textContent,
     text: document.querySelector("main")?.textContent ?? "",

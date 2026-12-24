@@ -7,6 +7,7 @@ import { cls } from '../../lib/util';
 import { openReport } from '../../state/navigation';
 import { clickIntent } from '../../state/tabOpen';
 import { backlinks, folderDoc, onFolderChange, type Backlink, type BacklinksAnswer } from '../../workspace/api';
+import { notWholeSaid } from '../../workspace/askLinks';
 import { learnFolderDocs, workspaceStore, type WorkspaceState } from '../../workspace/store';
 import { useBarPaneId } from '../topbar/barPane';
 import { iconOfFile } from '../preview/kinds';
@@ -53,7 +54,7 @@ function ask(of: BacklinksOf): Promise<void> {
     return going;
   }
   const request = backlinks(of.folder, 'rel' in of ? { rel: of.rel } : { slug: of.slug })
-    .then(answer => ({ count: Math.max(0, Number(answer.count) || 0), items: Array.isArray(answer.items) ? answer.items : [], more: answer.more, pending: Boolean(answer.pending), partial: Boolean(answer.partial) }), () => null)
+    .then(answer => ({ count: Math.max(0, Number(answer.count) || 0), items: Array.isArray(answer.items) ? answer.items : [], more: answer.more, pending: Boolean(answer.pending), partial: Boolean(answer.partial), reading: Boolean(answer.reading) }), () => null)
     .then(known => { answers.set(all => (same(all[key], known) ? all : { ...all, [key]: known })); })
     .finally(() => {
       asking.delete(key);
@@ -129,7 +130,9 @@ function BacklinkList({ answerKey, here, onDone }: { answerKey: string; here: st
       };
     });
     const rest = unlisted(known);
-    return rest > 0 ? [...rows, { kind: 'empty', label: t('还有 {0} 篇', rest) }] : rows;
+    // 没看全（docs/folders.md「Not whole, said」）：文件夹还在读，或者有的文件没读到
+    const unread = notWholeSaid({ partial: known.partial, reading: known.reading || known.pending });
+    return [...rows, ...(rest > 0 ? [{ kind: 'empty', label: t('还有 {0} 篇', rest) } as const] : []), ...(unread ? [{ kind: 'empty', label: unread } as const] : [])];
   }, [known, here, ws.meta.groups, ws.folders]);
   const listed = entries.filter(entry => entry.kind === undefined || entry.kind === 'item').length;
   return <MenuList entries={entries} onDone={onDone} scrolled={listed} />;

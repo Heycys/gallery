@@ -5,6 +5,7 @@ import { DOCUMENTS_FOLDER, ORIGIN_FILE, cachePath, statePaths } from "../core/do
 import { isFileId } from "../core/ids.mjs";
 import { writeAtomic } from "../shared/files.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
+import { goneSync } from "../shared/there.mjs";
 import { mergeAgentRecords } from "./agents/store.mjs";
 import { mergeTables } from "./folder-table.mjs";
 
@@ -46,7 +47,7 @@ export function createDocumentStates({ data = dataDirectory() } = {}) {
     if (!isFileId(fileId)) return false;
     if (among instanceof Set && !among.has(fileId)) return false;
     const at = folder(fileId);
-    if (!existsSync(at)) return false;
+    if (goneSync(at)) return false; // (a folder that does not say now holds something: nothing of it is given up)
     try {
       return readdirSync(at).some((name) => name !== ORIGIN_FILE);
     } catch {
@@ -93,16 +94,16 @@ export function createDocumentStates({ data = dataDirectory() } = {}) {
     },
     /**
      * Where file `fileId` is, kept in its documents/<file id>/origin.json ({ version: 1, folderId, relativePath, nativeId,
-     * root, at }: src/core/documents/state.mjs ORIGIN_FILE), written only when it says another place than the one there, and
+     * root, missing, trashed, recycled, merged, at }: src/core/documents/state.mjs ORIGIN_FILE), written only when it says another thing than the one there, and
      * only where something is kept of the file (has). Resolves to whether it was written.
      */
-    async origin(fileId, { folderId = null, relativePath, nativeId = null, root = null, recycled = null }) {
+    async origin(fileId, { folderId = null, relativePath, nativeId = null, root = null, missing = null, trashed = null, recycled = null, merged = null }) {
       if (!has(fileId)) return false;
       const file = path.join(folder(fileId), ORIGIN_FILE);
-      const next = { folderId, relativePath, nativeId, root, ...(recycled ? { recycled } : {}) };
+      const next = { folderId, relativePath, nativeId, root, missing, ...(trashed ? { trashed } : {}), ...(recycled ? { recycled } : {}), ...(merged?.length ? { merged } : {}) };
       try {
         const kept = await readJson(file);
-        if (kept && ["folderId", "relativePath", "nativeId", "root", "recycled"].every((key) => (kept[key] ?? null) === (next[key] ?? null))) return false;
+        if (kept && ["folderId", "relativePath", "nativeId", "root", "missing", "trashed", "recycled", "merged"].every((key) => JSON.stringify(kept[key] ?? null) === JSON.stringify(next[key] ?? null))) return false;
       } catch {}
       await writeAtomic(file, `${JSON.stringify({ version: 1, ...next, at: new Date().toISOString() }, null, 1)}\n`);
       return true;

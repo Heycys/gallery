@@ -937,7 +937,7 @@ export async function folderJsonHeldKey(t, { openHome, waitFor, workbenchPost })
     }, words);
     if (!at) return false;
     const offset = await t.page.evaluate(() => {
-      const box = (document.querySelector("iframe.report-frame:not([data-pending])") ?? document.querySelector("iframe.report-frame")).getBoundingClientRect();
+      const box = (document.querySelector("iframe.report-frame:not([data-pending])") ?? document.querySelector("iframe.report-frame:not([data-warm])")).getBoundingClientRect();
       return { x: box.x, y: box.y };
     });
     await t.page.mouse.click(offset.x + at.x, offset.y + at.y);

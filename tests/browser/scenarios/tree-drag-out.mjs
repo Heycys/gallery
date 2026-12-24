@@ -289,7 +289,7 @@ export async function treeDragOutReturn(t, helpers) {
   void from;
 
   // Again into the middle of the document shown: a page block put in.
-  const frame = t.page.frames().find((one) => one.url().includes("/generated/") && !one.isDetached() && one.parentFrame() === t.page.mainFrame());
+  const frame = t.docFrames().find((one) => one.parentFrame() === t.page.mainFrame());
   const spot = frame ? await t.page.evaluate(async () => {
     const node = document.querySelector("iframe.report-frame:not([data-pending])");
     const box = node.getBoundingClientRect();
@@ -416,7 +416,7 @@ export async function treeDragOutLateEnd(t, helpers) {
   await fakeShell(t);
   await setUp(t);
   await open(t, helpers);
-  const frame = t.page.frames().find((one) => one.url().includes("/generated/") && !one.isDetached() && one.parentFrame() === t.page.mainFrame());
+  const frame = t.docFrames().find((one) => one.parentFrame() === t.page.mainFrame());
   const spot = await t.page.evaluate(() => {
     const node = document.querySelector("iframe.report-frame:not([data-pending])");
     const doc = node?.contentDocument;

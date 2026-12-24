@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { changeOnDisk } from "../registry-records.mjs";
 import { promisify } from "node:util";
 import { EditorState } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
@@ -453,34 +454,14 @@ try {
   await new Promise((resolve) => served.http.close(resolve));
   await first.close();
   // What an earlier version wrote: the same record, of the format text (its sniff, before the latex row).
-  const shards = [];
-  const walk = async (dir) => {
-    for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) await walk(full);
-      else if (entry.name === "files.json") shards.push(full);
-    }
-  };
-  await walk(process.env.GALLERY_DATA_DIR);
   let changed = 0;
-  const textOf = (value) => {
-    if (Array.isArray(value)) value.forEach(textOf);
-    else if (value && typeof value === "object") {
-      if (value.relativePath === ".drafts/old.tex" && value.format === "latex") {
-        value.format = "text";
-        changed += 1;
-      }
-      Object.values(value).forEach(textOf);
-    }
-  };
-  for (const shard of shards) {
-    const json = JSON.parse(await fs.readFile(shard, "utf8"));
-    const before = changed;
-    textOf(json);
-    if (changed > before) await fs.writeFile(shard, JSON.stringify(json));
-  }
-  assert.equal(changed, 1, `the record found in the registry's shard (${shards.join(", ")})`);
-  // A new process's registry (this process's shared one keeps what it read): the shard as the disk has it.
+  await changeOnDisk(process.env.GALLERY_DATA_DIR, "lat3x1", (records) => {
+    const known = Object.entries(records).filter(([, record]) => record.relativePath === ".drafts/old.tex" && record.format === "latex");
+    changed = known.length;
+    return Object.fromEntries(known.map(([id, record]) => [id, { ...record, format: "text" }]));
+  });
+  assert.equal(changed, 1, "the record found among the registry's of the folder");
+  // A new process's registry (this process's shared one keeps what it read): the records as the disk has them.
   const fresh = createFileRegistry({ data: process.env.GALLERY_DATA_DIR, rootOf: (each) => (each === "lat3x1" ? older : null), states: createDocumentStates({ data: process.env.GALLERY_DATA_DIR }), logger: quiet });
   await fresh.load();
   assert.equal(fresh.at("lat3x1", ".drafts/old.tex")?.format, "text", "the registry reads the earlier version's record");

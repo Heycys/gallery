@@ -26,6 +26,22 @@ try {
   assert.deepEqual(await Promise.all(pending), samples.map((text) => view(text, options).text));
   assert.equal(adapter.boundedState().started, 1);
 
+  // A long one is read apart: a page opened meanwhile waits for none of it (its answer not taken over by the page's own read), nor does a save.
+  {
+    const long = "# 很长\n\n" + "一段字，**重点**和 [链接](https://example.com/a)。\n\n".repeat(6000);
+    let read = false;
+    const card = adapter.peekText(long, options).then((html) => ((read = true), html));
+    await new Promise((resolve) => setImmediate(resolve));
+    const before = view(foreground, options);
+    assert.equal(adapter.view(foreground + "又一段\n", options).text, view(foreground + "又一段\n", options).text);
+    assert.equal((await adapter.putLater(foreground, before, before.text.replace("前台", "前台的字"), { removed: new Map() })).file, foreground.replace("前台", "前台的字"));
+    for (let i = 0; i < 20; i++) await null;
+    assert.equal(read, false, "the page and the save were answered before it");
+    assert.equal(await card, view(long, options).text);
+    const { started, apart } = adapter.boundedState();
+    assert.deepEqual({ started, apart }, { started: 2, apart: true });
+  }
+
   const order = [];
   const card = adapter.peekText(source, options).then(() => order.push("card"));
   await Promise.resolve();

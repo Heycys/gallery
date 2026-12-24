@@ -6,7 +6,7 @@ import { showAlternate } from "../menu-alternate.mjs";
 //   the desktop app (split-live: the source writes with the focus, the document view follows; a press in the document view and words
 //   typed at once there are written; no line over either page); a row's ··· has 在右侧打开 alone (the user's 2026-12-17, item 54),
 //   none of the desktop app's 在新窗口中打开 or 在新标签页中打开; 在右侧打开 opens a second pane, Alt+click on a row a third document in the pane without the focus; the
-//   tab's right click: 交换两侧, 关闭这一侧, 取消分屏, 关闭标签页, 关闭其他标签页 (no 在新标签页打开, a browser's tab: the visual check of
+//   tab's right click: 交换两侧, 关闭这一侧, 取消分屏, 关闭标签页, 关闭其他标签页, 复制路径 (no 在新标签页打开, a browser's tab: the visual check of
 //   2026-12-17, the user's item 54 taking it out of a browser's menus); the divider's menu.
 //   A CSV: the same ··· item puts its table and its raw lines side by side, the raw lines writing, the table following, no line over either.
 // - webTabsStrip: one tab, no strip and the crumbs; split, two strips of one tab each; folded, the strip; 取消分屏 leaves two tabs and the strip in one pane; the search's
@@ -269,12 +269,12 @@ export async function webSplitEntries(t, helpers) {
   rows = await labels(t);
   // no 在新标签页打开 (a browser's tab) in a browser: "new tab" means a tab of the window's there (item 55), and the user's item 54 has it
   // taken out of a browser's menus (彻底删掉网页版菜单里的「在新标签页打开」; the visual check of 2026-12-17 found the tab's still had it)
-  t.check(say(await menuShape(t)) === say(["交换两侧", "关闭这一侧", "取消分屏", "—", "关闭标签页", "关闭其他标签页"]), "a tab shown in a pane: 交换两侧, 关闭这一侧, 取消分屏 / 关闭标签页, 关闭其他标签页, no 在新标签页打开 and no line after", say(await menuShape(t)));
+  t.check(say(await menuShape(t)) === say(["交换两侧", "关闭这一侧", "取消分屏", "—", "关闭标签页", "关闭其他标签页", "—", "复制路径"]), "a tab shown in a pane: 交换两侧, 关闭这一侧, 取消分屏 / 关闭标签页, 关闭其他标签页 / 复制路径, no 在新标签页打开", say(await menuShape(t)));
   await closeMenu(t, waitFor);
   await again();
   t.check(await rightClick(t, waitFor, await tabAt(t, 甲)), "甲's tab (in no pane): a menu");
   rows = await labels(t);
-  t.check(rows[0] === "在右侧打开" && rows.includes("取消分屏") && rows.at(-1) === "关闭其他标签页" && !rows.includes("在新标签页打开") && !rows.includes("在新窗口中打开"), "a tab in no pane: 在右侧打开 first, 关闭其他标签页 last, no 在新标签页打开", say(rows));
+  t.check(rows[0] === "在右侧打开" && rows.includes("取消分屏") && rows.at(-2) === "关闭其他标签页" && rows.at(-1) === "复制路径" && !rows.includes("在新标签页打开") && !rows.includes("在新窗口中打开"), "a tab in no pane: 在右侧打开 first, 复制路径 last, no 在新标签页打开", say(rows));
   await closeMenu(t, waitFor);
 
   // ---------- the divider's menu ----------

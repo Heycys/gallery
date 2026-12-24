@@ -416,7 +416,14 @@ export async function folderGalleryHtmlLinks(t, context) {
   await t.page.waitForSelector(row(folder.id, "分析.html"), { timeout: 10000 });
   const openSource = async () => {
     await t.page.evaluate((selector) => document.querySelector(selector).click(), row(folder.id, "分析.html"));
-    return frameOf(t, waitFor, docs["分析.html"], "html[data-ge-editing]");
+    const frame = await frameOf(t, waitFor, docs["分析.html"], "html[data-ge-editing]");
+    // (0.5.4: a page looked at a moment ago is kept, hidden, and is there before it is shown again: the click waits for that.)
+    const shown = await waitFor(t, () => t.page.evaluate((id) => {
+      const at = [...document.querySelectorAll("iframe")].find((each) => each.src.includes(id));
+      const box = at?.getBoundingClientRect();
+      return Boolean(box?.width) && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === at;
+    }, docs["分析.html"]), 6000);
+    return shown ? frame : null;
   };
   const click = async (frame, words) => {
     const box = await frame.evaluate((words) => {

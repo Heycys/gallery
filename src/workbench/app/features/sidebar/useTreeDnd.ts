@@ -8,7 +8,7 @@ import { setExpandedKey, toggleExpandedKey } from '../../state/tree';
 import { folderKey } from '../../state/folders';
 import { columnModel, levelOrderOf } from '../../state/treeModel';
 import { dragSourceStore } from '../../state/columnWindow';
-import type { OrderBody, OrderMove } from '../../workspace/api';
+import type { OrderMove } from '../../workspace/api';
 import { moveColumn, moveExtensionEntry, moveFolderEntry, moveFolderEntryAcross, orderFolderRows, placeFavorite } from '../../workspace/commands';
 import { ICONS } from '../../components/icons';
 import { t } from '../../../../shared/i18n/index.mjs';
@@ -19,9 +19,10 @@ import { addToCollection, moveInCollection, nestCollection, orderCollection } fr
 import { coveredIn, keysOf, pickingIn, selectionStore, togglePick } from '../../state/selection';
 import { movePicks, pickedSet, type BatchPlace } from '../../workspace/batch';
 import { keyKind, placeKeys } from '../../../../shared/selection.mjs';
-import { END, HEAD, allIn, nameOf, parentOf, type DragFrom, type DropAt } from '../../../../shared/tree-rows.mjs';
+import { END, HEAD, allIn, docRef, nameOf, parentOf, refKey, type DragFrom, type DropAt } from '../../../../shared/tree-rows.mjs';
 import type { DropZone } from '../../state/dropZones';
 import type { PaneId } from '../../state/split';
+import { registerNamed } from './SidebarAllFiles';
 import { openAtZone, showZone, zoneAt } from './splitDrop';
 import { dragOutShell, isDesktop, listenOwn, outPaths, outsideWindow, preparedOk, saveShowing, sayRefused, webHintOnce, type DragOutShell, type OutSource, type Prepared, type Started } from './dragOut';
 
@@ -96,11 +97,12 @@ const GHOST_BESIDE = 16;
 interface Insert { frame: HTMLIFrameElement; here: PaneHandle; page: string; busy: boolean; next: { x: number; y: number } | null; refused: boolean }
 
 /** 拖着的本地文件夹的条目：哪一栏（fp- id）、它的相对路径、是不是文件夹、文档的文件 id；kids、kidsCount：拖的是一页，它的同名文件夹（子页面跟着它走）和里面有几篇 */
+/** 还没有文件 id 的文档（0.5.4，docs/folders.md「Files used」）没有 doc：放下时先按路径登记（known），拖着时不登记 */
 interface FolderDrag { id: string; path: string; dir: boolean; doc?: string; kids?: string; kidsCount?: number }
 
 /**
  * 拖着整批选中的（batch-drag）：几项（count）、它们的路径（paths）、选中的文件夹（dirs）、每一项所在的文件夹（parents）、文档的文件 id（docs）；
- * docs、dirs 按屏幕上的先后（收着的文件夹里的排在后面，按选进来的先后）。loose：全是没登记的文件（只能在同一栏里移动，计划 D11）；
+ * （还没有的是它那一行的 key：tree-rows.mjs docRef）；docs、dirs 按屏幕上的先后（收着的文件夹里的排在后面，按选进来的先后）。loose：全是没登记的文件（只能在同一栏里移动，计划 D11）；
  * rows：拖着时淡下去的那几行（选中的、随文件夹一起的）
  */
 /** kids：选中的页面的同名文件夹（子页面随它一起：不是落点，S3） */
@@ -166,6 +168,7 @@ interface DragState {
  */
 function linkablePage(d: DragState): string | null {
   if (!panesShown().some(pane => takesPages(paneState(pane)))) return null; // 哪一栏都插不进（分屏时任一栏能插就算，落在哪一栏由 dropZones.ts 看）
+  if (d.folder && isNamed(d.folder)) return null; // 还没有文件 id 的（start 里先登记能插的那几种）
   return folderEntry(openableEntry(d))?.slug ?? null;
 }
 
@@ -176,6 +179,7 @@ function linkablePage(d: DragState): string | null {
 function openableEntry(d: DragState): string | null {
   const { kind, id } = d;
   if (d.many) return null;
+  if (d.folder && isNamed(d.folder)) return id; // 还没有文件 id 的：它的路径，放下时先登记（finish）
   const entry = kind === 'folder' ? (d.folder && !d.folder.dir ? id : null)
     : kind === 'fav' ? (d.srcRow.classList.contains('fav-missing') ? null : id)
     : kind === 'coll' ? (d.srcRow.classList.contains('coll-missing') ? null : d.srcRow.dataset.entry ?? null)
@@ -246,13 +250,22 @@ function stays(column: string, key: string, anchor: Omit<OrderMove, 'move'>): bo
   };
   return (anchor.before !== undefined && beside(1) === anchor.before) || (anchor.after !== undefined && beside(-1) === anchor.after);
 }
+/** 能在文档里「@」到的几种（服务器的 referable）；JSON、文本这些插不进去 */
+const LINKED = new Set(['markdown', 'gallery-html', 'web-html']);
+/** 还没有文件 id 的文档那一行 */
+const isNamed = (own: FolderDrag) => !own.dir && own.doc === undefined;
+/** 用拖着的这一行的文件 id 做 act：还没有的先按路径登记（登记不了时它自己说一句，不做） */
+function known(own: FolderDrag, act: (own: FolderDrag) => void) {
+  if (!isNamed(own)) { act(own); return; }
+  void registerNamed(own.id, own.path, false).then(one => { if (one) act({ ...own, doc: one.id }); });
+}
 /** 文件夹 dir 里名字是 name 的那一个的路径 */
 const pathIn = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
-/** 落点挨着的那一行的 key（文档：doc:<文件 id>，文件夹：dir:<路径>）和放的位置（folder/order 的锚点 move：before | after | at） */
+/** 落点挨着的那一行的 key（文档：doc:<文件 id>，还没有 id 的 file:<路径>，文件夹：dir:<路径>）和放的位置（folder/order 的锚点 move：before | after | at） */
 function anchorOf(t: Extract<Target, { type: 'folder' }>, folders: boolean): Omit<OrderMove, 'move'> | null {
   if (t.pos === 'start' || t.pos === 'end') return { at: t.pos };
   if ((t.pos !== 'before' && t.pos !== 'after') || t.ref === undefined) return null;
-  return { [t.pos]: folders ? `dir:${pathIn(t.dir, t.ref)}` : `doc:${t.ref}` };
+  return { [t.pos]: folders ? `dir:${pathIn(t.dir, t.ref)}` : refKey(t.ref) };
 }
 
 /**
@@ -262,12 +275,17 @@ function anchorOf(t: Extract<Target, { type: 'folder' }>, folders: boolean): Omi
 function dropFolderEntry(own: FolderDrag, t: Extract<Target, { type: 'folder' }>) {
   const from = parentOf(own.path);
   // 另一个本地文件夹（3p）：移过去，放进落下的那个文件夹（不定位置）
-  if (t.folder && t.folder !== own.id) { void moveFolderEntryAcross(own.id, own.dir ? { dir: own.path } : { doc: own.doc }, t.folder, t.dir); return; }
+  const to = t.folder;
+  const target = (one: FolderDrag) => (one.dir ? { dir: one.path } : { doc: one.doc });
+  if (to && to !== own.id) { known(own, one => void moveFolderEntryAcross(own.id, target(one), to, t.dir)); return; }
   const name = own.path.slice(own.path.lastIndexOf('/') + 1);
-  const target = own.dir ? { dir: own.path } : { doc: own.doc };
   // 落在一页那一行的中间（S3）：成为它的子页面（服务器把它放进那一页的同名文件夹，没有就先建，排在最后）
-  if (t.under) { void moveFolderEntry(own.id, target, t.dir, undefined, t.under); return; }
-  const key = own.dir ? name : own.doc!;
+  if (t.under !== undefined) {
+    const page = keyKind(t.under) === 'file' ? { id: own.id, path: t.under.slice('file:'.length), dir: false } : { id: own.id, path: '', dir: false, doc: t.under };
+    known(page, up => known(own, one => void moveFolderEntry(own.id, target(one), t.dir, undefined, up.doc)));
+    return;
+  }
+  const key = own.dir ? name : docRef({ id: own.doc, path: own.path });
   const kind = own.dir ? 'folders' : 'docs';
   let place: { docs?: string[]; folders?: string[] } | undefined;
   if (t.pos !== 'inside') {
@@ -278,17 +296,18 @@ function dropFolderEntry(own: FolderDrag, t: Extract<Target, { type: 'folder' }>
       const at = t.pos === 'start' ? 0 : t.pos === 'end' ? list.length : Math.max(0, list.indexOf(t.ref!)) + (t.pos === 'after' && list.includes(t.ref!) ? 1 : 0);
       list.splice(at, 0, key);
       if (t.dir === from && list.join('\n') === now.join('\n')) return;
-      place = { [kind]: list };
+      // 那一层里还有没登记的文档时整层的顺序说不全，移动以后按锚点挪（排顺序会登记那一层的：服务器的 moveOrder）
+      if (t.dir === from || list.every(each => own.dir || keyKind(each) === null)) place = { [kind]: list };
     }
   }
   const anchor = t.pos === 'inside' ? null : anchorOf(t, own.dir);
   if (t.dir === from) {
-    const moving = own.dir ? `dir:${own.path}` : `doc:${own.doc}`;
+    const moving = own.dir ? `dir:${own.path}` : refKey(key);
     if (!anchor || Object.values(anchor).includes(moving) || (!place && stays(own.id, moving, anchor))) return;
     void orderFolderRows(own.id, t.dir, { move: [moving], ...anchor }, place);
     return;
   }
-  void moveFolderEntry(own.id, target, t.dir, place, undefined, place ? undefined : anchor ?? undefined);
+  known(own, one => void moveFolderEntry(own.id, target(one), t.dir, place, undefined, place ? undefined : anchor ?? undefined));
 }
 
 /** 按下的这一行在多选里选着（那一栏在多选里、它是选中的一项）：整批，和按下的那一行自己（落点照它的认法）；不是时 null，照旧只拖这一行 */
@@ -302,6 +321,7 @@ function manyOf(row: HTMLElement): { own: FolderDrag; many: ManyDrag } | null {
   const rank = new Map(keysOf(column).map((each, at) => [each, at]));
   const keys = [...state.keys].sort((a, b) => (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size));
   const pathOf = (each: string) => state.facts[each]?.path ?? each.slice(each.indexOf(':') + 1);
+  const kindOf = (each: string) => state.facts[each]?.kind ?? keyKind(each); // 还没有文件 id 的文档 key 是 file:<路径>
   const kind = keyKind(key);
   return {
     own: { id: column, path, dir: kind === 'dir', ...(kind === 'doc' ? { doc: key.slice(4) } : {}) },
@@ -311,8 +331,8 @@ function manyOf(row: HTMLElement): { own: FolderDrag; many: ManyDrag } | null {
       dirs: keys.filter(each => keyKind(each) === 'dir').map(pathOf),
       kids: keys.map(each => state.facts[each]?.kids).filter((dir): dir is string => Boolean(dir)),
       parents: new Set(keys.map(each => parentOf(pathOf(each)))),
-      docs: keys.filter(each => keyKind(each) === 'doc').map(each => each.slice(4)),
-      loose: keys.every(each => keyKind(each) === 'file'),
+      docs: keys.filter(each => kindOf(each) === 'doc').map(each => (keyKind(each) === 'doc' ? each.slice(4) : each)),
+      loose: keys.every(each => kindOf(each) === 'file'),
       rows: [],
     },
   };
@@ -341,8 +361,8 @@ function manyOrder(own: FolderDrag, many: ManyDrag, t: Extract<Target, { type: '
   const anchor = t.pos === 'inside' ? null : anchorOf(t, own.dir);
   if (!anchor) return null;
   const edge = anchor.at !== undefined;
-  return (here): OrderBody | null => {
-    const docs = many.docs.filter(id => here.has(`doc:${id}`)).map(id => `doc:${id}`);
+  return (here): OrderMove | null => {
+    const docs = many.docs.map(refKey).filter(key => here.has(key));
     const dirs = many.dirs.filter(dir => here.has(`dir:${dir}`)).map(dir => `dir:${pathIn(t.dir, nameOf(dir))}`);
     const move = edge ? [...dirs, ...docs] : own.dir ? dirs : docs;
     const ref = anchor.before ?? anchor.after;
@@ -367,7 +387,7 @@ function manyLists(own: FolderDrag, many: ManyDrag, t: Extract<Target, { type: '
   return (here: ReadonlySet<string>) => {
     const lists: { docs?: string[]; folders?: string[] } = {};
     if (edge || !own.dir) {
-      const docs = placeKeys(docsNow, docsStay, many.docs.filter(id => here.has(`doc:${id}`)), pos, edge ? undefined : t.ref);
+      const docs = placeKeys(docsNow, docsStay, many.docs.filter(ref => here.has(refKey(ref))), pos, edge ? undefined : t.ref);
       if (docs.join('\n') !== docsNow.join('\n')) lists.docs = docs;
     }
     if (edge || own.dir) {
@@ -388,7 +408,7 @@ function dropMany(own: FolderDrag, many: ManyDrag, t: Extract<Target, { type: 'f
   if (t.folder && t.folder !== own.id) { void movePicks(set, { column: t.folder, dir: t.dir }); return; }
   const order = manyOrder(own, many, t);
   if (allIn(many, t.dir)) {
-    const all = new Set([...many.docs.map(id => `doc:${id}`), ...many.dirs.map(dir => `dir:${dir}`)]);
+    const all = new Set([...many.docs.map(refKey), ...many.dirs.map(dir => `dir:${dir}`)]);
     const local = manyLists(own, many, t)?.(all) ?? null;
     // 那一层读全了、顺序没变：什么都不发（和原来一样）
     if (levelOrderOf(own.id, t.dir) && !local) return;
@@ -966,6 +986,15 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
       d.page = linkablePage(d);
       if (d.many) d.page = null; // 整批不插进文档（一次只插一页）
       d.open = openableEntry(d);
+      // 能插进文档的一种、还没有文件 id（文件夹正在读）：页面按文件 id 认它，拖起来就登记，登记好了再算能不能插
+      const own = d.folder;
+      if (!d.many && own && isNamed(own) && LINKED.has(d.srcRow.dataset.format ?? '')) known(own, one => {
+        if (drag !== d) return;
+        d.folder = one;
+        d.id = `~${one.id}/${one.doc}`;
+        d.open = openableEntry(d);
+        d.page = linkablePage(d);
+      });
       d.raf = requestAnimationFrame(autoScroll);
       // 拖出窗口：带得出去的路径；桌面版先请外壳核对，开着它们的栏存一次（拖到别的程序的是磁盘上的文件）
       const source = outSourceOf(d);
@@ -1000,7 +1029,9 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
       // 页面说插不进、落点换成两半的那一栏：页面收起它的线
       if (d.zone && d.zone.kind !== 'insert') {
         if (d.into) void d.into.here.command('drop-page', { phase: 'leave' }, 3000);
-        if (commit && d.open) void openAtZone(d.zone, d.open);
+        const { zone, open, folder } = d;
+        if (commit && open && folder && isNamed(folder)) known(folder, one => void openAtZone(zone, `~${one.id}/${one.doc}`));
+        else if (commit && open) void openAtZone(zone, open);
         return;
       }
       // 在文档上松开：插入页面块（页面说插进去了，焦点给它，光标在页面块后面）；取消：页面收起插入线。侧栏的目录不动
@@ -1020,13 +1051,19 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
         else if (t.type === 'coll') {
           const place = { ref: t.ref, pos: t.pos };
           if (d.coll) void moveInCollection(d.coll.collection, d.coll.item, place, t.collection);
-          else if (d.folder?.doc) void addToCollection(t.collection, d.folder.doc, place, d.srcRow.querySelector('.row-title')?.textContent ?? undefined);
+          else if (d.folder && !d.folder.dir) {
+            const name = d.srcRow.querySelector('.row-title')?.textContent ?? undefined;
+            known(d.folder, one => void addToCollection(t.collection, one.doc!, place, name));
+          }
         } else if (t.type === 'collOrder') void orderCollection(d.coll?.item ?? d.id, t.index);
         else if (t.type === 'collNest') void nestCollection(d.id, t.to);
         else if (t.type === 'no') return;
         else if (t.type === 'extension' && d.extension) void moveExtensionEntry(d.extension.id, d.extension.entry, t.ref, t.pos, d.extension.baseOrder);
         else if (t.type === 'column') moveColumn(d.id, t.index);
-        else if (t.type === 'fav') placeFavorite(d.id, t.ref, t.pos);
+        else if (t.type === 'fav') {
+          if (d.folder && isNamed(d.folder)) known(d.folder, one => placeFavorite(`~${one.id}/${one.doc}`, t.ref, t.pos));
+          else placeFavorite(d.id, t.ref, t.pos);
+        }
       } else if (commit && d.kind !== 'column' && d.kind !== 'extension' && document.elementFromPoint(d.lastX, d.lastY)?.closest('.row') === d.srcRow) {
         // 已开始拖动，落回原行也不打开文档或切换标签。保留多选的勾选和文件夹、合集的展开收起。
         if (d.folder && d.srcRow.dataset.pick && pickingIn(d.folder.id)) { if (!coveredIn(d.folder.id, d.folder.path)) togglePick(d.folder.id, d.srcRow.dataset.pick); }
@@ -1059,10 +1096,10 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
         // 旧版 Gallery 文档（2b）只能看，不在这里移动：迁移交给 Agent
         if (row.dataset.format === 'gallery-legacy') return;
         const dir = row.classList.contains('folder-dir');
-        // 文档那一行的 data-id 是它的条目 ~fp-<文件夹 id>/<文件 id>
+        // 文档那一行的 data-id 是它的条目 ~fp-<文件夹 id>/<文件 id>；还没有文件 id 的（data-named）是 ~fp-<文件夹 id>/<路径>
         // 一页带着它的子页面（S3）：它的同名文件夹不是落点（几篇跟着走：kidsCount）
         const kids = !dir && row.dataset.kids ? { kids: row.dataset.kids, kidsCount: Number(row.dataset.kidsCount ?? 0) } : {};
-        drag = { id: row.dataset.id!, kind: 'folder', folder: { id: folder, path: row.dataset.path, dir, ...(dir ? {} : { doc: row.dataset.id!.slice(row.dataset.id!.indexOf('/') + 1) }), ...kids }, srcRow: row,
+        drag = { id: row.dataset.id!, kind: 'folder', folder: { id: folder, path: row.dataset.path, dir, ...(dir || row.dataset.named !== undefined ? {} : { doc: row.dataset.id!.slice(row.dataset.id!.indexOf('/') + 1) }), ...kids }, srcRow: row,
           sx: e.clientX, sy: e.clientY, lastX: e.clientX, lastY: e.clientY, started: false, target: null };
         return;
       }

@@ -575,7 +575,7 @@ try {
   }
 }
 
-await fs.rm(temporary, { recursive: true, force: true, maxRetries: 5 });
+// (What is above stays until the process ends, as `temporary` is taken away: the registry its folders share holds files.db open until then.)
 // ---------- 5. its identity kept (the reviews' identity group): one Native ID, its file id never split ----------
 // A: a Native ID on main alone (the head never had one); B: one the head had, then an Agent's rewrite without it; C: an Agent's
 // made-up one of a UUID's shape (no version a UUID has); D: "<main" and "<meta" in a head script's text. The reader's first edit

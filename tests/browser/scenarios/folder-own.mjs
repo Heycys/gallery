@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { recordsOnDisk } from "../../registry-records.mjs";
 import { pageId } from "../../../src/shared/page-links.mjs";
+import { locateFiles } from "../folder-locate.mjs";
 import { addByCommand } from "./folder-sidebar.mjs";
 
 // What stage P2c gives a local folder's Markdown documents (docs/folders.md "The big title", "The icon and the look",
@@ -41,9 +43,10 @@ const docIdIn = (t, folder, relative) => t.page.evaluate(async (id, relative) =>
   const dir = relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "";
   return (await (await fetch(`/~${id}/__gallery/folder/tree?dir=${encodeURIComponent(dir)}`)).json()).documents?.find((each) => each.path === relative)?.id ?? null;
 }, folder.id, relative);
-// A document's page opened on its own (the editor started).
+// A document's page opened on its own (the editor started), its file id asked for by its path: right after the folder is added the level's
+// answer may still have it by its name alone (docs/folders.md "A level from its names").
 async function openOwn(t, folder, relative) {
-  const doc = await docIdIn(t, folder, relative);
+  const doc = (await locateFiles(new URL(t.home()).port, folder.id, [relative]))[relative];
   await t.page.goto(`${new URL(t.home()).origin}/~${folder.id}/generated/${doc}.html`, { waitUntil: "load" });
   await t.ready();
   return doc;
@@ -223,8 +226,8 @@ export async function folderNew(t, context) {
   t.check(await waitFor(t, () => frame.evaluate(() => document.activeElement === document.querySelector("main .doc-header > h1")), 6000), "the caret in its title");
   const title = await titleOf(frame);
   t.check(title.words === "" && title.placeholder === "未命名", "its title says 未命名 in grey", JSON.stringify(title));
-  const docs = await json(path.join(folder.state, "files.json")); // the FileRegistry's shard of the folder (stage 1b)
-  t.check(docs.files?.[doc]?.placeholder === "未命名.md", "its record: its name 新建's", JSON.stringify(docs.files?.[doc]));
+  const recordNow = () => recordsOnDisk(path.join(t.root, "data"), folder.id.slice(3))[doc]; // the FileRegistry's record of it (stage 1b)
+  t.check(recordNow()?.placeholder === "未命名.md", "its record: its name 新建's", JSON.stringify(recordNow()));
   await shot(t, "6-new-opened");
 
   // Its first title, then Enter (the title left): the file renamed once by it, its id, tab and address kept.
@@ -239,7 +242,7 @@ export async function folderNew(t, context) {
   t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), docRow(folder, "我的 新笔记.md")), 8000), "the sidebar's row follows");
   t.check(await t.page.evaluate((selector, entry) => document.querySelector(selector)?.dataset.id === entry && document.querySelector(selector)?.classList.contains("selected"), docRow(folder, "我的 新笔记.md"), `~${folder.id}/${doc}`), "the same document (its id), still the one open");
   t.check(await waitFor(t, async () => (await t.page.evaluate(() => decodeURIComponent(location.hash))) === `#我的-新笔记-${pageId(doc)}`, 6000), "its address follows its title", await t.page.evaluate(() => decodeURIComponent(location.hash)));
-  t.check(!(await json(path.join(folder.state, "files.json"))).files?.[doc]?.placeholder, "its name its own from now on");
+  t.check(recordNow() && !recordNow().placeholder, "its name its own from now on");
   await shot(t, "7-new-renamed");
   // Its title changed again: the file keeps its name.
   await frame.evaluate(() => { const title = document.querySelector("main .doc-header > h1"); title.focus(); const range = document.createRange(); range.selectNodeContents(title); range.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(range); });

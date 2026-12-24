@@ -24,7 +24,7 @@ fs.writeFileSync(path.join(outside, "kept.txt"), "kept");
 const link = (target, at) => fs.symlinkSync(target, at, process.platform === "win32" ? "junction" : "dir");
 const node = (code, env = {}) => spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", env: { ...process.env, ...env } });
 // The environment of a process no runner started (this test's own may be a runner's: run-units, kit:check).
-const plain = { GALLERY_RUN_TEMP: "", GALLERY_SYSTEM_TEMP: "", NODE_DISABLE_COMPILE_CACHE: "", TEMP: scratch, TMP: scratch, TMPDIR: scratch };
+const plain = { GALLERY_RUN_TEMP: "", GALLERY_SYSTEM_TEMP: "", GALLERY_TEST_TEMP: "", NODE_DISABLE_COMPILE_CACHE: "", TEMP: scratch, TMP: scratch, TMPDIR: scratch };
 
 // ---------- removeTree: links as links ----------
 {
@@ -67,6 +67,38 @@ const plain = { GALLERY_RUN_TEMP: "", GALLERY_SYSTEM_TEMP: "", NODE_DISABLE_COMP
   const adopted = node(`import ${JSON.stringify(ownTemp)}; import os from "node:os"; console.log(os.tmpdir());`, { ...plain, TEMP: given, TMP: given, TMPDIR: given, GALLERY_RUN_TEMP: given });
   assert.equal(adopted.stdout.trim(), given, adopted.stderr);
   assert.equal(fs.existsSync(given), true, "left for its runner to take away");
+}
+
+// ---------- the folder this machine names for the runners' own (GALLERY_TEST_TEMP) ----------
+{
+  const place = path.join(scratch, "elsewhere");
+  fs.mkdirSync(place);
+  const said = (env) => {
+    const ran = node(`import ${JSON.stringify(ownTemp)}; import { SYSTEM_TEMP, RUNS_TEMP } from ${JSON.stringify(sweepModule)}; import os from "node:os";
+      import { spawnSync } from "node:child_process";
+      const inner = spawnSync(process.execPath, ["--input-type=module", "-e", ${JSON.stringify(`import { SYSTEM_TEMP, RUNS_TEMP } from ${JSON.stringify(sweepModule)}; console.log(JSON.stringify([SYSTEM_TEMP, RUNS_TEMP]));`)}], { encoding: "utf8" });
+      console.log(JSON.stringify({ tmp: os.tmpdir(), system: SYSTEM_TEMP, runs: RUNS_TEMP, inner: JSON.parse(inner.stdout) }));`, { ...plain, ...env });
+    assert.equal(ran.status, 0, ran.stderr);
+    return { ...JSON.parse(ran.stdout.trim().split("\n").at(-1)), warned: ran.stderr };
+  };
+  const there = said({ GALLERY_TEST_TEMP: place });
+  assert.equal(path.dirname(there.tmp), place, "a run's folder made in the folder named");
+  assert.deepEqual([there.system, there.runs, there.inner], [scratch, place, [scratch, place]], "the system's still said, to what it starts too");
+  assert.deepEqual(fs.readdirSync(place), [], "and gone as it ended");
+  for (const wrong of [path.join(scratch, "not-there"), "elsewhere", path.join(outside, "kept.txt")]) {
+    const fallen = said({ GALLERY_TEST_TEMP: wrong });
+    assert.equal(path.dirname(fallen.tmp), scratch, `${wrong}: the system's`);
+    assert.match(fallen.warned, /is not a folder that is there/, "and said");
+  }
+  assert.equal(said({}).warned, "", "none named: nothing said");
+
+  // The sweep with no folder given goes through both.
+  const swept = path.join(scratch, "both");
+  const [one, two] = ["system", "runs"].map((name) => path.join(swept, name));
+  for (const each of [one, two]) fs.mkdirSync(path.join(each, "gallery-smoke-old"), { recursive: true });
+  const count = node(`import { sweepStaleTemp } from ${JSON.stringify(sweepModule)}; console.log(sweepStaleTemp({ now: Date.now() + 7 * 3_600_000 }));`, { ...plain, TEMP: one, TMP: one, TMPDIR: one, GALLERY_TEST_TEMP: two });
+  assert.equal(count.stdout.trim(), "2", count.stderr);
+  assert.deepEqual([fs.readdirSync(one), fs.readdirSync(two)], [[], []], "the system's and the one named");
 }
 
 // ---------- a test's own folder: removedAtExit ----------

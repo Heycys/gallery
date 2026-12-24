@@ -1,8 +1,9 @@
 import { trashLimitMB } from '../../../shared/preferences.mjs';
-import type { CollectionCandidate, CollectionInfo, Column, ComponentSettings, DocLook, ExtensionMeta, FavoriteFile, FolderCoverage, FolderEntryDoc, FolderInfo, FolderLevel, LevelPages, Migration, MigrationCardState, MigrationFound, MigrationStatus, PageMeta, Report, TabFile, TrashEntry, UnifiedFacts } from './types';
+import type { CollectionCandidate, CollectionInfo, Column, ComponentSettings, DocLook, ExtensionMeta, FavoriteFile, FolderCoverage, FolderEntryDoc, FolderInfo, FolderLevel, FolderNamedDoc, LevelPages, Migration, MigrationCardState, MigrationFound, MigrationStatus, PageMeta, Report, TabFile, TrashEntry, UnifiedFacts } from './types';
 import { language, t, told } from '../../../shared/i18n/index.mjs';
 import { projectBase, projectItem } from '../../../shared/workspace-address.mjs';
 import { fileOfEntry, isPreviewGrantId } from '../../../shared/project-id.mjs';
+import { earlyOutline } from '../early/taken';
 
 /**
  * 工作台接口：服务的 /__gallery/workspace/*（应用宿主：src/workbench/service.mjs，规格见 docs/workbench.md；带 ~<文件夹 id>/ 前缀的条目发给那个文件夹的运行时）。
@@ -45,7 +46,7 @@ export async function editToken(fresh = false): Promise<string> {
   return cachedToken ??= (await get<{ token: string }>('info')).token;
 }
 
-export async function post<T>(name: string, payload: object, retry = true, scope: { base?: string; area?: string } = {}): Promise<T> {
+export async function post<T>(name: string, payload: object, retry = true, scope: { base?: string; area?: string; signal?: AbortSignal } = {}): Promise<T> {
   const fields = payload as Record<string, unknown>;
   const field = ['slug', 'id', 'page'].find(key => projectItem(fields[key]));
   const owner = field ? projectItem(fields[field]) : null;
@@ -55,6 +56,7 @@ export async function post<T>(name: string, payload: object, retry = true, scope
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Gallery-Token': token },
     body: JSON.stringify(owner && field ? { ...fields, [field]: owner.slug } : payload),
+    signal: scope.signal,
   }).catch(() => { throw offline(); });
   const body = await answer<T>(response);
   // 服务器丢了状态、换了令牌：重新取一次
@@ -74,9 +76,13 @@ export async function post<T>(name: string, payload: object, retry = true, scope
 
 /**
  * 侧栏的栏（文件夹、扩展、登记过的旧版工作区那一栏，outline.groups）、自定义页（侧栏里的顺序，首页在前），回收区（自定义页的），登记过的旧版工作区（迁移卡片认它们），
- * 扩展提供的栏和它们的条目，收藏，文件夹（on、list、loose，和 unified：我的文档是哪个文件夹这类事实）。每一样都可以没有（store.ts 读的时候补上空的）
+ * 扩展提供的栏和它们的条目，收藏，文件夹（on、list、loose，和 unified：我的文档是哪个文件夹这类事实）。每一样都可以没有（store.ts 读的时候补上空的）。
+ * 工作台打开后第一次读，用页面一到就问了的那一份（early/start.ts）
  */
-export const outline = () => get<{ outline?: { version?: number; groups?: Column[] }; pages?: PageMeta[]; head?: string[]; trash?: TrashEntry[]; extensions?: ExtensionMeta[]; sandbox?: string; favorites?: string[]; folders?: { on: boolean; list: Record<string, FolderInfo>; loose?: Record<string, FolderInfo>; unified?: UnifiedFacts; previews?: PreviewGrant[]; recent?: RecentFiles; pageConflicts?: Record<string, string[]> | null }; iconTheme?: { id: string; stamp: string } }>('outline');
+export const outline = () => earlyOutline(() => get<OutlineAnswer>('outline'));
+type OutlineAnswer = Answer & { outline?: { version?: number; groups?: Column[] }; pages?: PageMeta[]; head?: string[]; trash?: TrashEntry[]; extensions?: ExtensionMeta[]; sandbox?: string; favorites?: string[]; folders?: { on: boolean; list: Record<string, FolderInfo>; loose?: Record<string, FolderInfo>; unified?: UnifiedFacts; previews?: PreviewGrant[]; recent?: RecentFiles; pageConflicts?: Record<string, string[]> | null }; iconTheme?: { id: string; stamp: string } };
+/** 请服务先把条目 slug 的页面做好、留着，等读者打开它（state/ahead.ts）；不算打开。made：做好了；reason：为什么没做（busy：正在做另一份） */
+export const makeAhead = (slug: string) => post<{ made: boolean; reason?: string }>('ahead', { slug }, false, { area: 'folder' });
 /** 收藏的改动写进目录文件里的收藏（gallery favorite 和各个浏览器共用的那一份：shared/favorites.mjs）；失败不要紧，下次读到时再推一次 */
 export const setFavorites = (change: { add?: string[]; remove?: string[] }) => post<{ favorites: string[] }>('favorite', change);
 /**
@@ -86,13 +92,17 @@ export const setFavorites = (change: { add?: string[]; remove?: string[] }) => p
 export const saveOutline = (tree: { children: Record<string, string[]>; groups: Column[] }, base: { children: Record<string, string[]>; groups: Column[] }) => post('outline', { outline: tree, base });
 /** 搜索文档的正文：标题或正文里有这些字的报告，各带出现次数和前几处的片段（shared/search.mjs） */
 export interface SearchHit { text: string; start: number; end: number; before: string; index: number }
-/** doc：本地文件夹里的文档（docs/folders.md「Search」）带着它的条目信息和大标题，侧栏可能还没读到它那一层 */
-export interface SearchResult { slug: string; title: boolean; count: number; hits: SearchHit[]; doc?: FolderEntryDoc & { dir: string; title: string; folder: string } }
+/** doc：本地文件夹里的文档（docs/folders.md「Search」）带着它的条目信息和大标题，侧栏可能还没读到它那一层；还没有文件 id 的（「Files used」）slug 是它的路径，按路径打开 */
+export interface SearchResult { slug: string; title: boolean; count: number; hits: SearchHit[]; doc?: (FolderEntryDoc | FolderNamedDoc) & { dir: string; title: string; folder: string } }
 /**
  * pending：本地文件夹里还没读进搜索的文档有几篇（后台在读），这时过一会儿再问一次；scanning：有文件夹第一遍还没读完（C1），结果不完整；
- * partial：有文件夹没读全（①：文件夹太多、没有权限），那里的文档搜不到，不再问
+ * partial：有文件夹没读全（①：没有权限、读不出来），那里的文档搜不到，不再问；
+ * looking：有的文件夹很大，还在往下找，过一会儿再问一次；more：找到的比列出的多；
+ * cloud、room、named：各有几个文件只按名字找过（只在云端，读它就要下载；一个文件夹的文字多到放不下；搜索要用的内容写不进磁盘）。
+ * by：问的是哪个面板（它自己起的一个词）：它又问了别的字，上一个问题服务就不再找了
  */
-export const search = async (q: string) => { const { results, pending = 0, scanning = false, partial = false } = await get<{ results: SearchResult[]; pending?: number; scanning?: boolean; partial?: boolean }>(`search?q=${encodeURIComponent(q)}`); return { results, pending, scanning, partial }; };
+export interface SearchAnswer { results: SearchResult[]; pending?: number; scanning?: boolean; partial?: boolean; looking?: boolean; more?: boolean; cloud?: number; room?: number; named?: number }
+export const search = (q: string, by: string) => get<SearchAnswer>(`search?q=${encodeURIComponent(q)}&by=${by}`);
 /**
  * 快速打开（A8，docs/folders.md「Quick open」）：文件夹里的文件按文件名和相对路径找，只读名字、不读文件、不等索引；doc：登记过的文件它那一行
  * （打开靠它），没有的带 format（它的名字说的格式，说不出的没有）、靠 folder 和 path 按路径打开；score：服务器的排序分。
@@ -345,9 +355,9 @@ export const changePreferences = (change: object) => post<{ items: PreferenceDoc
 /* ---------------- 本地文件夹（docs/folders.md，src/server/folder-runtime.mjs） ---------------- */
 
 /** 添加文件夹… 的预览：路径指的文件夹里有几篇 Markdown、分在几个文件夹、按 .gitignore 跳过几个、像不像 Obsidian 库；已经添加过的答 existing */
-/** workspaces：下面有几个旧版 Gallery 工作区（整个跳过，没有计入；卡片说可以迁移）；coverage：没数到的文件夹（①：文件夹太多、没有权限，卡片在计数下面说） */
-export interface FolderPreview { root: string; existing?: boolean; documents?: number; html?: number; data?: number; text?: number; legacy?: number; folders?: number; gitignored?: number; obsidian?: boolean; cut?: boolean; coverage?: FolderCoverage; workspaces?: number }
-export const folderPreview = (path: string) => post<FolderPreview>('folder-preview', { path });
+/** workspaces：下面有几个旧版 Gallery 工作区（整个跳过，没有计入；卡片说可以迁移）；coverage：没数到的文件夹（①：没有权限、读不出来，卡片在计数下面说） */
+export interface FolderPreview { root: string; existing?: boolean; counted?: boolean; documents?: number; html?: number; data?: number; text?: number; legacy?: number; folders?: number; gitignored?: number; obsidian?: boolean; cut?: boolean; coverage?: FolderCoverage; workspaces?: number }
+export const folderPreview = (path: string, signal?: AbortSignal) => post<FolderPreview>('folder-preview', { path }, true, { signal });
 /** 登记这个文件夹，它的栏放在 after 那一栏的下一个位置；已经添加过的答 existing（只定位过去） */
 /** 单独打开的文件（2b）从侧边栏移除：它的登记去掉，Gallery 存的东西放到一边（文件本身不动） */
 export const forgetLoose = (id: string) => post<{ ok: true }>('loose-forget', { id });
@@ -371,24 +381,36 @@ export const folderTree = (id: string, dir: string) => folderGet<FolderLevel & {
  * （灰着，点开读一层，不跟着变）；cut：超过 5000 条没列出的条数；more：这一层的名字太多（超过 50000 个）没读完，cut 是至少几条（①）
  */
 export interface EntryFolder { name: string; path: string; dim?: string; listed?: boolean; icon?: string }
-export interface EntryFile { name: string; path: string; link?: boolean; format?: string; doc?: FolderEntryDoc }
+export interface EntryFile { name: string; path: string; link?: boolean; format?: string; doc?: FolderEntryDoc | FolderNamedDoc }
 export interface EntriesLevel { dir: string; dim?: string; cut: number; more?: boolean; folders: EntryFolder[]; files: EntryFile[]; pages?: LevelPages }
 export const folderEntries = (id: string, dir: string) => folderGet<EntriesLevel>(id, `entries?dir=${encodeURIComponent(dir)}`);
 /**
  * 一层的一页（0.5.2 文件树 ⑤，GET folder/level，docs/folders.md「A level by pages」）：view 是「文档」（documents）或「全部文件」（all），
  * 从第 start 行起 limit 行，和侧栏画的顺序一样（文件夹在前）；version：这一层上次读到的版本（不是它了答现在的这一页、stale）；keys：只要选择用的那几样
- * （key、种类、名字、路径、格式、子页面文件夹、灰着的原因、链接）。答这一层的版本、一共几行、这几行，和这一层的事实（「文档」的 pending、coverage、
+ * （key、种类、名字、路径、格式、子页面文件夹、灰着的原因、链接）。答这一层的版本、一共几行、这几行，和这一层的事实（「文档」的 pending、unsettled、coverage、
  * subpages、根的 extras，「全部文件」的 dim、cut、more）。一行是 { key, kind, name, path, … }：「文档」的文件夹那一行（count、icon、partial）或文档那一行
  * （和 folder/tree 的一样，带 kids），「全部文件」的文件夹、文件（登记过的带 doc）
  */
 export interface LevelRow { key: string; kind: 'dir' | 'doc' | 'file'; name: string; path: string; [field: string]: unknown }
-export interface LevelPage { dir: string; view: 'documents' | 'all'; version: string; total: number; start: number; rows: LevelRow[]; stale?: boolean; pending?: boolean; coverage?: FolderCoverage | null; subpages?: false; extras?: FolderLevel['extras']; dim?: string; cut?: number; more?: boolean }
+export interface LevelPage { dir: string; view: 'documents' | 'all'; version: string; total: number; start: number; rows: LevelRow[]; stale?: boolean; pending?: boolean; unsettled?: boolean; coverage?: FolderCoverage | null; subpages?: false; extras?: FolderLevel['extras']; dim?: string; cut?: number; more?: boolean }
 export const folderLevel = (id: string, ask: { view: 'documents' | 'all'; dir: string; start: number; limit: number; version?: string; keys?: boolean }) =>
   folderGet<LevelPage>(id, `level?view=${ask.view}&dir=${encodeURIComponent(ask.dir)}&start=${ask.start}&limit=${ask.limit}${ask.version ? `&version=${encodeURIComponent(ask.version)}` : ''}${ask.keys ? '&fields=keys' : ''}`);
-/** key 那一行在这一层的第几行（GET folder/level 的 find）：不在这一层时 null */
-export const folderLevelFind = (id: string, view: 'documents' | 'all', dir: string, key: string) =>
-  folderGet<Omit<LevelPage, 'start' | 'rows'> & { index: number }>(id, `level?view=${view}&dir=${encodeURIComponent(dir)}&find=${encodeURIComponent(key)}`)
+/**
+ * 这个窗口（window：自己起的一个名字）里有没有人在用这几层（POST folder/settle，0.5.4；state/levelRest.ts 报）：rest 是没人在用，open 是这一层里展开着的文件夹。
+ * 每个窗口都没人在用时，服务器把这一层里空的文件夹一次撤掉
+ */
+export const folderSettle = (id: string, window: string, levels: { dir: string; rest: boolean; open: string[] }[]) => post<object>('settle', { window, levels }, true, folderScope(id));
+/** keys 里第一个还在这一层的，在第几行（GET folder/level 的 find，最多 64 个，地址太长时后面的不问）：都不在这一层时 null */
+export const folderLevelFind = (id: string, view: 'documents' | 'all', dir: string, keys: string[]) => {
+  let asked = '';
+  for (const key of keys.slice(0, 64)) {
+    const one = `&find=${encodeURIComponent(key)}`;
+    if (asked && asked.length + one.length > 6000) break;
+    asked += one;
+  }
+  return folderGet<Omit<LevelPage, 'start' | 'rows'> & { index: number; key: string }>(id, `level?view=${view}&dir=${encodeURIComponent(dir)}${asked}`)
     .catch((error: Error & { reason?: string }) => { if (error.reason === 'key') return null; throw error; });
+};
 /**
  * key 那一行在侧栏里的位置（GET folder/where，定位用）：从第一层往下每一层（dir）的版本、一共几行、它那一行（文件夹，或子页面文件夹画成的那一页）在第几行，
  * 最后一层是它自己。侧栏不列的（missing、unlisted）答 null
@@ -404,9 +426,10 @@ export const folderFirst = (id: string, dir: string, skip: string[] = []) =>
 export interface EntryFacts { name: string; path: string; kind: 'file' | 'dir' | 'link' | 'other'; size: number; mtime: number; format?: string; text?: boolean; to?: string; doc?: FolderEntryDoc & { dir: string }; preview?: PreviewFacts; office?: 'xls' | 'xlsb' }
 /**
  * 预览类文件（图片、PDF、音频、视频，docs/folders.md「Previews」）的 facts：kind 是它那一行的 id，type 是发它的媒体类型，stamp 是它这一版的戳（entry-file 的 ETag，
- * 带在地址的 v= 上钉住这一版），looks：开头的字节像不像这一种（不像的是读不出来）；图片从文件头读的 width、height、format（不解码）；large：超过上限（bytes、pixels）
+ * 带在地址的 v= 上钉住这一版），looks：开头的字节像不像这一种（不像的是读不出来）；图片从文件头读的 width、height、format、animated（不止一帧的 PNG、WebP；不解码）；
+ * large：超过上限（bytes、pixels）；writes：转过、裁过的这张图能写到哪（src/server/picture-write.mjs mayOf：save 写回原文件和另存为副本，copy 只能另存，没有是都不能）
  */
-export interface PreviewFacts { kind: string; type: string; stamp: string; looks: boolean; width?: number; height?: number; format?: string; large?: 'bytes' | 'pixels' }
+export interface PreviewFacts { kind: string; type: string; stamp: string; looks: boolean; width?: number; height?: number; format?: string; animated?: boolean; large?: 'bytes' | 'pixels'; writes?: 'save' | 'copy' }
 export const folderEntry = (id: string, rel: string) => (isPreviewGrantId(id) ? grantGet<EntryFacts>(id, 'facts') : folderGet<EntryFacts>(id, `entry?path=${encodeURIComponent(rel)}`));
 /**
  * 文件夹里一篇 Gallery 文档或 Markdown 的字数（GET workspace/query 的 document：自定义页的卡片读的那一份，shared/words.mjs countWords 数的，
@@ -427,12 +450,24 @@ export async function documentWords(id: string, fileId: string): Promise<number 
  * partial：有一部分没读到（别的文件夹没答、太大的文件）。问不到（还没有这条路由、出错）抛错
  */
 export interface Backlink { slug: string; folder: string; name: string; dir: string; format?: string; mtime?: number; path?: string }
-export interface BacklinksAnswer { count: number; items: Backlink[]; more?: number | boolean; pending?: boolean; partial?: boolean }
+export interface BacklinksAnswer extends NotWhole { count: number; items: Backlink[]; more?: number | boolean; pending?: boolean }
+/**
+ * 数的时候没看全（docs/folders.md「Not whole, said」）：partial 有没读到的；reading 是文件夹还在读，过一会儿就全了。说法在 askLinks.ts notWholeSaid
+；
+ * unread：要改的这一项里没能读到的文件夹（前三个的相对路径），unreadCount 一共几个（「A folder never read」）
+ */
+export interface NotWhole { partial?: boolean; reading?: boolean; unread?: string[]; unreadCount?: number }
 export const backlinks = (id: string, of: { slug: string } | { rel: string }) =>
   folderGet<BacklinksAnswer>(id, `backlinks?${'rel' in of ? `path=${encodeURIComponent(of.rel)}` : `doc=${encodeURIComponent(fileOfEntry(of.slug) ?? of.slug)}`}`);
 /** 文件视图里一个预览类文件的字节（GET folder/entry-file）：v= 是 facts 的戳，钉住那一版（文件换了答 412，视图再问一次 facts） */
 export const folderEntryFile = (id: string, rel: string, stamp: string) => (isPreviewGrantId(id) ? `/__gallery/preview/${id}/file?v=${encodeURIComponent(stamp)}`
   : `${projectBase(id)}/__gallery/folder/entry-file?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(stamp)}`);
+/**
+ * 转过、裁过的图写进文件（POST folder/picture，src/server/picture-write.mjs；docs/folders.md「A picture turned or cropped」）：save 写回原文件（stamp 是看着的那一版，
+ * 外面改过就不写，reason 是 changed；答 undo，撤销用它），copy 在旁边另存一份（答它的 path、name），undo 把保存以前的字节放回去。upload 是先传上去的新图
+ */
+export const writePicture = <T extends object = { stamp: string | null }>(id: string, body: { how: 'save'; path: string; stamp: string; upload: string } | { how: 'copy'; path: string; upload: string } | { how: 'undo'; path: string; undo: string }) =>
+  post<T>('picture', body, true, { base: projectBase(id), area: 'folder' });
 /** PDF 阅读器那一页现在的地址（GET workspace/pdf-reader）：在沙盒的源上，带它这一版的戳；null 是沙盒没起来 */
 export const pdfReader = async () => (await get<{ frame: string | null }>('pdf-reader')).frame;
 /**
@@ -480,7 +515,7 @@ const folderScope = (id: string) => ({ base: projectBase(id), area: 'folder' });
  * 子页面（docs/folders.md「Subpages」）：页面和它同名的文件夹一起改名，folder 是那个文件夹从哪儿改到哪儿（侧栏展开着的跟着换）；文件夹里还有别的文件时
  * 先答 ask 'mixed'（FolderMixed：什么都没改），读者选了以后带 folder 'with' | 'without' 再问
  */
-export interface FolderRenamed extends PropsLinks { ask?: boolean | 'mixed'; others?: number; cut?: boolean; count?: number; names?: string[]; pages?: number; renamed?: boolean; doc?: FolderEntryDoc & { dir: string }; dir?: string; updated?: number; missed?: string[]; folder?: string | SubfolderMoved }
+export interface FolderRenamed extends PropsLinks, NotWhole { ask?: boolean | 'mixed'; others?: number; cut?: boolean; count?: number; names?: string[]; pages?: number; renamed?: boolean; doc?: FolderEntryDoc & { dir: string }; dir?: string; updated?: number; missed?: string[]; folder?: string | SubfolderMoved }
 /** 子页面的文件夹改到了哪儿（相对路径） */
 export interface SubfolderMoved { from: string; to: string }
 /** 页面同名的文件夹里还有别的文件（不是侧栏列出的文档、图片、assets/ 里的、系统的小文件）：folder 是文件夹的名字，others 有几个，names 前几个的名字，cut 是数到上限还没数完 */
@@ -541,7 +576,7 @@ export const folderMkdir = (id: string, dir: string, under?: string) => post<{ d
 export interface FolderDropped { path: string; name: string; kind: 'file' | 'dir'; docId?: string; left: { path: string; message: string; text?: string; values?: unknown[] }[] }
 export const folderDrop = (id: string, dir: string, items: ({ path: string; upload: string } | { path: string; dir: true })[]) => post<FolderDropped>('drop', { dir, items }, true, folderScope(id));
 /** 删除时受影响的引用（3p）：有几篇文档的链接指向它（names 是前几篇的名字）、它在不在收藏里 */
-export interface FolderReferences { links: number; names: string[]; favorites: number; collections?: { id: string; title: string; count: number }[] }
+export interface FolderReferences extends NotWhole { links: number; names: string[]; favorites: number; collections?: { id: string; title: string; count: number }[] }
 /**
  * 移到回收站（3p，docs/folders.md「The lifecycle」Deleting）：进系统回收站（where system，撤销用 undo）；系统回收站用不了时（网络盘等）
  * 什么都没做、答 ask confirm，读者同意后带 gallery 和这次问的 confirm 再问一次，进 Gallery 自己的回收区（where gallery，恢复用 entry.id；
@@ -591,7 +626,7 @@ export const folderOrderMove = (id: string, dir: string, body: OrderBody) => pos
  * 子页面（docs/folders.md「Subpages」）：under 是一个页面的 id 时移进它的子页面文件夹（成为子页面，没有就先建：madeDir）；页面带着它的子页面文件夹一起移时
  * folder 是那个文件夹移动前后的路径；文件夹里混着别的文件时先答 ask mixed（askMixed 问，带 folder 'with' | 'without' 再移）
  */
-export interface FolderMoved extends PropsLinks { ask?: boolean | 'mixed'; count?: number; names?: string[]; others?: number; cut?: boolean; pages?: number; moved?: boolean; doc?: FolderEntryDoc & { dir: string }; dir?: string; docs?: (FolderEntryDoc & { dir: string })[]; from?: string; to?: string; undo?: string; updated?: number; missed?: string[]; folder?: string | SubfolderMoved; madeDir?: string }
+export interface FolderMoved extends PropsLinks, NotWhole { ask?: boolean | 'mixed'; count?: number; names?: string[]; others?: number; cut?: boolean; pages?: number; moved?: boolean; doc?: FolderEntryDoc & { dir: string }; dir?: string; docs?: (FolderEntryDoc & { dir: string })[]; from?: string; to?: string; undo?: string; updated?: number; missed?: string[]; folder?: string | SubfolderMoved; madeDir?: string }
 export const folderMove = (id: string, target: { doc?: string; dir?: string }, to: string, options: { links?: 'update' | 'keep'; place?: { docs?: string[]; folders?: string[] }; under?: string; folder?: 'with' | 'without' } = {}) =>
   post<FolderMoved>('move', { ...(target.doc ? { slug: target.doc } : { dir: target.dir }), to, ...(options.under ? { under: options.under } : {}), ...(options.links ? { links: options.links } : {}), ...(options.place ? { place: options.place } : {}), ...(options.folder ? { folder: options.folder } : {}) }, true, folderScope(id));
 /**
@@ -609,7 +644,7 @@ export interface AcrossSample { name: string; before: string; after: string }
  * moved 时 docs 是它在新文件夹里的样子，copied 是一起复制过去的附件，updated 是别的文档改了几篇，missed 是没能更新的文档名，propsLeft 属性里留着没改的文档名，
  * wikis 实际转了几个（它自己的也算），left 是改不了的几类
  */
-export interface FolderMovedAcross extends PropsLinks { ask?: boolean | 'mixed'; broken?: boolean; inbound?: number; outbound?: number; count?: number; names?: string[]; others?: number; cut?: boolean; more?: boolean; pages?: number; wikis?: number; left?: AcrossLeft; sample?: AcrossSample; moved?: boolean; kind?: 'doc' | 'dir'; dir?: string; docs?: (FolderEntryDoc & { dir: string })[]; copied?: string[]; updated?: number; missed?: string[]; kept?: 'changed' | 'partial' | null; folder?: string | SubfolderMoved }
+export interface FolderMovedAcross extends PropsLinks, NotWhole { ask?: boolean | 'mixed'; broken?: boolean; inbound?: number; outbound?: number; count?: number; names?: string[]; others?: number; cut?: boolean; more?: boolean; pages?: number; wikis?: number; left?: AcrossLeft; sample?: AcrossSample; moved?: boolean; kind?: 'doc' | 'dir'; dir?: string; docs?: (FolderEntryDoc & { dir: string })[]; copied?: string[]; updated?: number; missed?: string[]; kept?: 'changed' | 'partial' | null; folder?: string | SubfolderMoved }
 export const folderMoveAcross = (from: string, target: { doc?: string; dir?: string }, to: string, into: string, links?: 'update' | 'keep', folder?: 'with' | 'without') =>
   post<FolderMovedAcross>('folder-move', { from, ...(target.doc ? { slug: target.doc } : { dir: target.dir }), to, into, ...(links ? { links } : {}), ...(folder ? { folder } : {}) });
 /** 撤销一次移动：kept 是移动以后又被改过、保留了现在内容的那几篇（只把移动改的链接改回去） */
@@ -623,12 +658,12 @@ export type BatchItem = { doc: string } | { dir: string } | { file: string };
 /** 子页面（docs/folders.md「Subpages」）：with 是页面带着一起的子页面文件夹（subpages 篇文档），mixed 是那个文件夹里混着别的文件（运行前问一次）；跨栏时 along 是那个文件夹自己成的一项跟着哪个页面 */
 export interface BatchPlanItem { key: string; kind: 'doc' | 'dir' | 'file'; name: string; path: string; verdict: 'ok' | 'noop' | 'refused'; reason?: string; message?: string; text?: string; values?: unknown[]; covered?: string; files?: number; was?: string; with?: string; subpages?: number; mixed?: { folder: string; others: number; names: string[]; cut?: boolean }; along?: string }
 /** 影响：几篇文档、几个文件夹（里面一共几个文件 inside）、几个其他文件、几项不能做，别的文档有几篇链接到它们，删除时还有收藏、合集和系统回收站能不能用 */
-export interface BatchImpact { docs: number; dirs: number; files: number; inside: number; refused: number; subpages?: number; links: { count: number; names: string[]; pages?: number; props?: number; propsOnly?: number }; favorites?: number; collections?: { id: string; title: string; count: number }[]; bin?: { ok: boolean; reason?: string } }
+export interface BatchImpact { docs: number; dirs: number; files: number; inside: number; refused: number; subpages?: number; links: { count: number; names: string[]; pages?: number; props?: number; propsOnly?: number } & NotWhole; favorites?: number; collections?: { id: string; title: string; count: number }[]; bin?: { ok: boolean; reason?: string } }
 export interface BatchPlan { batch: string; op: 'move' | 'trash'; to?: string; items: BatchPlanItem[]; impact: BatchImpact; ask?: 'links'; mixed?: { key: string; folder: string; others: number; names: string[]; cut?: boolean }[] }
 /** 执行后一项的结果：done、skipped（选中以后变了、已经在那里）、failed、cancelled（点了停止）；from、to：移动前后的相对路径；where、entry：删除进了哪个回收站 */
 export interface BatchResult { key: string; state: 'done' | 'skipped' | 'failed' | 'cancelled'; reason?: string; message?: string; text?: string; values?: unknown[]; covered?: string; from?: string; to?: string; doc?: string; docs?: { id: string; from?: string; to?: string }[]; where?: 'system' | 'gallery'; undo?: boolean; lost?: boolean; entry?: TrashEntry; partial?: number; bin?: string; dir?: { from: string; to?: string }; subpages?: number }
 /** ask：别的文档有链接指向它们，什么都没动；binAsk：系统回收站收不下的几项，各带自己的确认（带 gallery 和 only 再跑一次，进 Gallery 回收区） */
-export type BatchRan = { ask: 'links'; count: number; names: string[]; pages?: number; props?: number; propsOnly?: number } | { ask: 'mixed'; folder?: string; others?: number; names?: string[]; cut?: boolean } | { ask?: undefined; results: BatchResult[]; undo: boolean; binAsk?: { key: string; reason: string; confirm: string }[]; updated?: number; missed?: string[]; propsLeft?: string[] };
+export type BatchRan = { ask: 'links'; count: number; names: string[]; pages?: number; props?: number; propsOnly?: number } | { ask: 'mixed'; folder?: string; others?: number; names?: string[]; cut?: boolean } | { ask?: undefined; results: BatchResult[]; undo: boolean; binAsk?: { key: string; reason: string; confirm: string }[]; partial?: boolean; reading?: boolean; updated?: number; missed?: string[]; propsLeft?: string[] };
 export interface BatchUndone { results: { key: string; state: 'undone' | 'failed'; reason?: string; message?: string; text?: string; values?: unknown[]; retry?: boolean; from?: string; to?: string; docs?: { id: string; from?: string; to?: string }[] }[]; kept: string[]; retry: boolean; undo: boolean }
 export const folderBatchPlan = (id: string, op: 'move' | 'trash', items: BatchItem[], to?: string) => post<BatchPlan>('batch-plan', { op, items, ...(to !== undefined ? { to } : {}) }, true, folderScope(id));
 export const folderBatchRun = (id: string, batch: string, options: { links?: 'update' | 'keep'; gallery?: boolean; confirms?: Record<string, string>; only?: string[]; folder?: 'with' | 'without' } = {}) => post<BatchRan>('batch-run', { batch, limitMB: trashLimitMB(), ...options }, true, folderScope(id));
@@ -642,7 +677,7 @@ export const folderBatchUndo = (id: string, batch: string, only?: string[]) => p
  * 别的文档里指向它们的链接（0.5.2：问法照同一个文件夹，askLinks.ts）：count、names、more、pages、props、propsOnly 数的是别的文档，wikis、left、sample 同 FolderMovedAcross；
  * inbound、outbound、within 只为兼容，工作台不再用
  */
-export interface BatchAcrossLinks { inbound: number; outbound: number; within: number; count: number; names: string[]; more: boolean; pages?: number; props?: number; propsOnly?: number; wikis?: number; left?: AcrossLeft; sample?: AcrossSample }
+export interface BatchAcrossLinks extends NotWhole { inbound: number; outbound: number; within: number; count: number; names: string[]; more: boolean; pages?: number; props?: number; propsOnly?: number; wikis?: number; left?: AcrossLeft; sample?: AcrossSample }
 export interface BatchAcrossPlan { batch: string; op: 'across'; from: string; to: string; into: string; items: BatchPlanItem[]; impact: Omit<BatchImpact, 'links'> & { links: BatchAcrossLinks }; ask?: 'links'; mixed?: BatchPlan['mixed'] }
 /** 一项的结果再加：copied 一起复制到新位置 assets/ 的附件、missed 没能改好附件地址的文档、across 跨盘复制的、kept 原件没能拿走（说法同 FolderMovedAcross） */
 export type BatchAcrossResult = BatchResult & { copied?: string[]; missed?: string[]; across?: boolean; kept?: 'changed' | 'partial' | null; backAs?: string; left?: string[]; stranded?: 'gone' | 'changed'; refusals?: string[] };
@@ -650,7 +685,7 @@ export type BatchAcrossResult = BatchResult & { copied?: string[]; missed?: stri
  * ask：别的文档里有链接要改、或有 Gallery 改不了的，什么都没动（links: 'update' | 'keep' 再跑一次）；docs 是移过去的每一篇在新一栏里的样子；
  * updated、missed、propsLeft、wikis、left 同 FolderMovedAcross（一批合起来的）；unasked：停下或有几项没移成，没问过就断开的链接（在哪几篇里）
  */
-export type BatchAcrossRan = ({ ask: 'links'; broken: true } & BatchAcrossLinks) | { ask: 'mixed'; folder?: string; others?: number; names?: string[]; cut?: boolean } | { ask?: undefined; results: BatchAcrossResult[]; docs: (FolderEntryDoc & { dir: string })[]; undo: false; unasked?: { count: number; names: string[]; more: boolean }; updated?: number; missed?: string[]; propsLeft?: string[]; wikis?: number; left?: AcrossLeft };
+export type BatchAcrossRan = ({ ask: 'links'; broken: true } & BatchAcrossLinks) | { ask: 'mixed'; folder?: string; others?: number; names?: string[]; cut?: boolean } | { ask?: undefined; results: BatchAcrossResult[]; docs: (FolderEntryDoc & { dir: string })[]; undo: false; unasked?: { count: number; names: string[]; more: boolean }; partial?: boolean; reading?: boolean; updated?: number; missed?: string[]; propsLeft?: string[]; wikis?: number; left?: AcrossLeft };
 export const folderBatchAcrossPlan = (from: string, items: BatchItem[], to: string, into: string) => post<BatchAcrossPlan>('folder-batch-across', { step: 'plan', from, items, to, into });
 export const folderBatchAcrossRun = (batch: string, options: { links?: 'update' | 'keep'; only?: string[]; folder?: 'with' | 'without' } = {}) => post<BatchAcrossRan>('folder-batch-across', { step: 'run', batch, ...options });
 /** 进度：发出 run 以后每 400 ms 问一次（同 folderBatchStatus） */

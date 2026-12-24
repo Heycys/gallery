@@ -20,6 +20,7 @@ import { firstPage, workspaceStore } from '../../workspace/store';
 import { newOrAddFolder } from './FolderForm';
 import { openSearch } from '../search/SearchModal';
 import { openSettings, settingsSection } from '../../state/settings';
+import { behindSaid, copiesStore, reminderOf } from '../preferences/copies-state';
 import { desktopApi, hasUpdate, installStore, requestInstall, updateStore } from '../preferences/update-check';
 import { SidebarHead } from './SidebarHead';
 import { SidebarTree } from './SidebarTree';
@@ -275,6 +276,8 @@ function SidebarFoot() {
   const latest = useStore(installStore, state => state?.latest);
   const ready = native && phase === 'ready' && latest;
   const offer = newer && (!native || phase === 'manual' || phase === 'error' || phase === 'idle');
+  // 命令行那份比桌面版旧：有更新可装时让给它（两个都进关于 Gallery，那里两件事都写着）
+  const behind = useStore(copiesStore, reminderOf);
   return (
     <div className="sb-foot">
       <button className={cls('ws-btn', wsOpen && 'menu-open')} aria-haspopup="dialog" aria-expanded={wsOpen} aria-keyshortcuts={IS_MAC ? 'Meta+,' : 'Control+,'}
@@ -295,6 +298,13 @@ function SidebarFoot() {
         <button type="button" className="ws-update" aria-haspopup="dialog" aria-label={t('有新版本')}
           onClick={e => { closePopover(); e.currentTarget.focus({ preventScroll: true }); openSettings('about'); }}>
           {language === 'en' ? t('更新') : t('有新版本')}
+        </button>
+      )}
+      {status === 'ready' && !ready && !offer && behind && (
+        <button type="button" className="icon-btn ws-copies" aria-haspopup="dialog"
+          data-tip={behindSaid(behind)} data-sub={t('点开后可以一键同步')} aria-label={behindSaid(behind)}
+          onClick={e => { closePopover(); e.currentTarget.focus({ preventScroll: true }); openSettings('about'); }}>
+          <Icon name="update" />
         </button>
       )}
       <button className="icon-btn" data-tip={t('外观：{0}', THEMES[theme].label)} data-sub={t('点击切换为{0}', THEMES[nextTheme(theme)].label)} aria-label={t('切换主题')} onClick={cycleTheme}>

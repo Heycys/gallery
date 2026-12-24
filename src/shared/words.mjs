@@ -3,7 +3,8 @@ import { unescapeText } from "./escape.mjs";
 // How many words a report holds (the workbench's menus say it: 129 个字):
 // each Chinese, Japanese or Korean character one, each run of other letters and digits one. What is
 // counted is the text of its main below the header (the title and the icon are not the body): no
-// script, style or template, a formula one word (its TeX is no prose).
+// script, style or template, a formula one word (its TeX is no prose). (Another count of the same
+// text raises FACTS_VERSION, ../server/folder-facts.mjs, which keeps a document's across starts.)
 
 const SKIPPED = /<(script|style|template|noscript|svg)\b[\s\S]*?<\/\1>/gi;
 const FORMULA = /\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/g;

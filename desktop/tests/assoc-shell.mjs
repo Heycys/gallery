@@ -2,8 +2,8 @@
 // Usage: node desktop/tests/assoc-shell.mjs [--keep]
 //
 // The file types' registration tried the way the system uses it (docs/desktop.md "Opening files from the system"), on Windows and on
-// the packaged app only (desktop/dist/win-unpacked: the command a registration runs is Gallery.exe's own, `"<exe>" -- "%1"`, which no
-// development Electron has). The installer's helper the app carries (resources/installer/gallery-installer.ps1, AssocAdd, with the list
+// the packaged app only (desktop/dist/win-unpacked: the command a registration runs is the launcher's beside Gallery.exe,
+// `"<folder>\GalleryOpen.exe" -- "%1"`, docs/desktop.md "The launcher", which speaks to no development Electron). The installer's helper the app carries (resources/installer/gallery-installer.ps1, AssocAdd, with the list
 // it carries) registers the app at desktop/dist/win-unpacked/Gallery.exe in a key of the run's own (GALLERY_INSTALLER_CLASSES_KEY,
 // HKCU\Software\GalleryAssocShell-<process>-<time> standing for HKCU\Software). Then:
 //   probe    the shell itself: a PowerShell of the run's (its C#, compiled by Add-Type) calls ShellExecuteEx with SEE_MASK_CLASSKEY, the
@@ -16,10 +16,10 @@
 //            shell names the file again), which is what the run's own reading of the command gives (`%1` put in for the path, nothing
 //            else read in it): so that the files below can be opened with the command line the shell makes, without the shell;
 //   cold     one Markdown file with nothing running, by `HeycysGallery.md`'s command as the shell makes it (the command read from the
-//            run's key, `%1` the path, run as that whole command line: Node's windowsVerbatimArguments): the app starts, its log in the
+//            run's key, `%1` the path, run as that whole command line: Node's windowsVerbatimArguments): the launcher starts the app and ends, the app's log in the
 //            test's data folder, opens it (`open (command line): … opened`), a window with its tab;
-//   burst    five files of five types, each by its own identifier's command, about 100 ms apart (Explorer starts one Gallery.exe a
-//            file of several chosen and opened): each second start ends by itself (exit 0), each file `opened`, a tab each in the one
+//   burst    five files of five types, each by its own identifier's command, about 100 ms apart (Explorer starts one program a
+//            file of several chosen and opened): each launcher ends by itself (exit 0), having handed its file over, each file `opened`, a tab each in the one
 //            window;
 //   types    a file of each other listed extension, by its own identifier's command: the same;
 //   odd      the paths of the probe, a real extension each: the same, each by its whole name (nothing expanded, nothing cut);
@@ -60,9 +60,10 @@ const app = {
   node: path.join(unpacked, "resources", "node", "node.exe"),
   cli: path.join(unpacked, "resources", "gallery", "bin", "gallery.mjs"),
 };
+const opener = path.join(unpacked, "GalleryOpen.exe"); // what each command runs
 const helper = path.join(unpacked, "resources", "installer", "gallery-installer.ps1");
 const typesFile = path.join(unpacked, "resources", "installer", "file-types.json");
-for (const file of [app.program, app.node, app.cli, helper, typesFile]) {
+for (const file of [app.program, opener, app.node, app.cli, helper, typesFile]) {
   if (!fs.existsSync(file)) {
     console.error(`assoc-shell: ${file} is not there: run \`npm run release:build\` and \`npm run desktop:build\` first.`);
     process.exit(2);
@@ -300,8 +301,8 @@ try {
   check(added.status === 0, `AssocAdd: exit ${added.status} (${`${added.stdout}${added.stderr}`.trim().split(/\r?\n/).at(-1)})`);
   const tree = treeOf(keyName);
   const commandOf = (type) => tree?.[`Classes\\${type.progId}\\shell\\open\\command`]?.[""];
-  const wrong = types.filter((type) => JSON.stringify(commandOf(type)) !== JSON.stringify(["String", `"${app.program}" -- "%1"`]));
-  check(Boolean(tree) && !wrong.length, `each identifier's command is "<Gallery.exe>" -- "%1", a REG_SZ (${wrong.length ? `not: ${wrong.map((type) => `${type.progId} ${JSON.stringify(commandOf(type))}`).join(", ")}` : `${types.length} of them`})`);
+  const wrong = types.filter((type) => JSON.stringify(commandOf(type)) !== JSON.stringify(["String", `"${opener}" -- "%1"`]));
+  check(Boolean(tree) && !wrong.length, `each identifier's command is "<GalleryOpen.exe>" -- "%1", a REG_SZ (${wrong.length ? `not: ${wrong.map((type) => `${type.progId} ${JSON.stringify(commandOf(type))}`).join(", ")}` : `${types.length} of them`})`);
   if (!tree || wrong.length) throw new Error("nothing registered to open files with");
   const checked = (expect) => {
     const run = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", assocCheck, "-Types", typesFile, "-Key", keyName, "-Expect", expect], { encoding: "utf8", windowsHide: true, timeout: 120_000 });
@@ -398,7 +399,7 @@ try {
     }
     return runs.map((each) => ({ file: each.file, code: each.run.exited?.code ?? "running", ms: (each.run.exited?.at ?? clock()) - each.run.at }));
   };
-  const ended = (label, results) => check(results.every((each) => each.code === 0), `${label}: each second start ended by itself (${results.map((each) => each.code === 0 ? `${each.ms} ms` : `${each.code}`).join(", ")})`);
+  const ended = (label, results) => check(results.every((each) => each.code === 0), `${label}: each launcher ended by itself (${results.map((each) => each.code === 0 ? `${each.ms} ms` : `${each.code}`).join(", ")})`);
   const allOpened = (files, mark) => (text) => files.every((each) => text.slice(mark).includes(`): ${each} opened`));
   const openedCount = (files, mark) => files.filter((each) => logText().slice(mark).includes(`): ${each} opened`)).length;
   /** session.json: one window whose tabs include `names`, each once. */
@@ -408,10 +409,14 @@ try {
   };
   const describeTabs = () => JSON.stringify(sessionTabs());
   let tabCount = 0;
+  let starts = 0; // the lines of the log a started Gallery.exe writes, second starts too
   const caseOf = async (label, list, names = list.map((each) => path.basename(Array.isArray(each) ? each[0] : each))) => {
     const mark = logText().length;
     const handedOver = list.map((each) => (Array.isArray(each) ? each[1] : each));
     ended(label, await handOver(list));
+    // One second start said by the app a file, and no Gallery.exe but the one that runs: the launcher gave each over itself
+    check(await logged(logFile, (text) => (text.slice(mark).match(/second start: handed over, 1 file/g) ?? []).length >= handedOver.length, 60_000), `${label}: each handed over to the app that runs`);
+    check((logText().match(/ start: Gallery desktop /g) ?? []).length === starts, `${label}: by the launcher itself (no Gallery.exe was started)`);
     check(await logged(logFile, allOpened(handedOver, mark), 60_000), `${label}: each opened (${openedCount(handedOver, mark)} of ${handedOver.length} in the log)`);
     check(await until(tabsHold(names), 30_000), `${label}: a tab each, in the one window (${describeTabs()})`);
     const now = sessionTabs()[0]?.length ?? 0;
@@ -423,12 +428,25 @@ try {
   // ---- cold: the app started with nothing running ------------------------------------------------------------------------------
   say("cold: a Markdown file, nothing running");
   const cold = write(roots.docs, "冷启动.md");
-  appRun = shellStart(cold);
-  check(await logged(logFile, (text) => text.includes(`pid ${appRun.pid}`) && text.includes("before Electron is ready"), 60_000), `the app started, its log in the run's data folder (pid ${appRun.pid})`);
+  ended("cold", await handOver([cold]));
+  // Nothing to hand it to: the launcher started Gallery.exe with the same words, whose number the app's log says
+  await logged(logFile, (text) => / start: Gallery desktop .*\bpid \d+/.test(text) && text.includes("before Electron is ready"), 60_000);
+  appRun = { pid: Number(/ start: Gallery desktop .*?\bpid (\d+)/.exec(logText())?.[1]), exited: null };
+  if (!check(Number.isInteger(appRun.pid) && appProcesses(app.program, [cold]).includes(appRun.pid), `the launcher started Gallery.exe with the file, its log in the run's data folder (pid ${appRun.pid})`)) throw new Error("the app did not start");
+  started.add(appRun.pid);
+  void (async () => { while (alive(appRun.pid)) await sleep(50); appRun.exited = { at: clock() }; })();
+  starts = (logText().match(/ start: Gallery desktop /g) ?? []).length;
   const startLine = logText().split(/\r?\n/).find((line) => line.includes(`pid ${appRun.pid}`)) ?? "";
   check(startLine.includes("packaged true") && startLine.trimEnd().endsWith(`data ${roots.data}`), `…the packaged app, the run's data folder (${startLine.replace(/^.*?start: /, "").slice(0, 200)})`);
   check(await logged(logFile, (text) => text.includes(`open (command line): ${cold} opened`), 90_000), "cold: opened (open (command line))");
-  check(await until(tabsHold([path.basename(cold)]), 30_000), `cold: its tab, one window (${describeTabs()})`);
+  // The file's own tab: since 0.5.4 it opens before the home page does and is the only one, and a tab alone has no name in session.json
+  // (the tab bar, which is drawn from two tabs up, is what notes it), so it is told by the window's own address
+  const coldTab = async () => {
+    const all = readSession()?.windows ?? [];
+    const tabs = all[0]?.tabs?.tabs ?? [];
+    return all.length === 1 && tabs.length === 1 && tabs[0].kind === "document" && decodeURIComponent(all[0].hash ?? "").startsWith(`#${path.parse(cold).name}-`);
+  };
+  check(await until(coldTab, 30_000), `cold: its tab, one window (${JSON.stringify((readSession()?.windows ?? []).map((each) => [each.hash, ...(each.tabs?.tabs ?? []).map((tab) => tab.kind)]))})`);
   tabCount = sessionTabs()[0]?.length ?? 0;
   const announcement = () => { try { const record = JSON.parse(fs.readFileSync(path.join(roots.data, "server.json"), "utf8")); return `${record.pid}/${record.keeper}`; } catch { return null; } };
   const server = announcement();
@@ -478,7 +496,7 @@ try {
   const at = clock();
   fs.writeFileSync(quitFile, "quit");
   for (const end = clock() + 5000; clock() < end && !appRun.exited; await sleep(50));
-  check(Boolean(appRun.exited), `the app quit ${appRun.exited ? `in ${appRun.exited.at - at} ms (exit ${appRun.exited.code})` : "NOT within 5 s"}`);
+  check(Boolean(appRun.exited), `the app quit ${appRun.exited ? `in ${appRun.exited.at - at} ms` : "NOT within 5 s"}`);
   check((readSession()?.windows ?? []).length === 1 && (sessionTabs()[0]?.length ?? 0) === before, `session.json keeps the window's ${before} tabs (${(sessionTabs()[0] ?? []).length})`);
   check(visible.length === 0, `no window of the app was on the screen${visible.length ? ` (${[...new Set(visible)].join("; ")})` : ""}`);
   const errors = logText().split(/\r?\n/).filter((line) => /uncaughtException|unhandledRejection|showErrorBox|page gone/.test(line));

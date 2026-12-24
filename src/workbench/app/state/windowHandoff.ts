@@ -2,6 +2,7 @@ import { t } from '../../../shared/i18n/index.mjs';
 import { fileOfEntry } from '../../../shared/project-id.mjs';
 import { NEW_KEYS } from '../../../shared/renamed-storage.mjs';
 import { toast } from '../components/Toast';
+import { keepEarly } from '../early/taken';
 import { createStore } from '../lib/store';
 import { CLOSE_WITHIN, downloadWords, handOver } from '../session/guard';
 import { PANE_IDS, paneState } from '../session/panes';
@@ -183,6 +184,7 @@ interface Shell {
   openWindow?: (address: string, at?: { x: number; y: number }) => Promise<unknown>;
   toMainWindow?: (address: string) => Promise<unknown>;
   closeWindow?: () => void;
+  readyWindow?: (address: string | null) => void;
 }
 const shell = (): Shell | null => {
   const api = (window as Window & { galleryDesktop?: Shell }).galleryDesktop;
@@ -279,6 +281,55 @@ async function handIn(tab: Tab, where: string, name: string): Promise<Hand> {
   return { ok: false, words: moveWords(hand.receipt, result.grant, where, name), text: hand.receipt.text ?? null, name: hand.receipt.name ?? 'text.txt' };
 }
 
+/** 备着窗口的那一次交接：哪一个标签、先写下的记录（交不出、来不及时 null：窗口备着，文档不先载入） */
+let readied: { tabId: string; record: HandoffRecord | null } | null = null;
+/** 备窗口以前最多等标签交出修改多久（毫秒）：过了就只备窗口，文档等松手以后再载入 */
+const READY_HAND = 150;
+
+/**
+ * 标签 tabId 看得出要移到新窗口了（拖到了窗口边、它的右键菜单开着）：外壳先在看不见的地方备一个主窗口，openNewWindow 用它
+ * （0.5.4，docs/desktop.md「The main window made ready for a tab」：新开一个窗口要先起一个进程、载入工作台，一秒多）。
+ * 先请标签交出还在等的修改（和真要移时同一个交接，页面照常能编辑），写好交接记录，那个窗口照它在后台把文档也载入（early/start.ts）；
+ * 松手时再交接一次，版本、位置都没变就用同一条记录，那一页直接换上，变了就换一条新的、页面重新载入（moveToWindow）。
+ * 浏览器里、没有它的外壳（比工作台旧）里什么都不做
+ */
+export async function readyNewWindow(tabId: string): Promise<void> {
+  const api = shell();
+  if (typeof api?.readyWindow !== 'function' || movingStore.get() !== null) return;
+  const tab = docTabs.store.get().tabs.find(each => each.id === tabId);
+  if (!tab || shownIn(tabId).length > 1) return;
+  unreadyRecord();
+  const mine: NonNullable<typeof readied> = { tabId, record: null };
+  readied = mine;
+  let record: HandoffRecord | null = null;
+  if (tab.target.kind === 'document') {
+    const hand = await Promise.race([handIn(tab, '', '').catch(() => null), new Promise<null>(resolve => setTimeout(resolve, READY_HAND, null))]);
+    if (readied !== mine) return; // 又不移了，或者换了一个
+    const now = docTabs.store.get().tabs.find(each => each.id === tabId);
+    if (hand?.ok && now && identityOf(now.target) === identityOf(tab.target)) record = recordFor(now, newHandoffId(), hand.version);
+    if (record && !writeHandoff(record)) record = null;
+  }
+  mine.record = record;
+  try { api.readyWindow(`${location.origin}${location.pathname}?waiting=${record?.id ?? '1'}${record ? hashOf(record.target) : ''}`); } catch { /* 外壳不认：松手时照旧新开 */ }
+}
+
+/** 又不移了（回到了窗口里、Esc、菜单关了；没移成时 failed：备着的已经归了那一次移动）：备着的窗口不要了（外壳再留几秒） */
+export function unreadyNewWindow(failed = false) {
+  if (!readied && !failed) return;
+  unreadyRecord();
+  try { shell()?.readyWindow?.(null); } catch { /* 外壳不认 */ }
+}
+function unreadyRecord() {
+  if (readied?.record) dropHandoff(readied.record.id);
+  readied = null;
+}
+
+/** 标签 tab 现在的交接记录：地址、标题、读者在哪里、回执说的版本 */
+const recordFor = (tab: Tab, id: string, version: string | null): HandoffRecord =>
+  ({ v: RECORD_VERSION, id, at: Date.now(), hash: decoded(hashOf(tab.target)), target: copyTarget(tab.target), title: tab.title, view: viewNow(tab), version });
+/** 两条记录说的是不是同一份、同一版、同一个位置：先写下的那一条还能用 */
+const sameRecord = (one: HandoffRecord, other: HandoffRecord) => one.hash === other.hash && one.version === other.version && JSON.stringify(one.view) === JSON.stringify(other.view);
+
 /** 频道上听 id 的话：hello、taken、failed 各记下（先到的 taken 也算 hello），等它们的 wait */
 function listen(line: BroadcastChannel, id: string) {
   let hello = false;
@@ -330,6 +381,9 @@ export async function moveToWindow(tabId: string, { open, label }: { open: Opene
   }
   movingStore.set(tabId);
   const target = copyTarget(tab.target);
+  // 备着的窗口是给它备的（readyNewWindow）：从这里起归这一次
+  const early = readied?.tabId === tabId ? readied.record : null;
+  if (readied?.tabId === tabId) readied = null;
   let id: string | null = null;
   try {
     // 1. 交接
@@ -342,10 +396,11 @@ export async function moveToWindow(tabId: string, { open, label }: { open: Opene
     // 交接的时候这个标签关了、换成了别的：什么都不移
     const now = docTabs.store.get().tabs.find(each => each.id === tabId);
     if (!now || identityOf(now.target) !== identityOf(target)) return 'kept';
-    // 2. 记录、地址
-    id = newHandoffId();
+    // 2. 记录、地址。备着窗口时写下的那一条还是这一版、这个位置：接着用它，那个窗口已经照它把文档载入了
     const hash = hashOf(now.target);
-    const record: HandoffRecord = { v: RECORD_VERSION, id, at: Date.now(), hash: decoded(hash), target: copyTarget(now.target), title: now.title, view: viewNow(now), version: hand.version };
+    const fresh = recordFor(now, newHandoffId(), hand.version);
+    const record = early && sameRecord(early, fresh) ? { ...fresh, id: early.id } : fresh;
+    id = record.id;
     if (!writeHandoff(record)) {
       toast(t('没能打开{0}。', where), { tone: 'error', duration: 6000 });
       return 'kept';
@@ -381,6 +436,7 @@ export async function moveToWindow(tabId: string, { open, label }: { open: Opene
   } finally {
     line.close();
     if (id) dropHandoff(id);
+    if (early) dropHandoff(early.id);
     if (movingStore.get() === tabId) movingStore.set(null);
   }
 }
@@ -465,6 +521,7 @@ export function takeHandoff(search: string, hash: string, open?: () => Promise<u
   if (!record || !sameHash(hash, record)) return null;
   const line = channel();
   if (!line) return null;
+  keepEarly(id);
   const deadline = Date.now() + HANDOFF_TIMES.taken;
   const say = (message: HandoffMessage) => { try { line.postMessage(message); } catch { /* 频道关了 */ } };
   say({ type: 'hello', id });

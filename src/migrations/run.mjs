@@ -134,9 +134,10 @@ const errorSaid = (error) => {
 const pauseOf = (error, file = null) => {
   if (error instanceof MigrationPause) return error;
   const files = file ? [file] : error?.path ? [error.path] : [];
-  if (error?.code === "ENOSPC") return new MigrationPause("space", "磁盘满了", files);
-  if (error?.code === "EBUSY") return new MigrationPause("busy", "有文件被别的程序占着", files);
-  if (error?.code === "EPERM" || error?.code === "EACCES" || error?.code === "EROFS") return new MigrationPause("permission", "有文件没有权限读写", files);
+  // (FULL, BUSY, READONLY: the files' records', src/server/registry-db.mjs)
+  if (error?.code === "ENOSPC" || error?.code === "FULL") return new MigrationPause("space", "磁盘满了", files);
+  if (error?.code === "EBUSY" || error?.code === "BUSY") return new MigrationPause("busy", "有文件被别的程序占着", files);
+  if (error?.code === "EPERM" || error?.code === "EACCES" || error?.code === "EROFS" || error?.code === "READONLY") return new MigrationPause("permission", "有文件没有权限读写", files);
   if (error?.code === "ELOCKED") return new MigrationPause("locked", "有文档正被 Gallery 的另一个进程写着", files);
   if (error?.code === "stale") return new MigrationPause("busy", "侧栏的文件正在别处改着（另一个 Gallery 进程）", files);
   return null;
@@ -1170,7 +1171,7 @@ async function stepKeep(record, ctx) {
   // The documents registered by themselves (their folder not added): first in the sidebar's 临时文件 (src/shared/recent-files.mjs),
   // as a file the user opens is, so that they are found there after the migration as before 0.5.2 (the list names only what is opened).
   const looseIds = map.filter((each) => each.loose && each.fileId).map((each) => each.fileId);
-  if (looseIds.length) await openedRecentAll(looseIds, { data: record.places.data }).catch(() => {});
+  if (looseIds.length) await openedRecentAll(looseIds, { data: record.places.data, loose: () => ctx.files.records(null) }).catch(() => {});
   const linkNames = {};
   for (const source of record.sources) for (const [slug, name] of Object.entries(source.linkNames ?? {})) {
     const hit = map.find((each) => each.slug === slug && each.workspace === source.workspaceId);

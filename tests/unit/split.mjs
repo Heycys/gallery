@@ -277,9 +277,9 @@ const windowOf = (...targets) => {
 
 // ---------- the warm pages and the web pages ----------
 {
-  assert.equal(warmBudget(SINGLE), 1, "one pane: one page kept warm, as now");
-  assert.equal(warmBudget(split({ tab: "t2", target: doc(fileY) })), 0, "split: none (the other pane is a page alive and shown)");
-  assert.equal(warmBudget(split({ tab: "t2", target: doc(fileY) }, { folded: true })), 0, "folded is still split: the other pane lives");
+  assert.equal(warmBudget(SINGLE, 5), 5, "one pane: as many pages kept as the machine has room for");
+  assert.equal(warmBudget(split({ tab: "t2", target: doc(fileY) }), 5), 0, "split: none (the other pane is a page alive and shown)");
+  assert.equal(warmBudget(split({ tab: "t2", target: doc(fileY) }, { folded: true }), 5), 0, "folded is still split: the other pane lives");
   assert.equal(linkBudget(SINGLE, 3), 3, "one pane: the window's number");
   assert.equal(linkBudget(split({ tab: "t2", target: doc(fileY) }), 3), 1, "split: the shown one a pane");
 }

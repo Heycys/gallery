@@ -155,6 +155,8 @@ export const EVENTS = {
   "doc-settings-changed": "what settings.json says of the components changed (the page's event stream, its settings line: hidden, disabled, shown, the consents to the net, unlisted, the packs off and listed): the editor's menus follow it, and the kit starts again an instance whose block's consent changed (runtime/net.js)",
   "doc-net-fetch": "a block's context.fetch asks whoever serves the page to fetch for it (runtime/net.js sends it; the server's live script cancels it and answers from its net route)",
   "doc-net-consent": "a block's 允许访问 asks the reader to let it online (runtime/net.js sends it; the page's session cancels it and the workbench opens its consent dialog)",
+  "doc-live-active": "whoever shows the page has it hear its news or not (detail: false; true, or { rest } for a page shown again after its rest; the page's live script opens and closes its stream, the kit's clock tells what it missed: docs/workbench.md \"Kept pages\")",
+  "doc-kinds-read": "the editor asks which kinds of the workspace's data the page's blocks have read (detail: a Set the kit adds them to), for the server to listen for while the page is kept out of sight",
   "doc-export-copy-done": "导出当前视图副本 finished (ui.js)",
   "doc-table-sort": "a table's sort changed (tables/, on the table)",
   "doc-table-sort-edit": "a press on a header's sort arrow on a page that holds the file's order (html[data-ge-order=file]) asks for the rows in the order it gives (detail.rows, detail.direction; tables/sort.js sends it on the table): the page editor cancels it to say it wrote them as an edit, one undo step",

@@ -5,6 +5,7 @@ import nodeFs from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { fileURLToPath } from "node:url";
 import { addFolder, forgetFolder, readFolders } from "../../src/shared/folders.mjs";
 import { forgetCatalog } from "../../src/shared/component-catalog.mjs";
@@ -54,21 +55,13 @@ async function entries(root) {
   await walk(root);
   return found.sort();
 }
-// Every file id the FileRegistry holds (each shard: <data>/**/files.json) and every registered folder's id.
+// Every file id the FileRegistry holds (each folder's, and those of no folder) and every registered folder's id.
 async function idsKept() {
   const registry = readFolders();
   const ids = new Set([...registry.folders, ...registry.forgotten].map((entry) => entry.id));
-  const walk = async (folder) => {
-    for (const entry of await fs.readdir(folder, { withFileTypes: true }).catch(() => [])) {
-      const at = path.join(folder, entry.name);
-      if (entry.isDirectory()) await walk(at);
-      else if (entry.name === "files.json") {
-        const shard = JSON.parse(await fs.readFile(at, "utf8").catch(() => "{}"));
-        for (const id of Object.keys(shard.files ?? {})) ids.add(id);
-      }
-    }
-  };
-  await walk(data);
+  for (const folder of [null, ...registry.folders.map((entry) => entry.id), ...registry.forgotten.map((entry) => entry.id)]) {
+    for (const id of Object.keys(recordsOnDisk(data, folder))) ids.add(id);
+  }
   return [...ids].filter((id) => /^(fp-)?[a-z2-7]{26}$/.test(id)).map((id) => id.replace(/^fp-/, ""));
 }
 const FILE_ID = /(?<![a-z2-7])[a-z2-7]{25}[aeimquy4](?![a-z2-7])/;

@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { promisify } from "node:util";
 import { galleryStarter } from "../../src/server/gallery-starter.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
@@ -42,8 +43,8 @@ const write = async (file, text) => {
 const shardOf = async () => {
   const folders = await fs.readdir(path.join(data, "folders")).catch(() => []);
   for (const id of folders) {
-    const text = await fs.readFile(path.join(data, "folders", id, "files.json"), "utf8").catch(() => null);
-    if (text) return JSON.parse(text).files;
+    const files = recordsOnDisk(data, id);
+    if (Object.keys(files).length) return files;
   }
   return {};
 };
@@ -256,8 +257,8 @@ try {
   assert.match(result.stderr, /没有待审阅的外部修改/, result.stderr);
   result = await gallery(["history", path.join(loose, "单独.md")]);
   assert.equal(result.code, 0, result.stderr);
-  const looseShard = JSON.parse(await fs.readFile(path.join(data, "loose", "files.json"), "utf8").catch(() => "{}")).files ?? {};
-  assert.ok(Object.values(looseShard).some((record) => record.relativePath.endsWith(`${path.sep}单独.md`) && record.format === "markdown"), "gallery history of a file in no folder: opened by itself (the loose shard)");
+  const looseShard = recordsOnDisk(data);
+  assert.ok(Object.values(looseShard).some((record) => record.relativePath.endsWith(`${path.sep}单独.md`) && record.format === "markdown"), "gallery history of a file in no folder: opened by itself (a record of no folder)");
 
   // ---------- the writes, offline: set, notes, export, new (by what each format can) ----------
   result = await gallery(["set", gdoc, "--title", "新标题", "--description", "一段描述", "--font", "serif", "--icon", "🍎"]);

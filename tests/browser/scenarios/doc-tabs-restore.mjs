@@ -100,7 +100,7 @@ const state = (t) => t.page.evaluate(async () => {
     drawn: [...document.querySelectorAll(".topbar .doc-tab")].map((node) => ({ key: node.dataset.key, active: node.getAttribute("aria-selected") === "true", missing: node.classList.contains("missing") })),
     hash: decodeURIComponent(location.hash),
     missingPage: document.querySelector(".tab-missing")?.textContent ?? null,
-    frames: document.querySelectorAll("iframe.report-frame").length,
+    frames: document.querySelectorAll("iframe.report-frame:not([data-warm])").length,
     toasts: [...document.querySelectorAll(".toast")].map((node) => node.textContent).join(" | "),
   };
 });

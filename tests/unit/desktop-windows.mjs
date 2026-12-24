@@ -35,7 +35,7 @@ assert.deepEqual(windows.SYSTEM_WAYS, ["second start", "Finder", "command line",
     assert.deepEqual(route({ how, way: "mini", holding: [main(1), mini(5)], mains: [1], minis: [6, 5] }), { window: 5, holder: true }, `${how}, mini: the small window that holds it`);
     assert.deepEqual(route({ how, way: "mini", holding: [main(1)], mains: [1], minis: [6, 5] }), { window: 6, holder: false }, `${how}, mini: a main window holds it: the small window used last (the main window stays as it was)`);
     assert.deepEqual(route({ how, way: "mini", holding: [main(1)], mains: [1], minis: [] }), { create: "mini" }, `${how}, mini, no small window: a new one`);
-    assert.deepEqual(route({ how, way: "mini" }), { create: "mini" }, `${how}, mini, no window at all: a small one (the start opened the main window already)`);
+    assert.deepEqual(route({ how, way: "mini" }), { create: "mini" }, `${how}, mini, no window at all: a small one`);
   }
   // 文件 › 打开文件… and a drop are the person's in a window (index.cjs gives them their window; routeOf, asked, goes as for a tab)
   for (const how of ["menu", "drop", "open", undefined]) {
@@ -125,6 +125,12 @@ assert.deepEqual(windows.SYSTEM_WAYS, ["second start", "Finder", "command line",
   assert.equal(windows.placeAtPoint({ x: 1, y: 1 }, size, [{ x: 0, y: 0, width: 0, height: 0 }, null, { x: NaN }]), null, "screens that are none: none");
 }
 
+// ---------- a start that opens the small window alone (startsSmall, 0.5.4) ----------
+for (const [files, way, alone] of [[1, "mini", true], [20, "mini", true], [0, "mini", false], [1, "tab", false], [1, undefined, false], [undefined, "mini", false]]) {
+  assert.equal(windows.startsSmall({ files, way }), alone, `${files} file(s) at the start, ${way}`);
+}
+assert.equal(windows.startsSmall(), false);
+
 // ---------- the small window's first place (rules.cjs placeWindow with windows.cjs MINI_FIRST) ----------
 {
   assert.deepEqual(windows.MINI_FIRST, { width: 880, height: 760 });
@@ -135,6 +141,16 @@ assert.deepEqual(windows.SYSTEM_WAYS, ["second start", "Finder", "command line",
   assert.deepEqual([saved.x, saved.y, saved.width, saved.height], [100, 100, 700, 500], "where the last small window was");
   const main = rules.placeWindow(null, [{ x: 0, y: 0, width: 1920, height: 1040 }], { x: 0, y: 0, width: 1920, height: 1040 });
   assert.deepEqual([main.width, main.height], [1280, 860], "the main window's first size as before");
+}
+
+// ---------- the address of a main window made ready for a tab ----------
+{
+  const waiting = "http://127.0.0.1:8080/?waiting=abc#~fp-x/y";
+  assert.deepEqual([windows.waits(waiting), windows.waits("http://127.0.0.1:8080/?handoff=abc#x"), windows.waits("http://127.0.0.1:8080/#?waiting=1"), windows.waits("not one"), windows.waits(null)], [true, false, false, false, false]);
+  assert.deepEqual([windows.waitsAs(waiting), windows.waitsAs("http://127.0.0.1:8080/?waiting=#x"), windows.waitsAs("http://127.0.0.1:8080/#x"), windows.waitsAs("not one")], ["abc", "", null, null], "which one is on its way (index.cjs loadOver)");
+  assert.equal(windows.openingAddress(waiting), "http://127.0.0.1:8080/#~fp-x/y", "loaded again as the person's: it waits for nothing");
+  assert.equal(windows.openingAddress("http://127.0.0.1:8080/?present=1&waiting=1#a"), "http://127.0.0.1:8080/?present=1#a");
+  assert.equal(windows.openingAddress("http://127.0.0.1:8080/#a"), "http://127.0.0.1:8080/#a");
 }
 
 console.log("desktop-windows: ok");

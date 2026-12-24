@@ -1,12 +1,14 @@
-import { SCAN_FOLDERS, readLevel } from "./folder-scan.mjs";
+import { withinAny } from "./folder-look.mjs";
+import { MOST_FOLDERS, readLevel, tooDeep } from "./folder-scan.mjs";
 
 // ③ of the file tree's plan (docs/folders.md "Scanning"): a local folder's discovery. Its folders are read one level at a time
 // (./folder-scan.mjs readLevel, the rules a column lists by), the root first, then its first-level folders taken in turn, one level of
 // each a round (each such branch read breadth first, a queue of its own), so that one branch of 20,000 folders (A) does not keep another
 // (Z) waiting for all of them: the case of the 0.5.1 problem record (§1.1), where Z/last.md was never read. What a read asks for itself
 // comes first (want(dir): a level the column opens, a file located), its folders above it with it; every other read is the background's,
-// SCAN_FOLDERS of them at most (`budget`): past that it stops ("budget"), what it did not reach left unread (`partial`), each such folder
-// read once it is asked for. A level that does not read is kept with why (folder-scan.mjs gapReason): a busy or failing one (EBUSY, EIO)
+// which reads them all (0.5.4; 20,000 before). It ends all the same where folders have no end (a network disk that makes them up): a
+// folder DEEPEST levels down is the last of its line ("deep": what is below it left unread), and MOST_FOLDERS (`budget`) the last of all;
+// what it did not reach is "budget" (`partial`), each such folder read once it is asked for. A level that does not read is kept with why (folder-scan.mjs gapReason): a busy or failing one (EBUSY, EIO)
 // read again RETRY_AFTER later, three times at most; one the system keeps from its user (EACCES, EPERM) not, until something says it
 // changed (changed(), the watcher's; a refresh reads the folder anew). A level whose folder changed while it was read (changed(): its
 // generation moved on) is read again, its first answer dropped, so that a file deleted meanwhile is never taken in from a stale listing.
@@ -18,13 +20,15 @@ import { SCAN_FOLDERS, readLevel } from "./folder-scan.mjs";
 export const RETRY_AFTER = Object.freeze([1000, 5000, 30_000]);
 /** The system's errors a level is read again after (a folder held a moment: a sync client's, an antivirus's; an I/O error; too many open). */
 export const BUSY_CODES = new Set(["EBUSY", "EIO", "EAGAIN", "EMFILE", "ENFILE"]);
-/** How many levels the background of one discovery reads at once (each through the gate as well). */
-export const READS_AT_ONCE = 4;
-/** The levels read at once for all the folders of a server (the gate's slots), and how many of them a read asked for takes at most. */
-export const READ_SLOTS = 4;
+/** How many levels the background of one discovery reads at once (each through the gate as well): eight since 0.5.4, four before. */
+export const READS_AT_ONCE = 8;
+/**
+ * The levels read at once for all the folders of a server (the gate's slots), and how many of them a read asked for takes at most.
+ * Each holds a thread of the system's (libuv's pool) while the disk answers, seconds where a network drive went away: the server is
+ * started with as many threads more than node's own four (./supervisor.mjs startWorker), so that a page's file, a save, is never behind them.
+ */
+export const READ_SLOTS = 8;
 export const USER_SLOTS = READ_SLOTS - 1;
-/** How long a folder found and not read yet waits before a level lists it as one not read (`unknown`) while the background goes on. */
-export const UNKNOWN_AFTER = 2000;
 
 const parentOf = (relative) => (relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "");
 const atOrBelow = (relative, dir) => !dir || relative === dir || relative.startsWith(`${dir}/`);
@@ -174,22 +178,27 @@ export function createReadGate({ slots = READ_SLOTS, reserved = 1, slow = SLOW_R
  * Folder `root`'s discovery from folder `start` (posix, "" the root; a batch's read of one folder again starts there). `rules`: rulesOf's
  * (the .gitignore files of the folders above `start` loaded: those below it are as each level is read). `read(dir, { signal, user })`: a
  * level's read (readLevel's by default; the tests' own, a read held, failing). `gate`: the server's (createReadGate; none, a command's:
- * READS_AT_ONCE at once and nothing more), `key` the folder's in it. `budget`: how many levels the background reads (SCAN_FOLDERS);
- * those asked for are not counted. `signal`: stops it (between two levels: what was read stays). `onLevel(dir)`: a level read (held now).
+ * READS_AT_ONCE at once and nothing more), `key` the folder's in it. `budget`: how many levels the background reads (MOST_FOLDERS);
+ * those asked for are not counted. `signal`: stops it (between two levels: what was read stays). `onLevel(dir, user, level)`: a level read (held
+ * now), `user` one asked for, `level` what was read of it (readLevel's). `onGone(dir)`: one to be read that is not there.
  * It starts at once. Its API is below (returned): what it found is given out by drain() alone.
  */
-export function createDiscovery({ root, rules, read = null, gate = null, key = root, budget = SCAN_FOLDERS, start = "", reads = READS_AT_ONCE, signal = null, retry = RETRY_AFTER, unknownAfter = UNKNOWN_AFTER, now = Date.now, onLevel = null, onChange = null } = {}) {
+export function createDiscovery({ root, rules, read = null, gate = null, key = root, budget = MOST_FOLDERS, start = "", reads = READS_AT_ONCE, signal = null, retry = RETRY_AFTER, onLevel = null, onGone = null, onChange = null } = {}) {
   const readOf = read ?? ((dir, options) => readLevel(root, dir, rules, options));
   const done = new Set(); // the folders whose own entries were read and given out (drain)
-  const open = new Map(); // dir -> node of a folder known and not given out: queued, reading, held (read, not given out), waiting (to be read again), failed
-  const kidsOpen = new Map(); // dir -> the paths of its folders that are open
+  const open = new Map(); // dir -> node of a folder known and not given out: queued, reading, held (read, not given out), waiting (to be read again), failed, deep (past DEEPEST: read once asked for)
   const openBelow = new Map(); // dir -> how many open folders are below it (not counting itself)
+  const kidsLeft = new Map(); // dir -> the paths of its folders that are open, or have an open one below them
+  // What a folder's answer goes by (answer): how many folders below each are still to be read (none that is held: what is in it is
+  // known), and how many did not read.
+  const below = { unread: new Map(), failed: new Map() };
   const branches = new Map(); // branch (the first name below `start`) -> its queue (pathQueue) of folders to read
   let ring = [];
   let turn = 0;
   const soon = pathQueue(); // folders to read again (a stale answer, a retry): before the branches
   const wanted = []; // folders asked for, first come first
   const waiters = new Map(); // dir -> [resolve]
+  const above = new Set(); // folders not known themselves above one read by a batch (adopt: the watch told that one alone): what is below them is known all the same
   let held = []; // nodes read, in the order they were read
   let heldFiles = 0; // how many files the levels held list
   let background = 0; // levels the background started (the budget's)
@@ -208,19 +217,45 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
     const slash = rest.indexOf("/");
     return slash < 0 ? rest : rest.slice(0, slash);
   };
-  // Each folder above `dir` up to `start` counts it among those open below it (`by`: 1 one more, -1 one fewer).
-  const count = (dir, by) => {
+  // Each folder above `dir` up to `start` counts it among those below it in `map` (`by`: 1 one more, -1 one fewer).
+  const count = (map, dir, by, turned = null) => {
     for (let up = dir; up !== start && up !== ""; ) {
       up = parentOf(up);
-      const next = (openBelow.get(up) ?? 0) + by;
-      if (next > 0) openBelow.set(up, next);
-      else openBelow.delete(up);
+      const before = map.get(up) ?? 0;
+      const next = before + by;
+      if (next > 0) map.set(up, next);
+      else map.delete(up);
+      if (turned && (before > 0) !== (next > 0)) turned(up, next > 0);
     }
+  };
+  // Folder `dir` put among its parent's kidsLeft, or taken out of them.
+  const keepLeft = (dir, left) => {
+    if (dir === start) return;
+    const parent = parentOf(dir);
+    let kids = kidsLeft.get(parent);
+    if (left) {
+      if (!kids) kidsLeft.set(parent, (kids = new Set()));
+      kids.add(dir);
+    } else {
+      kids?.delete(dir);
+      if (kids && !kids.size) kidsLeft.delete(parent);
+    }
+  };
+  const countOpen = (dir, by) => count(openBelow, dir, by, (up, any) => { if (!open.has(up)) keepLeft(up, any); });
+  // What `node` counts as for the folders above it, its state changed: "unread" (to be read, being read, waiting to be), "failed" (one
+  // too deep likewise: nothing is on its way to it), or nothing (read: held; `gone`: no longer one of the open ones).
+  const tally = (node, gone = false) => {
+    const as = gone || node.state === "held" ? null : node.state === "failed" || node.state === "deep" ? "failed" : "unread";
+    if (as === node.as) return;
+    if (node.as) count(below[node.as], node.dir, -1);
+    if (as) count(below[as], node.dir, 1);
+    node.as = as;
   };
   const enqueue = (node, first = false) => {
     if (node.state !== "queued") {
       node.state = "queued";
       queued++;
+      tally(node);
     }
     if (first) {
       soon.push(node.dir);
@@ -237,18 +272,16 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
     if (node.state === "queued" && state !== "queued") queued--;
     if (node.state !== "queued" && state === "queued") queued++;
     node.state = state;
+    tally(node);
   };
   const addOpen = (dir, state = "queued", reason = null) => {
-    const node = { dir, state: "new", reason, gen: 0, since: now(), tries: 0, timer: null, user: false, stale: 0, counted: false, level: null, ticket: null, reads: 0, latest: 0 };
+    const node = { dir, state: "new", reason, gen: 0, tries: 0, timer: null, user: false, stale: 0, counted: false, level: null, ticket: null, reads: 0, latest: 0, as: null };
     open.set(dir, node);
-    if (dir !== start) {
-      const parent = parentOf(dir);
-      if (!kidsOpen.has(parent)) kidsOpen.set(parent, new Set());
-      kidsOpen.get(parent).add(dir);
-      count(dir, 1);
-    }
-    if (state === "queued") enqueue(node);
-    else node.state = state;
+    keepLeft(dir, true);
+    countOpen(dir, 1);
+    if (state !== "queued") setState(node, state);
+    else if (dir !== start && tooDeep(dir)) setState(node, "deep");
+    else enqueue(node);
     version++;
     return node;
   };
@@ -258,17 +291,42 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
     clearTimeout(node.timer);
     node.timer = null;
     open.delete(node.dir);
-    if (node.dir !== start) {
-      const parent = parentOf(node.dir);
-      const kids = kidsOpen.get(parent);
-      kids?.delete(node.dir);
-      if (kids && !kids.size) kidsOpen.delete(parent);
-      count(node.dir, -1);
-    }
+    tally(node, true);
+    if (!openBelow.has(node.dir)) keepLeft(node.dir, false);
+    countOpen(node.dir, -1);
     version++;
   };
 
+  // Levels `nodes`, all held, closed at once: a folder above several of them counted once, deepest first (a folder's path is shorter than
+  // any below it), not once for each of them (0.5.4: the thousands a take gathers held the server for half a second).
+  const closeHeld = (nodes) => {
+    const byLength = []; // a path's length -> Map(folder -> how many fewer are open below it)
+    const fewer = (dir, by) => {
+      const map = (byLength[dir.length] ??= new Map());
+      map.set(dir, (map.get(dir) ?? 0) + by);
+    };
+    for (const node of nodes) open.delete(node.dir);
+    for (const { dir } of nodes) {
+      if (!openBelow.has(dir)) keepLeft(dir, false);
+      if (dir !== start && dir !== "") fewer(parentOf(dir), 1);
+    }
+    for (let length = byLength.length - 1; length >= 0; length--) {
+      for (const [dir, by] of byLength[length] ?? []) {
+        const left = (openBelow.get(dir) ?? 0) - by;
+        if (left > 0) openBelow.set(dir, left);
+        else {
+          openBelow.delete(dir);
+          if (!open.has(dir)) keepLeft(dir, false);
+        }
+        if (dir !== start && dir !== "") fewer(parentOf(dir), by);
+      }
+    }
+    if (nodes.length) version++;
+  };
+
   // ---------- reading ----------
+  /** Whether `node` is one still to be read: by the background, or once asked for. */
+  const isLeft = (node) => node?.state === "queued" || node?.state === "deep";
   const nextBackground = () => {
     for (let dir = soon.shift(); dir !== undefined; dir = soon.shift()) {
       const node = open.get(dir);
@@ -299,7 +357,7 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
     if (stopNow()) return settleIdle();
     while (wanted.length && !stopNow()) {
       const node = open.get(wanted.shift());
-      if (node?.state === "queued") begin(node, true);
+      if (isLeft(node)) begin(node, true);
     }
     // (A level read again, `soon`: a stale answer, a retry, one read before; those the budget counted already, read past it too.)
     while (busyBackground < reads && !stopNow()) {
@@ -384,6 +442,7 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
       version++;
       advance();
       onChange?.();
+      if (level.error === "changed") onGone?.(node.dir);
       return;
     }
     setState(node, "held");
@@ -394,14 +453,15 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
     for (const kid of level.dirs ?? []) if (!done.has(kid) && !open.has(kid)) addOpen(kid);
     version++;
     advance();
-    onLevel?.(node.dir, node.user);
+    onLevel?.(node.dir, node.user, level);
   }
   function settleIdle() {
     if (!idle.length || running()) return;
+    rules?.rest?.(); // (the ignore package's answers of every path read: folder-scan.mjs rulesOf)
     for (const resolve of idle.splice(0)) resolve();
   }
   // (Stopped, the levels being read are still waited for: what was read before the stop is kept, scanFolder's `cancelled`.)
-  const running = () => busyBackground + busyUser > 0 || (!stopNow() && (wanted.some((dir) => open.get(dir)?.state === "queued") || soon.size > 0 || (!stopped && queued > 0)));
+  const running = () => busyBackground + busyUser > 0 || (!stopNow() && (wanted.some((dir) => isLeft(open.get(dir))) || soon.size > 0 || (!stopped && queued > 0)));
 
   // ---------- asked for ----------
   // What became of folder `dir` for a read asked for: "read" (its level read: held or given out), "failed", "absent" (a folder above it
@@ -426,11 +486,11 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
     let first = null;
     for (let at = dir; ; at = parentOf(at)) {
       const node = open.get(at);
-      if (node) first = node;
+      if (node && node.state !== "held") first = node; // (one held is read: what is below it is known)
       if (at === start || at === "") break;
     }
     if (!first) return;
-    if (first.state === "queued" && !wanted.includes(first.dir)) {
+    if (isLeft(first) && !wanted.includes(first.dir)) {
       first.user = true;
       wanted.push(first.dir);
     } else if (first.state === "reading") {
@@ -439,7 +499,7 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
       if (first.ticket) {
         first.user = true;
         first.ticket.promote();
-      } else if (!first.user) {
+      } else if (!first.user && first.dir !== start) { // (the first folder of all: read already as soon as it can be)
         first.gen++;
         void begin(first, true);
       }
@@ -487,9 +547,9 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
      * The levels read since the last drain, given out (their folders read from now: none of them unresolved): { files: [[relative path,
      * format]], dirs: [the folders read, not the root, nor a workspace's or an old document's], workspaces, custom ([[relative path, format
      * id]]: the files of the folder's own formats, readLevel's), extra, gitignored, levels: the folders whose levels these are, user: those
-     * of them asked for }. The runtime takes it in at once with unresolved() (one turn).
+     * of them asked for }. The runtime takes it in at once with unresolved() (one turn). `most`: so many levels at the most (those read first).
      */
-    drain() {
+    drain(most = Infinity) {
       const files = [];
       const dirs = [];
       const workspaces = [];
@@ -498,10 +558,11 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
       const user = [];
       let extra = 0;
       let gitignored = 0;
-      for (const node of held) {
-        if (open.get(node.dir) !== node || node.state !== "held") continue;
+      const given = held.splice(0, Math.min(most, held.length)).filter((node) => open.get(node.dir) === node && node.state === "held");
+      closeHeld(given);
+      for (const node of given) {
         const level = node.level;
-        closeOpen(node);
+        heldFiles -= level.files?.length ?? 0;
         done.add(node.dir);
         levels.push(node.dir);
         if (node.user) user.push(node.dir);
@@ -513,20 +574,17 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
         gitignored += level.gitignored ?? 0;
         node.level = null;
       }
-      held = [];
-      heldFiles = 0;
       return { files, dirs, workspaces, custom, extra, gitignored, levels, user };
     },
     /** How many levels are read and not given out yet. */
     heldCount: () => held.length,
     /** How many files the levels read and not given out list. */
     heldFiles: () => heldFiles,
-    /** Whether any level held is one asked for (the runtime takes it in at once). */
-    heldWanted: () => held.some((node) => node.user && open.get(node.dir) === node),
     /** The folders not given out yet (queued, being read, held, failed): the registry's `partial` (none of their records given up). */
     unresolved: () => [...open.keys()],
     /**
-     * The same, each with why: "pending" (to be read, or being read), "budget" (to be read, the background stopped), or gapReason's
+     * The same, each with why: "pending" (to be read, or being read), "budget" (to be read once asked for: too deep, or the background
+     * stopped), or gapReason's
      * ("denied", "changed", "offline", "io"; one waiting to be read again: its error's).
      */
     unresolvedMap() {
@@ -550,38 +608,21 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
       if (node.state === "failed" || node.state === "waiting") return "failed";
       return "pending";
     },
+    /** Whether folder `dir`, or one below it, is one it knows. */
+    holds,
     /** Why folder `dir` is not given out (unresolvedMap's word), or null. */
     reasonAt: (dir) => (open.has(dir) ? reasonOf(open.get(dir)) : null),
+    /** The folders right in `dir` that are not given out yet, or have one below them that is not (their paths). */
+    left: (dir) => [...(kidsLeft.get(dir) ?? [])],
     /**
-     * The folders of `dir` found and not given out, as a level lists them as not read (`unknown`): every one where the background stopped
-     * or it is not reading, or one that failed; else those waiting UNKNOWN_AFTER at least ({ path, state, reason, since }), by path.
+     * What is known of folder `dir` and everything below it: "read" (every folder there read, given out or held; one it does not know
+     * too), "pending" (some still to be read, the background on its way to them), or "unsaid" (some not read, and none on their way: one
+     * that failed, the budget spent, nothing being read now).
      */
-    unknownIn(dir) {
-      const kids = kidsOpen.get(dir);
-      if (!kids) return [];
-      const quiet = !running() || stopped;
-      const list = [];
-      const at = now();
-      for (const kid of kids) {
-        const node = open.get(kid);
-        if (!node) continue;
-        const failed = node.state === "failed" || node.state === "waiting";
-        if (quiet || failed || at - node.since >= unknownAfter) list.push({ path: kid, state: failed ? "failed" : "pending", reason: reasonOf(node), since: node.since });
-      }
-      return list.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    },
-    /** When the oldest folder of `dir` found and not read yet waits UNKNOWN_AFTER (ms from now; null for none): a level told again then. */
-    unknownDue(dir) {
-      const kids = kidsOpen.get(dir);
-      if (!kids || !running() || stopped) return null;
-      let due = null;
-      for (const kid of kids) {
-        const node = open.get(kid);
-        if (!node || node.state === "held" || node.state === "failed" || node.state === "waiting") continue;
-        const left = node.since + unknownAfter - now();
-        if (left > 0 && (due === null || left < due)) due = left;
-      }
-      return due;
+    answer(dir) {
+      const own = open.get(dir)?.as;
+      if (own === "unread" || below.unread.has(dir)) return stopped || !running() ? "unsaid" : "pending";
+      return own === "failed" || below.failed.has(dir) ? "unsaid" : "read";
     },
     /**
      * How far it is: { state: "running" (reading, or levels to read), "paused" (nothing to read but a level waiting to be read again),
@@ -637,32 +678,47 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
       }
       return false;
     },
-    /** Folder `dir` gone (or a link now): it and what is below it known no more. */
-    forget(dir) {
-      for (const node of [...open.values()]) if (atOrBelow(node.dir, dir)) closeOpen(node);
-      held = held.filter((node) => open.get(node.dir) === node);
-      heldFiles = held.reduce((sum, node) => sum + (node.level?.files?.length ?? 0), 0);
-      for (const each of [...done]) if (atOrBelow(each, dir)) done.delete(each);
+    /** What it knows of folder `dir` itself: "read" (or about to be), "failed" (it did not list, or waits to be read again), null (not one it knows). */
+    knows(dir) {
+      const node = open.get(dir);
+      if (node) return node.state === "failed" || node.state === "waiting" ? "failed" : "read";
+      return done.has(dir) ? "read" : null;
+    },
+    /**
+     * Folders `dirs` (a Set) gone (or links now): they and what is below them known no more, gone over once however many (0.5.4: once for
+     * each before, a batch of thousands of files gone in a folder of thousands of folders held the server for half a minute). Returns those
+     * of them it knew.
+     */
+    forget(dirs) {
+      const known = new Set([...dirs].filter(holds));
+      if (!known.size) return known;
+      letGo(known);
       version++;
       advance();
       settleIdle();
+      return known;
     },
     /**
-     * Folder `dir` read again whole by a batch (`found`: scanFolder's of it: `dirs` the folders it read, `gaps` those it did not): what is
-     * below it is that read's now (a folder it did not read for the budget read by the background where its budget is not spent).
+     * Folders read again whole by a batch (`reads`: a Map of each to scanFolder's of it: `dirs` the folders it read, `gaps` those it did
+     * not; what was known of them let go in one pass): what is below each is that read's now (a folder it did not read for the budget read by the background where its own is not spent, and it is not too deep).
      */
-    adopt(dir, found) {
-      for (const node of [...open.values()]) if (atOrBelow(node.dir, dir)) closeOpen(node);
-      held = held.filter((node) => open.get(node.dir) === node);
-      heldFiles = held.reduce((sum, node) => sum + (node.level?.files?.length ?? 0), 0);
-      for (const each of [...done]) if (atOrBelow(each, dir)) done.delete(each);
-      const unread = new Map((found?.gaps ?? []).filter((gap) => gap.reason !== "cancelled").map((gap) => [gap.path, gap.reason]));
-      if (!unread.has(dir)) done.add(dir);
-      for (const each of found?.dirs ?? []) if (!unread.has(each)) done.add(each);
-      for (const [at, reason] of unread) {
-        if (open.has(at)) continue;
-        if (reason === "budget") addOpen(at);
-        else addOpen(at, "failed", reason);
+    adopt(reads) {
+      const known = new Set([...reads.keys()].filter(holds));
+      if (known.size) letGo(known);
+      for (const dir of reads.keys()) for (let up = dir; up !== start && up !== ""; ) {
+        up = parentOf(up);
+        if (open.has(up) || done.has(up)) break;
+        above.add(up);
+      }
+      for (const [dir, found] of reads) {
+        const unread = new Map(found.gaps.filter((gap) => gap.reason !== "cancelled").map((gap) => [gap.path, gap.reason]));
+        if (!unread.has(dir)) done.add(dir);
+        for (const each of found.dirs) if (!unread.has(each)) done.add(each);
+        for (const [at, reason] of unread) {
+          if (open.has(at)) continue;
+          if (reason === "budget") addOpen(at);
+          else addOpen(at, "failed", reason);
+        }
       }
       version++;
       advance();
@@ -681,9 +737,26 @@ export function createDiscovery({ root, rules, read = null, gate = null, key = r
     },
   };
 
+  // (Its folders are known from the top down but for `above`: one not known has none below it that is.)
+  function holds(dir) {
+    return open.has(dir) || done.has(dir) || above.has(dir);
+  }
+  // Folders `dirs` (a Set) and every one below them taken out of what it knows.
+  function letGo(dirs) {
+    let some = false;
+    for (const node of [...open.values()]) if (withinAny(node.dir, dirs)) {
+      some ||= node.level !== null;
+      closeOpen(node);
+    }
+    if (some) {
+      held = held.filter((node) => open.get(node.dir) === node);
+      heldFiles = held.reduce((sum, node) => sum + (node.level?.files?.length ?? 0), 0);
+    }
+    for (const set of [done, above]) for (const each of set) if (withinAny(each, dirs)) set.delete(each);
+  }
   function reasonOf(node) {
     if (node.state === "failed" || node.state === "waiting") return node.reason ?? "io";
-    if (node.state === "queued" && stopped && !node.counted && !wanted.includes(node.dir)) return "budget";
+    if ((node.state === "deep" || (node.state === "queued" && stopped && !node.counted)) && !wanted.includes(node.dir)) return "budget";
     return "pending";
   }
 }

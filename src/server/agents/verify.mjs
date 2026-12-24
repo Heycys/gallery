@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { folderRoot } from "../../shared/folders.mjs";
 import { said } from "../../shared/i18n/index.mjs";
+import { sameIdentity } from "../../shared/same-file.mjs";
 import { timeLimited } from "./providers.mjs";
 
 // Before a delivery goes (发送给 Agent, docs/workbench.md "Sending notes to an Agent"; the user's notes 03 §2: "移动文件或切换项目后复核目标，
@@ -85,7 +86,7 @@ export async function cwdVerdict(held, { platform = process.platform } = {}) {
   const gone = { ok: false, reason: "cwd", ...said("会话的工作目录不在了，或者换成了另一个同名的文件夹：请重新选择会话") };
   if (!now || !samePath(now.real, held.cwd, platform)) return gone;
   const id = held.cwdId;
-  if (id?.ino && now.ino && (id.ino !== now.ino || (id.dev && id.dev !== now.dev))) return gone;
+  if (id?.ino && now.ino && (id.ino !== now.ino || (id.dev && !sameIdentity(`${id.dev}:${id.ino}`, `${now.dev}:${now.ino}`)))) return gone;
   return { ok: true };
 }
 

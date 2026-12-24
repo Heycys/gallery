@@ -10,7 +10,7 @@ import { multipleWritingPreferences } from './multiple-preferences.mjs';
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { startupSettings } from "./startup-settings.mjs";
-import { fileAssociations, skillInstallCard, updateCheck, updateReady } from "./scenarios/about-cards.mjs";
+import { copiesInStep, fileAssociations, skillInstallCard, updateCheck, updateReady } from "./scenarios/about-cards.mjs";
 import { embedInit } from "./scenarios/embed-entry.mjs";
 import { embedDiskIndependent, embedGuard, embedPanelRestore, embedQuote, embedRevoke, embedSnapshotVersions, embedStalePanel } from "./scenarios/embed-host.mjs";
 import { embedRelocate, embedTopLevelPort, embedV2Guard, embedV2Hello, embedV2Look, embedV2Quote, embedV2Stale } from "./scenarios/embed-v2.mjs";
@@ -30,7 +30,9 @@ import { migrationCardBlocked, migrationCardFolder, migrationCardRun, migrationC
 import { unifiedStartNewUser, unifiedStartOldUser } from "./scenarios/unified-start.mjs";
 import { welcomeTour } from "./scenarios/welcome-tour.mjs";
 import { folderExternal, folderPage } from "./scenarios/folder-page.mjs";
+import { firstOpenCards, firstOpenEarlyPress, firstOpenGalleryKept, firstOpenTables } from "./scenarios/first-open.mjs";
 import { folderLinks, folderMarkdown, folderMarkdownKept, folderSearch } from "./scenarios/folder-markdown.mjs";
+import { searchTold } from "./scenarios/search-told.mjs";
 import { acrossLinksRead } from "./scenarios/across-links-read.mjs";
 import { folderBlockRefs } from "./scenarios/folder-block-refs.mjs";
 import { folderEmbeds, folderEmbedsEdit } from "./scenarios/folder-embeds.mjs";
@@ -40,7 +42,11 @@ import { folderGalleryHtmlLinks, folderGalleryHtmlMore, folderGalleryHtmlTitled,
 import { folderNewOther, folderNewTop } from "./scenarios/folder-new-menu.mjs";
 import { folderOpenPassed } from "./scenarios/folder-open-passed.mjs";
 import { folderEarlyOpen } from "./scenarios/folder-early-open.mjs";
+import { earlyStart } from "./scenarios/early-start.mjs";
 import { folderCoverage } from "./scenarios/folder-coverage.mjs";
+import { folderRowsSettle, folderRowsSlow } from "./scenarios/folder-rows.mjs";
+import { folderLightRows } from "./scenarios/folder-light.mjs";
+import { folderAddQuick } from "./scenarios/folder-add.mjs";
 import { folderExtrasFirstClick, folderExtrasToggle } from "./scenarios/folder-extras-toggle.mjs";
 import { sidebarAllFiles } from "./scenarios/sidebar-all-files.mjs";
 import { sidebarWindow, sidebarWindowDocs, sidebarWindowHuge, sidebarWindowShrink, sidebarWindowSpeed } from "./scenarios/sidebar-window.mjs";
@@ -65,11 +71,13 @@ import { linkTabsBrowser, peekChip, peekFileFacts, peekMarkdownLink, peekNoWrite
 import { linkAddressCopy, linkAddressEdit, linkAddressShown, peekBlockLink } from "./scenarios/link-address.mjs";
 import { folderCalloutLooks, folderCalloutTypes, galleryCalloutTypes } from "./scenarios/callout-types.mjs";
 import { newBlockPrefs } from "./scenarios/new-block-prefs.mjs";
+import { outlineShots, outlineSpacing, outlineTop, outlineTopKeys, outlineTopStrip } from "./scenarios/outline-top.mjs";
 import { folderCostlyMarkdown } from "./scenarios/folder-costly.mjs";
 import { clickBelowContainers, folderClickBelowContainers } from "./scenarios/click-below.mjs";
 import { folderFootnoteCard, folderFootnoteDelete, folderFootnoteEdit, folderFootnoteJump, folderFootnoteList, folderFootnoteNew, folderFootnoteSlashIme } from "./scenarios/folder-footnotes.mjs";
 import { aiWidgetPaste } from "./scenarios/ai-widget-paste.mjs";
 import { formatBarDefaults, formatBarDrag, formatBarShape, formatBarShots } from "./scenarios/format-bar-order.mjs";
+import { typeGridDrag, typeGridHandle, typeGridShared, typeGridShots } from "./scenarios/type-grid.mjs";
 import { formatBarMoreSteady } from "./scenarios/format-bar-steady.mjs";
 import { galleryFootnoteAgentUndo, galleryFootnoteBar, galleryFootnoteDialog, galleryFootnoteExport, galleryFootnoteInCard, galleryFootnotePaste, galleryFootnoteSlash } from "./scenarios/gallery-footnotes.mjs";
 import { folderProperties, folderPropertiesFirst, folderPropertiesNested, folderPropertiesPanel, folderPropertiesReview, folderPropertiesUndo } from "./scenarios/folder-properties.mjs";
@@ -121,14 +129,16 @@ import { workbenchNavigation, workbenchSearchRecovery, workbenchTransient } from
 import { workbenchSettings, workbenchSettingsSmall } from "./scenarios/workbench-settings.mjs";
 import { docTabsOpenIntents } from "./scenarios/doc-tabs-open.mjs";
 import { docTabsDrag, docTabsNoJump, docTabsOverflow, docTabsTwoStates } from "./scenarios/doc-tabs-bar.mjs";
+import { sidebarLineFull, tabCopyPath } from "./scenarios/tab-copy-path.mjs";
 import { docTabsGuard, docTabsGuardAgent, docTabsGuardClose, docTabsGuardReplace } from "./scenarios/doc-tabs-guard.mjs";
 import { windowHandoffAgentWrite, windowHandoffDesktopOpen, windowHandoffMove, windowHandoffRefused, windowHandoffTargetGone } from "./scenarios/window-handoff.mjs";
-import { tabDragOutBlocked, tabDragOutDesktopStub, tabDragOutWeb } from "./scenarios/doc-tabs-drag-out.mjs";
-import { miniWindowBack, miniWindowLayout, miniWindowSetting } from "./scenarios/mini-window.mjs";
+import { tabDragOutBlocked, tabDragOutDesktopStub, tabDragOutReady, tabDragOutWeb } from "./scenarios/doc-tabs-drag-out.mjs";
+import { miniWindowBack, miniWindowKept, miniWindowLayout, miniWindowSetting } from "./scenarios/mini-window.mjs";
 import { docTabsKeys } from "./scenarios/doc-tabs-keys.mjs";
 import { desktopWindow, docTabsHistory, steppedByTab } from "./scenarios/doc-tabs-history.mjs";
 import { docTabsIdentity } from "./scenarios/doc-tabs-identity.mjs";
 import { docTabsWarm } from "./scenarios/doc-tabs-warm.mjs";
+import { keptPages, keptPagesNot, openedAhead } from "./scenarios/kept-pages.mjs";
 import { splitBars, splitNarrowCollapse, splitPanesBasic, splitWarmBudget } from "./scenarios/split-view.mjs";
 import { splitOpenSide, splitFocusNoLeave, splitSwapNoReload, splitCloseSide, splitCloseOtherTab, splitCloseLast, splitWindowClose, splitRestore, splitSameFace, splitFollowsFile } from "./scenarios/split-view-nav.mjs";
 import { splitAsyncBound, splitDeleteScoped, splitDropPage, splitStatus } from "./scenarios/split-view-bound.mjs";
@@ -144,9 +154,10 @@ import { tableFrameWidth } from "./scenarios/table-frame-width.mjs";
 import { docTabsRestore } from "./scenarios/doc-tabs-restore.mjs";
 import { quickOpen } from "./scenarios/quick-open.mjs";
 import { fileViewShell } from "./scenarios/file-view.mjs";
-import { docMenuFacts, fileBarOneRow, fileBarSqueeze } from "./scenarios/file-bar.mjs";
+import { docMenuFacts, fileBarOneRow } from "./scenarios/file-bar.mjs";
 import { backlinksCount, backlinksHidden, backlinksLook, backlinksNarrow, backlinksOpen, backlinksPdf, backlinksRefresh } from "./scenarios/backlinks-button.mjs";
 import { imageViewer } from "./scenarios/image-viewer.mjs";
+import { imageBar, imageCopyBeside, imageOwnSize, imageSaved } from "./scenarios/image-bar.mjs";
 import { pdfReader } from "./scenarios/pdf-reader.mjs";
 import { fileNoticesSplit } from "./scenarios/file-notices.mjs";
 import { folderYamlBudget, folderYamlConflict, folderYamlEdit, folderYamlKept, folderYamlTab } from "./scenarios/folder-yaml.mjs";
@@ -156,7 +167,9 @@ import { folderJsonLevels } from "./scenarios/folder-json-levels.mjs";
 import { folderCodeViewState } from "./scenarios/code-view-state.mjs";
 import { codeTitleMenu, folderCodeTitle } from "./scenarios/code-title.mjs";
 import { visualEdit } from "./scenarios/visual-edit.mjs";
+import { codeUnopenedAsked, codeUnopenedLater, codeUnopenedRecovered, codeUnopenedSaves } from "./scenarios/code-unopened.mjs";
 import { visualLook } from "./scenarios/visual-look.mjs";
+import { codeLook } from "./scenarios/code-look.mjs";
 import { folderDetails } from "./scenarios/folder-details.mjs";
 import { markdownRoundtrip052 } from "./scenarios/markdown-roundtrip-052.mjs";
 import { popSecondPress, popSecondPressPage, topbarFindLit, topbarTextSize } from "./scenarios/topbar-pop.mjs";
@@ -326,6 +339,7 @@ export const scenarios = {
   skillInstallCard,
   updateCheck,
   updateReady,
+  copiesInStep,
   async fileAssociations(t) { return fileAssociations(t, { openHome, waitFor, workbenchPost }); },
   // A snapshot's page framed by a host of the scenario's own (tests/browser/scenarios/embed-entry.mjs): init, ready, a quote.
   embedInit,
@@ -930,7 +944,7 @@ ${main}
     await t.sleep(400);
     const inFrame = await rectsIn(frame, ".ge-toast[data-show]", ".ge-conflicts button");
     const box = await page.evaluate(() => {
-      const { left, top } = document.querySelector("iframe.report-frame").getBoundingClientRect();
+      const { left, top } = document.querySelector("iframe.report-frame:not([data-warm])").getBoundingClientRect();
       return { left, top };
     });
     const buttons = inFrame.buttons.map((button) => ({ ...button, left: button.left + box.left, right: button.right + box.left, top: button.top + box.top, bottom: button.bottom + box.top }));
@@ -1801,7 +1815,7 @@ ${main}
     await clickDocOf(t, "sample", title);
     await frameReady(t, "sample", 30000);
     await t.sleep(1500);
-    const frame = async () => (await t.page.$("iframe.report-frame")).contentFrame();
+    const frame = async () => (await t.page.$("iframe.report-frame:not([data-warm])")).contentFrame();
     t.check(asked() === before && (await conflictCards(await frame())) === "", "opened again with the file as the page left it: nothing asked, nothing held", `${asked() - before} asked`);
     await clickDocOf(t, "another", "另一份报告");
     await frameReady(t, "another", 30000);
@@ -15130,7 +15144,7 @@ let second = 2;
     t.check(spans(empty, [empty.against.panel[0] + 16, empty.against.panel[1] - 16]), "in an empty Sheet panel: the line within its padding", JSON.stringify(empty));
   },
 
-  // A long code block scrolls past 40 lines, its last line with the room below it it has unscrolled,
+  // A long code block scrolls past 29 lines (600px), its last line with the room below it it has unscrolled,
   // read and while edited, the caret taken there scrolling it to its very end; its code 14px; a code
   // block copied and pasted is highlighted at once; no part of an editable code block says it cannot
   // be changed.
@@ -15153,7 +15167,7 @@ let second = 2;
       return { height: Math.round(box.height), scrolls: pre.scrollHeight > pre.clientHeight + 1, room: Math.round(box.bottom - last.bottom), font: getComputedStyle(pre).fontSize };
     });
     const read = await measure();
-    t.check(read.scrolls && read.height <= 830 && read.height >= 780 && read.font === "14px", "60 lines: it scrolls past about 40 lines, its code 14px", JSON.stringify(read));
+    t.check(read.scrolls && read.height === 600 && read.font === "14px", "60 lines: it scrolls past 29 lines, 600px, its code 14px", JSON.stringify(read));
     t.check(read.room >= 16, "scrolled to its end: room below the last line", JSON.stringify(read));
     // Opened for editing (a click in its code).
     const at = await page.evaluate(() => { const r = document.querySelector("main .doc-code > pre").getBoundingClientRect(); return { x: r.left + 120, y: r.top + 40 }; });
@@ -16156,7 +16170,7 @@ let second = 2;
     await openHome(t);
     await frameReady(t);
     const framed = await page.evaluate(() => {
-      const frame = document.querySelector("iframe.report-frame");
+      const frame = document.querySelector("iframe.report-frame:not([data-warm])");
       const p = [...frame.contentDocument.querySelectorAll("main p")].find((node) => node.textContent.startsWith("Agent 先理解"));
       return { behind: getComputedStyle(frame).backgroundColor, text: frame.contentWindow.getComputedStyle(p).color };
     });
@@ -21918,8 +21932,8 @@ let second = 2;
       t.check((await tabs()).length === 0 && page.url() === home, `${label}: no tab opens, the workbench stays`, JSON.stringify({ tabs: await tabs(), url: page.url() }));
     }
     // On the document's page in the workbench: an image after the first paragraph, saved.
-    const frame = await (await page.$("iframe.report-frame")).contentFrame();
-    const box = await (await page.$("iframe.report-frame")).boundingBox();
+    const frame = await (await page.$("iframe.report-frame:not([data-warm])")).contentFrame();
+    const box = await (await page.$("iframe.report-frame:not([data-warm])")).boundingBox();
     const below = await frame.evaluate(() => { const rect = document.querySelector("main p").getBoundingClientRect(); return [rect.left + 12, rect.bottom - 3]; });
     await dropAt(t, [file], [box.x + below[0], box.y + below[1]]);
     await frame.waitForFunction(() => document.querySelector("main figure.doc-image > img") && !document.querySelector("main [data-ge-new]"), { timeout: 15000, polling: 50 });
@@ -29664,8 +29678,8 @@ ${Array.from({ length: 40 }, (_, n) => `    <p>${TEXT(n)}</p>`).join("\n")}
     await frameReady(t);
     await clickDocOf(t, "sample", "撤销转换");
     await frameReady(t, "sample");
-    const frame = await (await page.$("iframe.report-frame")).contentFrame();
-    const offset = await page.$eval("iframe.report-frame", (node) => node.getBoundingClientRect().toJSON());
+    const frame = await (await page.$("iframe.report-frame:not([data-warm])")).contentFrame();
+    const offset = await page.$eval("iframe.report-frame:not([data-warm])", (node) => node.getBoundingClientRect().toJSON());
     const rect = await frame.evaluate((text) => {
       const node = [...document.querySelectorAll("main [data-ge-block]")].find((each) => each.textContent === text);
       node.scrollIntoView({ block: "center" });
@@ -30060,8 +30074,8 @@ ${Array.from({ length: 10 }, (_, n) => `    <p>${TEXT(n)}</p>`).join("\n")}
     await frameReady(t);
     await clickDocOf(t, "sample", title); // (the folder studio's row its folder's column's: sidebar-places.mjs)
     await frameReady(t, "sample");
-    const frame = async () => (await page.$("iframe.report-frame")).contentFrame();
-    const offset = await page.$eval("iframe.report-frame", (node) => node.getBoundingClientRect().toJSON());
+    const frame = async () => (await page.$("iframe.report-frame:not([data-warm])")).contentFrame();
+    const offset = await page.$eval("iframe.report-frame:not([data-warm])", (node) => node.getBoundingClientRect().toJSON());
     const inFrame = await (await frame()).evaluate(() => {
       const host = [...document.querySelectorAll("main p[data-ge-block]")].find((node) => node.getClientRects().length > 0);
       host.scrollIntoView({ block: "center" });
@@ -33311,12 +33325,12 @@ ${panel}
     await page.setViewport({ width: 1280, height: 1000 });
     await openOutline(t, { width: 1280, height: 1000, key: outlineKey(t) });
     const bar = await page.evaluate(() => innerWidth - document.documentElement.clientWidth);
-    await page.setViewport({ width: 1008 + bar, height: 1000 });
+    await page.setViewport({ width: 993 + bar, height: 1000 }); // (a list standing open is kept down to 992, margin.mjs: 60.5 a side at 1008, 53 here)
     await t.sleep(500);
     const { grip, rect: tight } = await press("第三段");
     target = await box("第一段");
     y = (target.top + target.bottom) / 2;
-    t.check(tight.left === 52 && grip.left === 26, "the block 52px in, the grip kept 26px in", JSON.stringify({ tight, grip }));
+    t.check(tight.left === 53 && grip.left === 26, "the block 53px in, the grip kept 26px in", JSON.stringify({ tight, grip }));
     line = await at(9, y);
     t.check(line?.down, "the window's first 10px: the column line", JSON.stringify(line));
     line = await at(10, y);
@@ -35969,7 +35983,7 @@ function score(count: number) {
       await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme }]);
       await t.sleep(150);
       const seen = await page.evaluate(() => {
-        const frame = document.querySelector("iframe.report-frame");
+        const frame = document.querySelector("iframe.report-frame:not([data-warm])");
         const root = frame.contentDocument.documentElement;
         return { behind: getComputedStyle(frame).backgroundColor, page: getComputedStyle(root).backgroundColor, sideways: getComputedStyle(root).overflowX, swipe: [getComputedStyle(document.documentElement).overscrollBehaviorX, getComputedStyle(root).overscrollBehaviorX], ends: getComputedStyle(root).overscrollBehaviorY };
       });
@@ -36949,7 +36963,7 @@ const c = 3;</code></pre></div>
     await t.page.evaluate(() => document.querySelector('.sb-foot [aria-label="切换主题"]').click()); // back to the system's look, as the scenarios after this one had it
     t.check(await waitFor(t, async () => (await theme()) === before) && (await foot()).tip === `外观：${systemLook}`, "and back", JSON.stringify(await foot()));
     await t.page.evaluate(() => localStorage.removeItem("gallery/workbench:theme")); // nothing picked again
-    const box = await t.page.evaluate(() => { const rect = document.querySelector("iframe.report-frame").getBoundingClientRect(); return { x: rect.left + 8, y: rect.top + 8 }; }); // off any block
+    const box = await t.page.evaluate(() => { const rect = document.querySelector("iframe.report-frame:not([data-warm])").getBoundingClientRect(); return { x: rect.left + 8, y: rect.top + 8 }; }); // off any block
     await t.page.mouse.click(box.x, box.y);
     // Empty-page clicks focus its empty paragraph. Exercise the unclaimed frame shortcut,
     // with no editable host; Ctrl+K inside text belongs to the editor's link command.
@@ -37260,7 +37274,7 @@ const c = 3;</code></pre></div>
       const rect = paragraph.getBoundingClientRect();
       return { x: rect.left + 20, y: rect.top + rect.height / 2 };
     });
-    const offset = await t.page.evaluate(() => { const rect = document.querySelector("iframe.report-frame").getBoundingClientRect(); return { x: rect.left, y: rect.top }; });
+    const offset = await t.page.evaluate(() => { const rect = document.querySelector("iframe.report-frame:not([data-warm])").getBoundingClientRect(); return { x: rect.left, y: rect.top }; });
     await t.page.mouse.click(offset.x + spot.x, offset.y + spot.y);
     await t.sleep(400);
     shown = await title();
@@ -37361,7 +37375,7 @@ const c = 3;</code></pre></div>
       tabs.push(tab);
     }
     const third = tabs[2];
-    const loaded = await third.waitForFunction(() => document.querySelector("iframe.report-frame")?.contentDocument?.querySelector("html[data-ge-save]"), { timeout: 20000 }).then(() => true, () => false);
+    const loaded = await third.waitForFunction(() => document.querySelector("iframe.report-frame:not([data-warm])")?.contentDocument?.querySelector("html[data-ge-save]"), { timeout: 20000 }).then(() => true, () => false);
     t.check(loaded, "the third tab's page and its editor load");
     const answered = await third.evaluate(() => Promise.race([
       fetch("/__gallery/workspace/info", { cache: "no-store" }).then((response) => response.ok),
@@ -41165,7 +41179,7 @@ return delta;</code></pre>
         const shown = document.querySelector("iframe.report-frame:not([data-pending])");
         const doc = shown?.contentDocument;
         window.__seen.push({
-          frames: document.querySelectorAll("iframe.report-frame").length,
+          frames: document.querySelectorAll("iframe.report-frame:not([data-warm])").length,
           drawn: Boolean(doc?.querySelector("[data-doc-ready]")) && getComputedStyle(shown).opacity === "1",
           y: Math.round(shown?.contentWindow?.scrollY ?? -1),
           old: shown?.contentWindow?.__mark === 1,
@@ -41178,7 +41192,7 @@ return delta;</code></pre>
     const swapped = await waitFor(t, async () => {
       const now = visible();
       return now && (await now.evaluate(() => window.__mark !== 1 && document.body.textContent.includes("这份页面集中呈现")).catch(() => false))
-        && (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame").length)) === 1;
+        && (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length)) === 1;
     }, 20000);
     await t.sleep(300);
     const seen = await t.page.evaluate(() => { cancelAnimationFrame(window.__tick); return window.__seen; });
@@ -41876,7 +41890,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       window.__seen = [];
       const tick = () => {
         const shown = document.querySelector("iframe.report-frame:not([data-pending])");
-        window.__seen.push({ at: Date.now(), frames: document.querySelectorAll("iframe.report-frame").length, inert: Boolean(shown?.inert) });
+        window.__seen.push({ at: Date.now(), frames: document.querySelectorAll("iframe.report-frame:not([data-warm])").length, inert: Boolean(shown?.inert) });
         if (window.__seen.length < 20000) window.__tick = requestAnimationFrame(tick);
       };
       tick();
@@ -41908,7 +41922,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
 
     // The burst over: shown again once, the wheel scrolling it while the new one loads (the wheel turned the
     // moment the page beside it is there; the old page records a scroll while its frame is inert).
-    const loading = await t.page.waitForFunction(() => document.querySelectorAll("iframe.report-frame").length === 2, { polling: "raf", timeout: 15000 }).then(() => true, () => false);
+    const loading = await t.page.waitForFunction(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length === 2, { polling: "raf", timeout: 15000 }).then(() => true, () => false);
     const before = await t.page.evaluate((selector) => {
       const shown = document.querySelector(selector);
       const win = shown.contentWindow;
@@ -41922,7 +41936,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.sleep(150);
     const wheeled = await t.page.evaluate(() => ({ y: window.__wheeled }));
     t.check(loading && before.inert && wheeled.y !== null && wheeled.y > before.y + 200, "the burst over: the page loads anew once, and the wheel scrolls the page meanwhile", JSON.stringify({ loading, before, wheeled }));
-    t.check(await waitFor(t, async () => (await marked()) === null && (await showing("Agent 第四段。")) && (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame").length)) === 1, 15000), "then shown again with every write");
+    t.check(await waitFor(t, async () => (await marked()) === null && (await showing("Agent 第四段。")) && (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length)) === 1, 15000), "then shown again with every write");
     await t.sleep(300);
     const after = await t.page.evaluate((selector) => Math.round(document.querySelector(selector).contentWindow.scrollY), SHOWN);
     t.check(Math.abs(after - wheeled.y) <= 2, "where the reader scrolled to while it loaded", JSON.stringify({ wheeled: wheeled.y, after }));
@@ -41958,7 +41972,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       window.__seen = [];
       const tick = () => {
         const shown = document.querySelector("iframe.report-frame:not([data-pending])");
-        window.__seen.push({ frames: document.querySelectorAll("iframe.report-frame").length, inert: Boolean(shown?.inert), old: shown?.contentWindow?.__mark === 1 });
+        window.__seen.push({ frames: document.querySelectorAll("iframe.report-frame:not([data-warm])").length, inert: Boolean(shown?.inert), old: shown?.contentWindow?.__mark === 1 });
         if (window.__seen.length < 3000) window.__tick = requestAnimationFrame(tick);
       };
       tick();
@@ -42492,7 +42506,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const tabKey = pageKey(t, "gallery-edit:tab"); // under its project's prefix
     const tabBefore = await frame().evaluate((key) => sessionStorage.getItem(key), tabKey);
     await t.agentEdit((text) => text.replace("</head>", '  <meta name="agent-wrote" content="swap">\n</head>'));
-    const swapped = await waitFor(t, () => t.page.evaluate((selector) => document.querySelector(selector)?.contentDocument.querySelector('meta[name="agent-wrote"]') !== null && document.querySelectorAll("iframe.report-frame").length === 1, SHOWN), 15000);
+    const swapped = await waitFor(t, () => t.page.evaluate((selector) => document.querySelector(selector)?.contentDocument.querySelector('meta[name="agent-wrote"]') !== null && document.querySelectorAll("iframe.report-frame:not([data-warm])").length === 1, SHOWN), 15000);
     await t.sleep(1500);
     const tabAfter = await frame().evaluate((key) => sessionStorage.getItem(key), tabKey);
     console.log(`  (the tab's id before the swap ${tabBefore}, after it ${tabAfter})`);
@@ -42541,7 +42555,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       window.__seen = [];
       const tick = () => {
         const shown = document.querySelector("iframe.report-frame:not([data-pending])");
-        window.__seen.push({ frames: document.querySelectorAll("iframe.report-frame").length, inert: Boolean(shown?.inert), old: shown?.contentWindow?.__mark === 1 });
+        window.__seen.push({ frames: document.querySelectorAll("iframe.report-frame:not([data-warm])").length, inert: Boolean(shown?.inert), old: shown?.contentWindow?.__mark === 1 });
         if (window.__seen.length < 20000) window.__tick = requestAnimationFrame(tick);
       };
       tick();
@@ -42966,7 +42980,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     // closed, the cover goes.
     t.check(await open(), "opened again");
     await t.agentEdit((text) => text.replace("卡片段落一。", "卡片段落一，Agent 改过。"));
-    const swapped = await waitFor(t, async () => (await page.evaluate(() => document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.body.textContent.includes("Agent 改过"))) && (await page.evaluate(() => document.querySelectorAll("iframe.report-frame").length)) === 1, 20000);
+    const swapped = await waitFor(t, async () => (await page.evaluate(() => document.querySelector("iframe.report-frame:not([data-pending])").contentDocument.body.textContent.includes("Agent 改过"))) && (await page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length)) === 1, 20000);
     await t.sleep(500);
     now = await seen();
     t.check(swapped && now.open && now.underlay && inMiddle(now), "an Agent's write: the page shown again has it open in the middle of the window, the cover still there", JSON.stringify({ swapped, ...now, middle: middle(now) }));
@@ -44746,7 +44760,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       const replace = history.replaceState.bind(history);
       window.__writes = [];
       history.replaceState = (...args) => {
-        window.__writes.push(document.querySelector("iframe.report-frame")?.contentWindow?.__gallerySelected?.().length ?? null);
+        window.__writes.push(document.querySelector("iframe.report-frame:not([data-warm])")?.contentWindow?.__gallerySelected?.().length ?? null);
         return replace(...args);
       };
     });
@@ -45894,7 +45908,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const swapped = await waitFor(t, async () => {
       const now = visible();
       return now && (await now.evaluate(() => window.__mark !== 1 && document.body.textContent.includes("别的段落，改过。")).catch(() => false))
-        && (await page.evaluate(() => document.querySelectorAll("iframe.report-frame").length)) === 1;
+        && (await page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length)) === 1;
     }, 20000);
     await t.sleep(400);
     const after = await state();
@@ -46269,7 +46283,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
         const shown = document.querySelector("iframe.report-frame:not([data-pending])");
         let drawn = false;
         try { drawn = Boolean(shown?.contentDocument?.documentElement.hasAttribute("data-doc-ready")) && getComputedStyle(shown).opacity === "1"; } catch {}
-        window.__seen.push({ at: Date.now(), shown: shown?.getAttribute("src") ?? null, drawn, inert: Boolean(shown?.inert), pending: [...document.querySelectorAll("iframe.report-frame[data-pending]")].map((frame) => frame.getAttribute("src")) });
+        window.__seen.push({ at: Date.now(), shown: shown?.getAttribute("src")?.replace("?ahead", "") ?? null, drawn, inert: Boolean(shown?.inert), pending: [...document.querySelectorAll("iframe.report-frame[data-pending]")].map((frame) => frame.getAttribute("src").replace("?ahead", "")) });
         window.__tick = requestAnimationFrame(tick);
       };
       tick();
@@ -46332,7 +46346,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     }, gallery, "第二份报告", rowPick);
     await t.sleep(1500);
     const back = await t.page.evaluate(() => {
-      const frames = [...document.querySelectorAll("iframe.report-frame")];
+      const frames = [...document.querySelectorAll("iframe.report-frame:not([data-warm])")];
       return { frames: frames.map((frame) => frame.getAttribute("src")), inert: frames[0]?.inert, mark: frames[0]?.contentWindow.__mark ?? null, hash: location.hash };
     });
     t.check(JSON.stringify(back.frames) === JSON.stringify([pageOf("second")]) && back.mark === "stayed" && back.inert === false && decodeURIComponent(back.hash) === `#${linkTo("second", "第二份报告")}`,
@@ -46355,7 +46369,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     }, gallery, "第三份报告", rowPick);
     await frameReady(t, "third");
     await t.sleep(600);
-    const last = await t.page.evaluate(() => ({ frames: [...document.querySelectorAll("iframe.report-frame")].map((frame) => frame.getAttribute("src")), hash: location.hash }));
+    const last = await t.page.evaluate(() => ({ frames: [...document.querySelectorAll("iframe.report-frame:not([data-warm])")].map((frame) => frame.getAttribute("src").replace("?ahead", "")), hash: location.hash }));
     t.check(JSON.stringify(last.frames) === JSON.stringify([pageOf("third")]) && decodeURIComponent(last.hash) === `#${linkTo("third", "第三份报告")}`, "clicked on before the swap: the last report clicked is shown, alone", JSON.stringify(last));
     t.check(JSON.stringify(asked(idOf("third"), from)) === '["sent"]', "one request for it", JSON.stringify({ third: asked(idOf("third"), from), sample: asked(idOf("sample"), from) }));
     t.check(await waitFor(t, () => t.page.evaluate(() => document.querySelector(".session-badge")?.textContent === "已保存"), 8000), "and its session is the workbench's (the top bar says it is saved)", await badge(t));
@@ -46457,7 +46471,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
         };
         win.requestAnimationFrame(tick);
         new MutationObserver(() => measure("root")).observe(root, { attributes: true, attributeFilter: ["data-doc-ready", "data-ge-editing"] });
-        if (host) new MutationObserver(() => measure("swap")).observe(host, { attributes: true, attributeFilter: ["data-pending"] });
+        // (Put away as the reader leaves it: what is recorded from then on is its next showing's, the page kept shown again.)
+        if (host) new MutationObserver(() => { if (host.hasAttribute("data-pending")) frames.length = 0; else measure("swap"); }).observe(host, { attributes: true, attributeFilter: ["data-pending"] });
       };
       if (window.top !== window) return;
       if (/\/generated\/[^/]+\.html$/.test(location.pathname)) { // a page alone (the folder studio's under its folder's /~fp-<id>)
@@ -46465,7 +46480,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
         return;
       }
       const look = () => {
-        for (const frame of document.querySelectorAll("iframe.report-frame")) {
+        for (const frame of document.querySelectorAll("iframe.report-frame:not([data-warm])")) {
           try {
             const doc = frame.contentDocument;
             if (doc?.documentElement && doc.URL.includes("/generated/") && !frame.contentWindow.__frames) install(frame.contentWindow, frame);
@@ -47062,6 +47077,12 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderExternal(t) { return folderExternal(t, { openHome, waitFor, workbenchPost }); },
   async folderMarkdown(t) { return folderMarkdown(t, { openHome, waitFor, workbenchPost }); },
   async folderMarkdownKept(t) { return folderMarkdownKept(t, { openHome, waitFor, workbenchPost }); },
+  // 0.5.4, a document's first opening (tests/browser/scenarios/first-open.mjs): a press before the editor is there, tables far below
+  // laid out after the first frame, a Gallery document's page kept.
+  async firstOpenEarlyPress(t) { return firstOpenEarlyPress(t, { openHome, waitFor, workbenchPost }); },
+  async firstOpenTables(t) { return firstOpenTables(t, { openHome, waitFor, workbenchPost }); },
+  async firstOpenCards(t) { return firstOpenCards(t, { openHome, waitFor, workbenchPost }); },
+  async firstOpenGalleryKept(t) { return firstOpenGalleryKept(t, { openHome, waitFor, workbenchPost }); },
   async folderLinks(t) { return folderLinks(t, { openHome, waitFor, workbenchPost }); },
   // 052-across-read: a vault's link into a document of another registered folder drawn as found, opened at the heading it names (tests/browser/scenarios/across-links-read.mjs).
   async acrossLinksRead(t) { return acrossLinksRead(t, { openHome, waitFor, workbenchPost }); },
@@ -47069,6 +47090,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderEmbeds(t) { return folderEmbeds(t, { openHome, waitFor, workbenchPost }); },
   async folderEmbedsEdit(t) { return folderEmbedsEdit(t, { openHome, waitFor, workbenchPost }); },
   async folderSearch(t) { return folderSearch(t, { openHome, waitFor, workbenchPost }); },
+  async searchTold(t) { return searchTold(t, { openHome, waitFor, workbenchPost }); },
   // 2a: a Gallery document that is one .html of a folder, opened, edited in place, new, its look (tests/browser/scenarios/folder-gallery-html.mjs).
   async folderGalleryHtml(t) { return folderGalleryHtml(t, { openHome, waitFor, workbenchPost }); },
   async folderGalleryHtmlRepair(t) { return folderGalleryHtmlRepair(t, { openHome, waitFor, workbenchPost }); },
@@ -47090,8 +47112,16 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderOpenPassed(t) { return folderOpenPassed(t, { openHome, waitFor, workbenchPost }); },
   // C1: a folder's first full read held back: its column, a known document, a renamed file and the search answered before it (tests/browser/scenarios/folder-early-open.mjs).
   async folderEarlyOpen(t) { return folderEarlyOpen(t, { openHome, waitFor, workbenchPost }); },
+  // The workbench opened at a document's address: the document's page begun before the workbench's own modules run, and taken by the report area (tests/browser/scenarios/early-start.mjs).
+  async earlyStart(t) { return earlyStart(t, { openHome, waitFor }); },
   // ① of the file tree's plan: what a folder's read did not reach said in its column, the add card, the search, 全部文件 (tests/browser/scenarios/folder-coverage.mjs).
   async folderCoverage(t) { return folderCoverage(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
+  // The rows of a column from its levels' names: a folder still being read there at once, its empty folders gone in one change at rest (tests/browser/scenarios/folder-rows.mjs).
+  async folderRowsSlow(t) { return folderRowsSlow(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
+  async folderRowsSettle(t) { return folderRowsSettle(t, { openHome, waitFor, workbenchPost }); },
+  // The rows of a very large folder's files that have no file id until they are used (tests/browser/scenarios/folder-light.mjs).
+  async folderLightRows(t) { return folderLightRows(t, { openHome, waitFor, workbenchPost }); },
+  async folderAddQuick(t) { return folderAddQuick(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
   // 1.3 of the 0.5.2 file tree: the foot of a column says 其他文件 where 全部文件 lists more, 隐藏文件 once it does; no tag on the heading (tests/browser/scenarios/folder-extras-toggle.mjs).
   async folderExtrasToggle(t) { return folderExtrasToggle(t, { openHome, waitFor, workbenchPost }); },
   // The first 其他文件 after a refresh (and 隐藏文件 after one in 全部文件) swaps the column in one step, no flash (tests/browser/scenarios/folder-extras-toggle.mjs).
@@ -47232,6 +47262,11 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async formatBarDrag(t) { return formatBarDrag(t, { openHome, waitFor, workbenchPost }); },
   async formatBarShape(t) { return formatBarShape(t, { openHome, waitFor, workbenchPost }); },
   async formatBarShots(t) { return formatBarShots(t, { openHome, waitFor, workbenchPost }); },
+  // The icons of the types a block can be turned into: a handle's without 标题 5 and 6, dragged into the reader's order, one order for the menu and the bar (tests/browser/scenarios/type-grid.mjs).
+  async typeGridHandle(t) { return typeGridHandle(t, { openHome, waitFor, workbenchPost, openBlockMenu, clickControl }); },
+  async typeGridDrag(t) { return typeGridDrag(t, { openHome, waitFor, workbenchPost, openBlockMenu, clickControl }); },
+  async typeGridShared(t) { return typeGridShared(t, { openHome, waitFor, workbenchPost, openBlockMenu, clickControl }); },
+  async typeGridShots(t) { return typeGridShots(t, { openHome, waitFor, workbenchPost, openBlockMenu, clickControl }); },
   // 更多's list of the format bar: its icons and words where they rest, every frame of its appearance, at four true screen scales (tests/browser/scenarios/format-bar-steady.mjs).
   async formatBarMoreSteady(t) { return formatBarMoreSteady(t, { openHome, waitFor, workbenchPost }); },
   async galleryFootnoteSlash(t) { return galleryFootnoteSlash(t, { openHome, waitFor, workbenchPost }); },
@@ -47440,6 +47475,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async docTabsNoJump(t) { return docTabsNoJump(t, { openHome, frameReady, visibleFrame }); },
   // A tab dragged along the strip into another place (tests/browser/scenarios/doc-tabs-bar.mjs docTabsDrag).
   async docTabsDrag(t) { return docTabsDrag(t, { openHome, frameReady }); },
+  // A tab's right-click menu (复制路径) and the sidebar's drag line over the whole window (tests/browser/scenarios/tab-copy-path.mjs).
+  async tabCopyPath(t) { return tabCopyPath(t, { openHome, waitFor, workbenchPost }); },
+  async sidebarLineFull(t) { return sidebarLineFull(t, { openHome, waitFor }); },
   async docTabsGuard(t) { return docTabsGuard(t, { openHome, waitFor, workbenchPost, paragraph: PARAGRAPH, other: OTHER }); },
   async docTabsGuardClose(t) { return docTabsGuardClose(t, { openHome, waitFor, workbenchPost, paragraph: PARAGRAPH, other: OTHER }); },
   async docTabsGuardAgent(t) { return docTabsGuardAgent(t, { openHome, waitFor, workbenchPost, paragraph: PARAGRAPH, other: OTHER }); },
@@ -47453,10 +47491,12 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async tabDragOutWeb(t) { return tabDragOutWeb(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
   async tabDragOutBlocked(t) { return tabDragOutBlocked(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
   async tabDragOutDesktopStub(t) { return tabDragOutDesktopStub(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
+  async tabDragOutReady(t) { return tabDragOutReady(t, { openHome, waitFor, paragraph: PARAGRAPH, other: OTHER }); },
   // The desktop app's small window: no sidebar, the back arrow to the main window, 设置 › 文件关联's 从资源管理器打开的文件 (scenarios/mini-window.mjs).
   async miniWindowLayout(t) { return miniWindowLayout(t, { openHome }); },
   async miniWindowBack(t) { return miniWindowBack(t, { waitFor, paragraph: PARAGRAPH }); },
   async miniWindowSetting(t) { return miniWindowSetting(t, { openHome }); },
+  async miniWindowKept(t) { return miniWindowKept(t); },
   async docTabsKeys(t) { return docTabsKeys(t, { openHome, frameReady }); },
   async docTabsHistory(t) { return docTabsHistory(t, { openHome, frameReady }); },
   // blockLinkBack and pageLinkBack in the desktop app's window, the way back and forth by tab (doc-tabs-history.mjs): the test's
@@ -47466,6 +47506,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // TB7: a tab follows its file (tests/browser/scenarios/doc-tabs-identity.mjs).
   async docTabsIdentity(t) { return docTabsIdentity(t, { waitFor, workbenchPost }); },
   async docTabsWarm(t) { return docTabsWarm(t, { openHome, waitFor, workbenchPost }); },
+  async keptPages(t) { return keptPages(t, { openHome, waitFor, workbenchPost }); },
+  async keptPagesNot(t) { return keptPagesNot(t, { openHome, waitFor, workbenchPost }); },
+  async openedAhead(t) { return openedAhead(t, { openHome, waitFor, workbenchPost }); },
   async splitPanesBasic(t) { return splitPanesBasic(t, { openHome, waitFor, workbenchPost }); },
   async splitNarrowCollapse(t) { return splitNarrowCollapse(t, { openHome, waitFor, workbenchPost }); },
   async splitWarmBudget(t) { return splitWarmBudget(t, { openHome, waitFor, workbenchPost }); },
@@ -47542,8 +47585,6 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async fileViewShell(t) { return fileViewShell(t, { openHome, waitFor, workbenchPost }); },
   // The file view's one top bar: one tab or two, each kind; the ···'s facts at its foot; two panes with no line over either, the tools the focus pane's (scenarios/file-bar.mjs).
   async fileBarOneRow(t) { return fileBarOneRow(t, { openHome, waitFor, workbenchPost }); },
-  async fileBarSqueeze(t) { return fileBarSqueeze(t, { openHome, waitFor, workbenchPost }, { desktop: true }); },
-  async fileBarSqueezeWeb(t) { return fileBarSqueeze(t, { openHome, waitFor, workbenchPost }, { desktop: false }); },
   async docMenuFacts(t) { return docMenuFacts(t, { openHome, waitFor, workbenchPost }); },
   // The top bar's 「N 个引用」 and its list of sources (0.5.2's 双链; scenarios/backlinks-button.mjs: the folder's answer, or GALLERY_BACKLINKS_FAKE=1 the page's own; backlinksLook always the page's).
   async backlinksHidden(t) { return backlinksHidden(t, { openHome, waitFor, workbenchPost }); },
@@ -47555,6 +47596,11 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async backlinksLook(t) { return backlinksLook(t, { openHome, waitFor, workbenchPost }); },
   // The picture view: fitted, 1∶1, the wheel, a drag, the backdrop, through its level, copied, full screen, written again (scenarios/image-viewer.mjs).
   async imageViewer(t) { return imageViewer(t, { openHome, waitFor, workbenchPost }); },
+  // Its bar at the bottom: where it stands, what a narrow pane folds, its menu, turning and cropping; the same written back, copied, undone (scenarios/image-bar.mjs).
+  async imageBar(t) { return imageBar(t, { openHome, waitFor, workbenchPost }); },
+  async imageSaved(t) { return imageSaved(t, { openHome, waitFor, workbenchPost }); },
+  async imageCopyBeside(t) { return imageCopyBeside(t, { openHome, waitFor, workbenchPost }); },
+  async imageOwnSize(t) { return imageOwnSize(t, { openHome, waitFor, workbenchPost }); },
   // The PDF reader in a frame of the chart sandbox's: pages, scale, find, selecting, ranges, its troubles (scenarios/pdf-reader.mjs).
   async pdfReader(t) { return pdfReader(t, { openHome, waitFor, workbenchPost }); },
   // A file view's notices on the workbench's toast, under its own pane of a split window (scenarios/file-notices.mjs).
@@ -47597,11 +47643,17 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderCodeTitle(t) { return folderCodeTitle(t, { openHome, waitFor, workbenchPost }); },
   // 0.5.2 可视化块 drawn by the kit on a Markdown page, a Gallery document, the read-only page and an export: tests/browser/scenarios/visual-look.mjs.
   async visualLook(t) { return visualLook(t, { openHome, waitFor, workbenchPost }); },
+  async codeLook(t) { return codeLook(t, { openHome, waitFor, workbenchPost, viewCopy }); },
   async folderDetails(t) { return folderDetails(t, { openHome, waitFor, workbenchPost, openBlockMenu }); },
   async markdownRoundtrip052(t) { return markdownRoundtrip052(t, { openHome, waitFor, workbenchPost }); },
   async codeTitleMenu(t) { return codeTitleMenu(t, { waitFor }); },
   // 0.5.2 (md-visual-blocks §4.1–4.4): a 可视化块 on the page that edits it, a Markdown page's and a Gallery document's (tests/browser/scenarios/visual-edit.mjs).
   async visualEdit(t) { return visualEdit(t, { openHome, waitFor, workbenchPost }); },
+  // 0.5.4: words typed in a code block no press had opened when a commit named it, in the file (tests/browser/scenarios/code-unopened.mjs).
+  async codeUnopenedSaves(t) { return codeUnopenedSaves(t, { openHome, workbenchPost }); },
+  async codeUnopenedAsked(t) { return codeUnopenedAsked(t); },
+  async codeUnopenedRecovered(t) { return codeUnopenedRecovered(t); },
+  async codeUnopenedLater(t) { return codeUnopenedLater(t, { openHome, workbenchPost }); },
   // The user's of 2026-12-16 (items 11 to 13): 显示's 字体大小 row, 查找 and 搜索 lit while open, a second press closing what the first
   // opened (tests/browser/scenarios/topbar-pop.mjs).
   async topbarTextSize(t) { return topbarTextSize(t, { openHome, waitFor, workbenchPost }); },
@@ -48413,7 +48465,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.page.goto(t.home(), { waitUntil: "load" });
     await pageReady(t, "home");
     const state = () => t.page.evaluate(() => ({
-      hash: location.hash, src: document.querySelector("iframe.report-frame:not([data-pending])")?.getAttribute("src"),
+      hash: location.hash, src: document.querySelector("iframe.report-frame:not([data-pending])")?.getAttribute("src")?.replace("?ahead", ""),
       rows: [...document.querySelectorAll(".sb-page")].map((row) => `${row.dataset.page}${row.classList.contains("selected") ? "*" : ""}:${row.textContent}`),
       crumbs: [...document.querySelectorAll(".topbar .crumb")].map((node) => node.textContent), right: document.querySelector(".tb-right")?.querySelectorAll(":scope > button").length ?? 0, add: Boolean(document.querySelector(".tb-add")),
       title: document.title, selectedDocument: (() => { const row = document.querySelector('.row.selected[data-scope="tree"], .row.selected.folder-doc[data-scope="folder"]'); return row ? (row.dataset.scope === "folder" ? row.dataset.path : row.dataset.id) : null; })(),
@@ -49363,7 +49415,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       const began = Date.now();
       await fs.writeFile(file, (await fs.readFile(file, "utf8")).replace("<h3>四</h3>", "<h3>四改</h3>"));
       const swapped = await waitFor(t, async () => (await inPage((doc) => doc.defaultView.__mark !== 1 && doc.body.textContent.includes("四改")).catch(() => false))
-        && (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame").length)) === 1, 10000);
+        && (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length)) === 1, 10000);
       const took = Date.now() - began;
       const kept = await t.page.evaluate(() => window.__workbench === 1);
       t.check(swapped && took < 6000 && kept, "an Agent's write to page.html: a new page swapped in within seconds (no 15s wait), the workbench itself never reloaded", JSON.stringify({ swapped, took, kept }));
@@ -49374,7 +49426,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       // A link of the page to a document opens it in the workbench, not in the frame; one to a place of its own is the browser's.
       await inPage((doc) => { doc.querySelector(".gallery-page-head").id = "top"; doc.querySelector(".to-head").click(); });
       await t.sleep(300);
-      t.check(await t.page.evaluate(() => location.hash === "#@home" && document.querySelector("iframe.report-frame").getAttribute("src") === "/pages/home"), "a link to a place of the page stays in it");
+      t.check(await t.page.evaluate(() => location.hash === "#@home" && document.querySelector("iframe.report-frame:not([data-warm])").getAttribute("src") === "/pages/home"), "a link to a place of the page stays in it");
       // Ctrl+Alt+M in a page: no annotations there, so nothing is said of writing one (the workbench's own key asks can("annotate") too).
       const head = await inPage((doc) => { const box = doc.querySelector(".gallery-page-head").getBoundingClientRect(); const frame = doc.defaultView.frameElement.getBoundingClientRect(); return { x: frame.left + box.left + 4, y: frame.top + box.top + 4 }; });
       await t.page.mouse.click(head.x, head.y);
@@ -49387,14 +49439,14 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       const said = await t.page.evaluate(() => document.querySelector(".toast")?.textContent ?? "");
       t.check(!said.includes("批注"), "Ctrl+Alt+M in a custom page says nothing of annotations, which a page has none of", said);
       // A link to another page by its served path, written whole or relative to /pages/home: opened in the workbench, never in the frame.
-      const onPage = (slug) => t.page.evaluate((slug) => location.hash === `#@${slug}` && document.querySelectorAll("iframe.report-frame").length === 1
-        && document.querySelector("iframe.report-frame").getAttribute("src") === `/pages/${slug}` && document.querySelector("iframe.report-frame").contentWindow.location.pathname === `/pages/${slug}`
+      const onPage = (slug) => t.page.evaluate((slug) => location.hash === `#@${slug}` && document.querySelectorAll("iframe.report-frame:not([data-warm])").length === 1
+        && document.querySelector("iframe.report-frame:not([data-warm])").getAttribute("src") === `/pages/${slug}` && document.querySelector("iframe.report-frame:not([data-warm])").contentWindow.location.pathname === `/pages/${slug}`
         && document.querySelector(`.sb-page[data-page="${slug}"]`)?.classList.contains("selected") && document.querySelector(".topbar .crumb")?.textContent === (slug === "home" ? "我的首页" : "读书"), slug);
       for (const link of [".to-page", ".to-relative"]) {
         await inPage((doc, link) => doc.querySelector(link).click(), link);
         await pageReady(t, "reading").catch(() => {}); // followed in the frame instead, the frame's src never says it
         const opened = t.check(await waitFor(t, () => onPage("reading"), 5000), `a link to a page by its path (${link}) opens it in the workbench: the address, the row and the top bar say it`,
-          JSON.stringify(await t.page.evaluate(() => ({ hash: location.hash, src: document.querySelector("iframe.report-frame").getAttribute("src"), at: document.querySelector("iframe.report-frame").contentWindow.location.pathname }))));
+          JSON.stringify(await t.page.evaluate(() => ({ hash: location.hash, src: document.querySelector("iframe.report-frame:not([data-warm])").getAttribute("src"), at: document.querySelector("iframe.report-frame:not([data-warm])").contentWindow.location.pathname }))));
         if (!opened) return;
         await t.page.goBack();
         await pageReady(t, "home");
@@ -51130,7 +51182,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       const page = document.querySelector("main.doc-page").getBoundingClientRect();
       const dock = document.querySelector(".ge-outline");
       const box = dock && !dock.hidden ? dock.getBoundingClientRect() : null;
-      return { margin: document.documentElement.hasAttribute("data-ge-margin"), left: Math.round(page.left), right: Math.round(page.right), width: document.documentElement.clientWidth, dock: box ? Math.round(box.left) : null, rows: dock && !dock.hidden ? dock.querySelectorAll(".ge-outline-row").length : 0 };
+      const row = box && dock.querySelector(".ge-outline-row");
+      const line = row ? row.getBoundingClientRect().left + parseFloat(getComputedStyle(row, "::before").left) : null; // the guide's hairline
+      return { margin: document.documentElement.hasAttribute("data-ge-margin"), left: Math.round(page.left), right: Math.round(page.right), width: document.documentElement.clientWidth, dock: box ? Math.round(box.left) : null, line: line && Math.round(line), rows: dock && !dock.hidden ? dock.querySelectorAll(".ge-outline-row").length : 0 };
     });
     const switchRow = async () => {
       await t.page.evaluate(() => document.querySelector('.tb-right [aria-label="操作"]').click());
@@ -51150,8 +51204,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await closeMenu();
     t.check(await waitFor(t, async () => (await state()).rows > 20, 3000), "the open page shows its outline at once");
     const on = await state();
-    t.check(on.margin && on.dock !== null && Math.abs(on.dock + 8 - on.right - on.left) <= 1 && on.left >= 64 && on.right - on.left === 712, "in full at the right, the column in the middle of what it leaves: as far from its guide (8px in) as from the window's left edge (712 wide)", JSON.stringify(on));
-    t.check(Math.abs(on.left - (on.dock + 8 - 712) / 2) <= 1 && on.left < before.left, "the column moved left by half the outline's room (in the middle of what it leaves)", JSON.stringify({ before, on }));
+    t.check(on.margin && on.dock !== null && on.line === on.dock + 25 && Math.abs(on.line - on.right - on.left) <= 1 && on.left >= 64 && on.right - on.left === 712, "in full at the right, the column in the middle of what it leaves: as far from its guide's hairline as from the window's left edge (712 wide)", JSON.stringify(on));
+    t.check(Math.abs(on.left - (on.line - 712) / 2) <= 1 && on.left < before.left, "the column moved left by half the outline's room (in the middle of what it leaves)", JSON.stringify({ before, on }));
     // Each report's own: another report has its switch off and no outline; the sample's is still on when it is back.
     await waitDocRow(t, "another", "另一份报告");
     await clickDocOf(t, "another", "另一份报告");
@@ -51173,9 +51227,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     t.check(await waitFor(t, async () => {
       const now = await state();
       const fits = now.width + 8 - 712 - 200 >= 104;
-      return now.right - now.left === 712 && (fits ? now.dock !== null && now.width - now.dock === 200 && Math.abs(now.dock + 8 - now.right - now.left) <= 1 : now.dock === null && Math.abs(now.left - (now.width - 36 - 712) / 2) <= 1);
+      return now.right - now.left === 712 && (fits ? now.dock !== null && now.width - now.dock === 200 && Math.abs(now.line - now.right - now.left) <= 1 : now.dock === null && Math.abs(now.left - (now.width - 26 - 712) / 2) <= 1);
     }, 3000), "1280 with the sidebar open: the list at its 200px where they fit (1008), else its strip, the column in the middle of what it leaves", JSON.stringify(await state()));
-    // The sidebar closed on a page of 1010px: the column at 53px, less than its edge room (the list in full, its rooms under the edge room),
+    // The sidebar closed on a page of 1010px: the column at 62px, less than its edge room (the list in full, its rooms under the edge room),
     // and the workbench's strip at the window's left that brings the sidebar out stops short of the
     // block handle (at the column's left less 50), and still brings it out.
     await t.page.evaluate(() => document.querySelector(".sb-toggle").click());
@@ -51189,7 +51243,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       const column = doc.querySelector("main.doc-page").getBoundingClientRect();
       return { page: doc.documentElement.clientWidth, left: Math.round(column.left), full: !doc.querySelector(".ge-outline").hidden, strip: Math.round(document.querySelector("#sbEdge").getBoundingClientRect().width), handle: Math.round(holder.getBoundingClientRect().left + column.left - 50) };
     });
-    t.check(crowded.page === 1010 && crowded.full && crowded.left === 53, "the sidebar closed, a page of 1010: the list in full, the column 53px from the left (its edge room given up at both sides)", JSON.stringify(crowded));
+    t.check(crowded.page === 1010 && crowded.full && crowded.left === 62, "the sidebar closed, a page of 1010: the list in full, the column 62px from the left (less than its edge room at both sides)", JSON.stringify(crowded));
     t.check(crowded.strip >= 2 && crowded.strip <= crowded.handle, "the sidebar's edge strip short of the block handle", JSON.stringify(crowded));
     await t.page.mouse.move(500, 20);
     await t.page.mouse.move(0, 300, { steps: 4 });
@@ -51209,7 +51263,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await switchOutline(false);
     t.check(await waitFor(t, async () => { const now = await edgeNow(); return now.page === 1040 && !now.full && now.strip === 32; }, 3000), "a page of 1040, the outline off by another page: the column centered, the strip wide again", JSON.stringify(await edgeNow()));
     await switchOutline(true);
-    t.check(await waitFor(t, async () => { const now = await edgeNow(); return now.full && now.left === 68 && now.strip >= 2 && now.strip <= now.handle; }, 3000), "on again: the column 68px from the left, the strip measured again, short of the handle (no window resized)", JSON.stringify(await edgeNow()));
+    t.check(await waitFor(t, async () => { const now = await edgeNow(); return now.full && now.left === 77 && now.strip >= 2 && now.strip <= now.handle; }, 3000), "on again: the column 77px from the left, the strip measured again, short of the handle (no window resized)", JSON.stringify(await edgeNow()));
     await t.page.evaluate(() => document.querySelector("#tbMenu").click());
     await t.sleep(400);
     await t.page.setViewport({ width: 1440, height: 900 });
@@ -51560,7 +51614,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       return {
         line, row: row?.textContent ?? null, index: row ? Number(row.dataset.index) : -1, inView: Boolean(rect) && rect.top >= box.top && rect.bottom <= box.bottom,
         color: hot ? getComputedStyle(hot).backgroundColor : null, grown: hot ? Math.round(hot.getBoundingClientRect().width - parseFloat(hot.style.getPropertyValue("--ge-tick"))) : 0,
-        thick: hot ? Math.round(hot.getBoundingClientRect().height * 10) / 10 : 0, segment: Boolean(document.querySelector(".ge-outline-card .ge-outline-mark[data-hot]:not([hidden])")),
+        thick: hot ? Math.round(hot.getBoundingClientRect().height * 10) / 10 : 0, segment: Boolean(row) && getComputedStyle(row, "::after").backgroundColor === "rgb(39, 131, 222)" && getComputedStyle(row, "::after").visibility === "visible",
       };
     });
     // The pointer onto the strip: the card at once, faded in, the line under it and its row lit.
@@ -51672,23 +51726,24 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const state = () => t.page.evaluate(() => {
       const dock = document.querySelector(".ge-outline").getBoundingClientRect();
       const list = document.querySelector(".ge-outline-list").getBoundingClientRect();
+      const piece = getComputedStyle(document.querySelector(".ge-outline-row"), "::before"); // the guide by a row: a hairline, a bar while dragged
       const column = document.querySelector("main.doc-page").getBoundingClientRect();
-      return { dock: Math.round(dock.width), guide: Math.round(list.left), hairline: list.left + parseFloat(getComputedStyle(document.querySelector(".ge-outline-list"), "::before").left) + 0.5, left: Math.round(column.left), right: Math.round(column.right), width: Math.round(column.width), page: document.documentElement.clientWidth, kept: JSON.parse(localStorage.getItem("gallery:preferences") || "{}").outlineWidth ?? null, resizing: document.documentElement.hasAttribute("data-ge-outline-resize") };
+      return { dock: Math.round(dock.width), list: Math.round(list.left), hairline: document.querySelector(".ge-outline-row").getBoundingClientRect().left + parseFloat(piece.left) + parseFloat(piece.width) / 2, left: Math.round(column.left), right: Math.round(column.right), width: Math.round(column.width), page: document.documentElement.clientWidth, kept: JSON.parse(localStorage.getItem("gallery:preferences") || "{}").outlineWidth ?? null, resizing: document.documentElement.hasAttribute("data-ge-outline-resize") };
     });
     const gripAt = () => gripPoint(t.page);
     const before = await state();
-    t.check(before.dock === 200 && Math.abs(before.guide - before.right - before.left) <= 1, "200px at first, the column as far from its list's edge as from the window's left edge", JSON.stringify(before));
+    t.check(before.dock === 200 && Math.abs(before.hairline - 0.5 - before.right - before.left) <= 1, "200px at first, the column as far from its guide as from the window's left edge", JSON.stringify(before));
     const grip = await gripAt();
-    t.check(grip.cursor === "col-resize" && Math.abs(grip.x - before.hairline) <= 1 && Math.abs(before.hairline - before.guide - 17.5) <= 0.5, "a grip on the guide (its hairline 17px into the list), a resize cursor", JSON.stringify({ grip, before }));
+    t.check(grip.cursor === "col-resize" && Math.abs(grip.x - before.hairline) <= 1 && Math.abs(before.hairline - before.list - 17.5) <= 0.5, "a grip on the guide (its hairline 17px into the list), a resize cursor", JSON.stringify({ grip, before }));
     await t.page.mouse.move(grip.x, grip.y);
     await t.page.mouse.down();
     await t.page.mouse.move(grip.x - 40, grip.y, { steps: 4 });
     const wider = await state();
     t.check(wider.resizing && wider.dock === 240 && Math.abs(wider.hairline - (grip.x - 40)) <= 1, "dragged 40px left: 240px wide, the guide under the pointer", JSON.stringify(wider));
-    t.check(wider.width === 712 && Math.abs(wider.left - (before.left - 20)) <= 1 && Math.abs(wider.guide - wider.right - wider.left) <= 1, "each room 20px less (half the 40), the two still the same, the column 712 wide", JSON.stringify({ before, wider }));
+    t.check(wider.width === 712 && Math.abs(wider.left - (before.left - 20)) <= 1 && Math.abs(wider.hairline - 0.5 - wider.right - wider.left) <= 1, "each room 20px less (half the 40), the two still the same, the column 712 wide", JSON.stringify({ before, wider }));
     await t.page.mouse.move(grip.x - 500, grip.y, { steps: 6 });
     const most = await state();
-    t.check(most.dock === Math.min(360, most.page + 8 - 712 - 128) && most.left === 64 && most.width === 712 && Math.abs(most.guide - most.right - 64) <= 1, "no wider than leaves the column its edge room at both sides (712 wide)", JSON.stringify(most));
+    t.check(most.dock === Math.min(360, most.page + 25 - 712 - 128) && most.left === 64 && most.width === 712 && Math.abs(most.hairline - 0.5 - most.right - 64) <= 1, "no wider than leaves the column its edge room at both sides (712 wide)", JSON.stringify(most));
     await t.page.mouse.up();
     const let_go = await state();
     t.check(!let_go.resizing && let_go.kept === most.dock && let_go.dock === most.dock, "let go: kept (the preferences)", JSON.stringify(let_go));
@@ -51715,7 +51770,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await waitFor(t, () => t.page.evaluate(() => document.querySelectorAll(".ge-outline-row").length > 0), 5000);
     const reloaded = await state();
     t.check(reloaded.dock === 160 && reloaded.left === narrow.left && reloaded.right === narrow.right, "a reload: 160px, the column where it was", JSON.stringify({ narrow, reloaded }));
-    t.check(await t.page.evaluate(() => /--ge-outline-room: 152px; --ge-side: 64px;/.test(document.querySelector("style[data-ge-margin-room]")?.textContent ?? "")), "the room the head took for it (160 less its guide's 8, the edge room at both sides)");
+    t.check(await t.page.evaluate(() => /--ge-outline-room: 135px; --ge-side: 64px;/.test(document.querySelector("style[data-ge-margin-room]")?.textContent ?? "")), "the room the head took for it (160 less the 25 to its guide's hairline, the edge room at both sides)");
     // A width chosen wider than the room gives (300 on a page of 1000): its strip, never a narrower list,
     // the 300 kept; in full from its own threshold (52 + 712 + 52 + 300 less 8: 1108). Dragged away and
     // back to where it began: nothing chosen.
@@ -51727,7 +51782,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const short = await t.page.evaluate(() => ({ page: document.documentElement.clientWidth, list: !document.querySelector(".ge-outline").hidden, strip: !document.querySelector(".ge-outline-strip").hidden, kept: JSON.parse(localStorage.getItem("gallery:preferences") || "{}").outlineWidth ?? null }));
     t.check(short.page === 1000 && !short.list && short.strip && short.kept === 300, "300 chosen on a page of 1000: its strip, never a narrower list (the 300 kept)", JSON.stringify(short));
     await t.page.setViewport({ width: 1108 + bar, height: 800 });
-    t.check(await waitFor(t, async () => { const now = await state(); return now.page === 1108 && now.dock === 300 && now.left === 52; }, 3000), "at 1108, its own threshold: the list at 300, the rooms at the handle's", JSON.stringify(await state()));
+    t.check(await waitFor(t, async () => { const now = await state(); return now.page === 1108 && now.dock === 300 && Math.abs(now.left - 60.5) <= 0.5; }, 3000), "at 1108, its own threshold: the list at 300, the rooms under the edge room", JSON.stringify(await state()));
     const fourth = await gripAt();
     await t.page.mouse.move(fourth.x, fourth.y);
     await t.page.mouse.down();
@@ -51776,8 +51831,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       await waitFor(t, () => t.page.evaluate(() => document.querySelector(".ge-outline-card").getAnimations().length === 0), 1500); // in place (it slides in)
       const at = await t.page.evaluate(() => {
         const grip = document.querySelector(".ge-outline-card-grip").getBoundingClientRect();
-        const list = document.querySelector(".ge-outline-card .ge-outline-list").getBoundingClientRect();
-        return { x: grip.left + grip.width / 2, y: grip.top + 60, hairline: Math.round(list.left + parseFloat(getComputedStyle(document.querySelector(".ge-outline-card .ge-outline-list"), "::before").left)), from: Math.round(grip.left), to: Math.round(grip.right) };
+        const row = document.querySelector(".ge-outline-card .ge-outline-row");
+        return { x: grip.left + grip.width / 2, y: grip.top + 60, hairline: Math.round(row.getBoundingClientRect().left + parseFloat(getComputedStyle(row, "::before").left)), from: Math.round(grip.left), to: Math.round(grip.right) };
       });
       await t.page.mouse.move(at.x + 40, at.y, { steps: 4 });
       await t.page.mouse.move(at.x, at.y, { steps: 2 });
@@ -51814,7 +51869,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.sleep(250);
     const folded = await state();
     t.check(!folded.list && folded.strip && folded.kept === true, "clicked: collapsed to its strip where the list fits, kept (the preferences)", JSON.stringify(folded));
-    t.check(Math.abs(folded.left - (folded.page - 36 - 712) / 2) <= 1 && folded.left > before.left, "the column in the middle of what the strip leaves", JSON.stringify({ before, folded }));
+    t.check(Math.abs(folded.left - (folded.page - 26 - 712) / 2) <= 1 && folded.left > before.left, "the column in the middle of what the strip leaves (to its longest line)", JSON.stringify({ before, folded }));
     t.check(await t.page.evaluate(() => window.__stripFaded), "the strip faded in");
     t.check(folded.width === null, "no width chosen by the click");
 
@@ -51873,7 +51928,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await waitFor(t, () => t.page.evaluate(() => document.querySelectorAll(".ge-outline-row").length > 0), 5000);
     const reloaded = await state();
     t.check(reloaded.strip && !reloaded.list && reloaded.left === kept.left && reloaded.kept === true, "a reload: the strip, the column where it was", JSON.stringify({ kept, reloaded }));
-    t.check(await t.page.evaluate(() => /--ge-outline-room: 36px;/.test(document.querySelector("style[data-ge-margin-room]")?.textContent ?? "")), "the strip's room taken by the head");
+    t.check(await t.page.evaluate(() => /--ge-outline-room: 26px;/.test(document.querySelector("style[data-ge-margin-room]")?.textContent ?? "")), "the strip's room taken by the head");
 
     // Another page of the origin taking the collapse back: this page follows.
     const other = await t.page.browserContext().newPage();
@@ -51993,7 +52048,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     t.check(await waitFor(t, async () => (await place()).margin, 3000), "this report switched on in another tab: this page follows");
     await t.sleep(200);
     const on = await place();
-    t.check(on.column < before.column && on.bar === before.bar, "the column moved left for the outline, the format bar with its text", JSON.stringify({ before, on }));
+    t.check(on.column < before.column && Math.abs(on.bar - before.bar) <= 1, "the column moved left for the outline, the format bar with its text", JSON.stringify({ before, on }));
     await switchOutlineFrom(other, "another", false);
     await t.sleep(400);
     t.check((await place()).margin, "another report switched off: this page's kept", JSON.stringify(await place()));
@@ -52211,8 +52266,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // tab a pill at the rows' size (the shown one filled, the others ringed by a hairline; plain they
   // read as less than their own headings); a parent's triangle at its title's left out of the row's
   // flow (titles of a level line up, a leaf's too), an open one only while the pointer is over the
-  // rows, a folded one always (outlineGuide: where they stand by the guide); the list 36px from the column at least, 8px short of the
-  // page's right edge; a cut title's tooltip at the list's left, over the gutter, not over the rows above.
+  // rows, a folded one always (outlineGuide: where they stand by the guide); the guide 64px from the column at least, 8px short of the
+  // page's right edge the list; a cut title's tooltip at the list's left, over the gutter, not over the rows above.
   async outlineLook(t) {
     await openOutline(t, { key: outlineKey(t), width: 1440, height: 900 });
     await t.page.mouse.move(300, 400);
@@ -52278,16 +52333,17 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // elsewhere its hairline stands 8px clear of a top-level heading's words (a tab's pill 4px),
   // the open rows' triangles hidden, the current row's segment on it; the pointer on a row shows them
   // (each 2px short of its title at every level, the top level's on the guide: the user's of 2026-11-07,
-  // who found them too far from their titles left of it) and fades the guide out, its segment with it
-  // (none of it with reduced motion), the titles where they were; the pointer gone, it comes back. Where a
+  // who found them too far from their titles left of it), the guide staying (the user's of 2026-12-22; it faded out
+  // before) but open where a top-level triangle stands, a current row's triangle dark in its segment's place, the
+  // titles where they were; the pointer gone, it closes. Where a
   // top-level triangle lies on the grip, a shown one is what the pointer finds there, a hidden one leaves
   // it to the grip. The pointer on the grip, crossing the list's gutter from the page, shows no triangle on
-  // the way, keeps them hidden there and darkens the bar; a click collapses the list. A folded row's
+  // the way, keeps them hidden there and widens the guide to a bar; a click collapses the list. A folded row's
   // triangle shows, a top-level one on the guide, the grip reached above it with nothing shown on the way,
   // the pointer on it showing the others as on its row. A row's fill takes in its triangle's column: from the row's
-  // left, 2px clear of the hairline, but a top-level row's across it, 3px left of its column as a second-level row's
-  // (the user's of 2026-11-07: the grey cut a top-level triangle in two). The strip's card: the same rules, its guide with
-  // the lit row's blue segment while the pointer is on the strip, faded on its rows, its own grip under its
+  // left, 2px clear of the hairline, but a top-level row's with its triangle showing across it, 3px left of its column as a
+  // second-level row's (the user's of 2026-11-07: the grey cut a top-level triangle in two). The strip's card: the same rules, its guide with
+  // the lit row's blue segment while the pointer is on the strip, open at the triangles on its rows, its own grip under its
   // hidden triangles, a click on it the list again.
   async outlineGuide(t) {
     await t.agentEdit((text) => text.replace(/(\s*)<\/main>/, (_, space) => `\n<section class="doc-section"><h2>结语</h2><p>最后一段。</p><h3>致谢</h3><p>谢谢。</p></section>${space}</main>`));
@@ -52299,7 +52355,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const look = (scope = ".ge-outline") => t.page.evaluate((scope) => {
       const list = document.querySelector(`${scope} .ge-outline-list`);
       const box = list.getBoundingClientRect();
-      const guide = getComputedStyle(list, "::before");
+      const CLEAR = "rgba(0, 0, 0, 0)";
       const words = (row) => {
         const text = document.createTreeWalker(row.querySelector(".ge-outline-text"), NodeFilter.SHOW_TEXT).nextNode();
         const range = document.createRange();
@@ -52321,51 +52377,68 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
           text: row.textContent, level: Number(row.getAttribute("aria-level")), kind: row.dataset.kind, open: row.getAttribute("aria-expanded"), words: words(row), fill: fillOf(row),
           start: row.getBoundingClientRect().left + parseFloat(getComputedStyle(row).paddingLeft), // the title's place
           pill: row.querySelector(".ge-outline-tab")?.getBoundingClientRect().left ?? null,
-          twist: rect && { left: rect.left, right: rect.right, shown: getComputedStyle(twist).visibility === "visible", glyph: [glyph.left, glyph.right], hit: hitAt(twist, rect) },
+          twist: rect && { left: rect.left, right: rect.right, shown: getComputedStyle(twist).visibility === "visible", glyph: [glyph.left, glyph.right], hit: hitAt(twist, rect), dark: getComputedStyle(twist).color === getComputedStyle(row).color },
+          // Its piece of the guide: whole, or open in the middle (a top-level triangle there) between two ends (none in a row filled).
+          whole: getComputedStyle(row, "::before").backgroundColor !== CLEAR, ends: parseFloat(getComputedStyle(row, "::before").borderBottomWidth) > 0 && getComputedStyle(row, "::before").borderBottomColor !== CLEAR, bar: getComputedStyle(row, "::before").width,
+          mark: row.matches("[data-current], [data-hot]") ? { hot: row.hasAttribute("data-hot"), left: row.getBoundingClientRect().left + parseFloat(getComputedStyle(row, "::after").left), shown: getComputedStyle(row, "::after").visibility === "visible" } : null,
         };
       });
       const gripNode = document.querySelector(scope === ".ge-outline" ? ".ge-outline-grip" : ".ge-outline-card-grip");
       const grip = gripNode.getBoundingClientRect();
-      const marks = [...list.querySelectorAll(".ge-outline-mark:not([hidden])")].map((mark) => ({ hot: mark.hasAttribute("data-hot"), left: mark.getBoundingClientRect().left, opacity: getComputedStyle(mark).opacity }));
-      return { edge: box.left, hairline: box.left + parseFloat(guide.left), opacity: guide.opacity, fade: guide.transitionDuration, rows, grip: { left: grip.left, right: grip.right, bar: getComputedStyle(gripNode, "::after").backgroundColor }, marks };
+      const first = list.querySelector(".ge-outline-row");
+      const piece = getComputedStyle(first, "::before");
+      return { edge: box.left, hairline: first.getBoundingClientRect().left + parseFloat(piece.left) + (parseFloat(piece.width) - 1) / 2, moves: piece.transitionDuration, rows, grip: { left: grip.left, right: grip.right }, marks: rows.filter((row) => row.mark).map((row) => row.mark) };
     }, scope);
+    // The guide always there, whole by every row but a top-level one whose triangle shows, open there; and as wide a bar at every row.
+    const guided = (state, bar = "1px") => state.rows.every((row) => row.whole === !(row.level === 1 && row.twist?.shown) && row.bar === bar);
     const openShown = (state) => state.rows.filter((row) => row.open === "true" && row.twist.shown).length;
     // Every triangle 2px short of its title's place, at every level the same (list.mjs LIST.gap): the top level's on the guide (its glyph across the hairline).
     const placed = (state) => state.rows.filter((row) => row.twist).every((row) => Math.abs(row.start - row.twist.right - 2) <= 0.5
       && (row.level !== 1 || (row.twist.glyph[0] < state.hairline + 1 && row.twist.glyph[1] > state.hairline)));
     // Where a top-level triangle lies on the grip: a shown one is what the pointer finds there, a hidden one leaves it to the grip.
     const targets = (state) => state.rows.filter((row) => row.level === 1 && row.twist).every((row) => row.twist.hit === (row.twist.shown ? "twist" : "grip"));
-    // A row's fill: from 2px right of the hairline (its row's left), a top-level row's 12px further left, 3px left of its
-    // triangle's column (from 11px into the list) as a second-level row's is left of its own (a leaf's as its siblings').
-    const fills = (state) => state.rows.every((row) => Math.abs(row.fill - (row.level === 1 ? state.edge + 8 : state.hairline + 3)) <= 0.5)
-      && state.rows.filter((row) => row.twist && row.level <= 2).every((row) => Math.abs(row.twist.left - row.fill - 3) <= 0.5);
+    // A row's fill: from 2px right of the hairline (its row's left), a top-level row's with its triangle showing 12px further
+    // left, 3px left of that triangle's column (from 11px into the list) as a second-level row's is left of its own.
+    const across = (row) => row.level === 1 && Boolean(row.twist?.shown);
+    const fills = (state) => state.rows.every((row) => Math.abs(row.fill - (across(row) ? state.edge + 8 : state.hairline + 3)) <= 0.5)
+      && state.rows.filter((row) => row.twist && (across(row) || row.level === 2)).every((row) => Math.abs(row.twist.left - row.fill - 3) <= 0.5);
     const idle = await look();
     const top = idle.rows.find((row) => row.level === 1 && row.kind === "heading");
     const tabs = idle.rows.filter((row) => row.level === 1 && row.kind === "tab");
     t.check(top?.text === "结语" && tabs.length === 3, "the top level: three tabs and a heading", JSON.stringify(idle.rows.filter((row) => row.level === 1).map((row) => row.text)));
-    t.check(idle.opacity === "1" && Math.round(top.words - idle.hairline) === 9 && tabs.every((row) => Math.round(row.pill - idle.hairline) === 5 && row.words - idle.hairline <= 12),
+    t.check(guided(idle) && idle.rows.every((row) => row.whole) && Math.round(top.words - idle.hairline) === 9 && tabs.every((row) => Math.round(row.pill - idle.hairline) === 5 && row.words - idle.hairline <= 12),
       "idle: the guide 8px clear of a top-level heading's words (17px into the list, the words 26px), the tabs' pills 4px clear", JSON.stringify({ hairline: idle.hairline, edge: idle.edge, top, tabs }));
     t.check(openShown(idle) === 0 && placed(idle) && targets(idle), "idle: the open rows' triangles hidden (each 2px short of its title, a top-level one on the guide), the grip under the hidden ones", JSON.stringify(idle.rows.map((row) => [row.start, row.twist])));
-    t.check(idle.marks.length === 1 && !idle.marks[0].hot && Math.abs(idle.marks[0].left - (idle.hairline - 1)) <= 0.5 && idle.marks[0].opacity === "1", "the current row's segment on the guide", JSON.stringify(idle.marks));
-    t.check(fills(idle), "the rows' fill right of the hairline, a top-level row's across it, 3px left of its triangle as a second-level row's", JSON.stringify({ edge: idle.edge, hairline: idle.hairline, rows: idle.rows.map((row) => [row.level, row.fill, row.twist?.left]) }));
-    t.check(idle.fade === "0.12s", "the guide fades over 120ms", idle.fade);
+    t.check(idle.marks.length === 1 && !idle.marks[0].hot && Math.abs(idle.marks[0].left - (idle.hairline - 1)) <= 0.5 && idle.marks[0].shown, "the current row's segment on the guide", JSON.stringify(idle.marks));
+    t.check(fills(idle), "the rows' fill right of the hairline (no top-level triangle shown)", JSON.stringify({ edge: idle.edge, hairline: idle.hairline, rows: idle.rows.map((row) => [row.level, row.fill, row.twist?.left]) }));
 
-    // The pointer on a row: the triangles, the guide faded out, the titles where they were.
+    // The pointer on a row: the triangles, the guide open at the top level's alone, the titles where they were.
     const at = await outlineRowAt(t.page, "从表格画的图");
     await t.page.mouse.move(at.x, at.y, { steps: 3 });
     await t.sleep(300);
     const over = await look();
     t.check(openShown(over) === over.rows.filter((row) => row.open === "true").length && openShown(over) >= 5 && placed(over) && targets(over), "the pointer on a row: every open row's triangle, each 2px short of its title at every level, a top-level one over the grip (what the pointer finds there)", JSON.stringify(over.rows.map((row) => [row.start, row.twist])));
-    t.check(over.opacity === "0" && over.marks.every((mark) => mark.opacity === "0"), "and the guide faded out, its segment with it", JSON.stringify({ opacity: over.opacity, marks: over.marks }));
+    const opened = over.rows.filter((row) => !row.whole);
+    t.check(guided(over) && opened.length === over.rows.filter((row) => row.level === 1).length && opened.slice(0, -1).every((row) => row.ends), "and the guide still there, open where a top-level triangle stands (its two ends above and below it)", JSON.stringify(over.rows.map((row) => [row.text, row.level, row.whole, row.ends, row.bar])));
+    t.check(over.marks.length === 1 && over.marks[0].shown && over.rows.find((row) => row.mark).level > 1 && over.rows.filter((row) => row.level === 1).every((row) => !row.twist.dark), "the current row's segment still on it (outlineTop has a top-level one current, its triangle dark instead)", JSON.stringify(over.rows.map((row) => [row.text, row.level, row.mark])));
+    t.check(fills(over), "a top-level row's fill across the guide, 3px left of its triangle as a second-level row's", JSON.stringify(over.rows.map((row) => [row.level, row.fill, row.twist?.left])));
     t.check(JSON.stringify(over.rows.map((row) => row.words)) === JSON.stringify(idle.rows.map((row) => row.words)), "the titles where they were", JSON.stringify({ idle: idle.rows.map((row) => row.words), over: over.rows.map((row) => row.words) }));
     await t.page.mouse.move(300, 400, { steps: 3 });
     await t.sleep(450);
     const back = await look();
-    t.check(back.opacity === "1" && openShown(back) === 0 && back.marks[0]?.opacity === "1", "the pointer gone: the guide back, the triangles hidden", JSON.stringify({ opacity: back.opacity, shown: openShown(back), marks: back.marks }));
+    t.check(back.rows.every((row) => row.whole) && openShown(back) === 0 && back.marks[0]?.shown, "the pointer gone: the guide whole again, the triangles hidden", JSON.stringify({ rows: back.rows.map((row) => row.whole), shown: openShown(back), marks: back.marks }));
+    // On a top-level row: it is filled across the guide, which stops at the fill (no stub of it inside).
+    const topAt = await outlineRowAt(t.page, "表格与模板");
+    await t.page.mouse.move(topAt.x, topAt.y, { steps: 3 });
+    await t.sleep(200);
+    const filled = await look();
+    t.check(guided(filled) && filled.rows.filter((row) => row.level === 1 && !row.whole).every((row) => row.ends === (row.text !== "表格与模板")), "the pointer on a top-level row: the guide stops at its fill, the other top-level rows' ends as they were", JSON.stringify(filled.rows.filter((row) => row.level === 1).map((row) => [row.text, row.whole, row.ends])));
+    await t.page.mouse.move(300, 400, { steps: 3 });
+    await t.sleep(450);
 
     // To the grip from the page, across the list's gutter: nothing shows on the way; resting on it, its bar.
     // crossToGrip: the pointer from 40px left of the list to the grip at `y` in six steps (one of them in the gutter, 8px
-    // into the list, left of the top level's triangles), counting on every frame an open row's triangle shown and the guide not whole.
+    // into the list, left of the top level's triangles), counting on every frame an open row's triangle shown and the guide open anywhere but at a folded top-level row.
     const gripX = (idle.grip.left + idle.grip.right) / 2;
     const crossToGrip = async (y) => {
       await t.page.mouse.move(idle.edge - 40, y);
@@ -52376,8 +52449,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
         const watch = () => {
           if (!window.__watching) return;
           window.__shown += [...document.querySelectorAll('.ge-outline .ge-outline-row[aria-expanded="true"] .ge-outline-twist')].filter((node) => getComputedStyle(node).visibility === "visible").length;
-          window.__shown += getComputedStyle(document.querySelector(".ge-outline-list"), "::before").opacity === "1" ? 0 : 1;
-          window.__shown += [...document.querySelectorAll(".ge-outline-list > .ge-outline-mark:not([hidden])")].filter((node) => getComputedStyle(node).opacity !== "1").length;
+          window.__shown += [...document.querySelectorAll('.ge-outline .ge-outline-row:not([aria-level="1"][aria-expanded="false"])')].filter((node) => getComputedStyle(node, "::before").backgroundColor === "rgba(0, 0, 0, 0)").length;
           requestAnimationFrame(watch);
         };
         requestAnimationFrame(watch);
@@ -52392,8 +52464,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const y = Math.round((await outlineRowAt(t.page, "表格与模板")).y); // a hidden top-level triangle there, on the grip
     const crossed = await crossToGrip(y);
     const onGrip = await look();
-    t.check(crossed === 0, "the grip reached across the list's gutter, over a hidden top-level triangle: no triangle and no fading on the way", String(crossed));
-    t.check(openShown(onGrip) === 0 && onGrip.opacity === "1" && onGrip.grip.bar !== "rgba(0, 0, 0, 0)", "on the grip: the triangles hidden, the guide shown, its darker bar", JSON.stringify({ shown: openShown(onGrip), opacity: onGrip.opacity, bar: onGrip.grip.bar }));
+    t.check(crossed === 0, "the grip reached across the list's gutter, over a hidden top-level triangle: no triangle and no break in the guide on the way", String(crossed));
+    t.check(openShown(onGrip) === 0 && guided(onGrip, "3px") && Math.abs(onGrip.hairline - idle.hairline) <= 0.5, "on the grip: the triangles hidden, the guide a 3px bar about its hairline, whole", JSON.stringify({ shown: openShown(onGrip), rows: onGrip.rows.map((row) => [row.whole, row.bar]) }));
     t.check(onGrip.grip.left <= onGrip.hairline - 3 && onGrip.grip.right >= onGrip.hairline + 4, "the grip about the hairline", JSON.stringify({ grip: onGrip.grip, hairline: onGrip.hairline }));
 
     // From a row across the grip to a top-level triangle: still shown, and a click there folds its row.
@@ -52406,7 +52478,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.page.mouse.move((tab.twist.left + tab.twist.right) / 2, (await outlineRowAt(t.page, "表格与模板")).y, { steps: 2 });
     await t.sleep(300);
     const kept = await look();
-    t.check(reached.twist.shown && openShown(kept) === kept.rows.filter((row) => row.open === "true").length && kept.opacity === "0", "a row to a top-level triangle across the grip: the triangles stay, the guide still out", JSON.stringify({ reached: reached.twist, shown: openShown(kept), opacity: kept.opacity }));
+    t.check(reached.twist.shown && openShown(kept) === kept.rows.filter((row) => row.open === "true").length && guided(kept), "a row to a top-level triangle across the grip: the triangles stay, the guide still open at them", JSON.stringify({ reached: reached.twist, shown: openShown(kept), rows: kept.rows.map((row) => [row.whole, row.bar]) }));
 
     // Folded rows (a tab, a top-level heading and one under a tab): their triangles shown, each 2px short of its title, a top-level one on the guide.
     await clickOutline(t, "表格与模板", "twist");
@@ -52416,33 +52488,33 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.sleep(450);
     const folded = await look();
     const shut = folded.rows.filter((row) => row.open === "false");
-    t.check(JSON.stringify(shut.map((row) => row.text).sort()) === JSON.stringify(["图表与图", "结语", "表格与模板"].sort()) && shut.every((row) => row.twist.shown) && placed(folded) && targets(folded) && folded.opacity === "1",
-      "folded rows: their triangles shown with the guide, each 2px short of its title, a folded top-level one on the guide over its grip (what the pointer finds there)", JSON.stringify({ hairline: folded.hairline, grip: folded.grip, shut }));
+    t.check(JSON.stringify(shut.map((row) => row.text).sort()) === JSON.stringify(["图表与图", "结语", "表格与模板"].sort()) && shut.every((row) => row.twist.shown) && placed(folded) && targets(folded) && guided(folded) && fills(folded),
+      "folded rows: their triangles shown with the guide, open at the top level's, each 2px short of its title, a folded top-level one on the guide over its grip (what the pointer finds there)", JSON.stringify({ hairline: folded.hairline, grip: folded.grip, shut }));
     // A folded top-level triangle (always shown, its row's) stands on the grip's middle; the grip reached from the page just
     // above it (the guide where the triangle is not), at a folded tab's row and a folded heading's: no open triangle shows
-    // and the guide stays on any frame; the pointer on the triangle shows the others as on its row, the guide going.
+    // and the guide stays whole elsewhere on any frame; the pointer on the triangle shows the others as on its row.
     for (const name of ["表格与模板", "结语"]) {
       const shutY = Math.round((await outlineRowAt(t.page, name)).y);
       const shutTwist = folded.rows.find((row) => row.text === name).twist;
       t.check(shutTwist.left <= gripX && shutTwist.right >= gripX && shutTwist.hit === "twist", `${name}: its folded triangle on the grip's middle, what the pointer finds there`, JSON.stringify({ gripX, twist: shutTwist }));
       const crossedShut = await crossToGrip(shutY - 11); // 3px into its row, above its triangle (6px down)
       const onGripShut = await look();
-      t.check(crossedShut === 0, `the grip reached just above ${name}'s folded triangle: no other triangle and no fading on the way`, String(crossedShut));
-      t.check(openShown(onGripShut) === 0 && onGripShut.opacity === "1" && onGripShut.rows.find((row) => row.text === name).twist.shown, "on the grip: the open triangles hidden, the guide shown, the folded one still", JSON.stringify({ shown: openShown(onGripShut), opacity: onGripShut.opacity }));
+      t.check(crossedShut === 0, `the grip reached just above ${name}'s folded triangle: no other triangle and no break in the guide on the way`, String(crossedShut));
+      t.check(openShown(onGripShut) === 0 && guided(onGripShut, "3px") && onGripShut.rows.find((row) => row.text === name).twist.shown, "on the grip: the open triangles hidden, the bar open at the folded ones alone", JSON.stringify({ shown: openShown(onGripShut), rows: onGripShut.rows.map((row) => [row.whole, row.bar]) }));
     }
     const shutAt = folded.rows.find((row) => row.text === "结语").twist;
     await t.page.mouse.move((shutAt.left + shutAt.right) / 2, Math.round((await outlineRowAt(t.page, "结语")).y), { steps: 2 });
     await t.sleep(500);
     const restedShut = await look();
-    t.check(openShown(restedShut) === restedShut.rows.filter((row) => row.open === "true").length && openShown(restedShut) > 0 && restedShut.opacity === "0", "rested on a folded top-level triangle: the open triangles, the guide faded out", JSON.stringify({ shown: openShown(restedShut), opacity: restedShut.opacity }));
+    t.check(openShown(restedShut) === restedShut.rows.filter((row) => row.open === "true").length && openShown(restedShut) > 0 && guided(restedShut), "rested on a folded top-level triangle: the open triangles, the guide open at the top level's", JSON.stringify({ shown: openShown(restedShut), rows: restedShut.rows.map((row) => [row.whole, row.bar]) }));
     await t.page.mouse.move(300, 400, { steps: 3 });
     await t.sleep(450);
     for (const name of ["表格与模板", "结语", "图表与图"]) await clickOutline(t, name, "twist");
 
-    // Reduced motion: no fade.
+    // Reduced motion: the bar comes at once.
     await t.page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
-    const still = (await look()).fade;
-    t.check(parseFloat(still) <= 0.0001, "reduced motion: the guide goes and comes at once (the kit's rule for every transition)", still);
+    const still = (await look()).moves;
+    t.check(still.split(",").every((time) => parseFloat(time) <= 0.0001), "reduced motion: the guide widens at once (the kit's rule for every transition)", still);
     await t.page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
 
     // The grip clicked: the strip. Its card: the same rules.
@@ -52458,26 +52530,33 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.sleep(200);
     const card = await look(".ge-outline-card");
     const hot = card.marks.find((mark) => mark.hot);
-    t.check(card.opacity === "1" && hot && Math.abs(hot.left - (card.hairline - 1)) <= 0.5 && hot.opacity === "1" && openShown(card) === 0 && placed(card) && targets(card),
-      "the card, the pointer on the strip: its guide with the lit row's blue segment, the triangles hidden, its grip under them", JSON.stringify({ hairline: card.hairline, grip: card.grip, opacity: card.opacity, marks: card.marks }));
-    t.check(fills(card) && Math.round(card.rows.find((row) => row.kind === "heading" && row.level === 1).words - card.hairline) === 9, "its rows' fill right of its hairline, a top-level row's across it to take in its triangle, a top-level title 8px clear of it", JSON.stringify(card.rows.map((row) => [row.level, row.fill, row.words])));
+    t.check(guided(card) && hot && Math.abs(hot.left - (card.hairline - 1)) <= 0.5 && hot.shown && openShown(card) === 0 && placed(card) && targets(card),
+      "the card, the pointer on the strip: its guide with the lit row's blue segment, the triangles hidden, its grip under them", JSON.stringify({ hairline: card.hairline, grip: card.grip, marks: card.marks }));
+    t.check(fills(card) && Math.round(card.rows.find((row) => row.kind === "heading" && row.level === 1).words - card.hairline) === 9, "its rows' fill right of its hairline, a top-level title 8px clear of it", JSON.stringify(card.rows.map((row) => [row.level, row.fill, row.words])));
     const cardAt = await t.page.evaluate(() => { const row = [...document.querySelectorAll(".ge-outline-card .ge-outline-row")].find((one) => one.textContent === "从表格画的图"); const r = row.querySelector(".ge-outline-text").getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; });
     await t.page.mouse.move(line.x - 4, cardAt.y, { steps: 2 });
     await t.page.mouse.move(cardAt.x, cardAt.y, { steps: 6 });
     await t.sleep(300);
     const cardOver = await look(".ge-outline-card");
-    t.check(cardOver.opacity === "0" && openShown(cardOver) >= 5 && placed(cardOver) && targets(cardOver) && JSON.stringify(cardOver.rows.map((row) => row.words)) === JSON.stringify(card.rows.map((row) => row.words)),
-      "the pointer on the card's rows: the triangles, the guide faded out, the titles where they were", JSON.stringify({ opacity: cardOver.opacity, shown: openShown(cardOver) }));
+    t.check(guided(cardOver) && fills(cardOver) && openShown(cardOver) >= 5 && placed(cardOver) && targets(cardOver) && JSON.stringify(cardOver.rows.map((row) => row.words)) === JSON.stringify(card.rows.map((row) => row.words)),
+      "the pointer on the card's rows: the triangles, the guide open at the top level's, the titles where they were", JSON.stringify({ rows: cardOver.rows.map((row) => [row.whole, row.fill]), shown: openShown(cardOver) }));
     const cardGrip = { x: (card.grip.left + card.grip.right) / 2, y: cardAt.y };
     await t.page.mouse.move(cardGrip.x, cardGrip.y, { steps: 2 });
     await t.sleep(450);
     const onCardGrip = await look(".ge-outline-card");
-    t.check(onCardGrip.opacity === "1" && openShown(onCardGrip) === 0 && onCardGrip.grip.bar !== "rgba(0, 0, 0, 0)", "on the card's grip: the triangles hidden, the guide and its darker bar", JSON.stringify({ opacity: onCardGrip.opacity, shown: openShown(onCardGrip), bar: onCardGrip.grip.bar }));
+    t.check(guided(onCardGrip, "3px") && openShown(onCardGrip) === 0, "on the card's grip: the triangles hidden, the guide a 3px bar", JSON.stringify({ rows: onCardGrip.rows.map((row) => [row.whole, row.bar]), shown: openShown(onCardGrip) }));
     await t.page.mouse.click(cardGrip.x, cardGrip.y);
     t.check(await waitFor(t, () => t.page.evaluate(() => !document.querySelector(".ge-outline").hidden && document.querySelector(".ge-outline-strip").hidden && document.querySelector(".ge-outline").getAnimations().length === 0), 2000), "clicked: the list in full again");
     const again = await look();
     t.check(Math.abs(again.hairline - idle.hairline) <= 0.5 && JSON.stringify(again.rows.map((row) => row.words)) === JSON.stringify(idle.rows.map((row) => row.words)), "the guide and the titles where they were", JSON.stringify({ idle: idle.hairline, again: again.hairline }));
   },
+
+  // 目录's top and its two sides (the user's of 2026-12-22): scenarios/outline-top.mjs.
+  async outlineSpacing(t) { return outlineSpacing(t, { openHome, waitFor, pageOf, outlineKey, outlineOnAtStart, shownFrame, gripPoint }); },
+  async outlineTop(t) { return outlineTop(t, { waitFor, pageOf, outlineKey, outlineOnAtStart }); },
+  async outlineTopStrip(t) { return outlineTopStrip(t, { waitFor, pageOf, outlineKey, outlineOnAtStart }); },
+  async outlineTopKeys(t) { return outlineTopKeys(t, { waitFor, pageOf, outlineKey, outlineOnAtStart }); },
+  async outlineShots(t) { return outlineShots(t, { openHome, waitFor, pageOf, outlineKey, outlineOnAtStart, shownFrame }); },
 
   // 批注 (docs/workbench.md "Annotations", docs/editor.md "Annotations"): the top bar's button lists those
   // there are (annotateList); the page stays an editor (a selection alone offers nothing: the format bar
@@ -53040,7 +53119,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const second = await t.page.browserContext().newPage();
     try {
       await second.goto(homeAt(t), { waitUntil: "load" });
-      await second.waitForSelector("iframe.report-frame", { timeout: 20000 });
+      await second.waitForSelector("iframe.report-frame:not([data-warm])", { timeout: 20000 });
       t.check(await waitFor(t, async () => status().open.length === 2, 10000), "a second tab reported", JSON.stringify(status().open.map((each) => each.tab)));
       t.check(new Set(status().open.map((each) => each.tab)).size === 2, "each tab by its own name");
       await t.page.bringToFront();
@@ -54672,11 +54751,13 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await page.mouse.move(section.x, section.y, { steps: 2 });
     await t.sleep(600); // the button waits 400ms for the pointer
     now = await state();
-    const guide = await page.evaluate(() => document.querySelector(".ge-outline-list")?.getBoundingClientRect().left ?? null);
-    t.check(guide !== null && guide - now.column < 56, "the outline in full, its room short of 56px", JSON.stringify({ guide, now }));
-    t.check(now.note && now.note.right <= guide - 4 && now.note.left >= section.right + 22, "the button clear of its guide and grip, and of the strip", JSON.stringify({ guide, now, section }));
+    // (Its guide's hairline, by a row's piece of it; the grip 4px left of it, a top-level row's fill 9.)
+    const guide = await page.evaluate(() => { const row = document.querySelector(".ge-outline-row"); return row && row.getBoundingClientRect().left + parseFloat(getComputedStyle(row, "::before").left); });
+    t.check(guide !== null && guide - now.column < 64, "the outline in full, its room short of the edge room", JSON.stringify({ guide, now }));
+    t.check(now.note && now.note.right <= guide - 9 && now.note.left >= section.right + 22, "the button clear of its guide, its grip and its rows' fill, and of the strip", JSON.stringify({ guide, now, section }));
+    t.check(/ge-note-add/.test((await hit(now.note.right - 1, now.note.top + 12)) ?? ""), "the whole button the pointer's, by the list's empty gutter too", JSON.stringify(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, { x: now.note.right - 1, y: now.note.top + 12 })));
     const held = await marker("stri0002");
-    t.check(held?.right <= guide - 4 && held.left === now.note.left, "a marker of the section in the same place", JSON.stringify({ held, now }));
+    t.check(held?.right <= guide - 9 && held.left === now.note.left, "a marker of the section in the same place", JSON.stringify({ held, now }));
   },
 
   // One place: the button beside a block and the marker it becomes are 24×24 at the same pixel, on a
@@ -55775,7 +55856,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await waitFor(t, async () => (await notes(again).catch(() => ({}))).found?.length === 1, 5000);
     const beside = await left(again);
     const room = await again.evaluate(() => ({ list: Boolean(document.querySelector(".ge-outline:not([hidden])")), guide: document.querySelector(".ge-outline-list").getBoundingClientRect().left }));
-    t.check(room.list && Math.abs(beside.left - wanted(beside.page, 192)) < 1, "1920, the sidebar open, the outline in full: the room is what it leaves", JSON.stringify({ beside, room }));
+    t.check(room.list && Math.abs(beside.left - wanted(beside.page, 175)) < 1, "1920, the sidebar open, the outline in full: the room is what it leaves", JSON.stringify({ beside, room }));
     t.check(room.guide - (beside.left + 712) >= MARGIN.lane + MARGIN.card + MARGIN.cardEnd - 1, "a card's room left of its guide", JSON.stringify({ beside, room }));
   },
 
@@ -57551,7 +57632,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
         return waitFor(t, async () => {
           const now = visible();
           return now && (await now.evaluate(() => window.__mark !== 1 && Boolean(document.querySelector("[data-doc-ready]")) && document.documentElement.hasAttribute("data-ge-editing")).catch(() => false))
-            && (await page.evaluate(() => document.querySelectorAll("iframe.report-frame").length)) === 1;
+            && (await page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length)) === 1;
         }, 20000);
       };
       const typeIn = async (words) => {
@@ -62869,7 +62950,7 @@ DocKit.component({ id: "${id}", mount(host) { host.querySelector("output").textC
       await t.restart(on);
       t.check(!(await fs.readFile(path.join(t.places.customPages, "home", "page.html"), "utf8").catch(() => null)), "homeMade and no pages/home: a start makes nothing");
       await openHome(t);
-      const back = await t.page.evaluate(() => ({ src: document.querySelector("iframe.report-frame:not([data-pending])")?.getAttribute("src"), pages: document.querySelectorAll(".sb-page").length, hash: location.hash }));
+      const back = await t.page.evaluate(() => ({ src: document.querySelector("iframe.report-frame:not([data-pending])")?.getAttribute("src")?.replace("?ahead", ""), pages: document.querySelectorAll(".sb-page").length, hash: location.hash }));
       t.check(back.src?.split("?")[0] === pagePath(t) && back.pages === 0 && !back.hash.startsWith("#@"), "and the workbench with no address opens the first document, as before there was a home page", JSON.stringify(back));
       // An Agent's pages/home there before the first such start: kept as it is, marked, no block put in.
       await t.blank();
@@ -66822,7 +66903,7 @@ ${rows.map(([task, status]) => `          <tr><td>${task}</td><td>${status}</td>
       const tick = () => {
         const shown = document.querySelector("iframe.report-frame:not([data-pending])");
         const img = [...(shown?.contentDocument?.querySelectorAll("main figure.doc-image > img") ?? [])].find((node) => node.getAttribute("data-ge-src") === "assets/shot.png");
-        window.__seen.push({ frames: document.querySelectorAll("iframe.report-frame").length, inert: Boolean(shown?.inert), same: shown?.contentWindow?.__mark === 1, broken: !img || !img.complete || img.naturalWidth === 0 });
+        window.__seen.push({ frames: document.querySelectorAll("iframe.report-frame:not([data-warm])").length, inert: Boolean(shown?.inert), same: shown?.contentWindow?.__mark === 1, broken: !img || !img.complete || img.naturalWidth === 0 });
         if (window.__seen.length < 6000) window.__tick = requestAnimationFrame(tick);
       };
       tick();
@@ -67403,8 +67484,8 @@ async function typeInFrame(t, frame, text, after, typed) {
 
 // ---------- the workbench at / ----------
 
-const reportFrame = (t) => t.page.frames().find((frame) => frame.url().includes("/generated/"));
-const frameSrc = (t) => t.page.evaluate(() => document.querySelector("iframe.report-frame")?.getAttribute("src") ?? null);
+const reportFrame = (t) => t.docFrames()[0];
+const frameSrc = (t) => t.page.evaluate(() => document.querySelector("iframe.report-frame:not([data-warm])")?.getAttribute("src")?.replace("?ahead", "") ?? null);
 const rowTitles = (t) => t.page.evaluate(() => [...document.querySelectorAll('.row[data-scope="tree"] .row-title')].map((node) => node.textContent));
 const badge = (t) => t.page.evaluate(() => document.querySelector(".session-badge")?.textContent ?? null);
 const dialogTitle = (t) => t.page.waitForSelector(".dialog-title", { timeout: 5000 }).then(() => t.page.evaluate(() => document.querySelector(".dialog-title").textContent), () => null);
@@ -67544,7 +67625,7 @@ const beforeShown = (t) => t.page.evaluate(() => {
 const NO_ROOM = Object.freeze({ workbench: 1200, page: 940 });
 const CARDS_FROM = MARGIN.start + MARGIN.column + MARGIN.lane + MARGIN.cardLeast + MARGIN.cardEnd;
 // The report frame the workbench shows (not one loading out of sight).
-const shownFrame = (t) => t.page.frames().find((frame) => frame.url().includes("/generated/") && !frame.isDetached() && frame.parentFrame() === t.page.mainFrame());
+const shownFrame = (t) => t.docFrames().find((frame) => frame.parentFrame() === t.page.mainFrame());
 
 // 宽表格's document (wideTablesSwitch, wideTablesTools): "wide", a table of twelve columns (#wide12, 839px of
 // columns at the default look, wider than the 712px text; its rows' names its own, which a 批注 quotes), a narrow one
@@ -68336,8 +68417,8 @@ async function revertShown(t, target, label) {
 // The report in the workbench's iframe loaded, its editor started and the session connected.
 async function frameReady(t, slug = null, timeout = 15000) {
   await t.page.waitForFunction((src) => {
-    const frame = document.querySelector("iframe.report-frame");
-    return frame && (!src || frame.getAttribute("src") === src) && frame.contentDocument?.querySelector("[data-doc-ready]")
+    const frame = document.querySelector("iframe.report-frame:not([data-warm])");
+    return frame && (!src || frame.getAttribute("src")?.replace("?ahead", "") === src) && frame.contentDocument?.querySelector("[data-doc-ready]")
       && frame.contentDocument.querySelector("html[data-ge-save]");
   }, { timeout }, slug === null ? null : pagePath(t, slug));
   await t.sleep(500);
@@ -68375,7 +68456,7 @@ const watchShown = (t, src, selector) => t.page.evaluate(([src, selector]) => {
   cancelAnimationFrame(window.__shownTick);
   window.__shownObserver?.disconnect();
   const state = window.__shown = { first: null, frames: [] };
-  const shownFrame = () => [...document.querySelectorAll("iframe.report-frame:not([data-pending])")].find((frame) => frame.getAttribute("src") === src);
+  const shownFrame = () => [...document.querySelectorAll("iframe.report-frame:not([data-pending])")].find((frame) => frame.getAttribute("src")?.replace("?ahead", "") === src);
   const where = (frame) => {
     const doc = frame?.contentDocument;
     if (!doc?.documentElement?.hasAttribute("data-doc-ready")) return null;
@@ -68630,7 +68711,7 @@ function cellsIn(text) {
 async function pageReady(t, slug, timeout = 15000) {
   await t.page.waitForFunction((slug) => {
     const frame = document.querySelector("iframe.report-frame:not([data-pending])");
-    return document.querySelectorAll("iframe.report-frame").length === 1 && frame?.getAttribute("src") === `/pages/${slug}` && frame.contentDocument?.documentElement?.hasAttribute("data-doc-ready");
+    return document.querySelectorAll("iframe.report-frame:not([data-warm])").length === 1 && frame?.getAttribute("src") === `/pages/${slug}` && frame.contentDocument?.documentElement?.hasAttribute("data-doc-ready");
   }, { timeout }, slug);
   await t.sleep(300);
 }
@@ -70067,7 +70148,7 @@ async function swappedBy(t, shown, change) {
   return waitFor(t, async () => {
     const now = shown();
     return Boolean(now) && (await now.evaluate(() => window.__mark !== 1 && Boolean(document.querySelector("[data-doc-ready]")) && document.documentElement.hasAttribute("data-ge-editing")).catch(() => false))
-      && (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame").length)) === 1;
+      && (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length)) === 1;
   }, 20000);
 }
 

@@ -5,12 +5,12 @@
 #   GALLERY_INSTDIR              the install folder it works on (Stop, Find)
 #   GALLERY_BIN_DIR              the folder of the gallery commands, <install folder>\resources\bin (PathAdd, PathRemove)
 #   GALLERY_INSTALLER_ENV_KEY    a test's: the subkey of HKCU PathAdd and PathRemove use instead of "Environment"
-#   GALLERY_EXE                  the app's executable, <install folder>\Gallery.exe (AssocAdd, AssocRemove)
+#   GALLERY_EXE                  the app's executable, <install folder>\Gallery.exe (AssocAdd, AssocCommands, AssocRemove)
 #   GALLERY_ASSOC_TYPES          the list of the file types the system offers Gallery for, a copy of desktop/main/file-types.json
 #                                (AssocAdd; AssocRemove reads it when it is there and still removes what its record names when not)
 #   GALLERY_INSTALLER_LANG       zh or en: the language of the names AssocAdd writes (the installer's language; anything else is en)
 #   GALLERY_INSTALLER_CLASSES_KEY  a test's: the subkey of HKCU AssocAdd and AssocRemove use instead of "Software" (its Classes,
-#                                HeycysGallery and RegisteredApplications are the test's own)
+#                                HeycysGallery and RegisteredApplications are the test's own; AssocCommands too)
 # Actions (the exit code says what happened, the lines it prints are the installer's log):
 #   Find        exit 1 when a program from the install folder runs, else 0
 #   Stop        ends everything that runs from the install folder, gently first: the window is asked to close (so that it can save),
@@ -21,16 +21,22 @@
 #   PathRemove  the commands folder out of the user's PATH, if it is there
 #   AssocAdd    Gallery made a candidate, and only a candidate, in the system's lists of programs for each file type of the list (the
 #               Open with menu, the Default apps settings): under HKCU\Software, a program identifier Classes\HeycysGallery.<ext> (its
-#               name, icon, the command "<exe>" -- "%1", an Application subkey), its name added to Classes\<ext>\OpenWithProgids (an
+#               name, icon, the command "<opener>" -- "%1", an Application subkey), its name added to Classes\<ext>\OpenWithProgids (an
 #               empty REG_NONE value, nothing else of the extension's key), HeycysGallery\Capabilities (its FileAssociations, ext =
 #               identifier, is also the record of what this list registered) and RegisteredApplications' value HeycysGallery. Values
 #               are set, no key is deleted and made again, so an update keeps the program the person chose; a type the record has and
 #               the list no longer has is taken away as AssocRemove takes it. exit 2, nothing written: no executable, no list, or a list
 #               that is not the one the build makes. exit 1: something could not be written (a key a security program or a policy
 #               guards); that type is left as it was, every other is registered, and the last line names what was not
+#               The opener is GalleryOpen.exe beside the app (it hands the file to the Gallery that runs, or starts Gallery.exe: desktop/
+#               launcher/), when it is there and runs on this machine; else, and before 0.5.4, Gallery.exe itself. Everything below that
+#               asks which install a command runs reads the two as one: the install whose folder they are in.
+#   AssocCommands  the commands alone, set again: each identifier of Gallery's that runs this install is made to run what AssocAdd would
+#               have it run now. The app asks for it when its GalleryOpen.exe is gone (desktop/main/opener.cjs: a security program took
+#               it, a person deleted it), so that files open again; nothing else is written, and an install that registered nothing gets nothing
 #   AssocRemove what AssocAdd made, and only that: each extension of the record and of the list loses the values of its OpenWithProgids
 #               named HeycysGallery.<...>, and its default value only when that names one of them; every Classes key named
-#               HeycysGallery.<...>; Classes\Applications\Gallery.exe only when its command runs this very executable;
+#               HeycysGallery.<...>; Classes\Applications\Gallery.exe and GalleryOpen.exe only when their command runs this very install;
 #               RegisteredApplications' HeycysGallery only when it names this Capabilities; HeycysGallery\Capabilities, then
 #               HeycysGallery itself when nothing else is in it. Two installs can be side by side: an identifier whose command runs
 #               another install's Gallery.exe that is still there is that install's, and it, its names and the Capabilities and
@@ -41,7 +47,7 @@
 # The user's PATH is read as it is stored (its %VARIABLES% not expanded) and written back as it was, with its type, and only when
 # something changed.
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('Find', 'Stop', 'PathAdd', 'PathRemove', 'AssocAdd', 'AssocRemove')][string]$Action,
+  [Parameter(Mandatory = $true)][ValidateSet('Find', 'Stop', 'PathAdd', 'PathRemove', 'AssocAdd', 'AssocRemove', 'AssocCommands')][string]$Action,
   [int]$SelfPid = 0
 )
 $ErrorActionPreference = 'Stop'
@@ -219,13 +225,42 @@ function SameProgram([string]$a, [string]$b) {
   try { return [IO.Path]::GetFullPath($a) -ieq [IO.Path]::GetFullPath($b) } catch { return $false }
 }
 
+# What the system runs to open a file (desktop/launcher/): beside the app's executable, since 0.5.4.
+$OpenerName = 'GalleryOpen.exe'
+
+# The Gallery.exe of the install a command's program belongs to: beside it when the program is the opener, else the program itself. The
+# opener's own file need not be there.
+function AppOf([string]$program) {
+  if ($program -match '^(.+\\)GalleryOpen\.exe$') { return $Matches[1] + 'Gallery.exe' }
+  return $program
+}
+
+# What a file's command runs in the install of `$exe`: the opener when it is there and runs on this machine (it is started once, told only
+# to answer: a policy or a security program may stop an unknown program), else the app. Returns @{ program; why }.
+function Opener([string]$exe) {
+  $file = Join-Path (Split-Path -Parent $exe) $OpenerName
+  if (-not [IO.File]::Exists($file)) { return @{ program = $exe; why = "no $file" } }
+  $why = $null
+  try {
+    $start = New-Object Diagnostics.ProcessStartInfo $file, '--gallery-open-check'
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $check = [Diagnostics.Process]::Start($start)
+    if (-not $check.WaitForExit(20000)) { $why = "$file did not answer in 20 s"; try { $check.Kill() } catch { } }
+    elseif ($check.ExitCode -ne 64) { $why = "$file does not run here (exit $($check.ExitCode))" }
+  } catch { $why = "$file does not run here: " + $_.Exception.GetBaseException().Message }
+  if ($why) { return @{ program = $exe; why = $why } }
+  return @{ program = $file; why = $null }
+}
+function CommandOf([string]$program) { return ('"' + $program + '" -- "%1"') }
+
 # The executable of another install that an identifier of Gallery's runs, or '' when it runs this one, nothing, or a file that is not
 # there any more. Two installs can be side by side (one for every user, one for this person alone); the identifiers are one set, the
 # last one's that registered, and that one may be the one that stays.
 function OtherInstall([string]$root, [string]$id, [string]$exe) {
   $key = $Hkcu.OpenSubKey("$root\Classes\$id\shell\open\command")
   if (-not $key) { return '' }
-  try { $runs = ProgramOf ([string]$key.GetValue('')) } finally { $key.Close() }
+  try { $runs = AppOf (ProgramOf ([string]$key.GetValue(''))) } finally { $key.Close() }
   if ($runs -notmatch '^([A-Za-z]:\\|\\\\)' -or (SameProgram $runs $exe) -or -not [IO.File]::Exists($runs)) { return '' }
   return $runs
 }
@@ -327,6 +362,9 @@ switch ($Action) {
     $capabilities = "$root\$AppKey\Capabilities"
     # Each type's document icon: the one of its format the installer put beside the app (resources\doc-icons\<name>.ico), else the app's own.
     $icons = Join-Path (Split-Path -Parent $exe) 'resources\doc-icons'
+    $opener = Opener $exe
+    if ($opener.why) { Say "associations: $($opener.why): files are opened by the app itself" }
+    $command = CommandOf $opener.program
     $wanted = @{}
     foreach ($type in $types) { $wanted[[string]$type.ext] = [string]$type.progId }
 
@@ -367,7 +405,7 @@ switch ($Action) {
             if ([IO.File]::Exists($file)) { $icon = '"' + $file + '",0' } else { Say "associations: ${ext}: no $file, the app's icon instead" }
           }
           SetValues "$root\Classes\$id\DefaultIcon" @{ '' = $icon }
-          SetValues "$root\Classes\$id\shell\open\command" @{ '' = ('"' + $exe + '" -- "%1"') }
+          SetValues "$root\Classes\$id\shell\open\command" @{ '' = $command }
           SetValues "$root\Classes\$id\Application" @{ 'ApplicationName' = 'Gallery'; 'ApplicationDescription' = $description; 'ApplicationIcon' = ($exe + ',0'); 'AppUserModelId' = $AppUserModel }
           $with = $Hkcu.OpenSubKey("$root\Classes\$ext\OpenWithProgids")
           $has = $false
@@ -397,7 +435,30 @@ switch ($Action) {
         SetValues "$root\RegisteredApplications" @{ $AppKey = $capabilities }
       }
     }
-    Say ("associations: Gallery offered for " + $offered.Count + " types (" + (@($types | ForEach-Object { [string]$_.ext } | Where-Object { $offered.ContainsKey($_) }) -join ' ') + "), " + $(if ($zh) { 'zh' } else { 'en' }) + " names, $exe")
+    Say ("associations: Gallery offered for " + $offered.Count + " types (" + (@($types | ForEach-Object { [string]$_.ext } | Where-Object { $offered.ContainsKey($_) }) -join ' ') + "), " + $(if ($zh) { 'zh' } else { 'en' }) + " names, run by $($opener.program)")
+    Finish
+  }
+  'AssocCommands' {
+    $exe = ExePath $true
+    $root = RegistryRoot
+    $opener = Opener $exe
+    if ($opener.why) { Say "associations: $($opener.why): files are opened by the app itself" }
+    $command = CommandOf $opener.program
+    $ids = @()
+    $classes = $Hkcu.OpenSubKey("$root\Classes")
+    if ($classes) { try { $ids = @($classes.GetSubKeyNames() | Where-Object { Ours $_ }) } finally { $classes.Close() } }
+    $set = @{}
+    foreach ($id in $ids) {
+      Attempt $id {
+        $path = "$root\Classes\$id\shell\open\command"
+        $key = $Hkcu.OpenSubKey($path)
+        if ($key) {
+          try { $now = [string]$key.GetValue('', '', $NoExpand) } finally { $key.Close() }
+          if ($now -cne $command -and (SameProgram (AppOf (ProgramOf $now)) $exe)) { SetValues $path @{ '' = $command }; $set[$id] = 1 }
+        }
+      }
+    }
+    Say ("associations: " + $set.Count + " of " + $ids.Count + " commands set again, run by $($opener.program)")
     Finish
   }
   'AssocRemove' {
@@ -424,15 +485,16 @@ switch ($Action) {
     $gone = @{}
     foreach ($id in $ids) { if (-not $keep.ContainsKey($id)) { Attempt $id { RemoveTree "$root\Classes\$id"; $gone[$id] = 1 } } }
 
-    # Applications\Gallery.exe is any program of that file name's (the system makes it when a person picks one in Open with): taken away
-    # only when it runs this very executable.
-    $file = [IO.Path]::GetFileName($exe)
-    Attempt "Applications\$file" {
-      $application = $Hkcu.OpenSubKey("$root\Classes\Applications\$file\shell\open\command")
-      if ($application) {
-        try { $runs = ProgramOf ([string]$application.GetValue('')) } finally { $application.Close() }
-        if ($runs -and (SameProgram $runs $exe)) { RemoveTree "$root\Classes\Applications\$file"; Say "Classes\Applications\$file (it ran $exe) taken away" }
-        else { Say "Classes\Applications\$file runs another program ($runs): left" }
+    # Applications\Gallery.exe and Applications\GalleryOpen.exe are any program of that file name's (the system makes one when a person
+    # picks it in Open with): taken away only when it runs this very install.
+    foreach ($file in @([IO.Path]::GetFileName($exe), $OpenerName)) {
+      Attempt "Applications\$file" {
+        $application = $Hkcu.OpenSubKey("$root\Classes\Applications\$file\shell\open\command")
+        if ($application) {
+          try { $runs = ProgramOf ([string]$application.GetValue('')) } finally { $application.Close() }
+          if ($runs -and (SameProgram (AppOf $runs) $exe)) { RemoveTree "$root\Classes\Applications\$file"; Say "Classes\Applications\$file (it ran $runs) taken away" }
+          else { Say "Classes\Applications\$file runs another program ($runs): left" }
+        }
       }
     }
 

@@ -1,8 +1,9 @@
-// Usage: node tests/probes/folders-scale.mjs [--case default|az|wide|unrelated|names (several: a,b)] [--docs 5000] [--folders 100] [--json 0] [--keep]
+// Usage: node tests/probes/folders-scale.mjs [--case default|az|wide|unrelated|names|shapes (several: a,b)] [--docs 5000] [--folders 100] [--json 0] [--keep]
 //   az:        [--az-dirs 20001] [--timeout 60]
 //   wide:      [--wide 6001,50001] [--kind md,py]
 //   unrelated: [--tiers 10000,40000,160000] [--huge] [--target 100] [--watch]
 //   names:     [--names-py 6001]
+//   shapes:    [--shape project,desktop,flat] [--part scan,runtime] [--scale 1] [--from <another checkout>]
 //   any:       [--runs 1] [--fresh] [--cache <folder>] [--heap 2048] [--min-free 8] [--floor 4] [--quiet 65]
 //
 // The scale probe of local folders (stage P1b; the file tree's plan of 0.5.2, 3.1). Without --case, the first one below, as it always was.
@@ -15,7 +16,7 @@
 // index kept by each file's size and time: no file read). Writes nothing outside a temporary folder; not part of
 // kit:check.
 // --json N (MF-1 of the multi-format work): N small .json files besides, spread over the same folders (a
-// plain text format, listed and searched as the notes are), and the FileRegistry's shard of the folder (files.json) measured;
+// plain text format, listed and searched as the notes are), and the FileRegistry's database (files.db) measured;
 // then JSON hidden (文件夹设置's 显示的格式) and the first level and a folder read again.
 //
 // The cases below are the baselines the file tree's steps are set against (3.1 of that plan). Each runs the
@@ -23,8 +24,8 @@
 // so that the resident memory, the longest block of the event loop and the writes of the registry are that tier's alone), behind a
 // server of its own (the tests' way: tests/unit/folder-env.mjs, folder-early.mjs), the data folder, the assets folder and 我的文档 temporary ones.
 // The registry is wrapped in a Proxy counting `records()` (how many times the whole registry of the folder is copied, and how many
-// records are copied), `fs.stat`, `fs.lstat`, `readdir` and `readFile` are counted, the renames of `files.json` are counted (a write of the
-// registry's shard: tmp file, then rename), and the event loop is watched by a 10 ms timer (the longest block, the blocks past 50 ms) and
+// records are copied), `fs.stat`, `fs.lstat`, `readdir` and `readFile` are counted, the writes of the registry are counted (the number
+// its database gives each: src/server/registry-db.mjs seqOf; until 0.5.3 the renames of files.json), and the event loop is watched by a 10 ms timer (the longest block, the blocks past 50 ms) and
 // `monitorEventLoopDelay`. Every time is a wall time of the client in this process, an HTTP request included (about 1 ms of it).
 //   az:        folder A holds --az-dirs empty folders (20,001: past the 20,000 of the scan) and A/first.md, folder Z holds Z/last.md. Three reads,
 //              each timed from the runtime made: `restart` (the registry first learns the two documents, a read with A's folders passed over
@@ -43,7 +44,7 @@
 //              that answers (a level of py files is none of 文档's): the first page cold (its snapshot made: 全部文件's level read whole)
 //              and again, the last page, the last row found by its key, every key at once (fields=keys), the RSS after; the first document.
 //   unrelated: the target level p0/d0 of --target (100) documents and --tiers other documents in other branches (leaves of 100, 100 leaves
-//              to a branch). Per tier: the first read (`readyMs`, the loop's longest block and blocks past 50 ms in it, the writes of files.json,
+//              to a branch). Per tier: the first read (`readyMs`, the loop's longest block and blocks past 50 ms in it, the registry's writes,
 //              the stat calls), the target level asked first while it reads, then 20 times (`treeP50Ms`, `treeP95Ms`, the whole-registry
 //              copies and the records copied per request, the stat calls per request), the root level, an external write to the target level
 //              and to a far branch told to the runtime as its watcher would (`noticed`: the wall time to the workbench's being told, `onTree`;
@@ -54,19 +55,30 @@
 //              answers for the full names file00008.py, file06000.py and the deep note memo099-099.md (also by its whole path): whether
 //              the file is among the results, its rank, the first answer's time and the time until it is no longer `pending`, `cut`,
 //              `more`, and the folder's state in `roots` (2.1 of the 0.5.2 file tree). Set GALLERY_ASSETS_DIR and GALLERY_NO_PACKS=1 for it.
+//   shapes:    whole folders as people add them (lf-whole of 0.5.4, docs/folders.md "Scanning"), every name made up, every file empty:
+//              project, a project full of runs (32,680 folders, 58,720 files: four batches of 2,658 cases side by side, a few folders a case,
+//              data files beside logs, four levels of 2,534 files), desktop, a whole desktop (100,000 folders, 300,000 files: forty projects
+//              of code, notes, pictures and data, a few levels deep), flat, one folder of 100,000 files. --scale 0.1 makes a tenth of each.
+//              --part scan: scanFolder alone (ms, the folders and files found, those not read, the longest block, the heap after a collection
+//              with its answer held, and with it let go); runtime: the folder's runtime made on it (ready, the longest block, what the reads
+//              did not reach, the heap after a collection), then quick open's names over all its files (how long until all of them are asked,
+//              the heap after, a query's time). --from: the src/ of another checkout measured (the numbers before a change).
 // A sample is made once and kept in <tmp>/gallery-probe-<case>-<n> (--cache another folder; --fresh makes it again; 160,000 documents
 // are a few minutes' work once, then 45 s per 160,000 files); a probe never writes into one beyond a few files named probe-write-*,
 // taken away as it ends. --runs N runs each one N times and gives their median beside them (the machine's load is said in each run's
 // `cpuBusy`: measure when it is quiet). The child of a run waits for --min-free GB of free memory (8) for a minute, then --floor GB (4) suffice (15 minutes at most), and for the processor's busy share to be under --quiet per cent (65; 3 minutes at most). Not part of kit:check.
 import "../unit/workspace-env.mjs";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { connect, seqOf, storeFile } from "../../src/server/registry-db.mjs";
+import { shapeOf } from "./shapes.mjs";
 
 const flag = (name, fallback) => {
   const at = process.argv.indexOf(name);
@@ -145,7 +157,7 @@ async function writeAll(items, { concurrency = 96, label = "" } = {}) {
   let next = 0;
   let done = 0;
   const dirs = new Set();
-  for (const [file] of items) dirs.add(path.dirname(file));
+  for (const [file, text] of items) dirs.add(text === null ? file : path.dirname(file)); // (null: a folder of nothing yet)
   const pending = [...dirs];
   await Promise.all(Array.from({ length: 64 }, async () => {
     for (;;) {
@@ -158,7 +170,7 @@ async function writeAll(items, { concurrency = 96, label = "" } = {}) {
     for (;;) {
       const at = next++;
       if (at >= items.length) return;
-      await fs.writeFile(items[at][0], items[at][1]);
+      if (items[at][1] !== null) await fs.writeFile(items[at][0], items[at][1]);
       if (++done % 20000 === 0) console.error(`  ${label}: ${done} of ${items.length} files made`);
     }
   }));
@@ -250,9 +262,28 @@ const sampleNames = (py, packs = 100) => sampleOf(`names-${py}-${packs}`, async 
   return { py, packs, markdown: packs * 100 + 2, python: py + 1 };
 });
 
+// shapes (./shapes.mjs): --scale takes a share of the folders and files (the tests of the probe itself).
+const sampleShape = (shape, scale) => sampleOf(`shape-${shape}${scale === 1 ? "" : `-${scale}`}`, async (root) => {
+  const { dirs, files } = shapeOf(shape, scale);
+  await writeAll([...dirs.map((dir) => [path.join(root, dir, "."), null]), ...files.map((file) => [path.join(root, file), ""])], { label: `shape ${shape}` });
+  return { shape, folders: dirs.length, files: files.length };
+});
+
 // ---------- the measuring (in a child) ----------
-// fs calls counted; renames to files.json counted (a write of a registry's shard).
-const ops = { stat: 0, lstat: 0, statSync: 0, lstatSync: 0, readdir: 0, readFile: 0, filesJson: 0 };
+// fs calls counted, and the registry's writes, as its database numbers them.
+const ops = {
+  stat: 0, lstat: 0, statSync: 0, lstatSync: 0, readdir: 0, readFile: 0,
+  get registryWrites() {
+    const stored = storeFile(process.env.GALLERY_DATA_DIR);
+    if (!existsSync(stored)) return 0;
+    const db = connect(stored, { readOnly: true });
+    try {
+      return seqOf(db);
+    } finally {
+      db.close();
+    }
+  },
+};
 async function countFs() {
   const fsp = (await import("node:fs/promises")).default;
   const fsSync = (await import("node:fs")).default;
@@ -269,11 +300,6 @@ async function countFs() {
   wrap(fsp, "readFile");
   wrap(fsSync, "statSync");
   wrap(fsSync, "lstatSync");
-  const rename = fsp.rename;
-  fsp.rename = function counted(from, to, ...rest) {
-    if (path.basename(String(to)) === "files.json") ops.filesJson++;
-    return rename.call(this, from, to, ...rest);
-  };
   syncBuiltinESMExports();
 }
 const opsNow = () => ({ ...ops });
@@ -327,11 +353,9 @@ async function collected() {
 // The folder's runtime behind a server of its own (the tests' way), its registry counted. `onTree` keeps what the workbench is told.
 const TOKEN = "f".repeat(32);
 // The modules the runtime is made of, loaded before the loop is watched (loading them is a block of its own, not the read's).
-const modules = () => Promise.all([
-  import("../../src/server/folder-runtime.mjs"), import("../../src/server/file-registry.mjs"), import("../../src/server/document-states.mjs"), import("../../src/core/ids.mjs"),
-]);
-async function openRuntime({ root, id = null, onTree = null, watch = false, data }) {
-  const [{ createFolderRuntime }, { createFileRegistry }, { createDocumentStates }, { newFolderId }] = await modules();
+const modules = (from = path.join(path.dirname(SELF), "..", "..")) => Promise.all(["server/folder-runtime.mjs", "server/file-registry.mjs", "server/document-states.mjs", "core/ids.mjs"].map((file) => import(pathToFileURL(path.join(from, "src", ...file.split("/"))).href)));
+async function openRuntime({ root, id = null, onTree = null, watch = false, data, from }) {
+  const [{ createFolderRuntime }, { createFileRegistry }, { createDocumentStates }, { newFolderId }] = await modules(from);
   id ??= `fp-${newFolderId()}`;
   const quiet = { warn() {}, info() {}, error() {} };
   const states = createDocumentStates({ data });
@@ -379,14 +403,14 @@ async function openRuntime({ root, id = null, onTree = null, watch = false, data
 }
 const copiesSince = (counts, before) => ({ records: counts.records - before.records, copied: counts.copied - before.copied });
 
-async function childSetup() {
+async function childSetup(from) {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-folders-scale-"));
   const data = path.join(temporary, "data");
   process.env.GALLERY_DATA_DIR = data;
   process.env.GALLERY_DEFAULT_WORKSPACE = path.join(temporary, "home");
   await fs.mkdir(data, { recursive: true });
   await countFs();
-  await modules();
+  await modules(from);
   const baseMB = rssMB();
   return { temporary, data, baseMB, watch: watchLoop(), cpuBefore: await cpuBusy(), freeGB: round(os.freemem() / 1024 ** 3, 1) };
 }
@@ -585,6 +609,65 @@ async function childWide() {
   return childEnd(setup, out);
 }
 
+// ----- shapes -----
+async function childShapes() {
+  const root = flag("--root");
+  const part = flag("--part", "scan");
+  const from = path.resolve(flag("--from", path.join(path.dirname(SELF), "..", "..")));
+  const source = (file) => import(pathToFileURL(path.join(from, "src", "server", file)).href);
+  const setup = await childSetup(from);
+  const out = { part };
+  const window = async (work) => {
+    setup.watch.begin();
+    const at = performance.now();
+    const value = await work();
+    return [value, { ms: round(performance.now() - at, 0), ...setup.watch.end() }];
+  };
+  if (part === "scan") {
+    const { scanFolder } = await source("folder-scan.mjs");
+    const [found, said] = await window(() => scanFolder(root));
+    Object.assign(out, said, { folders: found.dirs.length, files: found.docs.size, extra: found.extra, unread: found.gaps.length });
+    Object.assign(out, await collected());
+    out.kept = found.docs.size > 0;
+  } else {
+    const run = await openRuntime({ root, data: setup.data, from });
+    setup.watch.begin();
+    const before = opsNow();
+    await run.runtime.opened;
+    const asked = await run.get("/__gallery/folder/level?view=documents&dir=&start=0&limit=200");
+    out.firstRowsMs = round(performance.now() - run.started, 0);
+    out.firstRows = asked.body?.total ?? null;
+    await run.runtime.ready;
+    out.readyMs = round(performance.now() - run.started, 0);
+    Object.assign(out, setup.watch.end(), { ops: opsSince(before) });
+    const level = (await run.get(treeRoute(""))).body;
+    out.coverage = level?.coverage?.state ?? null;
+    out.unread = level?.coverage?.count ?? 0;
+    out.records = run.registry.records(run.folderId).length;
+    out.ready = await collected();
+    // quick open over every file of it (全部文件's): warmed as the panel opens, then asked until all of it was
+    const ask = async (words) => run.runtime.names(words, { all: true });
+    const [, names] = await window(async () => {
+      await ask("");
+      while ((await ask("zz no such name")).pending) await sleep(50);
+    });
+    out.names = names;
+    const last = await ask("zz no such name");
+    Object.assign(out.names, { cut: last.cut, read: last.coverage?.read ?? null, reasons: last.coverage?.reasons ?? [] });
+    const times = [];
+    for (const words of ["report", "notes 0012", "周报", "sample-000001.png", "zz no such name"]) for (let at = 0; at < 4; at++) {
+      const started = performance.now();
+      await ask(words);
+      times.push(performance.now() - started);
+    }
+    out.names.queryP50Ms = round(median(times));
+    out.names.queryMaxMs = round(Math.max(...times));
+    out.withNames = await collected();
+    await run.close();
+  }
+  return childEnd(setup, out);
+}
+
 // ----- unrelated -----
 async function childUnrelated() {
   const root = flag("--root");
@@ -608,10 +691,10 @@ async function childUnrelated() {
     out.firstTree = { ms: round(first.ms), bytes: first.bytes, rows: rowsOf(first.body), pending: Boolean(first.body?.pending), status: first.status };
     await run.runtime.ready;
     out.readyMs = round(performance.now() - run.started);
-    Object.assign(out, { firstRead: { ...setup.watch.end(), ops: opsSince(before), filesJsonWrites: ops.filesJson - before.filesJson, copies: run.counts.records, copied: run.counts.copied }, rssAtReadyMB: rssMB() });
+    Object.assign(out, { firstRead: { ...setup.watch.end(), ops: opsSince(before), registryWrites: ops.registryWrites - before.registryWrites, copies: run.counts.records, copied: run.counts.copied }, rssAtReadyMB: rssMB() });
     // the registry's evidence is written a few seconds later (EVIDENCE_FLUSH): the writes of the first read and of what it left
     await sleep(6500);
-    out.filesJsonWritesAfterFlush = ops.filesJson - before.filesJson;
+    out.registryWritesAfterFlush = ops.registryWrites - before.registryWrites;
     // the target level, twenty times
     const times = [];
     const copiesBefore = { ...run.counts };
@@ -652,11 +735,11 @@ async function childUnrelated() {
         const done = performance.now();
         const toldAt = run.told.length > told ? run.told[run.told.length - 1].at : null;
         await sleep(watching ? 600 : 100);
-        results.push({ noticedMs: round(done - start), onTreeMs: toldAt === null ? null : round(toldAt - start), ...setup.watch.end(), ...copiesSince(run.counts, copiesMark), stat: ops.stat + ops.lstat + ops.statSync + ops.lstatSync - (opsMark.stat + opsMark.lstat + opsMark.statSync + opsMark.lstatSync), filesJsonWrites: ops.filesJson - opsMark.filesJson });
+        results.push({ noticedMs: round(done - start), onTreeMs: toldAt === null ? null : round(toldAt - start), ...setup.watch.end(), ...copiesSince(run.counts, copiesMark), stat: ops.stat + ops.lstat + ops.statSync + ops.lstatSync - (opsMark.stat + opsMark.lstat + opsMark.statSync + opsMark.lstatSync), registryWrites: ops.registryWrites - opsMark.registryWrites });
       }
       return {
         onTreeMedianMs: median(results.map((each) => each.onTreeMs ?? NaN)), onTreeMaxMs: Math.max(...results.map((each) => each.onTreeMs ?? 0)), noticedMedianMs: median(results.map((each) => each.noticedMs)),
-        loopMaxMs: Math.max(...results.map((each) => each.loopMaxMs)), loopOver50: results.reduce((sum, each) => sum + each.loopOver50, 0), wholeCopies: median(results.map((each) => each.records)), statCalls: median(results.map((each) => each.stat)), filesJsonWritesEach: median(results.map((each) => each.filesJsonWrites)), told: results.filter((each) => each.onTreeMs !== null).length,
+        loopMaxMs: Math.max(...results.map((each) => each.loopMaxMs)), loopOver50: results.reduce((sum, each) => sum + each.loopOver50, 0), wholeCopies: median(results.map((each) => each.records)), statCalls: median(results.map((each) => each.stat)), registryWritesEach: median(results.map((each) => each.registryWrites)), told: results.filter((each) => each.onTreeMs !== null).length,
       };
     };
     out.externalWriteTarget = await writes("target", "p0/d0");
@@ -711,7 +794,7 @@ async function mainCases() {
   const all = {};
   for (const name of cases) {
     if (name === "default") continue;
-    if (!["az", "wide", "unrelated", "names"].includes(name)) throw new Error(`no case ${name}: default, az, wide, unrelated or names`);
+    if (!["az", "wide", "unrelated", "names", "shapes"].includes(name)) throw new Error(`no case ${name}: default, az, wide, unrelated, names or shapes`);
   }
   const report = (name, result) => {
     all[name] = result;
@@ -751,6 +834,17 @@ async function mainCases() {
       report("unrelated", out);
     }
     if (name === "names") await namesCase(report);
+    if (name === "shapes") {
+      const scale = Number(flag("--scale", 1));
+      const out = {};
+      // (--root: a folder of one's own, read only, in place of a made one)
+      for (const shape of has("--root") ? ["own"] : list(flag("--shape", "project,desktop"))) {
+        const sample = shape === "own" ? { root: flag("--root"), reused: true } : await sampleShape(shape, scale);
+        out[shape] = { folders: sample.folders ?? null, files: sample.files ?? null, reused: sample.reused, madeMs: sample.madeMs ?? null };
+        for (const part of list(flag("--part", "scan,runtime"))) out[shape][part] = await repeated(["--case", "shapes", "--root", sample.root, "--part", part, ...(has("--from") ? ["--from", flag("--from")] : [])]);
+      }
+      report("shapes", out);
+    }
   }
   if (cases.includes("default")) await defaultCase();
 }
@@ -824,8 +918,8 @@ async function defaultCase() {
   const DOCS = Number(flag("--docs", 5000));
   const FOLDERS = Number(flag("--folders", 100));
   const JSONS = Number(flag("--json", 0));
-  const [{ startProductionServer }, { createDocumentStates }, { folderStateDirectory }, { bareFolderId }] = await Promise.all([
-    import("../../src/server/production.mjs"), import("../../src/server/document-states.mjs"), import("../../src/shared/folders.mjs"), import("../../src/shared/project-id.mjs"),
+  const [{ startProductionServer }, { createDocumentStates }, { bareFolderId }] = await Promise.all([
+    import("../../src/server/production.mjs"), import("../../src/server/document-states.mjs"), import("../../src/shared/project-id.mjs"),
   ]);
 
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-folders-scale-"));
@@ -919,8 +1013,8 @@ async function defaultCase() {
   numbers.searchWarm = warm;
   numbers.searchFound = found.results.length;
   [numbers.searchCommonWord] = await timed(() => search("gallery"));
-  // The plain text files (MF-1): the registry's shard with them in it; JSON hidden, the column read again.
-  const shard = await fs.stat(path.join(folderStateDirectory(id), "files.json")).catch(() => null);
+  // The plain text files (MF-1): the registry's database with them in it; JSON hidden, the column read again.
+  const stored = await fs.stat(storeFile(process.env.GALLERY_DATA_DIR)).catch(() => null);
   let hiddenTop = null;
   if (JSONS) {
     const settings = (body) => fetch(`${base()}/__gallery/folder/settings`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json", "X-Gallery-Token": info.token }, body: JSON.stringify(body) }).then((response) => response.json());
@@ -943,13 +1037,13 @@ async function defaultCase() {
   });
   numbers.searchAfterRestart = again;
   await server.close();
-  // The search index, in the data folder's cache (folder-runtime.mjs: cache/search/<folder id>.json).
-  const indexFile = await fs.stat(path.join(createDocumentStates().cache("search"), `${bareFolderId(id)}.json`)).catch(() => null);
+  // The search index, in the data folder's cache (folder-runtime.mjs: cache/search/<folder id>.db).
+  const indexFile = await fs.stat(path.join(createDocumentStates().cache("search"), `${bareFolderId(id)}.db`)).catch(() => null);
 
   console.log(JSON.stringify({
     docs: DOCS, json: JSONS, folders: FOLDERS, bytes, made: Math.round(made), topLevel: { folders: top.folders.length, documents: top.documents.length },
     ...(hiddenTop ? { topLevelJsonHidden: { folders: hiddenTop.folders.length, documents: hiddenTop.documents.length } } : {}),
-    ms: numbers, indexBytes: indexFile?.size ?? null, registryBytes: shard?.size ?? null, cpu: os.cpus()[0]?.model, node: process.version,
+    ms: numbers, indexBytes: indexFile?.size ?? null, registryBytes: stored?.size ?? null, cpu: os.cpus()[0]?.model, node: process.version,
   }, null, 1));
   if (!keep) await fs.rm(temporary, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
   else console.log(`kept: ${temporary}`);
@@ -958,6 +1052,6 @@ async function defaultCase() {
 // ---------- go ----------
 if (ROLE === "child") {
   const name = flag("--case");
-  const result = await ({ az: childAz, wide: childWide, unrelated: childUnrelated }[name])();
+  const result = await ({ az: childAz, wide: childWide, unrelated: childUnrelated, shapes: childShapes }[name])();
   process.stdout.write(`PROBE_RESULT ${JSON.stringify(result)}\n`, () => process.exit(0));
 } else await mainCases();

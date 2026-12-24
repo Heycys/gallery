@@ -7,11 +7,12 @@ import { toast } from '../../components/Toast';
 import { cls } from '../../lib/util';
 import { openFileInfo, openReport } from '../../state/navigation';
 import type { OpenIntent } from '../../state/tabs';
-import { folderKey, foldersStore, loadEntries, loadLevel } from '../../state/folders';
+import { folderKey, foldersStore, loadEntries, loadLevel, loadLevelFresh } from '../../state/folders';
 import { setExpandedKey, toggleExpandedKey } from '../../state/tree';
 import * as api from '../../workspace/api';
 import { copyFolderPath, renameFolderEntry, revealFolderPath } from '../../workspace/commands';
 import { learnFolderDocs } from '../../workspace/store';
+import type { FolderEntryDoc } from '../../workspace/types';
 import { RenameInput, renameOnF2, secondClick, startRename, useRenaming } from './RenameInput';
 import { folderNewEntries, openNewMenu } from './newMenu';
 import { folderRowMenu, pickEntries, splitName } from './SidebarFolder';
@@ -29,7 +30,7 @@ import './all-files.css';
  * 一层读到 200,000 项还没读完时最后一行说「还有至少几项没有列出」。展开的文件夹和「文档」那边记在同一处（state/tree.ts，键 folderKey）。
  * 哪些行、什么顺序、谁灰着、读哪几层是这一栏的行模型说的（src/shared/tree-rows.mjs buildRows、shownLevels；state/treeModel.ts useColumnLevels），
  * 一栏照它画成扁平的一列（SidebarFolder.tsx ColumnRows）。这里是「全部文件」自己的两种行（文件夹、没登记的文件）：
- * - 登记过的文件是「文档」里那一行（SidebarFolder.tsx FolderDocRow：图标、菜单、改名、拖动都一样）；
+ * - 登记过的文件、「文档」里列着还没登记的（「Files used」）是「文档」里那一行（SidebarFolder.tsx FolderDocRow：图标、菜单、改名、拖动都一样）；
  * - 没登记的文件点它时按路径打开（POST folder/locate，A3：登记它，打开它那一页；侧栏不列的那一页上面一行说为什么），Gallery 不认识又不是文本的、
  *   链接进信息页（features/report/FileInfo.tsx）；它的菜单只有复制路径、在文件夹中显示；
  * - 「文档」里也列的文件夹（listed）用那一行的菜单（新建、改名、移到回收站……：作用于整个文件夹，连同侧栏没列出的文件）、能拖；别的文件夹只有
@@ -135,6 +136,27 @@ export async function openEntryFile(id: string, file: { path: string; link?: boo
     const reason = (error as { reason?: string }).reason;
     if (reason === 'unknown' || reason === 'link' || reason === 'passed') { void openFileInfo(id, file.path, { intent }); return; }
     toast((error as Error).message, { tone: 'error', duration: 6000 });
+  }
+}
+
+/**
+ * 还没有文件 id 的一篇（0.5.4，docs/folders.md「A level from its names」「Files used」）按路径登记（folder/locate），侧栏的那一层跟着再读一次（「全部文件」里读过的也是）。
+ * read：等那一层读到了（那一行已经是有 id 的）再答。登记不了时说一句，答 null
+ */
+export async function registerNamed(id: string, rel: string, read: boolean): Promise<FolderEntryDoc | null> {
+  try {
+    const doc = await api.folderLocate(id, rel);
+    learnFolderDocs(id, null, [doc]);
+    const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    const again = Promise.all([
+      foldersStore.get().levels[id]?.[dir] ? loadLevelFresh(id, dir) : null,
+      foldersStore.get().entries[id]?.[dir] ? loadEntries(id, dir, true) : null,
+    ]);
+    if (read) await again;
+    return doc;
+  } catch (error) {
+    toast((error as Error).message, { tone: 'error', duration: 6000 });
+    return null;
   }
 }
 

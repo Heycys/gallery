@@ -10,6 +10,7 @@ import { assetsDirectory, dataDirectory, folderDataDirectory } from "./gallery-p
 import { randomBase32Id } from "./ids.mjs";
 import { oldWorkspaceAt } from "./places.mjs";
 import { bareFolderId, folderProjectId, isFolderId } from "./project-id.mjs";
+import { sameIdentity } from "./same-file.mjs";
 
 // The local folders added to the sidebar (docs/folders.md): 添加本地文件夹… registers a folder of the user's own files
 // (Markdown first), and the sidebar shows a column of it, its real folders and the documents Gallery reads in them. Nothing
@@ -22,9 +23,9 @@ import { bareFolderId, folderProjectId, isFolderId } from "./project-id.mjs";
 //                                    "forgotten": "<ISO time>" }] }
 //   <data>/folders/<folder id>/    what Gallery keeps of the folder as a whole: settings.json (its settings), order.json,
 //                                  meta.json (its folders' icons), made.json (the folders Gallery made in it), trash/, tmp/,
-//                                  assets/ (its documents' picture icons), content.json (its content source's port), and the
-//                                  FileRegistry's shard of its files (files.json: src/server/file-registry.mjs). Each file's
-//                                  own state is by its file id under <data>/documents/ (src/core/documents/state.mjs)
+//                                  assets/ (its documents' picture icons), content.json (its content source's port). Who each of
+//                                  its files is, the FileRegistry keeps in <data>/files.db (src/server/file-registry.mjs); each
+//                                  file's own state is by its file id under <data>/documents/ (src/core/documents/state.mjs)
 // A folder's id is 128 random bits in lower-case base32 (src/core/ids.mjs: the shape of isFolderId; made by ./ids.mjs
 // randomBase32Id), given once as it is registered and kept: never a hash of its path (a folder registered again under a
 // path that names the same folder is the one registered). A folder taken off the sidebar (forgetFolder) is kept among the
@@ -228,7 +229,7 @@ export function folderIdentityNow(folder) {
 export function rootReplaced(entry) {
   if (!entry?.identity) return false;
   const now = folderIdentityNow(entry.root);
-  return now !== null && now !== entry.identity;
+  return now !== null && !sameIdentity(now, entry.identity);
 }
 
 /** Registered folder `id`'s root's identity kept where none was (an entry of before identities, or of a disk that gave none). */
@@ -325,6 +326,57 @@ const isDirectory = (folder) => {
 };
 
 /**
+ * What of the folders taken off the sidebar (the `forgotten`) is folder `id`'s now (one folder inside another; docs/folders.md
+ * "One folder inside another"): a file belongs to the innermost registered folder that holds it, so that the files of a folder taken
+ * off that holds this one, or is inside it, are this one's as far as it holds them. Null for a folder not registered, and where none
+ * taken off holds it or is in it; else { added (when it was added last: ms), holds(relative): whether the file at a path of this folder
+ * is this one's, not another registered folder's inside it, removed: [{ id, root, identity, off (when it was taken off: ms), to(relative):
+ * a path of that folder as this one's, or null where this one does not hold it, from(relative): the reverse, its names as they are spelled }],
+ * the one taken off last first }. One taken off at this very path is none of them (another folder made there and added: 重新添加). By their paths alone, no
+ * disk read.
+ */
+export function foldersAround(id, registry = readFolders(), platform = process.platform) {
+  const own = folderEntry(id, registry);
+  if (!own) return null;
+  const placed = registry.forgotten.map((entry) => ({ entry, ...placedAt(entry.root, own.root, platform) })).filter((each) => each.to);
+  if (!placed.length) return null;
+  const deeper = registry.folders.filter((entry) => entry !== own).map((entry) => placedAt(own.root, entry.root, platform)).filter((each) => each.to && !each.deeper);
+  return {
+    added: Date.parse(own.added),
+    holds: (relative) => !deeper.some((each) => each.to(relative) !== null),
+    removed: placed.sort((a, b) => Date.parse(b.entry.forgotten) - Date.parse(a.entry.forgotten)).map(({ entry, to, from }) => ({ id: entry.id, root: entry.root, identity: entry.identity ?? null, off: Date.parse(entry.forgotten), to, from })),
+  };
+}
+/** Whether folder `id` was taken off the sidebar and a registered one holds it, or is in it: its files are that one's to register. */
+export function handedOver(id, registry = readFolders(), platform = process.platform) {
+  const gone = registry.forgotten.find((entry) => entry.id === bareFolderId(id));
+  return Boolean(gone && registry.folders.some((entry) => placedAt(gone.root, entry.root, platform).to));
+}
+// How the paths of folder `one` read in folder `other`, where one of the two holds the other: { deeper (whether `one` is the one
+// inside), to(relative), from(relative) }; {} where neither does, or they are one path. Names compared as folderKey does going to
+// `other`; from it, as they are spelled.
+function placedAt(one, other, platform) {
+  if (folderKey(one, platform) === folderKey(other, platform)) return {};
+  const deeper = within(one, other, platform);
+  if (!deeper && !within(other, one, platform)) return {};
+  const partsOf = (root) => path.resolve(root).split(path.sep).filter(Boolean);
+  const [long, short] = deeper ? [one, other] : [other, one];
+  const rest = partsOf(long).slice(partsOf(short).length);
+  const added = `${rest.join("/")}/`;
+  const cut = (alike) => {
+    const names = rest.map(alike);
+    return (relative) => {
+      const parts = relative.split("/");
+      return parts.length > names.length && names.every((name, at) => alike(parts[at]) === name) ? parts.slice(names.length).join("/") : null;
+    };
+  };
+  const spelled = (name) => name.normalize("NFC");
+  const folded = (name) => (platform === "win32" || platform === "darwin" ? spelled(name).toLowerCase() : spelled(name));
+  const into = (relative) => added + relative;
+  return deeper ? { deeper, to: into, from: cut(spelled) } : { deeper, to: cut(folded), from: into };
+}
+
+/**
  * What the sidebar says of each registered folder (GET outline's `folders`): { [project id]: { name, root, there,
  * replaced?, collection? } }, `name` the folder's own name (a drive's root: its path), `there` whether it is a folder now (an
  * external drive away: its column says so), `replaced` its root another folder now than the one added (rootReplaced: its
@@ -340,19 +392,14 @@ export function folderFacts(registry = readFolders()) {
 }
 
 /**
- * The files opened by themselves (2b; docs/folders.md "Files opened by themselves": the FileRegistry's loose shard,
- * <data>/loose/files.json, read now): { "fp-<file id>": { name (its file's name), root (the folder it is in), there,
+ * The files opened by themselves (2b; docs/folders.md "Files opened by themselves"), `records` being the FileRegistry's of them
+ * (src/server/file-registry.mjs records(null)): { "fp-<file id>": { name (its file's name), root (the folder it is in), there,
  * loose: { file (its absolute path), format } } }, none trashed. Each is opened at fp-<its file id> (src/server/loose-files.mjs).
  */
-export function looseFacts({ data = dataDirectory() } = {}) {
-  let stored = null;
-  try {
-    stored = JSON.parse(readFileSync(path.join(data, "loose", "files.json"), "utf8"));
-  } catch {}
+export function looseFacts(records) {
   const facts = {};
-  for (const [fileId, record] of Object.entries(stored?.files ?? {})) {
-    if (!record || record.trashed || typeof record.relativePath !== "string" || !FOLDER_ID.test(fileId)) continue;
-    facts[folderProjectId(fileId)] = { name: path.basename(record.relativePath), root: path.dirname(record.relativePath), there: record.state === "present" && existsSync(record.relativePath), loose: { file: record.relativePath, format: typeof record.format === "string" ? record.format : "web-html" } };
+  for (const { fileId, relativePath: file, state, trashed, format } of records) {
+    if (!trashed) facts[folderProjectId(fileId)] = { name: path.basename(file), root: path.dirname(file), there: state === "present" && existsSync(file), loose: { file, format: format ?? "web-html" } };
   }
   return facts;
 }
@@ -415,8 +462,9 @@ export function internalPlace(target, { file = false, data = dataDirectory(), as
  *   legacy     an old Gallery workspace (its gallery.json Gallery's: ./places.mjs oldWorkspaceAt), which the migration makes a
  *              plain folder (gallery migrate, the migration card: stage 4a); `root` is it
  *   overlap    in a registered local folder, or holding one (one file would be two folders', each writing it): `root` is
- *              that folder. By real paths, and by the identity of every folder on the way (an alias realpath does not
- *              resolve is told by its device and inode)
+ *              that folder, `other` where it is, "around" the folder asked or "inside" it, `count` how many are inside
+ *              (./overlap-said.mjs says which and what to do). By real paths, and by the identity of every folder on the way (an
+ *              alias realpath does not resolve is told by its device and inode)
  *   added      registered already, under this path or another that names the same folder (`root` the folder as
  *              registered, `id` its project id: the sidebar goes to its column)
  * `registry`, `home`, `data`, `assets` (the asset folder; null: none): the tests'.
@@ -427,7 +475,8 @@ export async function folderRefusal(written, { registry = readFolders(), home = 
   const stat = await fs.stat(typed).catch(() => null);
   if (!stat) return { reason: "missing" };
   if (!stat.isDirectory()) return { reason: "file" };
-  if (!(await fs.readdir(typed).then(() => true, () => false))) return { reason: "missing" };
+  // Whether it can be listed: opened and closed, its names not read (a folder of 50,000 entries at its root answers at once).
+  if (!(await fs.opendir(typed).then((dir) => dir.close().then(() => true, () => true), () => false))) return { reason: "missing" };
   const root = canonicalRoot(typed);
   if (!root) return { reason: "missing" };
   if (path.parse(root).root === root || path.dirname(root) === root) return { reason: "drive" };
@@ -441,17 +490,17 @@ export async function folderRefusal(written, { registry = readFolders(), home = 
   for (const entry of entries) {
     const other = real(entry.root);
     const same = folderKey(other, platform) === folderKey(root, platform) || (identity !== null && identity === (await identityOf(other)));
-    if (same) return entry.id ? { reason: "added", root: entry.root, id: folderProjectId(entry.id) } : { reason: "overlap", root: entry.root };
+    if (same) return entry.id ? { reason: "added", root: entry.root, id: folderProjectId(entry.id) } : { reason: "overlap", other: "around", root: entry.root };
   }
+  const inside = [];
   for (const entry of entries) {
     const other = real(entry.root);
-    if (within(root, other, platform) || within(other, root, platform)) return { reason: "overlap", root: entry.root };
-    // By identity: the registered folder is one of those above it, or it is one of those above the registered folder.
+    // By identity too: the registered folder is one of those above it, or it is one of those above the registered folder.
     const theirs = await identityOf(other);
-    if (theirs !== null && above.has(theirs)) return { reason: "overlap", root: entry.root };
-    if (identity !== null && (await identitiesUp(path.dirname(other))).has(identity)) return { reason: "overlap", root: entry.root };
+    if (within(root, other, platform) || (theirs !== null && above.has(theirs))) return { reason: "overlap", other: "around", root: entry.root };
+    if (within(other, root, platform) || (identity !== null && (await identitiesUp(path.dirname(other))).has(identity))) inside.push(entry.root);
   }
-  return null;
+  return inside.length ? { reason: "overlap", other: "inside", count: inside.length, root: inside[0] } : null;
 }
 
 /** The folder settings a new folder starts with (settings.json; 文件夹设置… changes them: stage P4b). */

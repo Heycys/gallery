@@ -11,8 +11,8 @@ import path from "node:path";
 // asset folder (GALLERY_ASSETS_DIR, ~/.gallery's place), the default folder (GALLERY_DEFAULT_WORKSPACE, 我的文档's) and the
 // recycle bin (GALLERY_SYSTEM_TRASH) are folders of one temporary folder, taken away when the test ends. Its helpers import
 // Gallery's modules when first called (a static import would run them before the environment above is set).
-//   openFolder({ files, root, watch, id, settling, ...options })  a local folder (a temporary one holding `files`: { "<relative path>": text };
-//                          `options` the runtime's others, recordEdits…)
+//   openFolder({ files, root, watch, id, settling, early, ...options })  a local folder (a temporary one holding `files`: { "<relative path>": text };
+//                          `options` the runtime's others, recordEdits…; `early(at)` awaited before the folder is read whole)
 //                          and its runtime (src/server/folder-runtime.mjs, its edit engines the DocumentService's mount's,
 //                          ./document-service.mjs) behind a server of its own: { root, id, runtime, origin, get(route),
 //                          post(route, body), idOf(relative), page(docId), file(relative), write(relative, text), close() }
@@ -34,6 +34,8 @@ const DATA = process.env.GALLERY_DATA_DIR;
 process.env.GALLERY_ASSETS_DIR ||= path.join(DATA, "assets");
 process.env.GALLERY_DEFAULT_WORKSPACE ||= path.join(DATA, "default-folder");
 process.env.GALLERY_SYSTEM_TRASH ||= path.join(DATA, "system-trash");
+// Where what is installed is looked for (./workspace-env.mjs).
+process.env.GALLERY_INSTALLS_HOME ||= path.join(DATA, "installs");
 process.env.GALLERY_NO_DEFAULT_HOME ||= "1";
 // No welcome tour on a workbench a test opens (src/shared/welcome.mjs).
 process.env.GALLERY_NO_WELCOME ||= "1";
@@ -48,7 +50,7 @@ export const TOKEN = "f".repeat(32);
 const quiet = { warn() {}, info() {}, error() {} };
 let folders = 0;
 
-export async function openFolder({ files = {}, root = null, watch = false, id = null, logger = quiet, settling = {}, ...options } = {}) {
+export async function openFolder({ files = {}, root = null, watch = false, id = null, logger = quiet, settling = {}, early = null, ...options } = {}) {
   const { createFolderRuntime } = await import("../../src/server/folder-runtime.mjs");
   const { newFolderId } = await import("../../src/core/ids.mjs");
   root ??= path.join(DATA, "folders-of-tests", `folder-${++folders}`);
@@ -60,12 +62,12 @@ export async function openFolder({ files = {}, root = null, watch = false, id = 
   await fs.mkdir(root, { recursive: true });
   id ??= `fp-${newFolderId()}`;
   const runtime = createFolderRuntime({ id, root, state: path.join(DATA, "folders", id.slice(3)), data: DATA, watch, token: TOKEN, logger, settling, ...options });
-  await runtime.ready;
+  if (!early) await runtime.ready;
   const server = http.createServer((request, response) => runtime.handle(request, response, (error) => { response.statusCode = error ? 500 : 404; response.end(String(error?.stack ?? "")); }));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const answer = async (response) => ({ status: response.status, body: await response.json().catch(() => null) });
-  return {
+  const at = {
     root, id, runtime, origin,
     get: (route) => fetch(`${origin}${route}`).then(answer),
     post: (route, body) => fetch(`${origin}${route}`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json", "X-Gallery-Token": TOKEN }, body: JSON.stringify(body) }).then(answer),
@@ -84,6 +86,11 @@ export async function openFolder({ files = {}, root = null, watch = false, id = 
       await runtime.close();
     },
   };
+  if (early) {
+    await early(at);
+    await runtime.ready;
+  }
+  return at;
 }
 
 export async function galleryText(title, { body = "", nativeId = undefined } = {}) {

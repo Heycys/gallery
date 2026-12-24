@@ -6,6 +6,7 @@ import { writeAtomic } from "../shared/files.mjs";
 import { folderKey, folderSettingsIn, folderStateDirectory, relativeKey } from "../shared/folders.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
 import { bareFolderId } from "../shared/project-id.mjs";
+import { UNSAID, lookAt, lookIn } from "../shared/there.mjs";
 import { createDocumentStates } from "./document-states.mjs";
 import { evidenceAt, sharedFileRegistry } from "./file-registry.mjs";
 import { attachmentDirs, obsidianApp, readObsidianApp } from "./folder-attachments.mjs";
@@ -48,7 +49,7 @@ export const MADE_FILE = "made.json";
 // its file id (128 random bits, lower-case base32: src/core/ids.mjs), the document's id here, which its address, its page,
 // its history, review, shadow ids, icon, look and its place in the folder's order go by; where it is now, its format, the
 // evidence that tells it from another file, its state (present, missing, pending), when Gallery first knew it. The
-// registry's shard of the folder is <data>/folders/<folder id>/files.json; before 1b a docs.json of the folder held ids
+// registry keeps them all in <data>/files.db; before 1b a docs.json of the folder held ids
 // worked out of the paths, which src/server/state-migration.mjs moved into it once. A rename or move takes the id along
 // (moveDoc: Gallery's own, said beforehand by expectMove, and another program's, told by its evidence as the runtime reads
 // the folder again: reconcile). A document no longer there is kept "missing"; a file at its path later is that document
@@ -68,7 +69,8 @@ export const MADE_FILE = "made.json";
 // document's own file is not this door's since 1c: the DocumentService writes it (./document-service.mjs: a whole text, or a
 // data file's bytes by ./document-writes.mjs spliceFile), the fence (`allowed`) its grant, `tmp` where its temp files go.
 
-const exists = (target) => fs.access(target).then(() => true, () => false);
+// (what the disk does not say of now may be there: a name is never free on it)
+const exists = async (target) => (await lookAt(target, { follow: true })) !== null;
 /**
  * The store of folder `id` (its project id, fp-<folder id>) at `root`: its documents as the FileRegistry knows them
  * (`registry`: the process's of the data folder, ./file-registry.mjs sharedFileRegistry, by default), the folder's own
@@ -116,21 +118,30 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
 
   const store = {
     id, folderId, root, state, registry, states,
+    /** The files the folder lists that have no record yet (./folder-light.mjs createLightFiles), its runtime's; null: every one has. */
+    light: null,
     /**
      * What the folder holds now taken in (`present`: a Map of relative path, posix, to its format's id), by the FileRegistry's
      * rules (./file-registry.mjs reconcile: the same file at its path, a file moved told by its evidence, a new one, one gone
      * kept "missing"), a move Gallery said it makes (expectMove) taken as said. `touched`, `full`, `partial`, `statOf`,
-     * `readOf`, `explicit` (the paths there only because they were opened by their path, A3), `heard` (C1), `defer` (③): reconcile's.
+     * `readOf`, `explicit` (the paths there only because they were opened by their path, A3), `heard` (C1), `defer` (③), `offered` (files
+     * that may be a document's and are made none of their own), `aside` (all of those with none), `stayed` and `cameFrom` (what is known of
+     * them), `unsaid` (the paths the disk says nothing of now): reconcile's.
      * Resolves to { moved: [{ docId, from, to }], made: [relative paths of new documents], lost: [relative paths of documents
-     * gone], deferred: [relative paths left for a later reconcile: `defer`] }.
+     * gone], deferred: [relative paths left for a later reconcile: `defer`], claimed: [relative paths of `offered` a document is at], known: Map(those of the others -> their evidence),
+     * unsaid: [relative paths to look at again soon: "Three answers"], silent: [those of them nothing is said of themselves], nowhere:
+     * [listed paths nothing is at: the listing older than the disk], skipped?: nothing was done (the registry's word why) }.
      */
-    async reconcile(present, { touched = new Set(), full = false, partial = [], statOf = (relative) => evidenceAt(path.join(root, ...relative.split("/"))), readOf = null, explicit = null, heard = undefined, defer = false } = {}) {
+    async reconcile(present, { touched = new Set(), full = false, partial = [], statOf = (relative) => evidenceAt(path.join(root, ...relative.split("/")), { unsaid: UNSAID }), readOf = null, explicit = null, heard = undefined, defer = false, offered = undefined, aside = undefined, stayed = undefined, cameFrom = undefined, unsaid = undefined } = {}) {
       const done = await registry.reconcile(folderId, present, {
-        touched, full, partial, statOf, readOf, explicit, heard, defer, expected: (relative) => store.expected(relative),
-        arriving: (relative) => arriving.get(relativeKey(relative, platform)) ?? null, skip: (relative) => creating.has(relativeKey(relative, platform)),
+        touched, full, partial, statOf, readOf, explicit, heard, defer, offered, aside, stayed, cameFrom, unsaid, older: true, expected: (relative) => (expecting.size ? store.expected(relative) : null), // (asked of each file come: nothing worked out where nothing is said)
+        arriving: (relative) => (arriving.size ? arriving.get(relativeKey(relative, platform)) ?? null : null), skip: (relative) => creating.size > 0 && creating.has(relativeKey(relative, platform)),
       });
       // A document come from another folder (3p: taken across shards by its inode) says the folder it came from (`fromFolder`): its `from` is that folder's path.
-      return { moved: done.moved.map(({ fileId, from, to, fromFolder }) => ({ docId: fileId, from, to, ...(fromFolder !== undefined ? { fromFolder } : {}) })), made: done.made, lost: done.lost.map((each) => each.path), deferred: done.deferred ?? [] };
+      return {
+        moved: done.moved.map(({ fileId, from, to, fromFolder }) => ({ docId: fileId, from, to, ...(fromFolder !== undefined ? { fromFolder } : {}) })), made: done.made, lost: done.lost.map((each) => each.path),
+        deferred: done.deferred ?? [], claimed: done.claimed ?? [], known: done.known, unsaid: done.unsaid ?? [], silent: done.silent ?? done.unsaid ?? [], nowhere: done.nowhere ?? [], ...(done.skipped ? { skipped: done.skipped } : {}),
+      };
     },
     /** made.json written when a folder Gallery made was added or forgotten (in the folder's data: through the fence like any write). */
     async save() {
@@ -169,16 +180,34 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
     /**
      * The documents there now: [{ id, path, format }]: those the folder lists (its tree, its search, "@", the lifecycle's links);
      * `explicit`: true, those opened by their path where its scan does not reach too (A3: explicit records, a `.claude/plan.md`),
-     * which no list of the folder's shows.
+     * which no list of the folder's shows; `light`: true, the files with no record yet too ({ id, path, format, light: true }, their id
+     * none of a file's: ./folder-light.mjs), for who asks what is there by its name or path and needs no id (a level, a link, the search).
      */
+    list: ({ explicit = false, light = false } = {}) => {
+      const docs = registry.records(folderId).filter((record) => isPresent(record) && (explicit || !record.explicit)).map((record) => ({ id: record.fileId, path: record.relativePath, format: record.format ?? "markdown" }));
+      return light && store.light?.size ? [...docs, ...store.light.docs()] : docs;
+    },
     /**
      * How many times the folder's records changed (the registry's structure: ② of the file tree's plan), or null where the
      * registry does not count them (a reader reads list() each time).
      */
     structure: () => registry.structure?.(folderId) ?? null,
-    list: ({ explicit = false } = {}) => registry.records(folderId).filter((record) => isPresent(record) && (explicit || !record.explicit)).map((record) => ({ id: record.fileId, path: record.relativePath, format: record.format ?? "markdown" })),
+    /** The ids of the records changed after structure() was `version` (those gone among them), or null: any may have. */
+    changedSince: (version) => registry.changedSince(folderId, version),
+    /** The ids of every record of the folder, there or not, then those its files with no record go by (what of these changed: `light`'s version and since). */
+    *ids() {
+      yield* registry.ids(folderId);
+      if (store.light) yield* store.light.ids();
+    },
+    /** Document `docId`, or the file with no record that goes by that id, as list({ light: true }) has it; null where it is none of those. */
+    listed(docId) {
+      const file = store.light?.listed(docId);
+      if (file) return file;
+      const record = mine(docId);
+      return isPresent(record) && !record.explicit ? { id: docId, path: record.relativePath, format: record.format ?? "markdown" } : null;
+    },
     /** The documents there now that were opened by their path where the folder's scan does not reach (A3): [{ id, path, format }]. */
-    explicit: () => registry.records(folderId).filter((record) => isPresent(record) && record.explicit).map((record) => ({ id: record.fileId, path: record.relativePath, format: record.format ?? "markdown" })),
+    explicit: () => registry.records(folderId, (record) => record.explicit).filter((record) => isPresent(record) && record.explicit).map((record) => ({ id: record.fileId, path: record.relativePath, format: record.format ?? "markdown" })),
     /** Whether document `docId` was opened by its path where the folder's scan does not reach (A3). */
     isExplicit: (docId) => Boolean(mine(docId)?.explicit),
     /** Whether a present document is at relative path `relative`. */
@@ -283,7 +312,8 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
     },
     /**
      * Document `docId`'s file renamed to `toRelative` (posix, in the folder), never over another file (false when one is
-     * there; the same file in another case is no other). The store's record is the caller's to move (moveDoc).
+     * there; the same file in another case is no other; "UNSAID" thrown where the disk does not say what is at its path: lookIn). The
+     * store's record is the caller's to move (moveDoc).
      */
     async rename(docId, toRelative) {
       const from = store.fileOf(docId);
@@ -291,7 +321,7 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
       if (!from || relativeOf(to) === null) throw Object.assign(new Error(`Gallery renames no file of a local folder but its documents, inside it: ${to}`), { code: "FENCE" });
       const same = folderKey(from, platform) === folderKey(to, platform);
       if (!same && (await exists(to))) return false;
-      const stat = await fs.stat(from);
+      const stat = (await lookIn(from, { follow: true })) ?? (await fs.stat(from));
       if (stat.nlink > 1) throw Object.assign(new Error(`${from} has more than one name (a hard link): Gallery does not rename it`), { code: "LINKED" });
       if (same) {
         await fs.rename(from, to); // the same file in another case: its own name
@@ -330,8 +360,9 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
         }
       }
     },
-    /** The folders Gallery made at or under `fromRelative` known under `toRelative` (a folder renamed). */
+    /** The folders Gallery made at or under `fromRelative`, and the files there with no record, known under `toRelative` (a folder renamed). */
     moveDirs(fromRelative, toRelative) {
+      store.light?.movedDir(fromRelative, toRelative);
       const key = relativeKey(fromRelative, platform);
       for (const dir of [...dirs]) {
         const own = relativeKey(dir, platform);
@@ -359,13 +390,14 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
     },
     /**
      * Folder `fromRelative` renamed to `toRelative` (both posix, inside the folder), never over anything there (false when
-     * something is; the same folder in another case is none). The records of what is in it are the caller's to move (moveDoc).
+     * something is; the same folder in another case is none; "UNSAID" thrown where the disk does not say what is at `fromRelative`: as
+     * moveLoose and moveOut do). The records of what is in it are the caller's to move (moveDoc).
      */
     async renameDir(fromRelative, toRelative) {
       const from = path.join(root, ...String(fromRelative).split("/"));
       const to = path.join(root, ...String(toRelative).split("/"));
       if (relativeOf(from) === null || relativeOf(to) === null) throw Object.assign(new Error(`Gallery renames no folder outside the local folder: ${to}`), { code: "FENCE" });
-      const stat = await fs.lstat(from).catch(() => null);
+      const stat = await lookIn(from);
       if (!stat?.isDirectory()) return false;
       if (folderKey(from, platform) !== folderKey(to, platform) && (await exists(to))) return false;
       await moveWithin(from, to);
@@ -393,7 +425,7 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
       const holder = registry.at(folderId, posixOf(fromKey));
       if (isPresent(holder)) throw fence("a document's own file");
       if (!(await reachedPlainly(root, from, { platform })) || !(await reachedPlainly(root, to, { platform }))) throw fence("through a link");
-      const stat = await fs.lstat(from).catch(() => null);
+      const stat = await lookIn(from);
       if (!stat) throw Object.assign(new Error(`ENOENT: ${from}`), { code: "ENOENT" });
       if (stat.isSymbolicLink()) throw Object.assign(new Error(`${from} is a link: Gallery does not move it`), { code: "LINKED" });
       if (!stat.isFile()) throw Object.assign(new Error(`${from} is no plain file`), { code: "NOTFILE" });
@@ -452,7 +484,7 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
     async moveOut(relative, target) {
       const from = path.join(root, ...String(relative).split("/"));
       if (relativeOf(from) === null || !under(folderKey(target, platform), stateKey)) throw Object.assign(new Error(`Gallery moves nothing of a local folder but into its own trash: ${from}`), { code: "FENCE" });
-      const stat = await fs.lstat(from).catch(() => null);
+      const stat = await lookIn(from);
       if (!stat || stat.isSymbolicLink()) return false;
       if (stat.isFile() && stat.nlink > 1) throw Object.assign(new Error(`${from} has more than one name (a hard link): Gallery does not move it`), { code: "LINKED" });
       await fs.mkdir(path.dirname(target), { recursive: true });

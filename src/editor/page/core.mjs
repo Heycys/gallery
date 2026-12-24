@@ -78,6 +78,13 @@ export function editableAhead(element, { kind = "flow" } = {}) {
 // contenteditable set only where it changes (setting it again to what it is costs as a change: editableAhead).
 const editable = (element, value) => { if (element.getAttribute("contenteditable") !== value) element.setAttribute("contenteditable", value); };
 
+/**
+ * What stands for a text block of a kind that is not one until it is opened (HOSTS `closed`: a code block's code, which keeps
+ * the lines the kit drew until a press opens it, components/code/page.mjs openAt): the mark on its element, its value the id of
+ * the block of the map it is. No text block of the page (nothing in it can be typed in), and none the file has no more.
+ */
+export const CLOSED = "data-ge-code";
+
 /** A text block the reader may not write in from now on, and why (`reason`, which hints/ says on a hover). */
 export function lockHost(host, reason) {
   editable(host, "false");
@@ -2036,9 +2043,9 @@ export function collectEdits(root, baselines, layout = null, { holdEmpty = false
   const restructured = new Set(tables.map((op) => op.id));
   const withTable = (id) => restructured.has(layout?.blockUnit.get(id));
   const edit = (id, parts) => { if (!withTable(id)) edits.push({ id, parts }); };
-  // A code block not opened for editing (data-ge-code) is unchanged. Whether each block is on the
+  // A code block not opened for editing (CLOSED) is unchanged. Whether each block is on the
   // page is looked up in one index of the page (firstByAttribute), as nothing here changes it.
-  const present = firstByAttribute(root, "data-ge-block", "data-ge-code");
+  const present = firstByAttribute(root, "data-ge-block", CLOSED);
   const converted = lazyIndex(layout?.root ?? root, "data-ge-convert"); // asked only for the blocks off the page
   for (const [id] of baselines) {
     if (!present.has(String(id)) && !covered(layout, id, converted)) edit(id, []);
@@ -2051,6 +2058,17 @@ export function collectEdits(root, baselines, layout = null, { holdEmpty = false
   const strayed = new Set(strays);
   const stray = (node) => strayed.has(node);
   blank.push(...strays);
+  // Text blocks of the page's in a block the file has that nothing here sends (`adrift`): one made on the page that is a part of
+  // that block (partOf: a code block's code, a disclosure's title), which goes with a block made whole and with no other; one of no
+  // mark at all; one its component made that is still a part of it to come (data-ge-part) and holds other words; one of the
+  // file's the page has no baseline of (below). The page took the file to have none where it has one, and what is typed there
+  // would be nowhere: the commits ask the file what the block is (page/commit.mjs), and till then it is not saved.
+  const adrift = [];
+  const lost = (node) => {
+    if (node.getAttribute("contenteditable") !== "true" || isEmpty(node)) return;
+    const around = (node.hasAttribute("data-ge-new") ? node.parentElement : node)?.closest("[data-ge-new], [data-ge-unit]");
+    if (around?.hasAttribute("data-ge-unit") && !around.hasAttribute("data-ge-new")) adrift.push(node); // (a unit converted is marked new too: its conversion carries it)
+  };
   const groups = new Map();
   const group = (element) => groups.get(element) ?? groups.set(element, { before: [], after: [] }).get(element);
   for (const node of root.querySelectorAll("[data-ge-new]:not([data-ge-unit])")) {
@@ -2065,6 +2083,10 @@ export function collectEdits(root, baselines, layout = null, { holdEmpty = false
       || (isHeld(node) && parent?.tagName === "LI" && parent.hasAttribute("data-ge-new") && !parent.hasAttribute("data-ge-unit"));
     if (owner) group(owner.owner)[owner.where].push(node);
     else if (!owner && !placed && !partOf(node) && !isEmpty(node)) unplaced.push(node);
+    else if (!owner && !placed && partOf(node)) lost(node);
+  }
+  for (const node of root.querySelectorAll("[data-ge-kind][contenteditable='true']:not([data-ge-block]):not([data-ge-new])")) {
+    if (!node.hasAttribute("data-ge-part") || node.getAttribute("data-ge-part") !== ownHTML(node)) lost(node);
   }
   // Read each block once for both the emptied units and the text edits. Nothing survives this
   // collection: undo, outside changes and a last edit just before leaving all read the DOM anew.
@@ -2072,7 +2094,10 @@ export function collectEdits(root, baselines, layout = null, { holdEmpty = false
   const changed = [];
   for (const element of root.querySelectorAll("[data-ge-block]")) {
     const id = Number(element.getAttribute("data-ge-block"));
-    if (!baselines.has(id)) continue;
+    if (!baselines.has(id)) {
+      lost(element);
+      continue;
+    }
     const baseline = baselines.get(id);
     const html = serializeInner(element);
     const group = groups.get(element);
@@ -2108,7 +2133,7 @@ export function collectEdits(root, baselines, layout = null, { holdEmpty = false
     const keep = empty && drops(element) ? [] : [{ keep: true, html: empty ? "" : html }];
     edit(id, [...before.map(part), ...keep, ...after.map(part)]);
   }
-  return { edits, units: unitChanges(layout, (id) => ({ id, remove: true }), tables, emptied, lacked, holdEmpty), unplaced, blank, strays, quiet };
+  return { edits, units: unitChanges(layout, (id) => ({ id, remove: true }), tables, emptied, lacked, holdEmpty), unplaced, blank, strays, quiet, adrift };
 }
 
 // The number of editable blocks, rather than file bytes, drives the cost of a
@@ -2126,7 +2151,7 @@ export const editorHandles = new WeakSet();
 export function collectParagraph(root, baselines, layout, was, host) {
   if (host?.localName !== PARAGRAPH.tag || host.parentElement?.localName !== "main" || !host.isConnected) return null;
   if (host.childNodes.length !== 1 || host.firstChild.nodeType !== 3) return null;
-  if (was.units.length || was.edits.length > 1 || was.unplaced.length || was.blank.length || was.strays.length || was.quiet.length) return null;
+  if (was.units.length || was.edits.length > 1 || was.unplaced.length || was.blank.length || was.strays.length || was.quiet.length || was.adrift.length) return null;
   if (!host.hasAttribute("data-ge-block") || !host.hasAttribute("data-ge-unit")) return null;
   const id = Number(host.getAttribute("data-ge-block"));
   const unit = Number(host.getAttribute("data-ge-unit"));
@@ -2138,7 +2163,7 @@ export function collectParagraph(root, baselines, layout, was, host) {
   const html = serializeInner(host);
   if (typeof baseline !== "string" || emptyHTML(baseline) || emptyHTML(html)) return null;
   const edits = html === baseline ? [] : [{ id, parts: [{ keep: true, html }] }];
-  return { edits, units: [], unplaced: [], blank: [], strays: [], quiet: [] };
+  return { edits, units: [], unplaced: [], blank: [], strays: [], quiet: [], adrift: [] };
 }
 
 // ---------- moving nodes ----------

@@ -208,6 +208,7 @@ Store the `fileId`. It stays the same when the file is renamed or moved to anoth
 - `await api.documents.list({ folder?, cursor?, limit? })` answers `{ ok, items: [{ ref, fileId, folder, loose, path, title, format }], cursor, total, coverage }`, by folder and path:
   - `limit` is 100 by default, 200 at most. Pass the answer's `cursor` for the next page; it is null after the last.
   - With no `folder` (`fp-…`), it lists every added folder's documents, then the files of 临时文件.
+  - In a folder of more than 10,000 files, JSON, YAML, text and log files are listed only after somebody has used them (opened, moved or starred them, or named them in a command). Notes, pages and tables are always listed.
   - `coverage` is `{ complete, folders: [{ id, name, there, complete, state, … }] }`. If `complete` is still false after the last page, a folder was not read whole (`state: "partial"` with its `gaps`, or `"running"` while its first read is on its way). Never take what is not listed for deleted.
 - `await api.documents.export(ref, { format, version? })` answers `{ ok, ref, name, blob, version }`:
   - `format` is `html` (the offline file), `markdown`, `pdf` or `docx`.

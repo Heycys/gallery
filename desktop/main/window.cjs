@@ -97,9 +97,10 @@ function createWindowState(file, log, { first = FIRST, home = () => screen.getPr
 
 /**
  * A Gallery window: `test` keeps it hidden and never focused (GALLERY_DESKTOP_SHOW=1 shows it, inactive); otherwise it shows once
- * painted. `placed`: from createWindowState's place. `kind`: "main" or "mini" (the small window: windows.cjs).
+ * painted. `placed`: from createWindowState's place. `kind`: "main" or "mini" (the small window: windows.cjs). `unseen`: never shown
+ * by itself, nor maximized (which shows a window): the small window kept ready (spare.cjs), shown once a file takes it (index.cjs).
  */
-function makeWindow({ placed, version, test, show, log, platform = process.platform, kind = "main" }) {
+function makeWindow({ placed, version, test, show, log, platform = process.platform, kind = "main", unseen = false }) {
   const window = new BrowserWindow({
     x: placed.x, y: placed.y, width: placed.width, height: placed.height,
     minWidth: 480, minHeight: 360,
@@ -112,15 +113,15 @@ function makeWindow({ placed, version, test, show, log, platform = process.platf
   });
   try {
     settle(window, placed);
-    if (placed.maximized) window.maximize();
-    if (placed.fullScreen) window.setFullScreen(true);
+    if (placed.maximized && !unseen) window.maximize();
+    if (placed.fullScreen && !unseen) window.setFullScreen(true);
   } catch (error) {
     // Bounds Electron cannot take (a window.json written by hand: 1e308 a side): the window goes, and the caller makes one where a
     // first one goes (index.cjs openWindowSafely); a hidden window left would keep the app from quitting with its last window.
     window.destroy();
     throw error;
   }
-  window.once("ready-to-show", () => {
+  if (!unseen) window.once("ready-to-show", () => {
     if (!test) window.show();
     else if (show) window.showInactive();
   });
@@ -138,6 +139,22 @@ function settle(window, placed) {
   const want = { x: placed.x, y: placed.y, width: placed.width, height: placed.height };
   const got = window.getBounds();
   if (got.x !== want.x || got.y !== want.y || got.width !== want.width || got.height !== want.height) window.setBounds(want);
+}
+
+/**
+ * Has a window nobody sees yet draw as one on the screen does; returns what ends it. Chromium gives a hidden window's page frames as long
+ * as it draws nothing new; after a few pictures nobody was shown (viz's limit of undrawn frames), one frame a second, whatever
+ * backgroundThrottling says, and a document's first picture waits for frames (measured: 1 of them in 0.5 s, 60 before). A picture of one
+ * pixel asked for again and again counts as drawn: about 44 in 0.5 s. Only while a window waits to be shown (index.cjs takeSpare).
+ */
+function drawUnseen(window) {
+  let on = true;
+  const again = () => {
+    if (!on || window.isDestroyed()) return;
+    window.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 }).catch(() => {}).then(() => setTimeout(again, 16));
+  };
+  again();
+  return () => { on = false; };
 }
 
 const escape = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -182,4 +199,4 @@ button.addEventListener("click", async () => {
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
-module.exports = { makeWindow, createWindowState, webPreferences, offlinePage, settle, PRELOAD };
+module.exports = { makeWindow, createWindowState, drawUnseen, webPreferences, offlinePage, settle, background, PRELOAD };

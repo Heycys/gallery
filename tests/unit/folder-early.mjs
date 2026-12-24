@@ -10,7 +10,7 @@ import path from "node:path";
 //   3. the runtime with its first read held back (the `read` knob: every level's read, ③): `opened` before `ready`; a page of a document the registry knows, a
 //      level of the column (`pending`, the registry's documents), a known path located, a path no record knows located (taken in by
 //      itself: a file renamed while Gallery was not running keeps its id), the search (`scanning`, pending one at least), quick open
-//      (`pending`) answered meanwhile; a rename, the settings' change wait for the read; once it is done the workbench is told
+//      (`pending`), the cards' questions and a to-do of one (0.5.4) answered meanwhile; a rename, the settings' change wait for the read; once it is done the workbench is told
 //      (onTree), the levels are no longer pending, every id the same, nothing missing.
 //   4. a file renamed while the read is on its way (its levels read, their answers held: the discovery drops the stale one and reads
 //      it again, ③): its id kept, followed once the read is done.
@@ -88,7 +88,7 @@ try {
     assert.equal(none.complete, false);
     // Stopped halfway: what it read before the stop, the rest not.
     let asked = 0;
-    const counting = await scanFolder(root, { signal: { get aborted() { asked += 1; return asked > 20; } } });
+    const counting = await scanFolder(root, { signal: { get aborted() { asked += 1; return asked > 120; } } });
     assert.equal(counting.cancelled, true, "stopped between two folders");
     assert.ok(counting.docs.size > 0 && counting.docs.size < 60, `some read before the stop (${counting.docs.size})`);
   }
@@ -124,7 +124,7 @@ try {
   // ---------- 3. the runtime with its first read held back ----------
   const root = path.join(DATA, "folders-of-tests", `early-${++made}`);
   const id = `fp-${newFolderId()}`;
-  const files = { "README.md": "# 说明\n\n开头的话。\n", "docs/guide.md": "# 指南\n\n找得到的词：蓝莓。\n", "docs/old-name.md": "# 改名\n\n改名前的字。\n", "data/table.csv": "名字,数\n甲,1\n" };
+  const files = { "README.md": "# 说明\n\n开头的话。\n", "docs/guide.md": "# 指南\n\n找得到的词：蓝莓。\n\n- [ ] 摘蓝莓\n", "docs/old-name.md": "# 改名\n\n改名前的字。\n", "data/table.csv": "名字,数\n甲,1\n" };
   for (let at = 0; at < 40; at++) files[`src/mod-${at}/note-${at}.md`] = `# 笔记 ${at}\n\n第 ${at} 篇。\n`;
   await put(root, files);
   let ids;
@@ -171,6 +171,15 @@ try {
     assert.equal(entryFolder("docs")?.listed, true, `全部文件's docs listed before the read: ${JSON.stringify(entries.body.folders)}`);
     assert.equal(entryFolder("src")?.listed, true, "全部文件's src listed before the read");
     assert.equal(entryFolder("later")?.listed, undefined, "a folder the registry has no document of yet not listed before the read");
+    // The home page's cards (0.5.4): answered by what the registry has, a file no longer at its path in none, a to-do of one checked.
+    const cards = (kind) => at.get(`/__gallery/workspace/query?kind=${kind}&options=%7B%7D`);
+    const stats = await cards("stats");
+    assert.deepEqual([stats.status, stats.body.data.documents, stats.body.data.todos], [200, 42, { done: 0, total: 1 }], "the statistics before the read");
+    assert.equal((await cards("recent")).body.data.length, 10);
+    const [todo] = (await cards("todos")).body.data;
+    assert.deepEqual([todo.slug, todo.text], [ids["docs/guide.md"], "摘蓝莓"]);
+    assert.equal((await at.runtime.setTodos(todo.slug, [{ ref: todo.ref, done: true }]))[0], 200, "checked before the read");
+    assert.ok((await fs.readFile(path.join(root, "docs", "guide.md"), "utf8")).includes("- [x] 摘蓝莓"));
     // A known path located now.
     const known = await at.post("/__gallery/folder/locate", { path: "docs/guide.md" });
     assert.equal(known.status, 200);
@@ -219,6 +228,7 @@ try {
     assert.equal((await renaming).status, 200, "the rename done once the read is");
     const whole = await at.get("/__gallery/folder/tree?dir=");
     assert.equal(whole.body.pending, undefined, "a level of the folder read whole: not pending");
+    assert.deepEqual([(await cards("stats")).body.data.documents, (await cards("stats")).body.data.todos], [44, { done: 1, total: 1 }], "the statistics once the read is done: what was renamed and made meanwhile in them");
     assert.equal(at.runtime.store().recordOf(ids["docs/old-name.md"]).path, "docs/new-name.md", "the renamed file's record where it is");
     assert.equal(at.idOf("later/fresh.md"), freshId, "the file taken in early keeps its id");
     for (const [relative, docId] of Object.entries(ids)) {

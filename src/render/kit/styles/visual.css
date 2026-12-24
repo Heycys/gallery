@@ -1,12 +1,10 @@
-/* 可视化块 (code.js visual.js, 0.5.2): a code block of data-language="gallery" whose code the kit draws, in a frame after its
-   pre (div.doc-visual[data-doc-visual], generated), a line after that (.doc-visual-note) where there is something to say. Its
-   look is chosen by what it holds (.doc-code:has(> .doc-visual), never a class on the block):
-     drawing    its drawing alone: no panel, no title row, no code, no line numbers; its toolbar (</>, copy, the editor's "…")
-                over its top right corner while the pointer is over it, as a code block of no title has it;
-     source     its </> pressed (data-ge-view-visual="source" on the page that edits, data-doc-visual-source elsewhere:
-                src/shared/code-view.mjs): its code as a code block's above (title row, language, copy, wrap, its panel), its
-                drawing 8px under the panel, the line under that;
-     too large  (data-doc-visual-limited: nothing drawn) a code block, the line above it saying why, no </>.
+/* 可视化块 (code.js visual.js, 0.5.2): a code block whose code the kit draws (HTML, CSS and SVG), in a frame after its pre
+   (div.doc-visual[data-doc-visual], generated), there exactly while the block shows it: a block has one look at a time (0.5.4),
+   and the frame says which (.doc-code:has(> .doc-visual), never a class on the block).
+     its card   what it draws alone: no panel, no title row, no code, no line numbers; its toolbar (the switch to its code, copy,
+                the editor's "…") over its top right corner while the pointer is over it, where the code block's stands;
+     its code   any code block (code.css), the same switch in its toolbar at the same place on the screen;
+     too large  its code, a line above it (.doc-visual-note) saying why, no switch.
    The frame holds what it draws in: its layout, its painting and its stacking (contain, isolation), its overflow scrolled across
    and cut down, so nothing it draws reaches the page around it or over it, position: fixed among it (which the cleaning takes
    out besides: src/shared/visual/). What it draws reads the page's words and colours (the kit's tokens, light-dark(), as the
@@ -14,46 +12,34 @@
    here, which are of no weight (:where). A root figure.doc-figure of its code (its class the cleaning's doc-visual-figure, its
    caption's doc-visual-caption) is framed as a card block is (figure.css): its title on top, its caption under. */
 
-.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) {
-  display: block;
-  border-radius: 0;
+.doc-code:has(> .doc-visual) {
+  display: block; /* (its corners stay the code block's: the page editor reads them once, as the page opens) */
   background: none;
 }
-.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) > :is(pre, .doc-code-title, .doc-code-fold, .doc-code-range) { display: none; }
-.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) > .doc-code-tools { position: absolute; top: 6px; right: 0; z-index: 1; }
-/* (:root and the toolbar: over the page editor's language button, a menu where the page edits: editor/components/code/page.mjs.) */
-:root .doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) > .doc-code-tools > .doc-code-toolbar > :is(.doc-code-language, .doc-code-separator, .doc-code-wrap) { display: none; }
+.doc-code:has(> .doc-visual) > :is(pre, .doc-code-title, .doc-code-fold, .doc-code-range) { display: none; }
+/* Its toolbar where the code block's is: over the title row's line, or the untitled block's corner (6px down, clear of the
+   scrollbar its code would have). */
+.doc-code:has(> .doc-visual) > .doc-code-tools { position: absolute; top: 0; right: 0; z-index: 1; }
+.doc-code:not(:has(> .doc-code-title)):has(> .doc-visual) > .doc-code-tools { top: 6px; right: var(--doc-code-bar-room, 0px); }
+.doc-code--notitle:has(> .doc-visual) > .doc-code-tools { top: 6px; right: var(--doc-code-bar-room, 0px); margin-top: 0; }
+.doc-code:has(> .doc-visual) > .doc-code-tools > .doc-code-toolbar > :is(.doc-code-language, .doc-code-separator, .doc-code-wrap) { display: none; }
 /* Its toolbar is a bar over what it draws, folded or not (a folded code block's has none: code.css). */
-.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) .doc-code-toolbar { background: var(--doc-surface); box-shadow: var(--doc-code-toolbar-shadow); }
-.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([data-ge-view-visual="source"], [data-doc-visual-source]) > .doc-visual-note:not([data-doc-visual-limited]) { display: none; }
-
-/* Its source shown: the code block's panel behind its title row and code alone (the block's own fill, its colour's too, taken
-   off it), the drawing under the panel. */
-.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):is([data-ge-view-visual="source"], [data-doc-visual-source]) { background: none; }
-.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):is([data-ge-view-visual="source"], [data-doc-visual-source])::before {
-  content: "";
-  grid-area: 1 / 1 / 3 / -1;
-  align-self: stretch;
-  border-radius: 10px;
-  background: var(--doc-code-background);
-}
-.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):is([data-ge-view-visual="source"], [data-doc-visual-source]) > .doc-visual { grid-area: 3 / 1 / 4 / -1; margin-top: 8px; }
-.doc-code:has(> .doc-visual:not([data-doc-visual-limited])):is([data-ge-view-visual="source"], [data-doc-visual-source]) > .doc-visual-note { grid-area: 4 / 1 / 5 / -1; }
+:root .doc-code:has(> .doc-visual) > .doc-code-tools > .doc-code-toolbar { background: var(--doc-surface); box-shadow: var(--doc-code-toolbar-shadow); }
+/* Its code laid out unseen while its scrollbar is measured (code-bar.js fitBars): over the card, nothing of the page moved. */
+.doc-code:has(> .doc-visual) > .doc-code-tools[data-doc-code-measured] ~ pre { display: block; position: absolute; top: 0; left: 0; right: 0; visibility: hidden; }
 
 /* Too large to draw: a code block, its line in a row of its own above it (a row before the grid's first: the panel's fill on
-   the block stays where the title row and the code are), no </>. Where it has no title row its toolbar stands below the line. */
-.doc-code:has(> .doc-visual[data-doc-visual-limited]) > .doc-visual { display: none; }
-.doc-code:has(> .doc-visual[data-doc-visual-limited]) .doc-code-source { display: none; }
-.doc-code:has(> .doc-visual[data-doc-visual-limited]) { background: none; }
-.doc-code:has(> .doc-visual[data-doc-visual-limited])::before {
+   the block stays where the title row and the code are). Where it has no title row its toolbar stands below the line. */
+.doc-code:has(> .doc-visual-note) { background: none; }
+.doc-code:has(> .doc-visual-note)::before {
   content: "";
   grid-area: 1 / 1 / 3 / -1;
   align-self: stretch;
   border-radius: 10px;
   background: var(--doc-code-background);
 }
-.doc-code > .doc-visual-note[data-doc-visual-limited] { grid-column: 1 / -1; grid-row: span 1 / 1; padding: 0 0 6px; }
-.doc-code:is(.doc-code--notitle, :not(:has(> .doc-code-title))):has(> .doc-visual[data-doc-visual-limited]) > .doc-code-tools { top: 32px; }
+.doc-code > .doc-visual-note { grid-column: 1 / -1; grid-row: span 1 / 1; padding: 0 0 6px; }
+.doc-code:is(.doc-code--notitle, :not(:has(> .doc-code-title))):has(> .doc-visual-note) > .doc-code-tools { top: 32px; }
 
 /* The frame. */
 .doc-visual {
@@ -148,18 +134,17 @@
 }
 :where(.doc-visual-figure) > :where(:not(h2, h3, figcaption, .doc-visual-caption, style)) { margin-block: 0; }
 
-/* The line: what it does not show (its phrases under the pointer, the kit's tooltip), or that it is too large to draw; in the
-   grey of a code block's own words beside its title (an excerpt's range: code.css). */
+/* The line saying it is too large to draw: in the grey of a code block's own words beside its title (an excerpt's range:
+   code.css). */
 .doc-visual-note {
-  padding-top: 6px;
   color: var(--doc-code-line-number);
   font-family: var(--doc-font);
   font-size: var(--doc-small-font-size);
   line-height: var(--doc-small-line-height);
 }
 
-/* Its </>: one of the toolbar's buttons (code.css's copy and wrap): no frame, a fill under the pointer, pressed while its source
-   shows. */
+/* Its switch: one of the toolbar's buttons (code.css's copy and wrap): no frame, a fill under the pointer, a darker one
+   pressed. */
 .doc-code-source {
   display: flex;
   align-items: center;
@@ -175,7 +160,7 @@
   cursor: pointer;
 }
 .doc-code-source svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
-.doc-code-source:hover, .doc-code-source[aria-pressed="true"] { background: var(--doc-hover); }
+.doc-code-source:hover { background: var(--doc-hover); }
 .doc-code-source:active { background: var(--doc-code-pressed); }
 
 /* On paper its drawing whole: no scrolling across (what is wider than the page is cut, as on screen). */

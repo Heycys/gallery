@@ -18,7 +18,56 @@ setRefs(MARKDOWN_REFS);
 const { port, flag } = workerData;
 Atomics.store(flag, 1, 1);
 Atomics.notify(flag, 1);
-port.on("message", ({ id, op, args, release }) => {
+// What a worker started before any file is asked for reads (bounded.mjs keepWarm), kept nowhere: something of each kind of
+// block, so that V8 has compiled what reading a file runs.
+const SAMPLE = `---
+title: a
+tags: [a, b]
+---
+# One **bold** and \`code\`
+
+A paragraph with *words*, [a link](https://example.com), a ![picture](a.png) and $x^2$.[^1]
+
+- a list
+  - inside it
+- [ ] to do
+- [x] done
+
+1. first
+2. second
+
+| a | b |
+| --- | ---: |
+| **1** | 2 |
+
+> [!note] A callout
+> its words
+
+> a quote
+
+\`\`\`js
+const a = 1;
+\`\`\`
+
+$$
+x = 1
+$$
+
+<div>HTML</div>
+
+---
+
+[^1]: A footnote.
+`;
+function warm() {
+  for (let i = 0; i < 3; i++) {
+    try {
+      JOBS.view({ text: `${SAMPLE}\n${i}\n`, options: { doc: "", name: "a.md", lang: "en", dialect: {} }, keep: false, most: Infinity });
+    } catch {} // a file is read as ever, only later
+  }
+}
+port.on("message", ({ id, op, args, release, warm: ahead }) => {
+  if (ahead) return warm();
   if (release) {
     if (releasePage(release)) afterLargePage();
     return;

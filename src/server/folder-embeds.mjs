@@ -83,7 +83,7 @@ const UNSAFE_STYLE = /url\s*\(|expression|@import|\\|javascript:|behavior|bindin
  * name, several, one of another kind): the page keeps the link. `self`: whether a part of the page `from` itself is shown (its
  * `![[本页#小节]]`, `![[#小节]]`, at any level): the page then asks again as its own file changes too (folder-runtime.mjs embedsTold).
  */
-export function createEmbeds({ docs, pathOf, isMarkdown, read, missingOf, inner = () => "", remote = () => true, address = (value) => value }) {
+export function createEmbeds({ docs, pathOf, isMarkdown, read, missingOf, inner = () => "", near = () => false, remote = () => true, address = (value) => value }) {
   async function answer(from, insides) {
     const state = { from, self: false, full: false, parts: {}, made: 0, opened: 0, size: 0, read: new Set([from]), views: new Map(), readings: new Map(), list: docs() };
     const embeds = {};
@@ -101,7 +101,7 @@ export function createEmbeds({ docs, pathOf, isMarkdown, read, missingOf, inner 
 
   // What embed `inside` of document `fromId` (at `fromPath`) shows, `chain` the notes and parts that hold it (the page's whole first).
   async function expand(fromId, fromPath, inside, chain, depth, state) {
-    const found = wikiTarget(state.list, fromPath, inside, { inner: inner() });
+    const found = wikiTarget(state.list, fromPath, inside, { inner: inner(), near: near() });
     if (found.ambiguous || found.missing !== undefined) return null;
     const targetId = found.doc ? found.doc.id : fromId;
     if (!isMarkdown(targetId)) return null;

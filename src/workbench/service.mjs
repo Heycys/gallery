@@ -2,7 +2,6 @@ import { moveAcross } from "../shared/move-across.mjs";
 import { listPreferenceDocuments, changePreferenceDocuments, preferenceFile, preferencesHintShown } from '../shared/preference-documents.mjs';
 import { preferencePage } from '../shared/writing-preferences.mjs';
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { serviceLocation } from "../shared/service-location.mjs";
@@ -25,24 +24,11 @@ import { editExtension, extensionSource, listExtensions } from "../shared/extens
 import { tidyQuery } from "../shared/search.mjs";
 import { createIndex } from "./index.mjs";
 import { createPresence, describeTab } from "./presence.mjs";
-import { shardOf } from "../core/documents/registry.mjs";
 import { addFolder, folderEntry as registeredFolder, folderFacts, folderKey, folderRefusal, folderRoot, folderStateDirectory, foldersEnabled, forgetFolder, looseFacts, readFolders, readdFolderRoot, rejoinFolderRoot, rootReplaced } from "../shared/folders.mjs";
+import { overlapSaid } from "../shared/overlap-said.mjs";
 import { dataDirectory, globalPlaces, internalWorkspace } from "../shared/gallery-paths.mjs";
 import { markWelcomeSeen, welcomeDue, WELCOME_TOUR } from "../shared/welcome.mjs";
 import { FOLDER_ENTRY, bareFolderId, folderProjectId, isFolderEntry, isFolderId } from "../shared/project-id.mjs";
-
-// The file of document `fileId` of local folder `id` (its project id), as the folder's FileRegistry shard has it (read now,
-// synchronously: gallery status asks it of a tab's report; src/server/file-registry.mjs keeps it), or null.
-function folderDocumentFile(id, fileId) {
-  const root = folderRoot(id);
-  if (!root) return null;
-  try {
-    const record = JSON.parse(readFileSync(path.join(dataDirectory(), ...shardOf(bareFolderId(id)).split("/")), "utf8"))?.files?.[fileId];
-    return record && record.state === "present" && !record.trashed && typeof record.relativePath === "string" ? path.join(root, ...record.relativePath.split("/")) : null;
-  } catch {
-    return null;
-  }
-}
 
 // The workbench's global commands, the app host's (src/server/app-routes.mjs: /__gallery/workspace/<name>; docs/workbench.md):
 // the sidebar's columns (workbench.json of the data folder: shared/outline.mjs appOutlineAndFile, writeAppOutline; each a local
@@ -78,6 +64,8 @@ const THEME_BODY = 90 * 1024 * 1024;
  * src/server/): { frameable(url) -> { frameable, reason? } }; none, every page is taken as frameable. projects: the server's
  * projects (src/server/projects.mjs access: folderSearch). presence: what the workbench tabs reported of what they have open
  * (./presence.mjs); one of its own when none is given. POST presence takes a tab's report, GET status gives them (gallery status).
+ * records: who the folders' files are, as the server's FileRegistry has them (src/server/file-registry.mjs): { get(file id) -> its record,
+ * loose() -> those of the files opened by themselves }; none, no file known.
  * folders: what the server does for 添加本地文件夹… ({ preview(root), pick({ title, start }), defaultFolder(), favorites? }:
  * src/server/folder-scan.mjs, folder-picker.mjs, default-folder.mjs, favorite-files.mjs). iconThemes: 设置 › 组件列表 › 文件图标
  * (src/server/icon-themes.mjs createIconThemes: list, current, page, use, remove, install); none, Gallery 原生 alone.
@@ -87,14 +75,15 @@ const THEME_BODY = 90 * 1024 * 1024;
 // `trash`: the server's per-item limit and system bin (src/server/trash-policy.mjs fitsGallery and releaseTrashEntry,
 // src/server/system-trash.mjs systemTrash), handed in as the folders' hooks are: the workbench imports no server module
 // (tests/unit/boundaries.mjs). Without them a page always stays in Gallery's trash, and its entry is never deleted here.
-export function createWorkspaceService({ trash = null, edits, library = null, server = { kind: "dev", version: null, stop: null }, components = null, changed = () => {}, index = null, web = null, projects = {}, presence = createPresence(), folders = { preview: async () => ({ documents: 0, folders: 0, gitignored: 0, obsidian: false, cut: false }), pick: async () => ({ ok: false, reason: "none" }), defaultFolder: () => null }, oldColumns = null, iconThemes = null }) {
+export function createWorkspaceService({ trash = null, edits, library = null, server = { kind: "dev", version: null, stop: null }, components = null, changed = () => {}, index = null, web = null, projects = {}, presence = createPresence(), records = { get: () => null, loose: () => [] }, folders = { preview: async () => ({ documents: 0, folders: 0, gitignored: 0, obsidian: false, cut: false }), pick: async () => ({ ok: false, reason: "none" }), defaultFolder: () => null }, oldColumns = null, iconThemes = null }) {
   const root = internalWorkspace();
   // The custom pages thrown away: the data folder's trash/ (shared/places.mjs layoutOf's pageTrash).
   const pageTrashDirectory = () => layoutOf(root).pageTrash;
   const facts = index ?? createIndex({ root: null, read: async () => null });
   const failure = (status, reason, message) => [status, { ok: false, reason, ...saying(message) }];
   // Why a folder cannot be added (shared/folders.mjs folderRefusal), said as 添加本地文件夹…'s card says it.
-  const folderRefused = ({ reason, root: other }) => {
+  const folderRefused = (refusal) => {
+    const { reason } = refusal;
     const message = {
       relative: "请填文件夹的完整路径",
       missing: "找不到这个文件夹，或者读不了它",
@@ -106,8 +95,7 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
       assets: "这是 Gallery 存放全局资产的文件夹，不能添加",
       legacy: "这是旧版 Gallery 的文件夹，让 Agent 迁移成新格式以后再添加",
       workspace: "这是旧版 Gallery 的文件夹，让 Agent 迁移成新格式以后再添加",
-      overlap: said("它和已经添加的本地文件夹 {0} 互相包含：同一个文件不能归两个文件夹管", other ?? ""),
-    }[reason] ?? "不能添加这个文件夹";
+    }[reason] ?? (reason === "overlap" ? overlapSaid(refusal) : "不能添加这个文件夹");
     return failure(409, reason, message);
   };
 
@@ -129,6 +117,11 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
   // The file a tab of the workbench shows and the folder it is in, for gallery status, which tells an Agent where to write: a local
   // folder's document (~fp-<folder id>/<file id>: docs/folders.md) its file in the folder, as its registry has it; a custom page
   // ("@<slug>") its page.html in the asset folder.
+  const folderDocumentFile = (id, fileId) => {
+    const root = folderRoot(id);
+    const record = root ? records.get(fileId) : null;
+    return record && record.folderId === bareFolderId(id) && record.state === "present" && !record.trashed ? path.join(root, ...record.relativePath.split("/")) : null;
+  };
   const openFacts = (record) => {
     const page = record.kind === "page";
     const name = record.entry.replace(/^@/, "");
@@ -347,7 +340,7 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
       const [pages, trash, provided] = await Promise.all([listPages(root), listedTrash(), listExtensions(root)]);
       const extensions = provided.map(({ id, file, revision, title, icon, entries, count, error, owner, column }) => ({ id, file, revision, title, ...(icon ? { icon } : {}), entries, count, ...(error ? { error: saying(error) } : {}), ...(owner ? { owner, column } : {}) }));
       const head = await headOf(root, pages);
-      const local = foldersEnabled() && !server.sandbox ? { on: true, list: folderFacts(), loose: looseFacts(), ...unifiedFacts() } : { on: false, list: {}, loose: {} };
+      const local = foldersEnabled() && !server.sandbox ? { on: true, list: folderFacts(), loose: looseFacts(records.loose()), ...unifiedFacts() } : { on: false, list: {}, loose: {} };
       // Sidebar rows are lazy. Include collisions even if the second file is hidden or its folder is slow.
       const addresses = local.on && library?.pageAddresses?.(Object.keys(local.list));
       if (addresses) local.pageConflicts = addresses.conflicts;
@@ -356,7 +349,7 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
       // shared/recent-files.mjs recentFacts; the others are still the workbench's to open in a tab, never listed).
       if (local.on) {
         local.previews = previewGrantFacts();
-        local.recent = recentFacts();
+        local.recent = recentFacts({ loose: records.loose });
       }
       const iconTheme = iconThemes?.current() ?? { id: "gallery", stamp: "" };
       return [200, { ok: true, outline: { version, groups }, pages, head, trash, extensions, sandbox: server.sandbox, favorites: await storedFavorites(), folders: local, iconTheme: { id: iconTheme.id, stamp: iconTheme.stamp } }];
@@ -396,16 +389,20 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
     // 搜索文档 (?q=): the local folders' documents whose title or text holds the words (one phrase, case alike), those whose title
     // does first, then the most hits; each with how many times its text holds them and its first hits as snippets (docs/folders.md
     // "Search": each folder's index, read in the background from the first search on, a moment given it here). `doc` is what the
-    // workbench lists them by (it has read no level of the folder maybe), `pending` how many documents are still to read (the
+    // workbench lists them by (it has read no level of the folder maybe; one with no record, docs/folders.md "Files used", its name and place alone: opened by its path), `pending` how many documents are still to read (the
     // workbench asks again while some are), `scanning` that a folder's first full read is still on its way (C1: 结果不完整), `partial`
     // that a folder's reads did not reach all of it (①: its documents there found by none; the panel says so, never asks again for it).
+    // 0.5.4: `cloud`, `room` and `named` how many documents were looked for by their names alone (only in the cloud; past what the search
+    // keeps of a folder; nothing can be written), `more` that more documents hold the words than are listed, `looking` that a folder is
+    // still looking (asked again). `by`: the panel asking (any word of its own): its question before is given up for this one.
     async search(query) {
       const words = tidyQuery(query.get("q") ?? "");
       if (!words) return [200, { ok: true, results: [] }];
-      const local = !server.sandbox && foldersEnabled() && projects.folderSearch ? await projects.folderSearch(words, { wait: 400 }) : { results: [], pending: 0 };
-      const found = local.results.map((result) => ({ slug: `~${result.folder}/${result.doc.id}`, title: result.titled, count: result.count, hits: result.hits, doc: { ...result.doc, title: result.title, folder: result.folder } }));
+      const local = !server.sandbox && foldersEnabled() && projects.folderSearch ? await projects.folderSearch(words, { wait: 400, asker: /^[\w-]{1,40}$/.test(query.get("by") ?? "") ? query.get("by") : null }) : { results: [], pending: 0 };
+      const found = local.results.map((result) => ({ slug: `~${result.folder}/${result.doc.id ?? result.doc.path}`, title: result.titled, count: result.count, hits: result.hits, doc: { ...result.doc, title: result.title, folder: result.folder } }));
       found.sort((a, b) => Number(b.title) - Number(a.title) || b.count - a.count);
-      return [200, { ok: true, results: found.slice(0, 50), ...(local.pending ? { pending: local.pending } : {}), ...(local.scanning ? { scanning: true } : {}), ...(local.partial ? { partial: true } : {}) }];
+      const said = Object.fromEntries(["pending", "scanning", "partial", "cloud", "room", "named", "looking"].filter((name) => local[name]).map((name) => [name, local[name]]));
+      return [200, { ok: true, results: found.slice(0, 50), ...said, ...(local.more || found.length > 50 ? { more: true } : {}) }];
     },
     // 快速打开 (?q=&all=<folder ids>, A8; docs/folders.md "Quick open"): the local folders' files whose name or path holds the words
     // (each word, case alike: a file's name before its path), best first, at most 50 (?limit= fewer), each with the folder it is in:
@@ -692,16 +689,17 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
     // how many folders, how many files and folders its .gitignore files pass over, and whether it looks like an Obsidian
     // vault (`folders.preview`: the server's src/server/folder-scan.mjs, which reads only); refused as a folder that cannot be
     // added is (folderRefused), but one registered already, which answers `existing` (the card then goes to its column); one a
-    // migration's collection shows with no column (4a, 9.7's 8) previewed as a new one: adding it gives it its column.
-    async "folder-preview"({ path: written }) {
+    // migration's collection shows with no column (4a, 9.7's 8) previewed as a new one: adding it gives it its column. The count
+    // takes a second at most and stops once the request is gone (`signal`): { counted: false } then (previewFolder).
+    async "folder-preview"({ path: written }, { signal = null } = {}) {
       if (!foldersEnabled() || server.sandbox) return failure(403, "folders", server.sandbox ? "沙盒里不能添加本地文件夹" : "本地文件夹关着（设了 GALLERY_FOLDERS=0）");
       const registry = readFolders();
       const refusal = await folderRefusal(written, { registry });
       if (refusal?.reason === "added" && !folderFacts(registry)[refusal.id]?.collection) return [200, { ok: true, existing: true, root: refusal.root }];
-      if (refusal?.reason === "added") return [200, { ok: true, root: refusal.root, ...(await folders.preview(refusal.root)) }];
+      if (refusal?.reason === "added") return [200, { ok: true, root: refusal.root, ...(await folders.preview(refusal.root, undefined, { signal })) }];
       if (refusal) return folderRefused(refusal);
       const folder = path.resolve(String(written).trim().replace(/^"(.*)"$/, "$1"));
-      return [200, { ok: true, root: folder, ...(await folders.preview(folder)) }];
+      return [200, { ok: true, root: folder, ...(await folders.preview(folder, undefined, { signal })) }];
     },
     // A distinct command: an older server must never interpret a warm-up as a click.
     async "folder-pick-prepare"() {
@@ -842,10 +840,14 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
       })(request, response);
     }
     if (request.method === "POST" && Object.hasOwn(OUTSIDE, name)) {
+      // One of these may outlast its reader (folder-preview's count): `signal` aborted once the request is gone unanswered.
+      const gone = new AbortController();
+      response.once?.("close", () => { if (!response.writableFinished) gone.abort(); });
+      if (response.destroyed) gone.abort();
       return (async () => {
         const checked = await edits.check(request);
         if (checked.error) return checked.error;
-        return OUTSIDE[name](checked.body && typeof checked.body === "object" ? checked.body : {}, context);
+        return OUTSIDE[name](checked.body && typeof checked.body === "object" ? checked.body : {}, { ...context, signal: gone.signal });
       })().then(([status, body]) => sendJson(response, status, body), (error) => sendJson(response, ...failure(500, "read", error)));
     }
     // A POST of no command here (one of the old workspaces' too: title, move, create…) is checked like any before it is

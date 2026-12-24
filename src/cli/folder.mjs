@@ -1,11 +1,13 @@
 import { realpathSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { SCAN_FOLDERS, TEXT_FORMATS, coverageOf, previewFolder, scanFolder } from "../server/folder-scan.mjs";
+import { TEXT_FORMATS, coverageOf, previewFolder, scanFolder } from "../server/folder-scan.mjs";
 import { migrateAlone } from "../server/state-migration.mjs";
 import { DEFAULT_SETTINGS, addFolder, folderFacts, folderId, folderKey, folderRefusal, folderRoot, folderSettings, folderStateDirectory, foldersEnabled, forgetFolder, readFolders } from "../shared/folders.mjs";
+import { overlapSaid } from "../shared/overlap-said.mjs";
 import { readLeftovers } from "../server/folder-leftovers.mjs";
 import { bareFolderId, folderProjectId, isFolderId } from "../shared/project-id.mjs";
+import { shortPath } from "../shared/short-path.mjs";
 import { createHtmlDetection, hintedFormats } from "../server/html-detect.mjs";
 import { findPreviewServer } from "../shared/preview-server.mjs";
 import { commandArguments, UsageError } from "./arguments.mjs";
@@ -21,7 +23,8 @@ import { defaultFolderPath } from "../shared/places.mjs";
 // its lock, Gallery's state of each in its data folder, nothing in the folder itself). add refuses what the card
 // refuses (folderRefusal: a disk's root, the user's home, Gallery's data folder and asset folder, an old Gallery workspace (to migrate first), a folder in an
 // added one or holding one, nothing there), says first what the card's preview says (how many Markdown files in how many
-// folders, how many a .gitignore passed over, whether it is an Obsidian vault), then registers it: a running server
+// folders, how many a .gitignore passed over, whether it is an Obsidian vault; a count of a second at most, one slower
+// said nothing of: previewFolder), then registers it: a running server
 // watches folders.json, and its sidebar shows the new column at once (last: shared/outline.mjs withFolders). remove only
 // takes it off the registry: no file is touched, and what Gallery keeps of it (history, icons) stays for when it is added
 // again. list: each one's path, id, how many documents its column lists and whether it is there now. Also what gallery
@@ -72,12 +75,13 @@ const listedOf = (id, shown) => {
   return hidden.size || folded.size ? new Map([...shown].filter(([relative, format]) => !hidden.has(format) && !folded.has(key(relative)))) : shown;
 };
 
-/** How many paths of each kind of gap gapsSaid names (the rest said by 等). */
-const GAPS_NAMED = 5;
+/** How many paths of each kind of gap gapsSaid names (the rest said by 等), and the most characters of each (shortPath: --json names them whole). */
+const GAPS_NAMED = 3;
+const GAP_PATH_SAID = 40;
 /**
  * ① of the file tree's plan (docs/folders.md "What a read did not reach"): the folders a read of a folder did not reach, in the user's
- * words (`coverage`: folder-scan.mjs coverageOf's), "" for none: 2 个文件夹没有读（文件夹太多，超过了 20000 个）：Z、A/19998；1 个文件夹没有
- * 权限读取：private. Its root not read: 没有权限读取这个文件夹 or 这个文件夹读不出来.
+ * words (`coverage`: folder-scan.mjs coverageOf's), "" for none: 1 个文件夹没有读（文件夹套得太深，或者太多）：a/…/a；1 个文件夹没有
+ * 权限读取：private. (The first only where folders have no end: MOST_FOLDERS, DEEPEST.) Its root not read: 没有权限读取这个文件夹 or 这个文件夹读不出来.
  */
 export function gapsSaid(coverage) {
   if (coverage?.state !== "partial") return "";
@@ -85,7 +89,7 @@ export function gapsSaid(coverage) {
   const root = gaps.find((gap) => gap.path === "");
   if (root) return root.reason === "denied" ? "没有权限读取这个文件夹" : "这个文件夹读不出来";
   const kinds = [
-    ["budget", (n) => `${n} 个文件夹没有读（文件夹太多，超过了 ${SCAN_FOLDERS} 个）`],
+    ["budget", (n) => `${n} 个文件夹没有读（文件夹套得太深，或者太多）`],
     ["denied", (n) => `${n} 个文件夹没有权限读取`],
     ["other", (n) => `${n} 个文件夹读不出来`],
   ];
@@ -94,14 +98,14 @@ export function gapsSaid(coverage) {
   for (const [kind, said] of kinds) {
     const count = Object.entries(coverage.reasons ?? {}).filter(([reason]) => kindOf(reason) === kind).reduce((sum, [, n]) => sum + n, 0);
     if (!count) continue;
-    const named = gaps.filter((gap) => kindOf(gap.reason) === kind).slice(0, GAPS_NAMED).map((gap) => gap.path);
+    const named = gaps.filter((gap) => kindOf(gap.reason) === kind).slice(0, GAPS_NAMED).map((gap) => shortPath(gap.path, GAP_PATH_SAID));
     parts.push(`${said(count)}：${named.join("、")}${count > named.length ? " 等" : ""}`);
   }
   return parts.join("；");
 }
 
 /** What the card's preview says of a folder (FolderForm.tsx's words; the kinds as 添加文件夹…'s card names them: 表格, 网页): 找到 312 篇 Markdown，分在 41 个文件夹里；… */
-export function previewSaid({ documents, html = 0, gallery = 0, data = 0, legacy = 0, text = 0, folders, gitignored, obsidian, cut, coverage = null, workspaces = 0 }) {
+export function previewSaid({ documents, html = 0, gallery = 0, data = 0, legacy = 0, text = 0, folders, gitignored, obsidian, coverage = null, workspaces = 0 }) {
   // previewFolder's `html` every .html (the card's count, by their names), `gallery` the Gallery documents of them.
   const parts = [documents ? `找到 ${countSaid(documents, html - gallery, data, legacy, gallery, text)}，分在 ${folders ?? 0} 个文件夹里` : "这个文件夹里还没有 Markdown 文件"];
   if (legacy) parts.push("旧版 Gallery 文档只能看，可以让 Agent 用 gallery migrate 迁移成单个 .html");
@@ -112,7 +116,6 @@ export function previewSaid({ documents, html = 0, gallery = 0, data = 0, legacy
   // ①: what it did not read, by the folders' paths (coverage), and that the count is of what it read alone.
   const gaps = gapsSaid(coverage);
   if (gaps) parts.push(`${gaps}，这些没有数进去`);
-  else if (cut) parts.push("文件夹太多，只数了一部分");
   return parts.join("；");
 }
 
@@ -147,20 +150,22 @@ async function add(written) {
     console.log(`已经添加过：${refusal.root}（${refusal.id}），侧栏里有它这一栏。`);
     return;
   }
+  const refusedSaid = (why) => (why.reason === "overlap" ? `${overlapSaid(why).message}（那一栏是 ${why.root}）` : REFUSED[why.reason] ?? "不能添加这个文件夹");
   if (refusal) {
-    const said = refusal.reason === "overlap" ? `它和已经添加的本地文件夹 ${refusal.root} 互相包含：同一个文件不能归两个文件夹管` : REFUSED[refusal.reason] ?? "不能添加这个文件夹";
-    console.error(`问题：${typed}：${said}。`);
+    console.error(`问题：${typed}：${refusedSaid(refusal)}。`);
     process.exitCode = 1;
     return;
   }
   const root = real(typed);
-  console.log(`${previewSaid(await previewFolder(root, { ...DEFAULT_SETTINGS }, { heads: true }))}。`);
+  // A folder not counted within a second is added without its count, as the card adds it.
+  const seen = await previewFolder(root, { ...DEFAULT_SETTINGS }, { heads: true });
+  if (seen.counted !== false) console.log(`${previewSaid(seen)}。`);
   let added;
   try {
     added = await addFolder(typed);
   } catch (error) {
     if (!error.refusal) throw error;
-    console.error(`问题：${typed}：${REFUSED[error.refusal.reason] ?? "不能添加这个文件夹"}。`);
+    console.error(`问题：${typed}：${refusedSaid(error.refusal)}。`);
     process.exitCode = 1;
     return;
   }
@@ -249,7 +254,6 @@ async function pendingRecords() {
   if (served?.ok) return served.pending;
   if (served) throw Object.assign(new Error(served.message ?? served.reason), { said: true });
   const files = registryHere();
-  await files.load();
   const project = (folderId) => (folderId ? folderProjectId(folderId) : null);
   return files.pending().map((record) => ({ fileId: record.fileId, folder: project(record.folderId), path: record.relativePath, candidates: files.candidates(record.fileId).map((each) => ({ fileId: each.fileId, folder: project(each.folderId), path: each.relativePath, why: each.why })) }));
 }
@@ -279,7 +283,6 @@ async function decide(fileId, accept) {
   let answer = await asked("pending", body);
   if (!answer) {
     const files = registryHere();
-    await files.load();
     try {
       // Held as the server holds it (the files' cross-process locks: a command with no server, offlineDocumentService).
       const { offlineDocumentService } = await import("../server/document-service.mjs");

@@ -19,7 +19,9 @@ import { build } from "esbuild";
 //   another opener not; failed → kept; taken after its time → not closed; a second move while one moves, a tab shown in both panes,
 //   a tab not there → refused; a tab not shown left with words kept (stored, held) → kept, one left with none → moved (nobody asked);
 //   an extension's entry → moved, nobody asked; another file opened in the tab while it waits (a sidebar row replacing it) → moved,
-//   that tab not closed;
+//   that tab not closed; a window made ready while the tab is on its way out (readyNewWindow): the record written, the shell asked on
+//   ?waiting=<id>#…, the same record used as it moves when nothing changed since, a new one when the version or the place did; given
+//   up (unreadyNewWindow), a page of one's own, words not handed in, no shell for it;
 // - the window it goes to: no id, a record not there, expired, of another hash → null (its own address's ?handoff= taken off all the
 //   same); a record read → hello at once, the record gone, ?handoff= off (the # kept), the place handed to recall.ts, taken once the
 //   pane's session of that file connects (a document's key in another folder too); opened as nothing (no tab) → failed missing; its
@@ -34,6 +36,7 @@ const stubs = {
     on.onResolve({ filter: /session\/guard$/ }, () => ({ path: "guard", namespace: "stub" }));
     on.onResolve({ filter: /\/navigation$/ }, () => ({ path: "navigation", namespace: "stub" }));
     on.onResolve({ filter: /\/splitNav$/ }, () => ({ path: "splitNav", namespace: "stub" }));
+    on.onResolve({ filter: /early\/taken$/ }, () => ({ path: "early", namespace: "stub" }));
     on.onResolve({ filter: /workspace\/store$/ }, () => ({ path: "workspace", namespace: "stub" }));
     on.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({
       loader: "js",
@@ -48,6 +51,7 @@ export const navStore = createStore({ current: null, revealNonce: 0 });
 export const hashOf = (target) => target.kind === "page" ? "#@" + target.slug : "#" + target.slug + (target.face ? "?view=" + target.face : "");
 export const tabGone = (target) => Boolean(globalThis.__gone?.(target));
 export const closeTab = async (id) => { (globalThis.__closed ??= []).push(id); if (docTabs.store.get().tabs.length < 2) return false; docTabs.close(id); return true; };`
+        : args.path === "early" ? "export const keepEarly = (id) => { (globalThis.__early ??= []).push(id); };"
         : args.path === "splitNav" ? "export const viewIn = (pane) => globalThis.__views?.[pane] ?? null;"
         : args.path === "workspace" ? `import { createStore } from "../lib/store";
 export const workspaceStore = createStore({ status: "ready" });`
@@ -100,7 +104,7 @@ const bundled = await build({
 });
 const handoff = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString("base64")}`);
 const {
-  CHANNEL, HANDOFF_TIMES, RECORD_PREFIX, dropHandoff, handoffIdOf, moveToWindow, movingStore, newHandoffId, openBrowserTab, openMainWindow, openNewWindow,
+  CHANNEL, HANDOFF_TIMES, RECORD_PREFIX, dropHandoff, handoffIdOf, moveToWindow, movingStore, newHandoffId, openBrowserTab, openMainWindow, openNewWindow, readyNewWindow, unreadyNewWindow,
   readHandoff, recordOf, sameHash, sweepHandoffs, takeHandoff, writeHandoff,
   docTabs, tabKey, MOST_TITLE, SINGLE, splitStore, attachSession, detachSession, focusSession, leftView, moveWords, navStore, workspaceStore,
 } = handoff;
@@ -164,6 +168,7 @@ function otherWindow({ hello = true, end = "taken", helloAfter = 10, endAfter = 
 const fresh = () => {
   globalThis.__toasts = [];
   globalThis.__handed = [];
+  globalThis.__early = [];
   globalThis.__closed = [];
   globalThis.__downloads = [];
   globalThis.__views = {};
@@ -472,6 +477,84 @@ await check("the openers", async () => {
   assert.equal(await openNewWindow()("http://x/#e"), false);
 });
 
+// The shell's readyWindow: what it was asked.
+const readying = () => {
+  const asked = [];
+  win.galleryDesktop = { readyWindow: (address) => asked.push(address) };
+  return asked;
+};
+const waitingId = (address) => new URL(address).searchParams.get("waiting");
+
+await check("a window made ready: the record written first, and used as the tab moves", async () => {
+  tabsOf([A, B, C], B);
+  globalThis.__views = { a: { x: 0, y: 320 } };
+  const asked = readying();
+  await readyNewWindow(idOf(B));
+  assert.equal(asked.length, 1);
+  const id = waitingId(asked[0]);
+  assert.equal(decodeURIComponent(new URL(asked[0]).hash), `#${B}`, "its window begins the document");
+  const written = readHandoff(id);
+  assert.deepEqual([written.target, written.view, written.version], [doc(B), { x: 0, y: 320 }, "v7"]);
+  assert.deepEqual(slugs(), [A, B, C], "nothing moved yet");
+  const other = otherWindow();
+  assert.equal(await moveToWindow(idOf(B), { open: other.open }), "moved");
+  assert.equal(new URL(other.opened[0]).searchParams.get("handoff"), id, "the same handoff: what that window began is what it shows");
+  assert.equal(globalThis.__handed.length, 2, "the page asked again as it moves");
+  assert.deepEqual(records(), []);
+  unreadyNewWindow();
+  assert.equal(asked.length, 1, "it went with the tab: nothing to give up");
+});
+
+await check("a window made ready, then words saved or the place moved: a new record", async () => {
+  for (const change of [() => { globalThis.__hand = { ...globalThis.__hand, receipt: receipt("written", { version: "v8" }) }; }, () => { globalThis.__views = { a: { x: 0, y: 700 } }; }]) {
+    fresh();
+    globalThis.__views = { a: { x: 0, y: 320 } };
+    tabsOf([A, B, C], B);
+    const asked = readying();
+    await readyNewWindow(idOf(B));
+    change();
+    const other = otherWindow();
+    assert.equal(await moveToWindow(idOf(B), { open: other.open }), "moved");
+    const id = new URL(other.opened[0]).searchParams.get("handoff");
+    assert.notEqual(id, waitingId(asked[0]), "not the one its window began with");
+    assert.equal(other.opened.record.id, id);
+    assert.deepEqual(records(), [], "neither record left");
+  }
+});
+
+await check("a window made ready and given up; what is made ready without its document; no shell for it", async () => {
+  tabsOf([A, B, C, { kind: "page", slug: "home" }], B);
+  const asked = readying();
+  await readyNewWindow(idOf(B));
+  unreadyNewWindow();
+  assert.deepEqual([asked.length, asked[1], records()], [2, null, []]);
+  unreadyNewWindow();
+  assert.equal(asked.length, 2, "once");
+  // given up while the page was still asked: no window asked for
+  const slow = readyNewWindow(idOf(B));
+  unreadyNewWindow();
+  await slow;
+  assert.deepEqual([asked.length, asked[2], records()], [3, null, []]);
+  // a page of one's own, and a document whose words are not all in its file: the workbench alone
+  await readyNewWindow(idOf("home"));
+  assert.equal(new URL(asked[3]).search + new URL(asked[3]).hash, "?waiting=1");
+  globalThis.__hand = { fileId: B, to: "window", grant: "x", receipt: receipt("stored"), asked: true };
+  await readyNewWindow(idOf(B));
+  assert.equal(new URL(asked[4]).search + new URL(asked[4]).hash, "?waiting=1");
+  assert.equal(globalThis.__toasts.length, 0, "nothing said until it is let go");
+  assert.equal(await moveToWindow(idOf(B), { open: otherWindow().open }), "kept");
+  unreadyNewWindow(true);
+  assert.equal(asked[5], null, "not moved: its window is not wanted any more");
+  // a browser, a shell older than the workbench: nothing asked of anyone
+  for (const shell of [undefined, {}]) {
+    win.galleryDesktop = shell;
+    globalThis.__handed = [];
+    await readyNewWindow(idOf(B));
+    unreadyNewWindow(true);
+    assert.deepEqual([globalThis.__handed, records()], [[], []]);
+  }
+});
+
 // ---------- the window it goes to ----------
 
 // What the other side hears for `id` on the channel.
@@ -526,6 +609,7 @@ await check("opened as a tab of this window: hello, the place handed on, taken o
   assert.ok(taking, "taken");
   assert.deepEqual(records(), [], "the record gone at once");
   assert.deepEqual(leftView(tabKey(doc(B))), view, "the place handed to recall.ts");
+  assert.deepEqual(globalThis.__early, [id], "the page this window began ahead is kept for it alone");
   await taking;
   assert.equal(opened, 1);
   assert.ok(await until(() => ears.heard.length >= 1));

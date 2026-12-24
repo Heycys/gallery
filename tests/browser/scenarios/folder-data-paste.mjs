@@ -453,7 +453,7 @@ async function reloadViewer(t, frame) {
   await new Promise((resolve) => setTimeout(resolve, 400));
   await frame.evaluate(() => { window.__gone = true; window.__galleryEditReload(); });
   for (let tries = 0; tries < 80; tries++) {
-    for (const found of t.page.frames().filter((each) => each.url().includes("/generated/") && !each.isDetached())) {
+    for (const found of t.docFrames()) {
       const ready = await found.evaluate(() => !window.__gone && document.documentElement.hasAttribute("data-doc-ready") && Boolean(document.querySelector('.dv-row[data-place="2"]:not(.wait)'))).catch(() => false);
       if (ready) return found;
     }

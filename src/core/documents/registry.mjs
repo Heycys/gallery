@@ -1,13 +1,9 @@
 // The FileRegistry: who each file this machine manages is, and where it is now (docs/internals.md "Core contracts"). The one source of a file's identity: the folders' docs.json
 // becomes a cache of their trees, never a second truth. Built in 1b; this is its contract, types and the pure parts.
 //
-// On disk, in the data folder (GALLERY_DATA_DIR), sharded so that a large folder's change never rewrites every record:
-//   folders/<folder id>/files.json   the records of the files of one registered folder
-//   loose/files.json                 the records of files opened by themselves (gallery open <path>: no folder of theirs
-//                                    registered, the smallest scope, 6.9)
-// Each shard { version: 1, files: { <file id>: FileRecord } }, written whole under the registry's lock (renamed over).
-// The registry reads every shard into memory as it starts; a shard that does not read is set aside (kept beside, never
-// overwritten) and its folder's files are found again as new ones, said in the log.
+// On disk, in the data folder (GALLERY_DATA_DIR): one database, files.db (src/server/registry-store.mjs), a row a record, so that a
+// change writes the records it changed and no others. Each is of one shard: a registered folder's, or that of the files opened by
+// themselves (gallery open <path>: no folder of theirs registered, the smallest scope, 6.9). The registry holds in memory what it has read.
 //
 // A record (FileRecord):
 //   fileId        ../ids.mjs: 128 random bits, never reused
@@ -70,12 +66,10 @@
 //                                            made at its path in the next 30 days is another one)
 
 
-/** Where the registry's shards are, relative to the data folder. */
+/** Where the registry's shards were until 0.5.3, a file each, relative to the data folder (moved into the database: src/server/registry-prepare.mjs). */
 export const REGISTRY_FILE = "files.json";
 export const FOLDERS_SHARDS = "folders";
 export const LOOSE_SHARD = "loose";
-/** The version of a shard's shape. */
-export const REGISTRY_VERSION = 1;
 
 /** The states of a record. */
 export const FILE_STATES = Object.freeze(["present", "missing", "pending"]);
@@ -100,13 +94,15 @@ export const EVIDENCE_FIELDS = Object.freeze(["size", "mtimeMs", "ino", "dev", "
  */
 
 /**
- * The shard a record of folder `folderId` is kept in, relative to the data folder ("/" between the parts):
+ * The file a record of folder `folderId` was kept in until 0.5.3, relative to the data folder ("/" between the parts):
  * folders/<folder id>/files.json, or loose/files.json for a file opened by itself (folderId null).
  */
 export const shardOf = (folderId) => (folderId === null || folderId === undefined ? `${LOOSE_SHARD}/${REGISTRY_FILE}` : `${FOLDERS_SHARDS}/${folderId}/${REGISTRY_FILE}`);
 
 /** Evidence of these fields, every other field null (a record keeps no other). */
-export const evidenceOf = (given = {}) => Object.freeze(Object.fromEntries(EVIDENCE_FIELDS.map((key) => [key, given[key] ?? null])));
+export const evidenceOf = (given = {}) => Object.freeze({
+  size: given.size ?? null, mtimeMs: given.mtimeMs ?? null, ino: given.ino ?? null, dev: given.dev ?? null, birthtimeNs: given.birthtimeNs ?? null, sha256: given.sha256 ?? null, nativeId: given.nativeId ?? null,
+}); // (EVIDENCE_FIELDS, spelled out: made for every record read, every file looked at)
 
 /** The fewest bytes a file's content must have for its hash to say which file it is: an empty file, a template's lines,
  * a README's headings, are many files' alike, never evidence of one. */
@@ -140,8 +136,9 @@ export function mergedEvidence(old, given) {
  * Who of `candidates` (records not where they were) each of `come` (files at paths no present record holds) is: one to one
  * both ways, tier by tier. Pure; linear (each tier groups both sides by its key).
  *
- *   candidates  [{ fileId, relativePath, evidence, nativeId?, recent?, not?, missingSince?, inodeOnly? }]: `recent` one whose
- *               file went in this very batch (present before it); else one missing or pending from before. `not`: the path it
+ *   candidates  [{ fileId, relativePath, evidence, nativeId?, recent?, justGone?, not?, missingSince?, inodeOnly? }]: `recent` one whose
+ *               file went in this very batch (present before it); else one missing or pending from before, `justGone` where that is
+ *               less than CROSS_RECENT ago (0.5.4: a burst of changes tells of a file gone, and its new name is found a moment after). `not`: the path it
  *               was told apart from (another Native ID there now), never given to it. `inodeOnly`: one the inode tiers alone
  *               may give a file (a record whose file went to the system's recycle bin; one of another folder's shard)
  *   come        [{ relativePath, evidence }]
@@ -153,9 +150,10 @@ export function mergedEvidence(old, given) {
  * tier, two whose times of making are both known and differ: an inode a disk gave again; save, at the first, a file whose time
  * of making is that of another candidate that was at its path: NTFS's tunnelling gives a file renamed onto a name another
  * left within 15 s that one's time of making, a.html -> c.html then b.html -> a.html):
- *   inode    the same device and inode, with the same size and time (a rename, a move on one volume): any candidate
+ *   inode    the same device and inode, with the same size and time (a rename, a move on one volume): any candidate; of several, the one
+ *            that had it last (0.5.4: the others were given up before)
  *   inode    the same device, inode and time of making (renamed and written meanwhile, or while Gallery was off): a
- *            candidate gone in this batch; never where either has no time of making (a disk that keeps none: FAT's
+ *            candidate gone in this batch, then of what is left one gone just before it (`justGone`); never where either has no time of making (a disk that keeps none: FAT's
  *            inodes are a directory entry's place, made again for the next file there)
  *   native   the same Native ID: a candidate gone in this batch, or one from before with its name, its path or its content's
  *            hash alike too (else both left pending: the user's 9.7, 5th); it says nothing where a present file that stays
@@ -165,7 +163,7 @@ export function mergedEvidence(old, given) {
  *            it says nothing where a present file that stays has it
  *   path     the same path (deleted, then made again there, with other words or not): a candidate from before gone within
  *            PATH_KEPT of `now`, the latest gone (missingSince) where two are
- * Two or more on either side at an inode tier: those are unsure at once. At the native and content tiers (and where they
+ * Two or more on either side at an inode tier: those are unsure at once. Those `justGone` are left to the tiers after, as if not looked at. At the native and content tiers (and where they
  * say nothing), a later tier may still pair them (two files put back at their own paths, of one content); one no later tier
  * pairs is unsure. Last, a file and a candidate left that share an inode with another size or time (an inode used again,
  * an edit after a move) are unsure, unless their times of making tell them apart. Unsure ones inherit nothing (the file a
@@ -206,8 +204,8 @@ export function matchFiles(candidates, come, { held = {}, now = null, inodeOnly 
   };
   // One tier: `keyOf(item, side)` its key at this tier (null: none), `may(c, p)` whether this tier may pair them, `blocked(key)`
   // whether the key says nothing here (a present file that stays has it), `soft` whether two or more on a side leave them to
-  // a later tier, `pick(cs)`: of several candidates for one file, the one to take (the path tier's latest gone), or null.
-  const tier = (by, keyOf, { may = () => true, blocked = () => false, soft = false, pick = () => null } = {}) => {
+  // a later tier, `leave` whether two or more say nothing at all, `pick(cs)`: of several candidates for one file, the one to take (the path tier's latest gone), or null.
+  const tier = (by, keyOf, { may = () => true, blocked = () => false, soft = false, leave = false, pick = () => null } = {}) => {
     if (inodeOnly && by !== "inode") return;
     const [all, ps] = free();
     // A candidate the inode tiers alone may give a file (inodeOnly: a record whose file went to the recycle bin, one of
@@ -218,7 +216,7 @@ export function matchFiles(candidates, come, { held = {}, now = null, inodeOnly 
       const mine = byKey.get(key);
       if (!mine) continue;
       if (blocked(key) || (mine.length > 1 && theirs.length > 1)) {
-        doubt(mine, theirs, soft);
+        if (!leave) doubt(mine, theirs, soft);
         continue;
       }
       if (theirs.length === 1) {
@@ -226,13 +224,13 @@ export function matchFiles(candidates, come, { held = {}, now = null, inodeOnly 
         const able = mine.filter((c) => allowed(c, p) && may(c, p));
         const chosen = able.length === 1 ? able[0] : able.length ? pick(able) : null;
         if (chosen) pair(chosen, p, by);
-        else if (able.length) doubt(able, theirs, soft);
+        else if (able.length && !leave) doubt(able, theirs, soft);
         continue;
       }
       const c = mine[0];
       const able = theirs.filter((p) => allowed(c, p) && may(c, p));
       if (able.length === 1) pair(c, able[0], by);
-      else if (able.length > 1) doubt([c], able, soft);
+      else if (able.length > 1 && !leave) doubt([c], able, soft);
     }
   };
   const inode = (item) => (item.evidence.ino && item.evidence.dev ? `${item.evidence.dev}:${item.evidence.ino}` : null);
@@ -242,8 +240,20 @@ export function matchFiles(candidates, come, { held = {}, now = null, inodeOnly 
   // A file whose time of making is another candidate's that was at its path: tunnelled (Windows), its own inode, size and
   // time still telling it (the recheck of 2a: two documents rotated, a -> c and b -> a, the second followed by its inode).
   const tunnelled = (c, p) => candidates.some((o) => o !== c && o.relativePath === p.relativePath && born(o) === born(p));
-  tier("inode", (item) => (inode(item) && known(item.evidence.size) && known(item.evidence.mtimeMs) ? `${inode(item)}:${item.evidence.size}:${item.evidence.mtimeMs}` : null), { may: (c, p) => !bornApart(c, p) || tunnelled(c, p) });
-  tier("inode", (item, side) => ((side === "candidate" && !item.recent) || !inode(item) || !born(item) ? null : `${inode(item)}:${born(item)}`));
+  // Records that say they are one file (a document renamed over another, whose place kept its own: the first's record, given up, says the same
+  // file): the one that had it last, gone in this batch or given up the latest; none where two went at once (two names of one file).
+  const lastHeld = (cs) => {
+    const since = (c) => Date.parse(c.missingSince ?? "") || (c.recent ? Infinity : 0);
+    const last = Math.max(...cs.map(since));
+    const these = cs.filter((c) => since(c) === last);
+    return these.length === 1 ? these[0] : null;
+  };
+  tier("inode", (item) => (inode(item) && known(item.evidence.size) && known(item.evidence.mtimeMs) ? `${inode(item)}:${item.evidence.size}:${item.evidence.mtimeMs}` : null), { may: (c, p) => !bornApart(c, p) || tunnelled(c, p), pick: lastHeld });
+  // (Those gone in this batch first: a record given up a moment before may be of the same file, and is no reason to doubt the one that had it since;
+  // nor is a doubt about one given up before a reason to give no file back at its own path, a later tier's: what is left at the end is unsure all the same.)
+  for (const lately of ["recent", "justGone"]) {
+    tier("inode", (item, side) => ((side === "candidate" && !item[lately]) || !inode(item) || !born(item) ? null : `${inode(item)}:${born(item)}`), { leave: lately === "justGone" });
+  }
   // A Native ID alone tells a file only of a record gone in this batch (the user's 9.7, 5th: a copy has the same one); one gone
   // before takes it with one thing more alike (its name, its path, its content's hash), else it is left to be confirmed (pending).
   const alsoAlike = (c, p) => c.recent || c.relativePath === p.relativePath || nameOf(c.relativePath) === nameOf(p.relativePath) || Boolean(c.evidence.sha256 && c.evidence.sha256 === p.evidence.sha256);

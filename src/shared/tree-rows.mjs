@@ -11,20 +11,22 @@ import { isPageFormat, pageStem } from "./subpages.mjs";
  * Pure: no DOM, no store; the workbench's state/treeModel.ts feeds it the stores and keeps one model for each column.
  *
  * A row's key is the key a row of the column is chosen by (src/shared/selection.mjs pickKey, the `data-pick` of its element): `doc:<file id>`,
- * `dir:<path>`, `file:<path>`. The rows that are never chosen have keys of their own, no kind selection.mjs knows: a document's database
+ * `dir:<path>`, `file:<path>`. A document listed with no record of its own (0.5.4: by its name before the server has registered it, or one of a very
+ * large folder's JSON, YAML and text files until it is used, docs/folders.md "Files used") has no file id yet: it is a document's row all the same, its key is
+ * `file:<path>`, and once it has one the model still finds its row by that key (createTreeModel `keyNow`). The rows that are never chosen have keys of their own, no kind selection.mjs knows: a document's database
  * `db:<file id>:<database key>`, a note `note:<kind>:<dir>`.
  */
 
 /**
  * @typedef {"documents" | "all"} TreeView
- * @typedef {{ name: string, path: string, icon?: string, count?: number, paired?: boolean, partial?: boolean, unknown?: boolean }} LevelFolder
- * @typedef {{ id: string, name: string, path: string, format: string, kids?: { dir: string, count: number, folders?: number, partial?: boolean } }} LevelDoc
+ * @typedef {{ name: string, path: string, icon?: string, count?: number, paired?: boolean, partial?: boolean }} LevelFolder
+ * @typedef {{ id?: string, name: string, path: string, format: string, kids?: { dir: string, count: number, folders?: number, partial?: boolean } }} LevelDoc
  * @typedef {{ state: string, reasons?: Record<string, number>, gaps?: { path: string, reason: string }[], direct?: string }} LevelCoverage
  * @typedef {{ kind: "dir" | "doc" | "file", item: any }} LevelSlot  a row of a level read by pages, in its place (`mergeLevelPage`)
  * @typedef {{ version: string, total: number, rows: (LevelSlot | undefined)[], loaded: number, seq: number }} LevelPages
  *   a level read a page at a time (folder/level, 0.5.2): its version, how many rows it has, each place's row (none for a place not read
  *   yet), how many are read, and the number of the request that set its version
- * @typedef {{ folders: LevelFolder[], documents: LevelDoc[], files?: EntriesFile[], pending?: boolean, subpages?: false, coverage?: LevelCoverage, pages?: LevelPages, wholeSeq?: number }} DocumentsLevel
+ * @typedef {{ folders: LevelFolder[], documents: LevelDoc[], files?: EntriesFile[], pending?: boolean, unsettled?: boolean, subpages?: false, coverage?: LevelCoverage, pages?: LevelPages, wholeSeq?: number }} DocumentsLevel
  *   `files`: the files of the folder's own formats (0.5.2, 添加新格式; docs/folders.md "A folder's own formats"), after its documents, drawn as
  *   全部文件's file rows (SidebarAllFiles.tsx EntryFileRow)
  * @typedef {{ name: string, path: string, dim?: string, listed?: boolean }} EntriesFolder
@@ -50,7 +52,7 @@ import { isPageFormat, pageStem } from "./subpages.mjs";
  *   and dropped on; `entry`, a row of 全部文件 that is no folder of 文档 nor a document; null, neither (a database, a note)
  * @property {boolean} expandable  it has a chevron (a folder; a page with subpages)
  * @property {boolean} expanded  its chevron is open and what it holds drawn under it
- * @property {string} [id]  a document's file id (a database's: its document's)
+ * @property {string} [id]  a document's file id (a database's: its document's); none for one listed with no record (0.5.4)
  * @property {string} [format]  a document's format (`data-format`)
  * @property {string} [kids]  a page's (文档 only) folder of subpages, which it stands for (`data-kids`), there or not yet made
  * @property {number} [kidsCount]  how many the page's folder of subpages holds (`data-kids-count`)
@@ -59,11 +61,10 @@ import { isPageFormat, pageStem } from "./subpages.mjs";
  * @property {string} [dim]  greyed (全部文件: a version store's, a dependency's or a build's folder, or in one): why, as the batch's
  *   blockedOf reads it: the folder's own reason (`vcs`, `dependency` …), else the nearest greyed folder's above it, else `dim`
  * @property {boolean} [link]  a file that is a link
- * @property {boolean} [unknown]  a folder of 文档 not read yet (③: its level's `unknown` row, `.row.folder-unknown`): opened, never chosen nor dragged
  * @property {string} [db]  a database row's key on its page
- * @property {string} [note]  a note's kind: `loading` (a level being read), `error`, `empty` (the column holds nothing to list),
- *   `pending` (the first read still going), `gaps-root`, `gaps-budget`, `gaps-denied`, `gaps-other` (what a read did not reach),
- *   `direct-pending`, `direct-failed` (③: a level opened below the first not read yet, or that did not read: its coverage's `direct`),
+ * @property {string} [note]  a note's kind: `loading` (a level being read: said once it has kept the reader waiting, `late`), `error`,
+ *   `empty` (the column holds nothing to list), `gaps-root`, `gaps-budget`, `gaps-denied`, `gaps-other` (what a read did not reach),
+ *   `direct-failed` (③: a level opened below the first that did not read: its coverage's `direct`),
  *   `cut` (全部文件: a level listed in part)
  * @property {LevelFolder | LevelDoc | EntriesFolder | EntriesFile} [item]  what the level said of the row, which the column draws it from
  *   (a folder's, a document's, 全部文件's file's own object; a document of 全部文件: its `doc`)
@@ -88,14 +89,16 @@ export const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 const attachments = (folder) => folder.name.toLowerCase() === "assets";
 const isRead = (level) => level !== undefined && level !== "loading" && !(typeof level === "object" && level !== null && "error" in level);
 
-/** The lines a column's first level says of what a read did not reach (SidebarFolder.tsx FolderGaps): the root's alone, or one for each kind */
+/**
+ * The lines a column's first level says of what a read did not reach (SidebarFolder.tsx FolderGap): the root's alone, or one for each
+ * kind. A folder not read because folders have no end there ("budget") is none of them: its row opens like any other.
+ */
 export function gapNotes(coverage) {
   const gaps = coverage.gaps ?? [];
   if (gaps.some((gap) => gap.path === "")) return ["gaps-root"];
-  const kindOf = (reason) => (reason === "budget" || reason === "denied" ? reason : "other");
-  const counts = { budget: 0, denied: 0, other: 0 };
-  for (const [reason, count] of Object.entries(coverage.reasons ?? {})) counts[kindOf(reason)] += count ?? 0;
-  return ["budget", "denied", "other"].filter((kind) => counts[kind] > 0).map((kind) => `gaps-${kind}`);
+  const counts = { denied: 0, other: 0 };
+  for (const [reason, count] of Object.entries(coverage.reasons ?? {})) if (reason !== "budget") counts[reason === "denied" ? "denied" : "other"] += count ?? 0;
+  return ["denied", "other"].filter((kind) => counts[kind] > 0).map((kind) => `gaps-${kind}`);
 }
 
 /**
@@ -105,20 +108,22 @@ export function gapNotes(coverage) {
  * - `levels`: the levels read, by their folder ("" the root): a level, `"loading"` or `{ error }`;
  * - `expanded`: what is expanded (state/tree.ts, keys `levelKey(column, dir)`; a page's subpages by their folder's key);
  * - `databases`: the open document's databases, when it is a document of this column (`doc` its file id, `keys` in their order);
- * - `hidden(path)`: rows not drawn (on their way to the bin: state/folders.ts trashingAt), what they hold with them.
- * A level expanded and not read yet is a `loading` note (the column draws it at its first level alone).
+ * - `hidden(path)`: rows not drawn (on their way to the bin: state/folders.ts trashingAt), what they hold with them;
+ * - `late(dir)`: a level being read (`waitsAt`) that has kept the reader waiting long enough to be said (state/treeModel.ts, 0.5.4).
+ * A level being read with no row to show is a `loading` note once it is `late`, and nothing before.
  * @param {{ view: TreeView, column: string, levels?: Record<string, DocumentsLevel | EntriesLevel | LevelPending>, expanded?: Record<string, unknown>,
- *   databases?: { doc: string, keys: string[] } | null, hidden?: (path: string) => boolean }} input
+ *   databases?: { doc: string, keys: string[] } | null, hidden?: (path: string) => boolean, late?: (dir: string) => boolean }} input
  * @returns {TreeRow[]}
  */
-export function buildRows({ view, column, levels = {}, expanded = {}, databases = null, hidden = () => false }) {
+export function buildRows({ view, column, levels = {}, expanded = {}, databases = null, hidden = () => false, late = () => false }) {
   /** @type {TreeRow[]} */
   const rows = [];
   const open = (dir) => Boolean(expanded[levelKey(column, dir)]);
   const note = (dir, depth, up, kind, said = {}) => rows.push({ key: `note:${kind}:${dir}`, kind: "note", depth, parent: dir, up, path: dir, name: "", pick: false, scope: null, expandable: false, expanded: false, note: kind, ...said });
-  const unread = (dir, depth, up, level) => (level === undefined || level === "loading" ? note(dir, depth, up, "loading") : note(dir, depth, up, "error", { error: level.error }));
+  const waits = (dir, depth, up) => { if (late(dir)) note(dir, depth, up, "loading"); };
+  const unread = (dir, depth, up, level) => (level === undefined || level === "loading" ? waits(dir, depth, up) : note(dir, depth, up, "error", { error: level.error }));
   const dbRows = (doc, depth, up) => {
-    if (!databases || databases.doc !== doc.id) return;
+    if (!databases || doc.id === undefined || databases.doc !== doc.id) return;
     for (const key of databases.keys) rows.push({ key: `db:${doc.id}:${key}`, kind: "db", depth, parent: parentOf(doc.path), up, path: doc.path, name: "", pick: false, scope: null, expandable: false, expanded: false, id: doc.id, db: key });
   };
   /** The rows of a level read by pages not read yet, places [start, end): one row (`dim`: greyed as what the level holds is, 全部文件's) */
@@ -151,7 +156,8 @@ export function buildRows({ view, column, levels = {}, expanded = {}, databases 
     if (!isRead(level)) { unread(dir, depth, up, level); return; }
     const gaps = depth === 0 && level.coverage?.state === "partial" ? level.coverage : null;
     const any = level.pages ? level.pages.total > 0 : level.folders.some((folder) => !attachments(folder) && !folder.paired && !hidden(folder.path)) || level.documents.some((doc) => !hidden(doc.path)) || (level.files ?? []).some((file) => !hidden(file.path));
-    if (depth === 0 && !any && !level.pending && !gaps) { note(dir, depth, up, "empty"); return; }
+    if (!any && (level.coverage?.direct === "pending" || (depth === 0 && level.pending))) { waits(dir, depth, up); return; }
+    if (depth === 0 && !any && !gaps) { note(dir, depth, up, "empty"); return; }
     walk(level, "documents", ({ kind, item }, at) => {
       const place = at === undefined ? {} : { at };
       if (kind === "dir") {
@@ -159,9 +165,7 @@ export function buildRows({ view, column, levels = {}, expanded = {}, databases 
         if (attachments(folder) || folder.paired || hidden(folder.path)) return;
         const key = pickKey("dir", folder.path);
         const shown = open(folder.path);
-        // ③: a folder not read yet (SidebarFolder.tsx FolderUnknownRow): opened as any folder, never chosen nor dragged
-        if (folder.unknown) rows.push({ key, kind: "dir", depth, parent: dir, up, path: folder.path, name: folder.name, pick: false, scope: null, expandable: true, expanded: shown, unknown: true, item: folder, ...place });
-        else rows.push({ key, kind: "dir", depth, parent: dir, up, path: folder.path, name: folder.name, pick: true, scope: "folder", expandable: true, expanded: shown, item: folder, ...place });
+        rows.push({ key, kind: "dir", depth, parent: dir, up, path: folder.path, name: folder.name, pick: true, scope: "folder", expandable: true, expanded: shown, item: folder, ...place });
         if (shown) documentsLevel(folder.path, depth + 1, key);
         return;
       }
@@ -173,21 +177,20 @@ export function buildRows({ view, column, levels = {}, expanded = {}, databases 
       }
       const doc = item;
       if (hidden(doc.path)) return;
-      const key = pickKey("doc", doc.id);
+      const key = docKey(doc);
       const page = level.subpages !== false && isPageFormat(doc.format);
       const kids = page ? doc.kids : undefined;
       const hasKids = Boolean(kids && (kids.count > 0 || (kids.folders ?? 0) > 0));
       const shown = hasKids && open(kids.dir);
       rows.push({
         key, kind: "doc", depth, parent: dir, up, path: doc.path, name: doc.name, pick: true, scope: "folder", expandable: hasKids, expanded: shown,
-        id: doc.id, format: doc.format, ...(page ? { page: true } : {}), ...(kids ? { kids: kids.dir, kidsCount: kids.count } : {}), item: doc, ...place,
+        ...(doc.id === undefined ? {} : { id: doc.id }), format: doc.format, ...(page ? { page: true } : {}), ...(kids ? { kids: kids.dir, kidsCount: kids.count } : {}), item: doc, ...place,
       });
       dbRows(doc, depth + 1, key);
       if (shown) documentsLevel(kids.dir, depth + 1, key);
     }, (start, end) => hole(dir, depth, up, start, end));
-    if (level.pending && depth === 0) note(dir, depth, up, "pending");
     if (gaps) for (const kind of gapNotes(gaps)) note(dir, depth, up, kind, { coverage: gaps });
-    if (depth > 0 && level.coverage?.direct) note(dir, depth, up, `direct-${level.coverage.direct}`, { coverage: level.coverage });
+    if (depth > 0 && level.coverage?.direct === "failed") note(dir, depth, up, "direct-failed", { coverage: level.coverage });
   };
 
   /** 全部文件: a level of folder/entries (folder/level's); `dimmed` what is drawn in it is greyed, `why` the nearest greyed folder's own reason above it */
@@ -216,8 +219,8 @@ export function buildRows({ view, column, levels = {}, expanded = {}, databases 
       const dim = faded ? { dim: why ?? "dim" } : {};
       if (file.doc) {
         const doc = file.doc;
-        const key = pickKey("doc", doc.id);
-        rows.push({ key, kind: "doc", depth, parent: dir, up, path: doc.path, name: doc.name, pick: true, scope: "folder", expandable: false, expanded: false, id: doc.id, format: doc.format, ...dim, item: doc, ...place });
+        const key = docKey(doc);
+        rows.push({ key, kind: "doc", depth, parent: dir, up, path: doc.path, name: doc.name, pick: true, scope: "folder", expandable: false, expanded: false, ...(doc.id === undefined ? {} : { id: doc.id }), format: doc.format, ...dim, item: doc, ...place });
         dbRows(doc, depth + 1, key);
       } else {
         rows.push({ key: pickKey("file", file.path), kind: "file", depth, parent: dir, up, path: file.path, name: file.name, pick: true, scope: "entry", expandable: false, expanded: false, ...(file.link ? { link: true } : {}), ...dim, item: file, ...place });
@@ -250,14 +253,28 @@ export function shownLevels(rows) {
 }
 
 /**
- * Whether the column draws a row: every row of the model but a level being read under the first level, which it says nothing of (the
- * row above it holds its chevron open and nothing under it until it is read), as it did when each level drew itself.
- * @param {TreeRow} row
+ * Whether a level has nothing to show yet because it is still being read: not answered, or answered before it was read (`coverage.direct`
+ * "pending"; the column's `first` one while the folder is read, too) with no row. What the column says of it after a while (`late`).
+ * @param {DocumentsLevel | EntriesLevel | LevelPending | undefined} level
+ * @param {boolean} first
  */
-export const drawn = (row) => !(row.kind === "note" && row.note === "loading" && row.depth > 0);
+export function waitsAt(level, first) {
+  if (level === undefined || level === "loading") return true;
+  if (!isRead(level)) return false;
+  const read = /** @type {any} */ (level);
+  const rows = read.pages ? read.pages.total : read.folders.length + (read.documents ?? []).length + (read.files ?? []).length;
+  return rows === 0 && (read.coverage?.direct === "pending" || (first && Boolean(read.pending)));
+}
+
+/** The key of document `doc`'s row: by its file id, or by its path while it has none (0.5.4) @param {{ id?: string, path: string }} doc */
+export const docKey = (doc) => (doc.id === undefined ? pickKey("file", doc.path) : pickKey("doc", doc.id));
+/** What a document is called by where a level's documents are told apart (`levelOrder`, a drop's `ref` and `under`): its file id, or its row's key while it has none */
+export const docRef = (doc) => doc.id ?? docKey(doc);
+/** The key of the row such a word names @param {string} ref */
+export const refKey = (ref) => (ref.startsWith("file:") ? ref : pickKey("doc", ref));
 
 /**
- * What a chosen row says of itself (state/selection.ts PickFact): its kind, its path, its name; why it is greyed; a link; a document's
+ * What a chosen row says of itself (state/selection.ts PickFact): its kind (a document with no file id yet a document's too), its path, its name; why it is greyed; a link; a document's
  * format; a page's folder of subpages (what goes with it). null for a row that is never chosen.
  * @param {TreeRow | undefined | null} row
  */
@@ -266,7 +283,7 @@ export function pickFact(row) {
   const kind = keyKind(row.key);
   if (!kind) return null;
   return {
-    kind, path: row.path, name: nameOf(row.path),
+    kind: row.kind === "doc" ? "doc" : kind, path: row.path, name: nameOf(row.path),
     ...(row.dim ? { dim: row.dim } : {}), ...(row.link ? { link: true } : {}), ...(row.kind === "doc" && row.format ? { format: row.format } : {}), ...(row.kids !== undefined ? { kids: row.kids } : {}),
   };
 }
@@ -283,8 +300,8 @@ export const END = "end";
  * What is dragged: the row pressed (its key, its path, whether it is a folder, a page's folder of subpages that goes with it), and
  * with a choice dragged together the choice's paths, chosen folders, pages' folders of subpages and the folders they are all in.
  * @typedef {{ dir: string, pos: "before" | "after" | "start" | "end" | "inside", ref?: string, spot: string, level: number, linePos?: "before" | "after", under?: string }} DropAt
- * Where a drop lands: into folder `dir` ("" the root), before or after `ref` (a document's file id, a folder's name) or first, last,
- * or anywhere (`inside`); `under`: as a subpage of that page (its file id); `spot` the row the line or the fill is drawn on (a key,
+ * Where a drop lands: into folder `dir` ("" the root), before or after `ref` (a document's file id, docRef's; a folder's name) or first, last,
+ * or anywhere (`inside`); `under`: as a subpage of that page (its file id, docRef's); `spot` the row the line or the fill is drawn on (a key,
  * HEAD or END), `level` how far in the line starts, `linePos` which edge of the spot it is drawn at.
  */
 
@@ -303,9 +320,11 @@ export const kidsDirOf = (path, format) => {
 /**
  * The model of a column's rows (`buildRows`): each row by its place and its key, the range of a Shift+click, the next row for ↑ ↓,
  * a row's rows above it, and where a drop lands.
+ * `unsettled`: a level of it waits for its empty folders to go (docs/folders.md "A level from its names").
  * @param {TreeRow[]} rows
+ * @param {{ unsettled?: boolean }} [facts]
  */
-export function createTreeModel(rows) {
+export function createTreeModel(rows, { unsettled = false } = {}) {
   /** @type {Map<string, number>} */
   const at = new Map();
   rows.forEach((row, index) => { if (!at.has(row.key)) at.set(row.key, index); });
@@ -324,8 +343,14 @@ export function createTreeModel(rows) {
     if (row.kind === "doc" && row.kids !== undefined && !pageRows.has(row.kids)) pageRows.set(row.kids, row);
     if (row.pick && !pathRows.has(row.path)) pathRows.set(row.path, row);
   }
+  /**
+   * The key a row has now: a document listed by its name (`file:<path>`) that has been registered since is found by the key it had (the
+   * focus, a choice, the row the scroll holds on to), at its path.
+   * @param {string} key
+   */
+  const keyNow = (key) => (at.has(key) || !key.startsWith("file:") ? key : pathRows.get(key.slice(5))?.key ?? key);
   /** @param {string} key */
-  const rowOf = (key) => { const index = at.get(key); return index === undefined ? undefined : rows[index]; };
+  const rowOf = (key) => { const index = at.get(keyNow(key)); return index === undefined ? undefined : rows[index]; };
   /**
    * The row a drop into folder `dir` is drawn on: its own row; a page's folder of subpages has none, it is the page's row (`data-kids`)
    * @param {string} dir
@@ -358,7 +383,7 @@ export function createTreeModel(rows) {
     const intoPage = (row) => {
       const dir = row.kids ?? kidsDirOf(row.path, row.format);
       if (dir === null || (many && row.kids === undefined) || there(dir) || held(dir) || held(row.path)) return null;
-      return { dir, pos: "inside", spot: row.key, level: row.depth, ...(many ? {} : { under: row.id }) };
+      return { dir, pos: "inside", spot: row.key, level: row.depth, ...(many ? {} : { under: docRef(row) }) };
     };
     /** @param {string} dir @returns {DropAt | null} */
     const into = (dir) => {
@@ -380,7 +405,7 @@ export function createTreeModel(rows) {
       if (ratio >= 0.25 && ratio <= 0.75) { const inside = intoPage(row); if (inside || !many) return inside; }
       if (drag.dir) return into(dir);
       if (ratio > 0.75 && row.expanded && row.kids !== undefined && !held(row.kids)) return { dir: row.kids, pos: "start", spot: row.key, level: depth + 1, linePos: "after" };
-      return { dir, pos: ratio < 0.5 ? "before" : "after", ref: row.id, spot: row.key, level: depth };
+      return { dir, pos: ratio < 0.5 ? "before" : "after", ref: docRef(row), spot: row.key, level: depth };
     }
     if (row.kind === "dir") {
       if (drag.dir && ratio < 0.25) return { dir, pos: "before", ref: row.name, spot: row.key, level: depth };
@@ -391,7 +416,7 @@ export function createTreeModel(rows) {
       }
       return into(path);
     }
-    if (!drag.dir) return { dir, pos: ratio < 0.5 ? "before" : "after", ref: row.id, spot: row.key, level: depth };
+    if (!drag.dir) return { dir, pos: ratio < 0.5 ? "before" : "after", ref: docRef(row), spot: row.key, level: depth };
     return into(dir);
   }
 
@@ -413,24 +438,26 @@ export function createTreeModel(rows) {
   return {
     rows,
     size: rows.length,
+    unsettled,
     /** @param {number} index */
     rowAt: (index) => rows[index],
     /** @param {string} key */
-    indexOf: (key) => at.get(key) ?? -1,
+    indexOf: (key) => at.get(keyNow(key)) ?? -1,
     row: rowOf,
+    keyNow,
     /** The first row that can be chosen at `path` @param {string} path */
     rowAtPath: (path) => pathRows.get(path),
     /** The keys that can be chosen, top to bottom */
     picks: () => picks,
     /** Where a key that can be chosen stands among them (-1: not shown) @param {string} key */
-    pickIndex: (key) => pickAt.get(key) ?? -1,
+    pickIndex: (key) => pickAt.get(keyNow(key)) ?? -1,
     /**
      * The keys from `from` to `to` among those that can be chosen, both in, top to bottom (selection.mjs rangeKeys: a `from` not shown
      * is no anchor, `to` alone; a `to` not shown, nothing). What a folded folder holds is never in it: it is no row.
      * @param {string | null} from
      * @param {string} to
      */
-    range: (from, to) => rangeKeys(picks, from, to),
+    range: (from, to) => rangeKeys(picks, from === null ? null : keyNow(from), keyNow(to)),
     /**
      * The keys of the rows `key` is drawn under, the nearest first
      * @param {string} key
@@ -446,7 +473,7 @@ export function createTreeModel(rows) {
      * @param {number} by
      */
     next: (key, by) => {
-      const index = pickAt.get(key);
+      const index = pickAt.get(keyNow(key));
       if (index === undefined) return null;
       return picks[index + by] ?? null;
     },
@@ -457,8 +484,8 @@ export function createTreeModel(rows) {
      * @param {string} to
      */
     holesBetween: (from, to) => {
-      const a = from === null ? -1 : at.get(from) ?? -1;
-      const b = at.get(to) ?? -1;
+      const a = from === null ? -1 : at.get(keyNow(from)) ?? -1;
+      const b = at.get(keyNow(to)) ?? -1;
       if (a < 0 || b < 0) return [];
       const out = [];
       for (let index = Math.min(a, b); index <= Math.max(a, b); index++) if (rows[index].kind === "hole") out.push(rows[index]);
@@ -474,7 +501,7 @@ export function createTreeModel(rows) {
      * @returns {{ key: string } | { hole: TreeRow } | null}
      */
     step: (key, by) => {
-      const index = at.get(key);
+      const index = at.get(keyNow(key));
       if (index === undefined) return null;
       for (let next = index + by; next >= 0 && next < rows.length; next += by) {
         const row = rows[next];
@@ -492,7 +519,7 @@ export function createTreeModel(rows) {
 /** @typedef {ReturnType<typeof createTreeModel>} TreeModel */
 
 /**
- * A folder/tree level's order as the server keeps it (folder/order: the documents' file ids, the folders' names, every one of the level:
+ * A folder/tree level's order as the server keeps it (folder/order: the documents' file ids, one with none yet by its row's key: docRef; the folders' names, every one of the level:
  * those 文档 does not draw too, a page's paired folder, assets/), to put a dragged row in. null for a level not read.
  * @param {DocumentsLevel | LevelPending | undefined} level
  * @returns {{ docs: string[], folders: string[] } | null}
@@ -501,7 +528,7 @@ export function levelOrder(level) {
   if (!isRead(level) || !("documents" in /** @type {object} */ (level))) return null;
   const read = /** @type {DocumentsLevel} */ (level);
   if (read.pages) return null; // read by pages (more than WINDOW_FROM rows): its order is the server's, a drag moves by its anchor
-  return { docs: read.documents.map((doc) => doc.id), folders: read.folders.map((folder) => folder.name) };
+  return { docs: read.documents.map(docRef), folders: read.folders.map((folder) => folder.name) };
 }
 
 // ---- a level read by pages, and the window that draws a long column (0.5.2, the file tree's ⑤; docs/workbench.md "Local folder columns") ----
@@ -513,10 +540,10 @@ export const LEVEL_PAGE = 200;
 /** Rows drawn above and below the ones in view */
 export const BUFFER = 8;
 
-/** A level's facts besides its rows, from an answer of folder/level: 文档's pending, subpages, coverage, extras; 全部文件's dim, cut, more */
+/** A level's facts besides its rows, from an answer of folder/level: 文档's pending, unsettled, subpages, coverage, extras; 全部文件's dim, cut, more */
 function levelHead(view, answer) {
   if (view === "documents") {
-    return { ...(answer.pending ? { pending: true } : {}), ...(answer.subpages === false ? { subpages: false } : {}), ...(answer.coverage ? { coverage: answer.coverage } : {}), ...(answer.extras ? { extras: answer.extras } : {}) };
+    return { ...(answer.pending ? { pending: true } : {}), ...(answer.unsettled ? { unsettled: true } : {}), ...(answer.subpages === false ? { subpages: false } : {}), ...(answer.coverage ? { coverage: answer.coverage } : {}), ...(answer.extras ? { extras: answer.extras } : {}) };
   }
   return { ...(answer.dim ? { dim: answer.dim } : {}), cut: answer.cut ?? 0, ...(answer.more ? { more: true } : {}) };
 }
@@ -541,8 +568,8 @@ function levelLists(view, slots) {
   for (const doc of items) if (doc.kids) folders.push({ name: nameOf(doc.kids.dir), path: doc.kids.dir, count: doc.kids.count, paired: true, ...(doc.kids.partial ? { partial: true } : {}) });
   return { folders, documents: items, ...(files.length ? { files } : {}) };
 }
-/** The documents among slots (what the workspace learns: 文档's documents, 全部文件's files the registry knows) */
-const slotDocs = (view, slots) => slots.flatMap((slot) => (slot === undefined || slot.kind === "dir" ? [] : view === "documents" ? (slot.kind === "doc" ? [slot.item] : []) : slot.item.doc ? [slot.item.doc] : []));
+/** The documents among slots (what the workspace learns: 文档's documents, 全部文件's files the registry knows; none by its name alone) */
+const slotDocs = (view, slots) => slots.flatMap((slot) => (slot === undefined || slot.kind === "dir" ? [] : view === "documents" ? (slot.kind === "doc" && slot.item.id !== undefined ? [slot.item] : []) : slot.item.doc ? [slot.item.doc] : []));
 
 /**
  * An answer of folder/level (`answer`: its version, total, start, rows and the level's facts) put into what the column has read of
@@ -605,13 +632,24 @@ export function pagesWanted(pages, from, to) {
   return out;
 }
 
-/** How many rows a column draws (a hole as many as it stands for; a row it does not draw, `drawn`, none) */
-export const rowCount = (rows) => rows.reduce((count, row) => count + (row.kind === "hole" ? row.span ?? 0 : drawn(row) ? 1 : 0), 0);
+/**
+ * The pages of a level (their starts) that hold a document listed by its name alone: it gets its file id with the level's version
+ * unmoved, so a page read before that and not in view when the folder said so is read again as it comes into view (0.5.4).
+ * @param {LevelPages | undefined} pages
+ */
+export function namelessPages(pages) {
+  const out = new Set();
+  pages?.rows.forEach((slot, at) => { if (slot?.kind === "doc" && slot.item.id === undefined) out.add(Math.floor(at / LEVEL_PAGE) * LEVEL_PAGE); });
+  return [...out];
+}
+
+/** How many rows a column draws (a hole as many as it stands for) */
+export const rowCount = (rows) => rows.reduce((count, row) => count + (row.kind === "hole" ? row.span ?? 0 : 1), 0);
 
 /**
  * Where each row of a column starts, in px from the column's top, and the column's height (the last entry): a row `pitch` high (a
  * row's height and the 1px under it, measured on the page: the sidebar's density changes it), a hole as many of those as it stands
- * for, a note or a database row its own height as measured (`heights` by key; `guess` for one not measured yet), a row not drawn none.
+ * for, a note or a database row its own height as measured (`heights` by key; `guess` for one not measured yet).
  * @param {TreeRow[]} rows
  * @param {number} pitch
  * @param {ReadonlyMap<string, number>} [heights]
@@ -623,7 +661,7 @@ export function rowTops(rows, pitch, heights = new Map(), guess = pitch) {
   for (let index = 0; index < rows.length; index++) {
     tops[index] = y;
     const row = rows[index];
-    y += row.kind === "hole" ? (row.span ?? 0) * pitch : !drawn(row) ? 0 : row.kind === "note" || row.kind === "db" ? heights.get(row.key) ?? guess : pitch;
+    y += row.kind === "hole" ? (row.span ?? 0) * pitch : row.kind === "note" || row.kind === "db" ? heights.get(row.key) ?? guess : pitch;
   }
   tops[rows.length] = y;
   return tops;
@@ -639,6 +677,33 @@ function rowAtY(tops, size, y) {
     else hi = mid;
   }
   return lo;
+}
+
+/** At most how many rows hold a column's place (anchorsFrom) */
+export const ANCHORS_MOST = 64;
+/**
+ * The rows that hold a column's place while others come and go (src/workbench/app/features/sidebar/columnWindow.ts): those in view from
+ * the top down, then the nearest ones below and above in turn, each with where the view's top is from its own (`delta`): the first of
+ * them still there is put back where it stood. More than the one on top (0.5.4): that one may be an empty folder, gone with the others
+ * once its level settles. None with the column's top in view; a hole (rows not read) holds nothing.
+ * @param {{ rows: TreeRow[], tops: Float64Array, top: number, height: number }} input
+ */
+export function anchorsFrom({ rows, tops, top, height }) {
+  /** @type {{ key: string, parent: string, pick: boolean, delta: number }[]} */
+  const out = [];
+  if (top <= 0) return out;
+  const add = (index) => {
+    const row = rows[index];
+    if (row.kind !== "hole" && tops[index + 1] > tops[index]) out.push({ key: row.key, parent: row.parent, pick: Boolean(row.pick), delta: top - tops[index] });
+  };
+  let below = rowAtY(tops, rows.length, top);
+  let above = below - 1;
+  while (below < rows.length && tops[below] < top + height && out.length < ANCHORS_MOST) add(below++);
+  while (out.length < ANCHORS_MOST && (below < rows.length || above >= 0)) {
+    if (below < rows.length) add(below++);
+    if (above >= 0 && out.length < ANCHORS_MOST) add(above--);
+  }
+  return out;
 }
 
 /**
@@ -657,7 +722,7 @@ export function columnWindow({ rows, tops, pitch, top, height, buffer = BUFFER, 
   const total = tops[rows.length];
   // (a hole here too each of its rows: a level by pages in a column of this many rows or fewer, one that came down to them or whose rows
   // are being moved to the bin, its rows not read yet drawn as waiting and their pages asked for, never nothing: the review of 052-ft4-window)
-  if (rowCount(rows) <= WINDOW_FROM) return { windowed: false, from: 0, to: total, units: rows.flatMap((row, index) => (!drawn(row) ? [] : row.kind === "hole" ? Array.from({ length: row.span ?? 0 }, (_, slot) => ({ index, slot })) : [{ index }])) };
+  if (rowCount(rows) <= WINDOW_FROM) return { windowed: false, from: 0, to: total, units: rows.flatMap((row, index) => (row.kind === "hole" ? Array.from({ length: row.span ?? 0 }, (_, slot) => ({ index, slot })) : [{ index }])) };
   // In whole rows from the first in view: as many as the box holds (a row cut at the bottom is in the buffer), so that a box 21 rows high
   // draws 21 + 2 × BUFFER wherever it is scrolled to
   const first = Math.floor(top / pitch);
@@ -667,7 +732,7 @@ export function columnWindow({ rows, tops, pitch, top, height, buffer = BUFFER, 
   const inBand = new Set();
   for (let index = rowAtY(tops, rows.length, from); index < rows.length && tops[index] < to; index++) {
     const row = rows[index];
-    if (!drawn(row) || tops[index + 1] === tops[index]) continue;
+    if (tops[index + 1] === tops[index]) continue;
     inBand.add(index);
     if (row.kind !== "hole") { units.push({ index }); continue; }
     const first = Math.max(0, Math.floor((from - tops[index]) / pitch));
@@ -676,7 +741,7 @@ export function columnWindow({ rows, tops, pitch, top, height, buffer = BUFFER, 
   }
   // The pinned rows in their places among the others (top to bottom, as the page's order is): a row kept while the band moves onto it
   // stays where it stood among the elements, never moved in the page (a move takes the focus away from what is in it: a rename's field)
-  const kept = [...new Set(pinned)].filter((index) => index >= 0 && index < rows.length && !inBand.has(index) && rows[index].kind !== "hole" && drawn(rows[index])).sort((a, b) => a - b);
+  const kept = [...new Set(pinned)].filter((index) => index >= 0 && index < rows.length && !inBand.has(index) && rows[index].kind !== "hole").sort((a, b) => a - b);
   if (!kept.length) return { windowed: true, from, to, units };
   const above = kept.filter((index) => !units.length || index < units[0].index).map((index) => ({ index, pinned: true }));
   const below = kept.filter((index) => units.length && index > units[0].index).map((index) => ({ index, pinned: true }));

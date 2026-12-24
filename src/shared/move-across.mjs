@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { moveNoReplace } from "./files.mjs";
+import { UNSAID, lookIn } from "./there.mjs";
 
 const BUSY = ["EPERM", "EBUSY", "EACCES"];
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -19,9 +20,9 @@ export async function moveWithin(from, to) {
 }
 
 // What the entry at `file` is: its kind, its volume and inode (what tells it from another made at its path), a file's size
-// and time to the ns (what tells it was written since). Null for nothing there.
+// and time to the ns (what tells it was written since). Null for nothing there; one the disk does not say of now throws (UNSAID).
 async function entryAt(file) {
-  const stat = await fs.lstat(file, { bigint: true }).catch(() => null);
+  const stat = await lookIn(file, { bigint: true });
   if (!stat) return null;
   const kind = stat.isDirectory() ? "d" : stat.isSymbolicLink() ? "l" : "f"; // a folder, a link, a file
   return { kind, dev: stat.dev, ino: stat.ino, size: kind === "d" ? 0n : stat.size, time: kind === "d" ? 0n : stat.mtimeNs };
@@ -129,8 +130,12 @@ export async function moveAcross(from, to, { noReplace = false, sweepBeside } = 
   for (const relative of [...tree.keys()].sort((a, b) => b.length - a.length)) {
     const target = relative ? path.join(from, relative) : from;
     const was = tree.get(relative);
-    const now = await entryAt(target);
+    const now = await entryAt(target).catch(() => UNSAID);
     if (!now) continue; // gone meanwhile: nothing to take
+    if (now === UNSAID) {
+      left.push(relative); // not to be said now: there, for all that is known
+      continue;
+    }
     if (!sameEntry(was, now)) {
       left.push(relative); // another one at its path now, or written since: left where it is
       changed = true;

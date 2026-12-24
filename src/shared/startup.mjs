@@ -55,6 +55,18 @@ export function inTemporaryFolder(file, temporary = os.tmpdir(), platform = proc
   return relative === "" || (relative.split(path.sep)[0] !== ".." && !path.isAbsolute(relative));
 }
 
+/**
+ * The home folder the environment names (USERPROFILE, HOME: os.homedir()) when it is not the one the system knows of the account
+ * that is signed in (os.userInfo, which no variable changes); null when they are one folder, or the system names none. A program
+ * given another home is a trial of Gallery, wherever its folders are, and the login item is the account's, not that home's.
+ */
+export function borrowedHome({ home = os.homedir(), account, platform = process.platform } = {}) {
+  if (account === undefined) try { account = os.userInfo().homedir; } catch { account = null; }
+  if (!home || !account) return null;
+  const fold = value => platform === "linux" ? value : value.toLowerCase();
+  return fold(realPath(home)) === fold(realPath(account)) ? null : home;
+}
+
 /** A Windows command line split into its arguments as a program's C runtime reads it (the reverse of `quoted` above). */
 export function argvOf(line) {
   const args = [];
@@ -97,7 +109,7 @@ export function launchedBy({ script = null, plist = null }) {
  * Whether this Gallery may register the login item: an installed release (`release`) that is the desktop app's
  * (`distribution` "desktop") or a global npm install (`root`, its package's folder, <prefix>/node_modules/@heycys/gallery, not
  * in npm's npx cache), unless GALLERY_NO_AUTOSTART=1. A source checkout, an npx run and a release elsewhere never do. (createStartup
- * adds one more: never the real names for a data folder or launcher in the system's temporary folder.)
+ * adds two more: never the real names for a data folder or launcher in the system's temporary folder, nor with a borrowed home.)
  */
 export function startupAvailable({ release: built = release, distribution = here, root = packageRoot, env = process.env } = {}) {
   return Boolean(built) && (distribution === "desktop" || (/[\\/]node_modules[\\/]@heycys[\\/]gallery$/.test(root) && !/(?:^|[\\/])_npx[\\/]/.test(root))) && env.GALLERY_NO_AUTOSTART !== "1";
@@ -119,16 +131,16 @@ export function startupNode({ distribution = here, root = packageRoot, platform 
 // runs a desktop app still there (`installed`: ./distribution.mjs desktopInstalled) as it is, so that the two never write it
 // back and forth; and the desktop app's uninstaller takes away the item that runs it (unregister, gallery startup unregister),
 // after which the npm package's next service writes its own again (the user's choice being on).
-// Two things keep a test (or a probe) from ever touching the real item (the one it did once: a measuring script's installed package
-// and temporary data folder made the person's login item point to a folder that was gone): GALLERY_NO_AUTOSTART=1, which every test
+// Three things keep a test (or a probe) from ever touching the real item (it did twice: an installed package tried with folders of its
+// own made the person's login item point to a folder that was gone, so that Gallery did not start with the computer): GALLERY_NO_AUTOSTART=1, which every test
 // sets, and, for the one that forgot, the default names are never written for a data folder or launcher in the system's temporary
-// folder (`blocked`: nothing registered, changed or taken away, one warning line, the status says not available; a login item
+// folder, nor by a Gallery whose home is not the signed-in account's (borrowedHome: a trial kept anywhere else) (`blocked`: nothing registered, changed or taken away, one warning line, the status says not available; a login item
 // that points there is never what a person wants). A test that must try the real thing gives the item a name of its own
 // (GALLERY_AUTOSTART_NAME=GalleryTest-<anything>, autostartName), which is never turned away and is the only name it touches.
 export function createStartup({ platform = process.platform, home = os.homedir(), data = serviceLocation().data,
   workspace = defaultFolderPath(), distribution = here, node = startupNode({ distribution, platform }), cli = launcherFile,
   env = process.env, available = startupAvailable({ distribution, env }),
-  installed = desktopInstalled, temporary = os.tmpdir(), warn = line => console.warn(line),
+  installed = desktopInstalled, temporary = os.tmpdir(), borrowed = borrowedHome({ platform }), warn = line => console.warn(line),
   run = (program, args) => execute(program, args, { windowsHide: true, timeout: 10000 }) } = {}) {
   // Cellar upgrades remove the versioned executable recorded by process.execPath.
   if (platform === "darwin") {
@@ -141,13 +153,15 @@ export function createStartup({ platform = process.platform, home = os.homedir()
   const testName = autostartName(env);
   const NAME = testName ?? DEFAULT_NAME, LABEL = testName ?? DEFAULT_LABEL;
   const inside = testName ? undefined : [data, cli].find(file => inTemporaryFolder(file, temporary, platform));
-  const blocked = inside !== undefined, usable = available && !blocked;
+  const lent = testName ? null : borrowed;
+  const blocked = inside !== undefined || Boolean(lent), usable = available && !blocked;
+  const why = inside !== undefined ? `${inside} is in the temporary folder (${temporary})` : `${lent} is not the home folder of the account that is signed in`;
   let warned = false;
   // The one line said when a Gallery that would have registered the item is turned away (once for this one).
   const warnBlocked = () => {
     if (warned) return;
     warned = true;
-    warn(`[gallery] login startup: not registered, ${inside} is in the temporary folder (${temporary}); a login item that points there is never wanted. Nothing was changed.`);
+    warn(`[gallery] login startup: not registered, ${why}; a login item of such a Gallery is never wanted. Nothing was changed.`);
   };
   const settings = path.join(data, "startup.json");
   const script = path.join(data, "startup.js");
@@ -243,7 +257,7 @@ export function createStartup({ platform = process.platform, home = os.homedir()
     }),
     set: enabled => serial(async () => {
       if (typeof enabled !== "boolean") throw new Error("enabled must be a boolean");
-      if (supported && available && blocked) throw new Error(`Autostart is not registered for ${inside}: it is in the temporary folder, where a login item is never wanted`);
+      if (supported && available && blocked) throw new Error(`Autostart is not registered: ${why}, and a login item of such a Gallery is never wanted`);
       if (!supported || !available) throw new Error("Autostart requires an installed Gallery package on Windows or macOS");
       const { text, value } = await config();
       await fs.mkdir(data, { recursive: true });

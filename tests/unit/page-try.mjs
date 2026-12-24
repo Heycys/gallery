@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away as the process ends: a server stopped a moment ago may still hold files.db)
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -39,7 +39,7 @@ import { findBrowser } from "../../src/transfer/browser.mjs";
 // the same places (the server it finds), put back at the end.
 const run = promisify(execFile);
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-page-try-"));
+const root = removedAtExit(fs.mkdtempSync(path.join(os.tmpdir(), "gallery-page-try-")));
 const workspace = path.join(root, "workspace");
 const placesBefore = { assets: process.env.GALLERY_ASSETS_DIR, data: process.env.GALLERY_DATA_DIR };
 process.env.GALLERY_ASSETS_DIR = workspace;
@@ -311,6 +311,5 @@ try {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 console.log(!browser ? "Checked nothing of gallery page try and check: no Chrome, Edge or Chromium on this machine." : "Checked gallery page try and gallery page check in a browser: a note's words typed through an input method, one write of its data part undone by the page's own Ctrl+Z and read back; a habit's steps, two writes and two Ctrl+Z; a press kept with --keep, every other card as it was; page.html never written by a trial on a scratch copy and no copy left; a block whose press moves another card, named, exit 1; a card the page has not and a selector that finds nothing, exit 2; a page checked as it is (six pictures, its changes since the page service's kept version, kept as the baseline), a data part written since (its lines, against the last check, none of it the user's), a card a reader moved since through the page service (marked the user's own), and a page with a script, cards sharing cells, a picture not there and content that does not fit, each at its line; and the look on a page of its own, waiting for the workspace's answers (a card drawn after one pictured drawn) and saying of a card whose read is never answered that its picture shows it before it drew what it reads (a note, no failure).");

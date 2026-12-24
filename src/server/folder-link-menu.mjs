@@ -376,6 +376,8 @@ export function createLinkMenu(deps) {
     // The note the link names now (made meanwhile, elsewhere in the vault): opened, none made.
     const [status, body] = await deps.resolve(from, { wiki: written }).catch(() => [500, null]);
     if (status === 200 && body?.kind === "doc" && body.doc?.id) return [200, { ok: true, exists: body.doc.id }];
+    // The folder still being read: the note may be there, none made beside it (resolve's "reading").
+    if (body?.reason === "reading") return refused("reading", "文件夹还在读取，稍后再试");
     const parts = written.replace(MARKDOWN, "").split("/");
     const leaf = parts.pop().trim();
     // A file of another ending (资料.pdf, 数据.csv): no note is made for it (Obsidian makes notes alone).

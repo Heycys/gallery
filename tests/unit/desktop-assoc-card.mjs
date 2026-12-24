@@ -141,6 +141,10 @@ assert.deepEqual(win.exts[".markdown"], { type: ".markdown", app: null, offered:
 assert.deepEqual(win.exts[".csv"].app, { name: "Gallery", gallery: true }, "a default that is one of Gallery's identifiers");
 assert.deepEqual(win.exts[".json"].app, { name: "jsonfile", gallery: false }, "no name: the identifier's");
 assert.deepEqual(win.exts[".tsv"].app, { name: "Gallery", gallery: true }, "a choice of this very Gallery.exe (选择其他应用): the same file whatever the case and slashes");
+for (const [chosen, gallery] of [["d:/program files/gallery//GalleryOpen.EXE", true], ["D:\\elsewhere\\GalleryOpen.exe", false], ["D:\\Program Files\\Gallery\\Other.exe", false]]) {
+  const answer = assoc.readWindowsAnswer(JSON.stringify([{ ext: ".tsv", name: "x", id: "Applications\\x.exe", exe: chosen, offered: true }]), { exts: allExts, exe: "D:\\Program Files\\Gallery\\Gallery.exe" });
+  assert.equal(answer.exts[".tsv"].app.gallery, gallery, `a choice of ${chosen}: ${gallery ? "the launcher beside this Gallery.exe is Gallery" : "another program"}`);
+}
 assert.equal(win.exts[".txt"].app.name.length, 120, "a long name is cut, its control characters gone");
 assert.equal(win.exts[".txt"].offered, null, "an offered that is no boolean is unknown");
 assert.deepEqual(win.exts[".yaml"], { type: ".yaml", app: null, offered: null }, "one the answer does not have: nothing known");

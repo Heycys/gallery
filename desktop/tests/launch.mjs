@@ -128,6 +128,8 @@ export function appEnvironment(roots, { port, more = {} }) {
     ...process.env,
     GALLERY_DATA_DIR: roots.data, GALLERY_ASSETS_DIR: roots.assets, GALLERY_DEFAULT_WORKSPACE: roots.docs, GALLERY_SYSTEM_TRASH: roots.trash,
     HOME: roots.home, USERPROFILE: roots.home,
+    // Its own gallery update --sync-skills at a first start (main/index.cjs) finds no skill of this machine's user, nor another copy.
+    GALLERY_INSTALLS_HOME: roots.home,
     GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_WELCOME: "1", GALLERY_LANGUAGE: "zh",
     GALLERY_DESKTOP_TEST: "1", GALLERY_UPDATE_FEED: "http://127.0.0.1:9",
     ...more,
@@ -137,10 +139,10 @@ export function appEnvironment(roots, { port, more = {} }) {
 }
 
 /**
- * The app, started hidden: resolves once its workbench is usable (the sidebar drawn) to { app ({ pid, exited }), browser, page }.
- * `started` collects the process numbers to end.
+ * The app, started hidden: resolves once its workbench is usable (the sidebar drawn; `usable`: another selector, for a start that
+ * opens the small window alone, which has none) to { app ({ pid, exited }), browser, page }. `started` collects the process numbers to end.
  */
-export async function launch({ app: { program, programArgs }, env, debugPort, origin, args = [], logFile, started, label }) {
+export async function launch({ app: { program, programArgs }, env, debugPort, origin, args = [], logFile, started, label, usable = ".sb-inner" }) {
   const logText = () => { try { return fs.readFileSync(logFile, "utf8"); } catch { return ""; } };
   const loaded = () => logText().split("\n").filter((line) => line.includes(`did-finish-load: ${origin}`)).length;
   const before = loaded();
@@ -161,7 +163,7 @@ export async function launch({ app: { program, programArgs }, env, debugPort, or
   for (const until = clock() + 30_000; clock() < until && !page && !app.exited; await sleep(50)) {
     for (const each of await browser.pages()) {
       if (!each.url().startsWith(origin)) continue;
-      if (await each.evaluate(() => Boolean(document.querySelector(".sb-inner"))).catch(() => false)) page = each;
+      if (await each.evaluate((usable) => Boolean(document.querySelector(usable)), usable).catch(() => false)) page = each;
     }
   }
   if (!page) throw new Error(`${label}: no workbench (${(await browser.pages()).map((each) => each.url().slice(0, 60)).join(", ")})\n${logText().split("\n").slice(-15).join("\n")}`);

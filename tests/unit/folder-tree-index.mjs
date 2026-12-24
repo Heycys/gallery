@@ -6,17 +6,18 @@ import path from "node:path";
 // ② of the file tree's plan (0.5.2; docs/folders.md "The tree's index"): the column's tree kept by parent.
 //   1. the index alone (src/server/folder-tree-index.mjs createTreeIndex): a level's documents and folders, the counts (assets/ passed
 //      over), an old Gallery document listed at its folder, the folders made, a format hidden; `revision` (a level's members: not a
-//      count below it), `dirsSince` (the levels a change touched, the ones above for their counts), `rebuild` against `sync`;
+//      count below it), `dirsSince` (the levels a change touched, the ones above for their counts), the first making quiet;
 //   2. the same against 0.5.1's rules copied here (the oracle: tree()'s level and counts, shownFolders/recordFolders' folders), ten seeds
 //      of 200 random steps (a record come, gone, renamed, moved, of another format, put last; a format hidden or shown; a folder made or
-//      forgotten; now and then made again from nothing): every level the same, in the same order, and every level whose answer changed
-//      among those dirsSince names;
+//      forgotten), each step's changes alone taken in (0.5.4): every level the same, in the same order (by path now), nothing kept
+//      that one made anew has not, and every level whose answer changed among those dirsSince names; the feed's own steps, the many
+//      and the rules in pieces, are folder-tree-feed.mjs's;
 //   3. the listing's notes (ListingMap): a set of the same value, a delete of no key, a key deleted and set again as it was are no change;
 //      replaceAll notes what differs alone, in the new order; let go past its bound (null);
 //   4. the event's words (src/shared/folder-events.mjs): written and read back, too many levels none, a word not read none;
 //   5. the registry's structure (src/server/file-registry.mjs): a record come, moved, gone counts; evidence alone does not; another
 //      process's write of the shard read again counts;
-//   6. a folder's runtime: a level asked again with nothing changed reads no record (the registry's records() not called), a batch tells
+//   6. a folder's runtime: a level asked again reads no record but those that changed (the registry's records() never called), a batch tells
 //      the levels it changed (onTree's `dirs`: its own and those above it, not a level beside it; a change of the records no word
 //      told, the registry's first, named by the next word too: the review of ②), a drag's order its level alone, an
 //      icon its row's level; the folders the routes check by are the index's (a record a read did not reach keeps its folder's row).
@@ -31,7 +32,7 @@ const parentOf = (relative) => (relative.includes("/") ? relative.slice(0, relat
 
 // ---------- 0.5.1's rules (the oracle): folder-runtime.mjs tree(), recordFolders()/shownFolders() as they were ----------
 function oracle(records, made, listed) {
-  const shown = records.filter(listed);
+  const shown = records.filter(listed).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const folders = foldersHolding([...shown.map((doc) => listedPath(doc.path, doc.format)), ...made.map((dir) => `${dir}/-`)]);
   const counts = new Map();
   for (const doc of shown) {
@@ -55,6 +56,18 @@ const indexLevel = (index, dir) => ({
   folders: index.foldersIn(dir).sort().map((folder) => `${folder}=${index.count(folder)}`),
 });
 
+// What a feed does for an index (./folder-tree-feed.mjs's): of `records` those that are others than the last time (or that the rule lists
+// otherwise now) taken in, and the folders made.
+const follow = (index) => {
+  let last = new Map();
+  return (records, made) => {
+    const now = new Map(records.map((doc) => [doc.id, doc]));
+    const changed = [...new Set([...last.keys(), ...now.keys()])].filter((id) => JSON.stringify(last.get(id)) !== JSON.stringify(now.get(id)) || index.differs(id, now.get(id) ?? null));
+    last = now;
+    return index.take(changed, (id) => now.get(id) ?? null, made);
+  };
+};
+
 // ---------- 1. the index alone ----------
 {
   const hidden = new Set();
@@ -67,9 +80,10 @@ const indexLevel = (index, dir) => ({
     { id: "e", path: "Old/doc.html", format: "gallery-legacy" },
     { id: "f", path: "Data/rows.csv", format: "csv" },
   ];
-  let told = index.rebuild(records, ["Made/inner"]);
-  assert.ok(told.changed, "the first making is a change");
-  assert.deepEqual(index.docsIn("").map((doc) => doc.id), ["a", "e"], "the root: its document and the old Gallery document listed at its folder");
+  const sync = follow(index);
+  let told = sync(records, ["Made/inner"]);
+  assert.ok(told.changed, "the first records are a change");
+  assert.deepEqual(index.docsIn("").map((doc) => doc.id), ["e", "a"], "the root: its document and the old Gallery document listed at its folder");
   assert.deepEqual(index.foldersIn("").sort(), ["Data", "Made", "Notes"], "the root's folders: those holding a document, and the one made above the made folder");
   assert.equal(index.has("Old"), false, "an old Gallery document's folder is its row, no folder of the column");
   assert.equal(index.count("Notes"), 2, "a folder's count: every depth, none in assets/");
@@ -83,7 +97,7 @@ const indexLevel = (index, dir) => ({
   // A level's members changed: its revision; a count below it alone: none.
   const before = { root: index.revision(""), notes: index.revision("Notes"), deep: index.revision("Notes/deep") };
   let mark = index.version;
-  told = index.sync([...records, { id: "g", path: "Notes/deep/three.md", format: "markdown" }], ["Made/inner"]);
+  told = sync([...records, { id: "g", path: "Notes/deep/three.md", format: "markdown" }], ["Made/inner"]);
   assert.ok(told.changed);
   assert.equal(index.revision("Notes/deep"), before.deep + 1, "a document come: its level's revision");
   assert.equal(index.revision("Notes"), before.notes, "a count changed below a level: not its revision");
@@ -92,9 +106,9 @@ const indexLevel = (index, dir) => ({
   assert.deepEqual([...told.dirs].sort(), ["", "Notes", "Notes/deep"]);
   assert.equal(index.count("Notes"), 3);
 
-  // Nothing changed: no change, no level.
+  // Nothing changed: no change, no level (every record said again as it was, too).
   mark = index.version;
-  told = index.sync([...records, { id: "g", path: "Notes/deep/three.md", format: "markdown" }], ["Made/inner"]);
+  told = index.take(records.map((doc) => doc.id), (id) => ({ ...records.find((doc) => doc.id === id) }), ["Made/inner"]);
   assert.equal(told.changed, false, "the same records: nothing changed");
   assert.equal(index.version, mark);
   assert.equal(index.dirsSince(mark).size, 0);
@@ -103,7 +117,8 @@ const indexLevel = (index, dir) => ({
   hidden.add("csv");
   mark = index.version;
   const rootBefore = index.revision("");
-  index.sync([...records, { id: "g", path: "Notes/deep/three.md", format: "markdown" }], ["Made/inner"]);
+  assert.ok(index.differs("f", records[5]) && !index.differs("a", records[0]) && index.differs("a", null) && !index.differs("none", null), "whom the rule lists otherwise now: found by differs");
+  sync([...records, { id: "g", path: "Notes/deep/three.md", format: "markdown" }], ["Made/inner"]);
   assert.equal(index.has("Data"), false, "a folder of a hidden format's documents alone is not listed");
   assert.equal(index.revision(""), rootBefore + 1, "a folder gone from a level: its revision");
   assert.ok(index.dirsSince(mark).has("Data") && index.dirsSince(mark).has(""), "the gone folder's own level and its parent's marked");
@@ -114,27 +129,26 @@ const indexLevel = (index, dir) => ({
   hidden.clear();
   const renamed = records.map((doc) => (doc.id === "b" ? { ...doc, path: "Elsewhere/one.md" } : doc));
   mark = index.version;
-  index.sync(renamed, []);
+  sync(renamed, []);
   assert.ok(!index.has("Made") && index.has("Elsewhere") && index.count("Notes") === 1);
   const dirs = index.dirsSince(mark);
   for (const dir of ["", "Notes", "Elsewhere", "Made", "Made/inner", "Data"]) assert.ok(dirs.has(dir), `${dir || "the root"} marked`);
 
-  // Made again from nothing: the same answers; what it differs by marked.
+  // Made anew: the same answers. Quiet (the first making: nobody read anything before it): no level marked, its version none's.
   const again = createTreeIndex({ listedPath, parentOf });
-  again.sync(renamed, []);
-  for (const dir of ["", "Notes", "Elsewhere", "Notes/deep", "Data"]) assert.deepEqual(indexLevel(again, dir), indexLevel(index, dir), `sync and rebuild agree at ${dir || "the root"}`);
-  mark = index.version;
-  told = index.rebuild(renamed, []);
-  assert.equal(told.changed, false, "a rebuild of what it had: no change");
-  told = index.rebuild(renamed.filter((doc) => doc.id !== "c"), []);
-  assert.ok(told.changed && told.dirs.has("Notes/deep") && told.dirs.has("Notes") && told.dirs.has(""), "a rebuild marks what it differs by");
+  again.take(renamed.map((doc) => doc.id), (id) => renamed.find((doc) => doc.id === id), [], { quiet: true });
+  assert.equal(again.version, 0);
+  assert.deepEqual([...again.dirsSince(0)], []);
+  for (const dir of ["", "Notes", "Elsewhere", "Notes/deep", "Data"]) assert.deepEqual(indexLevel(again, dir), indexLevel(index, dir), `one made anew agrees at ${dir || "the root"}`);
+  assert.equal(index.kept, again.kept, "nothing kept of the folders gone");
+  told = sync(renamed.filter((doc) => doc.id !== "c"), []);
+  assert.ok(told.changed && told.dirs.has("Notes/deep") && told.dirs.has("Notes") && told.dirs.has(""), "a document gone: its level and those above it");
   assert.equal(index.has("Notes/deep"), false);
 
-  // The records' order kept within a level (two names the level sorts as one keep it).
+  // A level's documents by their paths, whatever order they came in (two names the level sorts as one keep it).
   const ordered = createTreeIndex({ listedPath, parentOf });
-  ordered.sync([{ id: "x", path: "b.md", format: "markdown" }, { id: "y", path: "a.md", format: "markdown" }], []);
-  ordered.sync([{ id: "y", path: "a.md", format: "markdown" }, { id: "x", path: "b.md", format: "markdown" }], []);
-  assert.deepEqual(ordered.docsIn("").map((doc) => doc.id), ["y", "x"], "the records' order now, not the order they came in");
+  follow(ordered)([{ id: "x", path: "b.md", format: "markdown" }, { id: "y", path: "a.md", format: "markdown" }], []);
+  assert.deepEqual(ordered.docsIn("").map((doc) => doc.id), ["y", "x"]);
 }
 
 // ---------- 2. against 0.5.1's rules, random steps ----------
@@ -167,11 +181,9 @@ const indexLevel = (index, dir) => ({
     let records = [];
     let made = new Set();
     let next = 0;
-    const take = (alsoRebuild) => {
-      const copies = records.map((doc) => ({ ...doc }));
-      return alsoRebuild ? index.rebuild(copies, [...made]) : index.sync(copies, [...made]);
-    };
-    take(true);
+    const sync = follow(index);
+    const take = () => sync(records.map((doc) => ({ ...doc })), [...made]);
+    take();
     const allDirs = () => {
       const dirs = new Set([""]);
       for (const doc of records) for (let at = parentOf(listedPath(doc.path, doc.format)); ; at = parentOf(at)) { dirs.add(at); if (!at) break; }
@@ -203,7 +215,7 @@ const indexLevel = (index, dir) => ({
         else hidden.add(format);
       } else if (kind < 0.92) made.add(someDir());
       else if (made.size) made.delete(pick([...made]));
-      take(random() < 0.1);
+      take();
       steps++;
       const now = oracle(records, [...made], listed);
       assert.deepEqual([...index.folders()].sort(), [...now.folders].sort(), `seed ${seed} step ${step}: the folders`);
@@ -214,6 +226,11 @@ const indexLevel = (index, dir) => ({
         // Changed as the column shows it (its rows sorted by name: the records' order alone is no change of it).
         const shown = (answer) => JSON.stringify({ docs: [...answer.docs].sort(), folders: answer.folders });
         if (touched && shown(level) !== shown(was.level(dir))) assert.ok(touched.has(dir), `seed ${seed} step ${step}: level "${dir}" changed, so it is among the levels told`);
+      }
+      if (step % 20 === 19) {
+        const anew = createTreeIndex({ listedPath, parentOf, listed });
+        follow(anew)(records, [...made]);
+        assert.deepEqual([index.kept, index.size], [anew.kept, anew.size], `seed ${seed} step ${step}: nothing kept that one made anew has not`);
       }
     }
   }
@@ -238,19 +255,65 @@ const indexLevel = (index, dir) => ({
   assert.deepEqual([...docs.changedSince(mark)].sort(), ["a.md", "d.md"]);
   docs.forget();
   mark = docs.version;
-  docs.replaceAll([["d.md", "markdown"], ["a.md", "web-html"], ["e.md", "markdown"]]);
+  await docs.replaceAll(new Map([["d.md", "markdown"], ["a.md", "web-html"], ["e.md", "markdown"]]));
   assert.deepEqual([...docs.changedSince(mark)].sort(), ["b/c.md", "e.md"], "a whole read: what differs alone");
   assert.deepEqual([...docs.keys()], ["d.md", "a.md", "e.md"], "in the read's order");
   mark = docs.version;
-  docs.replaceAll([["d.md", "markdown"], ["a.md", "web-html"], ["e.md", "markdown"]]);
+  await docs.replaceAll(new Map([["d.md", "markdown"], ["a.md", "web-html"], ["e.md", "markdown"]]));
   assert.equal(docs.version, mark, "a read that found what it held: nothing");
+  // In pieces (0.5.4): nothing of it seen before it is made so at once; changed meanwhile (a new document's): gone over again.
+  {
+    const some = new ListingMap();
+    for (let n = 0; n < 6; n++) some.set(`n${n}.md`, "markdown");
+    const from = some.version;
+    let turns = 0;
+    const seen = [];
+    await some.replaceAll(new Map([["n5.md", "markdown"], ["n1.md", "csv"], ["new.md", "markdown"]]), { due: () => true, taken: async () => {
+      seen.push([...some.keys()].join());
+      if (turns++ === 4) some.set("meanwhile.md", "markdown");
+    } });
+    assert.ok(turns > 9, "a turn given between, and gone over again");
+    assert.deepEqual([...new Set(seen)], ["n0.md,n1.md,n2.md,n3.md,n4.md,n5.md", "n0.md,n1.md,n2.md,n3.md,n4.md,n5.md,meanwhile.md"]);
+    assert.deepEqual([...some], [["n5.md", "markdown"], ["n1.md", "csv"], ["new.md", "markdown"]], "what the read found, in its order");
+    assert.deepEqual([...some.changedSince(from)].sort(), ["n0.md", "n1.md", "n2.md", "n3.md", "n4.md", "new.md"]);
+  }
+  mark = docs.version;
   docs.clear();
   assert.equal(docs.size, 0);
   assert.deepEqual([...docs.changedSince(mark)].sort(), ["a.md", "d.md", "e.md"]);
+  // Two readers: settle forgets, the registry's reconcile keeps what changed since the listing it took in.
+  docs.set("a.md", "markdown");
+  const taken = docs.version;
+  docs.keep(taken);
+  docs.set("b.md", "markdown");
+  docs.forget();
+  assert.deepEqual([...docs.changedSince(taken)], ["b.md"], "forgotten by one, kept for the other");
+  docs.set("c.md", "markdown");
+  docs.forget();
+  docs.delete("a.md");
+  assert.deepEqual([...docs.changedSince(taken)].sort(), ["a.md", "b.md", "c.md"], "over several of the other's marks");
+  docs.keep(docs.version);
+  docs.forget();
+  assert.equal(docs.changedSince(taken), null, "taken in: let go");
+  assert.deepEqual([...docs.changedSince(docs.version)], []);
+  // Readers of the same notes, each its own (0.5.4: the registry's reconcile, a take's .html files, the extras): none takes another's.
+  const [first, second] = [docs.version, docs.version];
+  docs.keep(first, "registry");
+  docs.keep(second, "htmls");
+  docs.set("f.md", "markdown");
+  docs.keep(docs.version, "registry");
+  docs.set("g.md", "markdown");
+  docs.forget();
+  assert.deepEqual([...docs.changedSince(second)].sort(), ["f.md", "g.md"], "the one that read last keeps nothing from the one behind it");
+  docs.keep(docs.version, "htmls");
+  docs.forget();
+  assert.equal(docs.changedSince(second), null);
+  assert.equal([...docs.changedSince(docs.version)].length, 0);
   const big = new ListingMap();
+  big.keep(big.version);
   mark = big.version;
   for (let at = 0; at < 50001; at++) big.set(`n${at}.md`, "markdown");
-  assert.equal(big.changedSince(mark), null, "past its bound, let go: everything changed");
+  assert.equal(big.changedSince(mark), null, "past its bound, let go, kept or not: everything changed");
 }
 
 // ---------- 4. the event's words ----------
@@ -288,8 +351,11 @@ const indexLevel = (index, dir) => ({
     return stat ? { size: stat.size, mtimeMs: stat.mtimeMs, ino: String(stat.ino), dev: String(stat.dev) } : null;
   };
   let at = registry.structure(folderId);
+  const since = (version) => [...registry.changedSince(folderId, version)].map((docId) => registry.get(docId)?.relativePath ?? docId).sort();
   await registry.reconcile(folderId, new Map([["one.md", "markdown"], ["two.md", "markdown"]]), { full: true, statOf });
   assert.ok(registry.structure(folderId) > at, "records come: counted");
+  assert.deepEqual(since(at), ["one.md", "two.md"], "and said which (changedSince)");
+  assert.deepEqual(registry.ids(folderId).map((docId) => registry.get(docId).relativePath).sort(), ["one.md", "two.md"]);
   at = registry.structure(folderId);
   await registry.reconcile(folderId, new Map([["one.md", "markdown"], ["two.md", "markdown"]]), { full: true, statOf });
   assert.equal(registry.structure(folderId), at, "the same files again: not counted");
@@ -298,6 +364,14 @@ const indexLevel = (index, dir) => ({
   assert.equal(registry.structure(folderId), at, "evidence alone: not counted");
   await registry.move(one.fileId, { folderId, relativePath: "moved.md" });
   assert.ok(registry.structure(folderId) > at, "a record moved: counted");
+  assert.deepEqual(since(at), ["moved.md"], "that one alone");
+  // To another folder: both folders' notes say it.
+  const beyond = newFolderId();
+  const [here, there] = [registry.structure(folderId), registry.structure(beyond)];
+  await registry.move(one.fileId, { folderId: beyond, relativePath: "moved.md" });
+  assert.deepEqual([[...registry.changedSince(folderId, here)], [...registry.changedSince(beyond, there)]], [[one.fileId], [one.fileId]], "one taken to another folder: gone from here, come there");
+  assert.deepEqual([registry.ids(folderId).includes(one.fileId), registry.ids(beyond)], [false, [one.fileId]]);
+  await registry.move(one.fileId, { folderId, relativePath: "moved.md" });
   at = registry.structure(folderId);
   // Another process's write of the shard, read again once the stamp is looked at (FRESH_EVERY).
   const other = make();
@@ -305,6 +379,7 @@ const indexLevel = (index, dir) => ({
   await other.update(two.fileId, { state: "missing" });
   clock += 5000;
   assert.ok(registry.structure(folderId) > at, "another process's write read again: counted");
+  assert.deepEqual([...registry.changedSince(folderId, at)], [two.fileId], "that record alone");
   assert.equal(registry.records(folderId).find((record) => record.fileId === two.fileId).state, "missing");
 }
 
@@ -338,13 +413,13 @@ const indexLevel = (index, dir) => ({
     assert.deepEqual(again.body, first.body, "the same level again: the same answer");
     assert.equal(reads, 0, "levels asked with nothing changed: no record of the registry read (records() not called)");
     // A change of the records (the registry's own: a record moved, its file left where it is), then levels asked again and again:
-    // the records read once in all.
+    // the record moved alone read, never all of them (0.5.4; once in all before).
     const topId = at.idOf("top.md");
     const folderId = at.id.slice(3);
     await shared.move(topId, { folderId, relativePath: "Other/top.md" });
     reads = 0;
     for (let round = 0; round < 3; round++) for (const dir of ["", "Other", "Notes"]) await level(dir);
-    assert.equal(reads, 1, "one change of the registry's records: read once, however many levels are asked");
+    assert.equal(reads, 0, "one change of the registry's records: records() not called, however many levels are asked");
     assert.ok((await level("Other")).body.documents.some((doc) => doc.id === topId), "the moved record in its new level");
     await shared.move(topId, { folderId, relativePath: "top.md" });
 
@@ -355,7 +430,6 @@ const indexLevel = (index, dir) => ({
     await until(() => told.length > 0, 5000);
     assert.deepEqual([...told.at(-1).dirs].sort(), ["", "Notes", "Notes/deep", "Other"], "the levels of the changes no word told named too");
     assert.ok((await level("Notes/deep")).body.documents.some((doc) => doc.path === "Notes/deep/three.md"), "its level read again");
-    assert.ok(reads > 0, "the records read again once they changed (the level above is no stale one)");
 
     // A batch (a file come in a deep folder): its level and those above it told, not the level beside it.
     told.length = 0;
@@ -578,6 +652,26 @@ export const onWorkspaceChange = () => () => {};`,
       bench.folderLevel = serve;
     }
   }
+  // A row's place as folder/where says it is of the level's version now; the page may hold the one before (a file dropped in, the level
+  // not read again yet), where that place is another row, or past its end with nothing left to read: read anew from that page.
+  for (const view of ["documents", "all"]) {
+    const dir = `${view}-behind`;
+    const level = () => foldersStore.get()[view === "documents" ? "levels" : "entries"][id][dir];
+    const documents = Array.from({ length: 500 }, (_, i) => doc(`${dir}-${i}`, `${dir}/${i}.md`));
+    bench.levels[dir] = { version: "v1", folders: [], documents };
+    await (view === "documents" ? loadLevel : loadEntries)(id, dir);
+    assert.ok(await levelSlots(view, id, dir, 400, 401));
+    bench.levels[dir] = { version: "v2", folders: [], documents: [...documents.slice(0, 450), doc(`${dir}-new`, `${dir}/new.md`), ...documents.slice(450)] };
+    assert.equal(level().pages.version, "v1", "not read again yet");
+    assert.ok(await levelSlots(view, id, dir, 450, 451, "v2"));
+    assert.equal(level().pages.version, "v2");
+    assert.ok(level().pages.rows[450]?.item.path === `${dir}/new.md`, `${view}: the row at its place now`);
+    bench.levels[dir] = { version: "v3", folders: [], documents: [...bench.levels[dir].documents, doc(`${dir}-last`, `${dir}/last.md`)] };
+    assert.ok(await levelSlots(view, id, dir, 501, 502, "v3"), "past the end of the level held");
+    assert.equal(level().pages.rows[501]?.item.path, `${dir}/last.md`);
+    bench.levels[dir] = { ...bench.levels[dir], version: "v4" };
+    assert.equal(await levelSlots(view, id, dir, 501, 502, "v5"), false, "a version the server no longer has: said, the place asked for again (treeModel.ts locate)");
+  }
 }
 
-console.log("Checked the tree's index: levels, counts, made folders, hidden formats, revisions and the levels a change touched; 2,000 random steps against 0.5.1's rules; the listing's notes; the event's words; the registry's structure; a runtime reading no record for a level asked again, telling a batch's, an order's and an icon's levels, a kept record's folder a row; the workbench reading the levels named alone and learning a level's documents by that level.");
+console.log("Checked the tree's index: levels, counts, made folders, hidden formats, revisions and the levels a change touched; 2,000 random steps against 0.5.1's rules; the listing's notes; the event's words; the registry's structure; a runtime never reading all the records for a level, telling a batch's, an order's and an icon's levels, a kept record's folder a row; the workbench reading the levels named alone and learning a level's documents by that level.");

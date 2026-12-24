@@ -43,8 +43,6 @@ const ALLOWED = [
   [".resizer::after", "a column's drag line, a line that shows itself"],
   [".ge-tcol > i", "a table's column line, a line that shows itself"],
   [".ge-trows > i", "a table's row line, a line that shows itself"],
-  [".ge-outline-grip", "the outline's grip, a line that shows itself"],
-  [".ge-outline-card-grip", "the outline's grip, a line that shows itself"],
   [".ge-outline-ticks i", "the outline's ticks, lines that grow"],
   [".ge-cellpic-handle", "a picture's handle in a cell, a line that shows itself"],
   [".ge-image-grip-line", "a picture's grip, a line that shows itself"],

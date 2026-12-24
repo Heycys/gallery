@@ -34,12 +34,14 @@ body {
 /* Hold the first paint until ui.js marks the page ready: by then the reader's theme and width
    are applied and the report's scripts have set up Sheets, charts, tables and formulas, so the
    page never flashes an intermediate state. If that never happens, reveal it anyway. A custom page
-   (main.gallery-page) is held the same way, until its board has placed its cards (board/). */
+   (main.gallery-page) is held the same way, until its board has placed its cards (board/).
+   By its opacity, which no element inherits: showing it by `visibility` had the style of every element of the
+   page computed again in the very frame it shows in (0.5.4: 15 ms on a page of 28 KB of Markdown, 85 on 300 KB). */
 :root:not([data-doc-ready]) body:has(> :is(.doc-page, .gallery-page)) {
-  visibility: hidden;
+  opacity: 0;
   animation: doc-reveal 0s linear 1.2s forwards;
 }
-@keyframes doc-reveal { to { visibility: visible; } }
+@keyframes doc-reveal { to { opacity: 1; } }
 
 button, input, select, textarea { font: inherit; }
 

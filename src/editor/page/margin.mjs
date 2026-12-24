@@ -13,14 +13,17 @@ import { ADD, HANDLE } from "./handle-sizes.mjs";
 // back, which gives the list only where the room allows it).
 //
 // One rule places the column: in the middle of what the outline leaves of the page, as far from the
-// window's left edge as from the outline (its list's edge, or its strip). With the outline the rooms at the
+// window's left edge as from what is seen of the outline: the guide's hairline of its list, the longest
+// line of its strip (never the panel they stand in, whose first px are empty: until 2026-12-22 the room was
+// counted to the list's edge, 17px short of the hairline, and the right side looked a quarter wider than
+// the left, 81px beside 64, the user's report). With the outline the rooms at the
 // column's two sides are the same, and they stay the same as the guide is dragged (each gives or takes
 // half of what the list takes or gives) and as the window is resized; without it the column is
 // centered in the page as ever. Each room is the edge room at least (64: the block handle at the left,
 // a section's bar and the annotation markers at the right). The list keeps the width the reader gave it
 // whatever the page's width does (the window resized, the workbench's sidebar dragged or sliding: its
-// guide stays where it is); where the page is short of room for it, the two rooms give (down to the
-// block handle's, 52), and below that the outline takes its strip, the column in the middle of what
+// guide stays where it is); where the page is short of room for it, the two rooms give (to 60.5, and
+// within the hysteresis below to the block handle's, 52), and below that the outline takes its strip, the column in the middle of what
 // the strip leaves; only then does the column narrow, as the page narrows on a small window
 // (MARGIN_STYLE, a rule of the page's width, so it holds while the window is resized). A report read
 // full width keeps the rooms at its two sides and gives the outline its own, the list in full only
@@ -28,12 +31,14 @@ import { ADD, HANDLE } from "./handle-sizes.mjs";
 //
 // A form laid out is kept for 16px under the width it needs (a scrollbar coming or a pixel of a
 // resize never flips it back and forth: a full-width report's column, narrower beside the list, can
-// grow taller and bring a scrollbar), the column narrower by what is short (16px at most). A form
+// grow taller and bring a scrollbar), the column's rooms narrower by what is short. A form
 // changes as soon as the width says, while it moves too (the sidebar dragged or sliding): the list
 // comes the moment it fits and goes the moment it does not, never at the end of a drag. Nothing of it
 // depends on the headings, so typing the first heading moves nothing.
 //
 // 批注 take what the outline leaves, never what it has: the outline's form depends on them in nothing.
+// (What it leaves them ends at its panel, not at the hairline in it: a card stays clear of the list's
+// grip and a top-level triangle on the hairline, so its room is counted to the list's edge, or the strip's.)
 // While the page has one (`notes`), their cards stand right of the column where that holds them, the
 // column going left of the page's middle to give them their room. A card's room right of the column is
 // 342: 10 to the card (as near as a marker stands: the user's 2026-11-12, 32 still too far), 308 of
@@ -48,7 +53,8 @@ import { ADD, HANDLE } from "./handle-sizes.mjs";
 // when the page comes to have an annotation or has none left, and each width lays it out at once.
 //
 // Its numbers are custom properties in a sheet of their own (`--ge-outline-room`, what the outline
-// takes of the page's width beside the column's rooms, `--ge-side`, the least room either side of the
+// takes of the page's width beside the column's rooms: from its guide's hairline, or its strip's longest
+// line, to the window's edge, `--ge-side`, the least room either side of the
 // column keeps, `--ge-card-room` and `--ge-floor` as above), set from the start by the page's head
 // (EARLY_MARGIN, which the edit service puts in it, saying whether the document has 批注: the page's
 // width read again once its content is in, its scrollbar with it, before the kit shows it), so the
@@ -69,15 +75,16 @@ import { ADD, HANDLE } from "./handle-sizes.mjs";
  * the bar's square left of the block handle's grip, the grip, its gap and room to breathe, 64), the least it gives up
  * to (the block handle's: its 38px, its 12px gap, 2px), the column, the least a full-width column
  * keeps, the outline in full (its default width, the least and the most it is dragged to), its
- * list's inset in its panel (`guide`: the column's right room ends there, at the list's edge, its
- * guide's hairline LIST.guide further in, outline/list.mjs; the guide stood there
- * until 2026-11-07, the numbers kept so the forms switch at the same widths), how far left of the guide's
- * hairline its grip reaches (and how far short of the list what stands in the column's right room stays), its strip, the hysteresis; how far right of the column a card of 批注 stands (where
+ * list's inset in its panel (`guide`; the guide stood there
+ * until 2026-11-07, the number kept so the forms switch at the same widths and the cards of 批注 stand where they did), its guide's hairline
+ * in its panel (`line`: that inset and outline/list.mjs LIST.guide; the column's right room ends there), how far left of the
+ * hairline its grip reaches (and how far short of it what stands in the column's right room stays), its strip, how far in
+ * from the window's edge the strip's longest line reaches (`ticks`: the column's right room ends there beside the strip), the hysteresis; how far right of the column a card of 批注 stands (where
  * a marker stands, shared/annotations.mjs RAIL.markerAt: the button beside a block shows only where no
  * card stands, annotate/), a card's width, the least it gives up to, and the room past it (clear of the
  * outline's list: its guide and grip).
  */
-export const MARGIN = Object.freeze({ edge: ADD.width + HANDLE.width + HANDLE.gap + 12, start: 52, column: 712, least: 560, full: 200, fullMin: 160, fullMax: 360, guide: 8, grip: 4, strip: 36, hysteresis: 16, lane: 10, card: 308, cardLeast: 180, cardEnd: 24 });
+export const MARGIN = Object.freeze({ edge: ADD.width + HANDLE.width + HANDLE.gap + 12, start: 52, column: 712, least: 560, full: 200, fullMin: 160, fullMax: 360, guide: 8, line: 25, grip: 4, strip: 36, ticks: 26, hysteresis: 16, lane: 10, card: 308, cardLeast: 180, cardEnd: 24 });
 
 /**
  * The outline's width in full for the reader's choice `chosen` (px; 0 or none: the default), within
@@ -95,45 +102,46 @@ export function outlineWidth(chosen, { full = 200, fullMin = 160, fullMax = 360 
  * `hysteresis` px under the width it needs).
  * Returns { dock: the outline's width at the window's right edge (0, its strip's or its list's),
  * outline: its form, "full" | "strip" | null, room: what the outline takes of the page's width beside
- * the column's rooms (the list's less its inset, the strip's, 0), side: the least room either
+ * the column's rooms (from the guide's hairline, or the strip's longest line, to the window's edge; 0), side: the least room either
  * side of the column keeps, left: the room at the column's left on this page, right: the room right of
  * it to the window's edge (its own and the outline's), column: its width, cards: the width of a card
  * of 批注 standing right of it (0: they fold into markers), cardRoom: what the page's rule keeps right of
  * the column for them (0: none), floor: the least room at its left }. Written with no outside name, so
  * the page's head can carry it as it is (EARLY_MARGIN).
  */
-export function marginLayout({ width, outline = false, collapsed = false, notes = false, wide = false, was = null, edge = 64, start = 52, column = 712, least = 560, full = 200, guide = 8, strip = 36, hysteresis = 16, lane = 10, card = 308, cardLeast = 180, cardEnd = 24 }) {
+export function marginLayout({ width, outline = false, collapsed = false, notes = false, wide = false, was = null, edge = 64, start = 52, column = 712, least = 560, full = 200, guide = 8, line = 25, strip = 36, ticks = 26, hysteresis = 16, lane = 10, card = 308, cardLeast = 180, cardEnd = 24 }) {
   const body = wide ? least : column;
   // The column in the middle of what the outline leaves, its rooms `side` at least (narrower only below
   // that), and left of there as far as a card's room asks, down to `start`, the card giving what is short.
   const held = was?.cards ? hysteresis : 0; // cards laid out are kept under the width they need
-  const placed = (form, dock, room, side) => {
+  // `room`: what the outline takes as the eye has it; `taken`: its panel, which the cards stay clear of.
+  const placed = (form, dock, room, side, taken = room) => {
+    const past = taken - room;
     if (wide) {
       // Read full width: the column gives the cards their room at its right while it keeps `least`
       // (its right margin making room for them), at the side's room on its left.
-      const spare = width - room - side - least - lane - cardEnd;
+      const spare = width - taken - side - least - lane - cardEnd;
       const cards = notes && spare + held >= cardLeast ? Math.min(card, spare) : 0;
-      const cardRoom = cards ? lane + cards + cardEnd : 0;
+      const cardRoom = cards ? lane + cards + cardEnd + past : 0;
       const across = width - room - side - Math.max(side, cardRoom);
       return { dock, outline: form, room, side, left: side, right: width - side - across, column: across, cards, cardRoom, floor: side };
     }
     const across = Math.min(body, width - room - 2 * side);
     const middle = Math.max(side, (width - room - across) / 2);
-    const spare = width - room - across - start - lane - cardEnd;
+    const spare = width - taken - across - start - lane - cardEnd;
     const cards = notes && spare + held >= cardLeast ? Math.min(card, spare) : 0;
-    const cardRoom = cards ? lane + card + cardEnd : 0;
+    const cardRoom = cards ? lane + card + cardEnd + past : 0;
     const left = cards ? Math.max(start, Math.min(middle, width - room - across - cardRoom)) : middle;
     return { dock, outline: form, room, side, left, right: width - left - across, column: across, cards, cardRoom, floor: cards ? start : side };
   };
   if (!outline) return placed(null, 0, 0, edge);
   // In full while the list, as wide as the reader gave it, leaves the column the handle's room at both
-  // sides (its rooms the edge room, less down to the handle's where the page is short); a form kept
-  // under the width it needs (the hysteresis) narrows the column by what is short. Else, or collapsed by
-  // the reader, its strip.
-  const spare = width + guide - body; // the page beside the column, the list's room counted from its edge (its inset `guide`)
+  // sides, counted to the list's edge (its inset `guide`); to the hairline the rooms are the edge room, less where the
+  // page is short of it, never under the handle's (a form kept under the width it needs, the hysteresis, still leaves
+  // that: the column is not narrowed). Else, or collapsed by the reader, its strip.
   const kept = was?.outline === "full" ? hysteresis : 0;
-  if (!collapsed && spare + kept >= 2 * start + full) return placed("full", full, full - guide, Math.max(start, Math.min(edge, (spare - full) / 2)));
-  return placed("strip", strip, strip, edge);
+  if (!collapsed && width + guide - body + kept >= 2 * start + full) return placed("full", full, full - line, Math.max(start, Math.min(edge, (width + line - full - body) / 2)), full - guide);
+  return placed("strip", strip, ticks, edge, strip);
 }
 
 const SLIDE = 200; // ms: the column's slide as the page comes to have 批注 or has none left
@@ -385,7 +393,7 @@ export const margin = () => now ?? layoutFor(isWide(), null);
  */
 export const listFits = () => marginLayout({ ...MARGIN, width: pageWidth(), ...numbers(), ...asked, outline: true, collapsed: false, full: outlineWidth(asked.outlineWidth, MARGIN), wide: isWide(), was: null }).outline === "full";
 
-/** How far right of the column what stands in its right room may reach, by `layout` (marginLayout): MARGIN.grip short of the outline's list (its guide and grip further in), or of its strip, or of the window's edge. */
+/** How far right of the column what stands in its right room may reach, by `layout` (marginLayout): MARGIN.grip short of the outline's guide (where its grip begins), of its strip's longest line, or of the window's edge. */
 export const rightRoom = ({ right, room } = margin()) => right - room - MARGIN.grip;
 
 /** Call `listener(layout)` whenever the layout changes (the outline's form or width, the column's least rooms, the cards' width). */
@@ -396,11 +404,11 @@ export function onMargin(listener) {
 
 /**
  * The widest the outline's list can be dragged to on this page now: as wide as leaves the column its
- * edge room at both sides (the two rooms giving it half each, never the column narrowed), within its
- * least and most.
+ * edge room at both sides, at the right to its guide's hairline (the two rooms giving it half each, never the column
+ * narrowed), within its least and most.
  */
 export function outlineMost() {
   const { edge, column } = numbers();
   const body = isWide() ? MARGIN.least : column;
-  return Math.max(MARGIN.fullMin, Math.min(MARGIN.fullMax, pageWidth() + MARGIN.guide - body - 2 * edge));
+  return Math.max(MARGIN.fullMin, Math.min(MARGIN.fullMax, pageWidth() + MARGIN.line - body - 2 * edge));
 }

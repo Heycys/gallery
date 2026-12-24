@@ -94,5 +94,5 @@ body:not(.dragging) .record-band-btn:active:not(:disabled) { background: var(--b
 .coll-cand-meta { font-size: 12px; color: var(--texTer); overflow-wrap: anywhere; }
 .coll-cand .dialog-btn { height: 26px; padding: 0 9px; font-size: 12.5px; }
 .coll-missing-acts { display: flex; gap: 8px; }
-/* 热页（ReportView.tsx WARM_MOST）：后台标签留着的那一页，和后台载入的一样叠在原位置、透明、不接点击，另外整个不可见（不进无障碍树、不画） */
+/* 热页（ReportView.tsx keepsPage）：刚离开、留着的页面，和后台载入的一样叠在原位置、透明、不接点击，另外整个不可见（不进无障碍树、不画） */
 .report-frame[data-warm] { visibility: hidden; }

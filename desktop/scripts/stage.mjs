@@ -14,6 +14,8 @@
 //   stage/bin/       desktop/bin/ (the commands gallery, gallery.cmd, gallery.ps1), `gallery` made executable (0755) whatever
 //                    the checkout gave it: a Windows disk or a copy that lost the mode must not make a Mac app whose command
 //                    cannot run
+//   stage/launcher/  a Windows build only: GalleryOpen.exe, what the system runs to open a file with Gallery, compiled from
+//                    desktop/launcher/ (build-launcher.mjs) and run once to see that it does; electron-builder.yml puts it beside Gallery.exe
 //   stage/stage.json what was staged (versions, the archive's SHA-256, the time); stays out of the installer
 //   stage/.cache/    the downloads (kept, checked again before each use)
 // It stops, saying what to run, when release/npm is not built or is of another version than the root package.json and
@@ -25,6 +27,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { buildLauncher, LAUNCHER, launcherRuns } from "./build-launcher.mjs";
 
 export const DESKTOP_DIRECTORY = path.resolve(import.meta.dirname, "..");
 export const ROOT_DIRECTORY = path.resolve(DESKTOP_DIRECTORY, "..");
@@ -195,6 +198,20 @@ export function stageBin({ desktopDirectory = DESKTOP_DIRECTORY, stageDirectory 
   return { directory: out, names };
 }
 
+/**
+ * GalleryOpen.exe compiled into stage/launcher/ for a Windows build, and seen to run; nothing there for another platform's (one left by a
+ * Windows build goes). `compile` and `runs` are the unit's stand-ins.
+ */
+export function stageLauncher({ platform, stageDirectory, desktopDirectory = DESKTOP_DIRECTORY, version, company, compile = buildLauncher, runs = launcherRuns }) {
+  const directory = path.join(stageDirectory, "launcher");
+  fs.rmSync(directory, { recursive: true, force: true });
+  if (platform !== "win32") return null;
+  const out = path.join(directory, LAUNCHER);
+  const { bytes } = compile({ out, version, company, desktopDirectory });
+  if (!runs(out)) fail(`${LAUNCHER} was compiled but does not run on this machine (a security program may have stopped it): the installer cannot carry one that was never seen to run.`);
+  return { out, bytes };
+}
+
 const filesIn = (directory) => fs.readdirSync(directory, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
   .map((entry) => path.relative(directory, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
 
@@ -206,7 +223,7 @@ const newestIn = (directory) => {
   return newest;
 };
 
-export function stage({ platform = process.platform, arch = process.arch, refresh = false, root = ROOT_DIRECTORY, desktopDirectory = DESKTOP_DIRECTORY, log = console.log, download, extract } = {}) {
+export function stage({ platform = process.platform, arch = process.arch, refresh = false, root = ROOT_DIRECTORY, desktopDirectory = DESKTOP_DIRECTORY, log = console.log, download, extract, launcher = {} } = {}) {
   const started = Date.now();
   const source = path.join(root, "release", "npm");
   const stageDirectory = path.join(desktopDirectory, "stage");
@@ -235,6 +252,9 @@ export function stage({ platform = process.platform, arch = process.arch, refres
 
   const bin = stageBin({ desktopDirectory, stageDirectory });
   log(`bin: ${bin.names.join(", ")} copied to desktop/stage/bin, gallery executable`);
+
+  const opener = stageLauncher({ platform, stageDirectory, desktopDirectory, version, company: desktop.author, ...launcher });
+  if (opener) log(`launcher: ${LAUNCHER} compiled and run once, staged in desktop/stage/launcher (${opener.bytes} bytes)`);
 
   const node = stageNode({ target, stage: stageDirectory, refresh, ...(download && { download }), ...(extract && { extract }) });
   log(`node: ${target.archive} checked against the pinned SHA-256 and SHASUMS256.txt (${node.sha256}), ${target.keep.join(" and ")} staged in desktop/stage/node`);

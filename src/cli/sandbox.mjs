@@ -70,7 +70,7 @@ const environment = box => ({
   GALLERY_SANDBOX: box.name, GALLERY_DEFAULT_WORKSPACE: box.home,
   GALLERY_DATA_DIR: box.data, GALLERY_ASSETS_DIR: path.join(box.data, "assets"), GALLERY_CACHE_DIR: box.cache, GALLERY_VITE_CACHE_DIR: path.join(box.cache, "vite"),
   GALLERY_NO_AUTOSTART: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1",
-  CLAUDE_CONFIG_DIR: path.join(box.dir, "claude"), CODEX_HOME: path.join(box.dir, "codex"),
+  GALLERY_INSTALLS_HOME: box.dir, CLAUDE_CONFIG_DIR: path.join(box.dir, "claude"), CODEX_HOME: path.join(box.dir, "codex"),
 });
 
 async function running(box) {

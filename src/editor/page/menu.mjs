@@ -180,7 +180,8 @@ export const menuOpen = () => opened.size > 0;
  * given, as `opts.search` below, and `search.empty` the words shown when nothing is found; a row
  * with both `run` and `submenu` is a split row: its words run, its › opens the submenu), titles
  * { title, icon? }, separators { separator: true } and grids { node, cells, columns } (type-grid.mjs: the
- * node shown as it is, its cells, buttons that act on their own click, highlighted as rows are).
+ * node shown as it is, its cells, buttons that act on their own click, highlighted as rows are; one that lays them out in
+ * another order says so: regrid).
  * opts: { label, empty, highlight, onClose, around, side, width, least } — width: the card's, in px, whatever
  * its rows hold (the block menu: as wide as its grid of types), where without it the card is as wide
  * as its rows (FIT; SEARCHING with a search field); least: with no width, the card's least width in px in
@@ -691,6 +692,14 @@ export function createMenu() {
       }
       moved(index);
       return true;
+    },
+    /** The cells of a grid of the menu in the order they stand in now (type-grid.mjs: the reader dragged one): the keys go by it, the highlighted one staying so. */
+    regrid(cells) {
+      const grid = cells[0]?.grid;
+      if (!grid || !rows.includes(cells[0])) return;
+      const held = rows[active];
+      rows.splice(grid.start, grid.count, ...cells);
+      active = rows.indexOf(held);
     },
     /** ↑/↓ as a key event: moves the highlight (`move`); false for any other key (the caller's own keys stay its). */
     arrow(event) {

@@ -142,7 +142,7 @@ try {
   assert.equal(deps.scanned(), true);
   assert.equal(deps.store, at.runtime.store(), "the store as it is now");
   assert.equal(deps.docNames.get(aId)?.path, "a.md", "the names table kept up as asked");
-  assert.deepEqual(deps.docNames.named("b.md").map((row) => row.key), [bId]);
+  assert.deepEqual(deps.docNames.at("b.md").map((row) => row.key), [bId]);
   assert.equal(deps.docNames.get(at.idOf("assets/附件.md")), undefined, "an assets/ folder's document none of it");
   assert.equal(typeof deps.dialect(), "object");
   assert.equal(deps.inner(), "");

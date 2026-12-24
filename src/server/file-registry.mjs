@@ -1,38 +1,50 @@
 import { createHash, randomBytes } from "node:crypto";
-import { constants, copyFileSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { CONTENT_EVIDENCE_MIN, CROSS_RECENT, FILE_STATES, FOLDERS_SHARDS, LOOSE_SHARD, REGISTRY_FILE, REGISTRY_VERSION, evidenceOf, matchFiles, mergedEvidence, nativeIdIn, shardOf } from "../core/documents/registry.mjs";
+import { CONTENT_EVIDENCE_MIN, CROSS_RECENT, EVIDENCE_FIELDS, FILE_STATES, FOLDERS_SHARDS, PATH_KEPT, evidenceOf, matchFiles, mergedEvidence, nativeIdIn } from "../core/documents/registry.mjs";
 import { makePlace } from "../core/documents/place.mjs";
-import { isFileId, isFolderId as isBareFolderId, nativeIdOf, newFileId } from "../core/ids.mjs";
-import { writeAtomic } from "../shared/files.mjs";
-import { folderEntry, folderRoot, rootReplaced } from "../shared/folders.mjs";
+import { DOCUMENTS_FOLDER } from "../core/documents/state.mjs";
+import { isFileId, nativeIdOf, newFileId } from "../core/ids.mjs";
+import { FOLDERS_FILE, folderEntry, folderIdentityNow, folderRoot, foldersAround, handedOver, readFolders, rootReplaced } from "../shared/folders.mjs";
+import { formatOf } from "../shared/format-rows.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
-import { withLock } from "../shared/file-lock.mjs";
 import { folderPageIndex } from "../shared/page-links.mjs";
 import { bareFolderId, folderProjectId, isFolderId } from "../shared/project-id.mjs";
+import { UNSAID, lookAt, saysGone } from "../shared/there.mjs";
+import { createChangeNotes } from "./change-notes.mjs";
+import { createDocumentStates } from "./document-states.mjs";
 import { fileReferences } from "./file-references.mjs";
+import { openRegistryStore, openRegistryStoreSync } from "./registry-store.mjs";
 
 // The FileRegistry (src/core/documents/registry.mjs is its contract, matchFiles there its rules of who a file is;
 // docs/folders.md "The FileRegistry"): who each file this
 // machine manages is, and where it is now. Stage 1b. The one source of a file's identity: a folder's documents, their
 // history, review, notes, icons and order go by the file id it gives.
 //
-// On disk, in the data folder: one shard a registered folder (folders/<folder id>/files.json) and one for files opened by
-// themselves (loose/files.json), each { version: 1, files: { <file id>: record } }, read as it is first asked for (load()
-// reads them all) and written whole under its lock (<shard>.lock, src/shared/file-lock.mjs withLock: held by a
-// process that runs, never taken from it), read again first when another process wrote it since; written only over the
-// text it read (a write that finds another there reads it again and makes its change again), synced to the disk before it
-// is renamed over; the version a process first replaces kept beside it (files.json.prev: once a process, not at each
-// write, so that an autosave of a large folder writes the shard once). A change of where a file is, of its state or
-// of what it is, is written at once; a change of its evidence alone (a read of its content) is kept in memory and written
-// within EVIDENCE_FLUSH ms, and as the registry closes; Gallery's own write of a file (written()) at once. A shard that does
-// not read is set aside beside it (files.json.unread-<time>), its previous version read instead, or, with none, its
-// folder's files found again as new ones, said in the log.
+// Kept in the data folder's one database (<data>/files.db: ./registry-store.mjs; until 0.5.3 a files.json a folder), a row a record, in
+// shards: one a registered folder, one for files opened by themselves ("": folderId null, their absolute paths). A shard is read whole
+// as it is first asked for (load() reads them all, a server's in slices) and held in memory from then on; a record asked for by its
+// file id alone, of a shard not read, is read by itself (one command, one file).
+//   - Every change of a record is written in the one transaction of what made it (change: an action, a reconcile's batch) and is on the
+//     disk before its answer. A record that goes from one folder to another (a move, a file followed there, a merge) is one row that
+//     says another folder: never in both, never in neither, however it is cut short. What a read says of a file's content alone (touch)
+//     waits EVIDENCE_FLUSH ms at most, and is written as the registry closes.
+//   - Another process may write the same records (a command beside the server). What it wrote is taken in (takeOthers) before each
+//     change, and within FRESH_EVERY ms for who only reads. A change worked out without it is not written (the store says so): where
+//     it is of other files the change stands and is written after it (apart); else the records changed are put back as the store has
+//     them (takeBack) and the change is made again, a file given a record in it given the same file id.
+//   - A write that fails (a full disk) leaves its change waiting for the next one, unless another process writes the shard first: then its records
+//     are put back as the store has them, so that one file never has two.
+//   - `where` says which shard has a file id; a shard writes no record that `where` says is another's.
+//   - Where the store lost records (a database that broke, made again of a backup hours old: ./registry-prepare.mjs), what each file
+//     with something kept says of where it is (origin.json) is held against what the store has, and the later one holds (restore), before
+//     anything of it is read.
 //
 // A record is the contract's FileRecord, and three fields of a local folder's besides: `placeholder` (the path 新建 made it
 // at, while its name is that one: its first title may rename it once), `trashed` (the entry of the folder's own trash that
-// holds it; its state "missing") and `missingSince` (when it was last found gone: "missing" or "pending").
+// holds it; its state "missing") and `missingSince` (when it was last found gone: "missing" or "pending"). A field this Gallery does
+// not know (a later one's) stays with its record (MORE).
 //
 // Paths are compared as they are spelled (NFC and NFD, two cases, two files), but for a lookup by a path in another case
 // (at()) in a folder whose disk takes either (probed once a folder: one of its names looked up in another case).
@@ -55,30 +67,89 @@ import { fileReferences } from "./file-references.mjs";
 //     missing: a dropped record's id names nothing.
 //   - A folder whose root is another folder now than the one registered (src/shared/folders.mjs rootReplaced: renamed away
 //     and another made at its path) is not taken at all: its column asks whether to join it back or add it again.
+//   - A file the disk does not say anything of now (EACCES, EBUSY, EIO: ../shared/there.mjs UNSAID) is neither there nor gone, and
+//     nor is what depends on it (reconcile, "Three answers"): nothing is made, moved or given up on it until it is said.
+//   - One folder inside another: a file is the innermost registered folder's that holds it. A record of a folder taken off the sidebar
+//     whose file a registered one holds now goes to that one, its file id with it (handedPairs, below).
 //   - A folder whose root is not there (a drive away) gives no record up; nor does a listing for the subfolders it says it
 //     did not read whole (`partial`: a folder it may not read, those past the scan's limit; "" the whole folder), whose
 //     records stay as they were until they read again; elsewhere a listing is taken as it is.
 // Opening never writes the file; a file id is never made of a path or a Native ID.
+//
+// What a reconcile costs is what changed (0.5.4), and who a file is told as is the same whatever is gone over. The records are
+// looked up, never gone through for one (LOOKUPS: by path, inode, Native ID, content hash), the look-ups kept up with by the one
+// place a record changes (alter, add, remove); a listing that notes its changes (./folder-tree-index.mjs ListingMap) is read from
+// where the last reconcile of it left it (scopeOf); the rules are asked of the files and the records with something alike, no others.
+// A read of the whole folder (`full`), and the first of a listing, go over everything.
+//
+// In slices: a reconcile holds the server STRETCH ms at a time and gives the others their turn between. Its shard is in its queue
+// meanwhile, so no other change of a record of it (a register, a rename, the trash, another reconcile) comes between, and what another
+// process wrote of it waits for its end (`busy`, `others`). What does come between is what never waited:
+//   - who asks (get, at, records, structure) sees each record as it was or as it is taken in: as just before the batch, or just after;
+//   - the evidence of a read or of Gallery's own write (touch, written) is taken at once, and again after the reconcile's own, which was
+//     looked at before it (`during`): what was read last stays;
+//   - a change of another folder may take a record of this one with it (a file moved there: letGo): the next reconcile goes over
+//     everything (`era`).
+// Who is who, the records moved and the records gone are decided and written down in one go, with nobody's turn between: a document
+// renamed is never seen at neither of its places. The new files' records are made after, in slices again.
 
 /** A change of evidence alone is written within this many ms (and as the registry closes). */
 export const EVIDENCE_FLUSH = 5000;
-/** A shard read is looked at again for another process's write at most this often (ms); a change always looks first. */
+/** Who only reads sees another process's write this late at most (ms); a change always looks first. */
 const FRESH_EVERY = 1000;
+/**
+ * How long what may be told by a file the disk does not say anything of now waits for it (ms): a record gone in that very while, a file
+ * come that is like one. Past it they are told as if that file were none of them; the file itself is left alone as long as nothing is said of it.
+ */
+export const UNSAID_WAIT = 30_000;
 /** The files read at most in one batch to tell a file by its content (reconcile's readOf). */
 export const READS_AT_MOST = 200;
+/** The same of new files that have the name and the size of a record whose file is gone and whose content is known: each may well be that one. */
+export const LIKELY_AT_MOST = 2000;
+/** The contents kept of new files left for a later round (`defer`), so that none is read again at each: past them, forgotten. */
+const CONTENTS_KEPT = 4000;
 /** How long a record stays "missing" with nothing kept under its file id before a full read of its folder drops it (ms). */
 export const MISSING_KEPT = 30 * 24 * 60 * 60 * 1000;
-/** How many times a change is made again on a shard another process wrote under it (its lock taken: a hung holder). */
-const WRITE_TRIES = 5;
+/** How many times a change is made on a shard other processes keep writing under it, and how long is waited before the next (ms, times the tries). */
+const WRITE_TRIES = 20;
+const TRY_AFTER = 5;
+/** When a server first asks for the day's backup (ms after its records are read), and how often while it runs: one ended with the computer never closes. */
+const BACKUP_FIRST = 60_000;
+const BACKUP_EVERY = 6 * 60 * 60 * 1000;
+/** How often a server looks whether something has come to be kept of a file nothing was kept of (ms): the time of documents/ alone, while nothing has. */
+const KEPT_EVERY = 10_000;
+/** How long a registry that closes waits for the origin.json on their way (ms): a folder's first pass may be of thousands. */
+const SAID_BY = 1000;
+/** A folder changed less than this ago (ms) may change again without its time saying so, or be one still being made: looked at once more. */
+const JUST_NOW = 3000;
 /** The records syncOrigins looks at between two turns of the event loop (documents/ read once: a few ms of them). */
 const ORIGINS_SLICE = 2000;
 /** The same when documents/ did not read and each record is asked of the disk (an existsSync each, about 20 µs). */
 const ORIGINS_SLICE_DISK = 500;
+/** The records a pass of a few looks at with an existsSync each: documents/ is read once for more. */
+const ORIGINS_FEW = 50;
+/** How long a reconcile holds the server at a time (ms), and how many records or paths it goes over between two looks at the clock. */
+const STRETCH = 20;
+const STEP = 64;
+/** The paths kept of what changed since a folder's last reading (its `base`) at most: past them its next reconcile goes over all. */
+const BASE_KEPT = 50_000;
 
 const goodTime = (value) => (typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : new Date(0).toISOString());
-const newRevision = () => randomBytes(6).toString("hex");
+// Random bytes, taken from the system 8 KB at a time: a folder's first read makes an id and a revision for each of its files, and a
+// call of the system's for each was a quarter of it.
+let pool = null;
+let used = 0;
+const randomFrom = (n) => {
+  if (!pool || used + n > pool.length) [pool, used] = [randomBytes(8192), 0];
+  return pool.subarray(used, (used += n));
+};
+const newRevision = () => randomFrom(6).toString("hex");
 /** A path as one key, as it is spelled: "/" between its parts. */
-const exactKey = (relativePath) => String(relativePath).split(/[\\/]+/).filter(Boolean).join("/");
+const exactKey = (relativePath) => {
+  const spelled = String(relativePath);
+  if (!spelled.includes("\\") && !spelled.includes("//") && !spelled.startsWith("/") && !spelled.endsWith("/")) return spelled;
+  return spelled.split(/[\\/]+/).filter(Boolean).join("/");
+};
 /** A path as a disk that takes either case reads it (macOS's normalisation too): what at() falls back to. */
 const foldKey = (relativePath, platform) => (platform === "darwin" ? exactKey(relativePath).normalize("NFC") : exactKey(relativePath)).toLowerCase();
 
@@ -96,9 +167,13 @@ export function statEvidence(stat) {
   return evidenceOf({ size: Number(stat.size), mtimeMs, ino: ino === "0" ? null : ino, dev: String(stat.dev), birthtimeNs: birth && String(birth) !== "0" ? String(birth) : null });
 }
 
-/** The evidence of the file at `file` now (fs.stat, exact), or null where there is none. */
-export async function evidenceAt(file) {
-  const stat = await fs.stat(file, { bigint: true }).catch(() => null);
+/**
+ * The evidence of the file at `file` now (fs.stat, exact), or null where there is none. Where the disk does not say now (../shared/there.mjs
+ * UNSAID): `unsaid`, null unless given: who acts on a file being gone asks for it.
+ */
+export async function evidenceAt(file, { unsaid = null } = {}) {
+  const stat = await lookAt(file, { follow: true, bigint: true });
+  if (stat === UNSAID) return unsaid;
   return stat?.isFile() ? statEvidence(stat) : null;
 }
 
@@ -147,6 +222,11 @@ export function probeCase(root) {
   return null;
 }
 
+// The fields of a record kept in the store that this Gallery does not know, by themselves: written back as they were.
+const MORE = Symbol("more");
+const KNOWN = new Set(["relativePath", "format", "evidence", "state", "nativeId", "created", "revision", "placeholder", "trashed", "explicit", "missingSince", "recycled", "merged", "declined"]);
+// The file ids of a list, each once, none `fileId`'s own.
+const idsIn = (value, fileId = null) => (Array.isArray(value) ? [...new Set(value.filter((each) => isFileId(each) && each !== fileId))] : []);
 // A record as a shard keeps it, made whole: the contract's fields and the three of a folder's; null for one that is none.
 function recordOf(fileId, raw, folderId) {
   if (!isFileId(fileId) || !raw || typeof raw !== "object" || typeof raw.relativePath !== "string" || !raw.relativePath) return null;
@@ -164,13 +244,15 @@ function recordOf(fileId, raw, folderId) {
   // 3p: a file put in the system's recycle bin by Gallery (when), the records merged into this one (their ids resolve to it),
   // the candidates the reader said are not this record's file (待确认: never offered again).
   if (record.state !== "present" && typeof raw.recycled === "string" && Number.isFinite(Date.parse(raw.recycled))) record.recycled = raw.recycled;
-  const ids = (value) => (Array.isArray(value) ? [...new Set(value.filter((each) => isFileId(each) && each !== fileId))] : []);
-  if (ids(raw.merged).length) record.merged = ids(raw.merged);
-  if (ids(raw.declined).length) record.declined = ids(raw.declined);
+  const [merged, declined] = [idsIn(raw.merged, fileId), idsIn(raw.declined, fileId)];
+  if (merged.length) record.merged = merged;
+  if (declined.length) record.declined = declined;
+  for (const key in raw) if (!KNOWN.has(key)) (record[MORE] ??= {})[key] = raw[key];
   return record;
 }
-const copyOf = (record) => (record ? Object.freeze({ ...record, evidence: evidenceOf(record.evidence), ...(record.merged ? { merged: Object.freeze([...record.merged]) } : {}), ...(record.declined ? { declined: Object.freeze([...record.declined]) } : {}) }) : null);
-const stored = ({ fileId: _, folderId: __, ...rest }) => rest;
+// (a record's evidence is frozen, another object at each change: a copy has the same one)
+const copyOf = (record) => (record ? Object.freeze({ ...record, ...(record.merged ? { merged: Object.freeze([...record.merged]) } : {}), ...(record.declined ? { declined: Object.freeze([...record.declined]) } : {}) }) : null);
+const stored = ({ fileId: _, folderId: __, [MORE]: more, ...rest }) => (more ? { ...more, ...rest } : rest);
 // Whether a record and evidence read of the file at its path name two documents (the reviews' M2, the user's rule of 2026-12-07):
 // another Native ID than the record's that another record of the folder (`shard`) has, or the inode of another one of its
 // records: two files swapped, another one moved here. A Native ID no other record has is this file's still (an Agent's rewrite
@@ -182,27 +264,87 @@ const stored = ({ fileId: _, folderId: __, ...rest }) => rest;
 // missing from before (a document deleted last week taken as a template) never takes it: the path's own record does, its
 // Native ID taken (two files of one Native ID in a folder are allowed: copies are so). A record whose own Native ID is
 // unknown is held to this the same (the recheck's mid 1: a document of none swapped with one of one).
+// Those others are looked up by their Native ID and their inode (the shard's look-ups, LOOKUPS below), never gone through.
+// UNSAID where the answer hangs on another record whose own place the disk does not say anything of now (who takes any answer but
+// false for a yes, as a write does, refuses then as before).
 const inodeOf = (evidence) => (evidence?.ino && evidence?.dev ? `${evidence.dev}:${evidence.ino}` : null);
+// Whether two pieces of evidence say two times of making.
+const bornApart = (a, b) => Boolean(a.birthtimeNs && b.birthtimeNs && a.birthtimeNs !== b.birthtimeNs);
 const conflicts = (record, evidence, shard = null, away = () => false) => {
   if (!shard || !evidence) return false;
+  if (evidence.ino && evidence.dev && evidence.ino === record.evidence.ino && evidence.dev === record.evidence.dev) return false; // the same file, written over in place
   const inode = inodeOf(evidence);
-  if (inode && inode === inodeOf(record.evidence)) return false; // the same file, written over in place
   const theirs = nativeIdOf(evidence.nativeId);
   const mine = record.nativeId ?? record.evidence.nativeId;
-  const others = [...shard.records.values()].filter((other) => other.fileId !== record.fileId && !other.trashed && other.state === "present");
-  if (theirs && theirs !== mine && others.some((other) => (other.nativeId ?? other.evidence.nativeId) === theirs && away(other))) return true;
-  return Boolean(inode && others.some((other) => inodeOf(other.evidence) === inode && away(other)));
+  let unsaid = false;
+  const left = (other) => {
+    if (other.fileId === record.fileId || !isThere(other)) return false;
+    const answer = away(other);
+    if (answer === UNSAID) unsaid = true;
+    return answer === true;
+  };
+  if (theirs && theirs !== mine && some(shard.by.native, theirs, left)) return true;
+  if (inode && some(shard.by.ino, evidence.ino, (other) => inodeOf(other.evidence) === inode && left(other))) return true;
+  return unsaid ? UNSAID : false;
+};
+
+// ---------- a shard's records, and what looks them up ----------
+// Whether a record's file is where it says, as far as the registry knows.
+const isThere = (record) => record.state === "present" && !record.trashed;
+// The look-ups each shard keeps of its records (every state's), changed with each change of a record (alter, add, remove), so that
+// what a change costs is its own records' and never the folder's: a record's path as a key, its inode (the device compared where it
+// is asked: `${dev}:${ino}` for each would be another string a record), its Native ID (known, or read), its content's hash.
+const LOOKUPS = Object.freeze({
+  path: (record) => exactKey(record.relativePath),
+  ino: (record) => record.evidence.ino,
+  native: (record) => record.nativeId ?? record.evidence.nativeId,
+  sha256: (record) => record.evidence.sha256,
+});
+const NAMES = Object.freeze(Object.keys(LOOKUPS));
+// A look-up: a Map of a key to its record, or to a Set of them where several have it (most have one: a Set each would be their weight again).
+function put(map, key, record) {
+  if (key === null || key === undefined || key === "") return;
+  const has = map.get(key);
+  if (has === undefined) map.set(key, record);
+  else if (has instanceof Set) has.add(record);
+  else if (has !== record) map.set(key, new Set([has, record]));
+}
+function drop(map, key, record) {
+  const has = map.get(key);
+  if (has === record) map.delete(key);
+  else if (has instanceof Set && has.delete(record) && has.size === 1) map.set(key, [...has][0]);
+}
+const each = (map, key) => {
+  const has = key === null || key === undefined ? undefined : map.get(key);
+  return has === undefined ? [] : has instanceof Set ? has : [has];
+};
+const some = (map, key, test) => {
+  for (const record of each(map, key)) if (test(record)) return true;
+  return false;
+};
+// A record's fields but its evidence, compared as values.
+const FIELDS = Object.freeze(["folderId", "relativePath", "format", "state", "nativeId", "created", "revision", "placeholder", "trashed", "explicit", "missingSince", "recycled", "merged", "declined"]);
+const alike = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, at) => value === b[at]));
+// Whether evidence `given` says anything `old` does not (else mergedEvidence of the two is `old` as it is).
+const saysMore = (old, given) => {
+  for (const key of EVIDENCE_FIELDS) if (given[key] !== old[key] && given[key] !== null && given[key] !== undefined) return true;
+  return false;
 };
 
 /**
  * A FileRegistry of data folder `data` (the contract's interface, src/core/documents/registry.mjs, and what a folder's
  * runtime asks besides: records, reconcile, touch, written, update, flush, close). `rootOf(folderId)`: a registered folder's
  * root (the FolderRegistry's, src/shared/folders.mjs folderRoot); `states`: the DocumentStateStore forget() hands what is
- * kept of a file to, and which says whether a missing record has anything kept (./document-states.mjs); `logger`: { warn };
+ * kept of a file to, and which says whether a missing record has anything kept (./document-states.mjs); `origins`: the one whose
+ * origin.json are written, and read back where the store lost records (`states`; a command's, which has none for the rest: sharedFileRegistry); `logger`: { warn };
  * `replaced(folderId)`: whether a folder's root is another folder now than the one registered (rootReplaced of its entry);
- * `platform`, `now`, `newId`, `probe` (probeCase's): the tests'.
+ * `folders()`: the FolderRegistry as it is now (whose files a folder taken off the sidebar's are: handedPairs);
+ * `platform`, `now`, `newId`, `probe` (probeCase's), `pace` (how long a reconcile holds the server: STRETCH, STEP, and what gives
+ * the others their turn; its first backup, its looks at documents/: ms), `open` (what opens the store at once): the tests'. `server`: a server's, which is not held: load() opens the store and reads it in slices, what is
+ * long is written in the store's worker, and the day's backup is made while it runs and as it closes. A command's opens it as a record is first asked for.
  */
-export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId) => folderRoot(folderId), states = null, logger = console, platform = process.platform, now = () => Date.now(), newId = () => newFileId(), probe = probeCase, replaced = (folderId) => rootReplaced(folderEntry(folderId)), referenced = null } = {}) {
+export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId) => folderRoot(folderId), states = null, origins: said = states, logger = console, platform = process.platform, now = () => Date.now(), newId = () => newFileId(randomFrom), probe = probeCase, replaced = (folderId) => rootReplaced(folderEntry(folderId)), folders = () => readFolders({ file: path.join(data, FOLDERS_FILE) }), referenced = null, pace = {}, open = openRegistryStoreSync, server = false, onClose = () => {} } = {}) {
+  const { stretch = STRETCH, step = STEP, turn = () => new Promise((resolve) => setImmediate(resolve)), backup: backupFirst = BACKUP_FIRST, kept: keptEvery = KEPT_EVERY } = pace;
   // Whether something names file `fileId` by its id (a favorite; stage 3b's collections): a record "missing" for
   // MISSING_KEPT that is referenced stays, as one with something kept does (./file-references.mjs: read once a full read); named by
   // an id it merged (merge, decide: a collection's reference keeps the id it was added by, resolve() follows it) the same.
@@ -211,235 +353,581 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     const named = fileReferences({ data });
     return (fileId) => named.has(fileId);
   };
-  const shards = new Map(); // shard key ("" loose, else the folder id) -> { file, records, byKey, byFold, stamp, text, signed, dirty, queue, checked, folds }
-  const where = new Map(); // file id -> its shard's key
+  const shards = new Map(); // shard key ("" loose, else the folder id) -> its shard (shardFor, load)
+  const coming = new Map(); // the same of one load() is reading in slices, nobody's yet
+  const where = new Map(); // file id -> the key of the shard that has it, of those read
   let timer = null;
   let closed = false;
+  let store = null; // the store, open (kept)
+  let lookedAt = -Infinity; // when the others' writes were last taken in
+  let loading = null; // a server's load(), on its way or done
+  let timers = []; // a server's: its backups, its looks at documents/
+  const out = new Set(); // the file ids whose records were taken out of the store since it was opened, here or by another process
+  let owed = false; // whether the store may lack records it lost (restore), not looked at yet
 
   const shardKey = (folderId) => (folderId === null || folderId === undefined ? "" : String(folderId));
+  const folderOf = (key) => (key === "" ? null : key);
   // A folder's root as the runtime that opened it said it (knowRoot: a folder of a test, or one the FolderRegistry has not yet
   // written), else the FolderRegistry's.
   const roots = new Map();
   const rootFor = (key) => roots.get(key) ?? rootOf(key);
   // Whether record `other` has left its own place (leftPlace): no file at its path, or a file there of another inode than the one it
-  // knows (it moved: the file that is its own is elsewhere). A record of no inode known is where its file is.
-  const leftPlace = (other) => {
+  // knows (it moved: the file that is its own is elsewhere). A record of no inode known is where its file is. UNSAID where the disk does
+  // not say now what is at its path. `from`: its folder's root where the FolderRegistry has none any more (taken off the sidebar: handedPairs).
+  const leftPlace = (other, from = null) => {
     const key = shardKey(other.folderId);
-    const root = key === "" ? "" : rootFor(key);
+    const root = key === "" ? "" : from ?? rootFor(key);
     if (key !== "" && !root) return false;
     try {
       const stat = statSync(key === "" ? other.relativePath : path.join(root, ...other.relativePath.split("/")), { bigint: true });
       if (!stat.isFile()) return true;
       const known = inodeOf(other.evidence);
       return Boolean(known && known !== `${stat.dev}:${stat.ino}`);
-    } catch {
-      return true;
-    }
-  };
-  // Whether record `record` of shard `key` has its file where it says (a loose file's path is absolute).
-  const fileThere = (key, record) => {
-    if (!record || record.state !== "present") return false;
-    const root = key === "" ? "" : rootFor(key);
-    if (key !== "" && !root) return false;
-    try {
-      return statSync(key === "" ? record.relativePath : path.join(root, ...record.relativePath.split("/"))).isFile();
-    } catch {
-      return false;
-    }
-  };
-  const shardFile = (key) => path.join(data, ...shardOf(key === "" ? null : key).split("/"));
-  const stampOf = (file) => {
-    try {
-      const stat = statSync(file);
-      return `${stat.size}:${stat.mtimeMs}`;
-    } catch {
-      return "none";
+    } catch (error) {
+      return saysGone(error) ? true : UNSAID;
     }
   };
   const aliases = new Map(); // a file id merged into another (3p) -> the record's id that merged it
   let addressIndex = null;
-  const indexed = (shard) => {
-    addressIndex = null;
-    shard.byKey.clear();
-    shard.byFold.clear();
-    for (const record of shard.records.values()) {
-      for (const old of record.merged ?? []) aliases.set(old, record.fileId);
-      if (record.state !== "present" || record.trashed) continue;
-      shard.byKey.set(exactKey(record.relativePath), record.fileId);
-      const fold = foldKey(record.relativePath, platform);
-      if (!shard.byFold.has(fold)) shard.byFold.set(fold, new Set());
-      shard.byFold.get(fold).add(record.fileId);
-    }
+
+  // ---------- the one place a record changes ----------
+  // Every change of a record goes through alter, add and remove (keep, which takes in a shard's as it is read, apart), which keep up
+  // with it what is worked out of the records:
+  //   - which shard has it (`where`), the shard's look-ups (`by`), the records not present (`absent`), those of them with no time gone (`undated`);
+  //   - what is to be written: `unwritten`, the file ids whose records changed (made, taken out: no record of that id any more) since
+  //     the shard was last written, and `dirty`, those whose evidence did (alone, it may wait: EVIDENCE_FLUSH). unwrittenIds gives both;
+  //   - `notes` (② of the file tree's plan, 0.5.2; docs/folders.md "The tree's index"; ./change-notes.mjs): the records a field of which
+  //     but their evidence changed, so that what lists the folder (the runtime's tree index) reads those alone again;
+  //   - `base.paths`: the paths whose records changed since the folder was last read (reconcile's scope below).
+  const changedRecord = (shard, record, paths) => {
+    shard.unwritten.add(record.fileId);
+    shard.notes.add(record.fileId);
+    if (!shard.base) return;
+    for (const pathKey of paths) shard.base.paths.add(pathKey);
+    if (shard.base.paths.size > BASE_KEPT) shard.base = null;
   };
-  // What a change compares to say whether its shard is written: each record's fields but its evidence (a change of that is `dirty`).
-  const signature = (shard) => JSON.stringify([...shard.records.values()].map((record) => [record.fileId, record.folderId, record.relativePath, record.format, record.state, record.nativeId, record.revision, record.placeholder ?? null, record.trashed ?? null, record.missingSince ?? null, record.recycled ?? null, record.merged ?? null, record.declined ?? null, record.explicit ?? null]));
-  // ② of the file tree's plan (0.5.2; docs/folders.md "The tree's index"): each shard counts the changes of its records' fields but
-  // their evidence (`structure`: each time its signature is another than the one it last counted), so that what lists the folder
-  // (the runtime's tree index) reads its records again only once they changed. Counted as a change takes them in (before it is
-  // written: what reads the records meanwhile already sees them), as they are read again from the file (another process wrote it),
-  // and as a record is taken out of the shard by another's read (shardFor: a move across folders cut short).
-  const restructured = (shard, signed) => {
-    if (signed === shard.shaped) return;
-    shard.shaped = signed;
-    shard.structure += 1;
+  // What the state of a record (`there` before; now) changes besides: the records not present, the paths in another case, the short links.
+  const standing = (shard, record, was = null) => {
+    if (record.state === "present") shard.absent.delete(record);
+    else shard.absent.add(record);
+    if (record.state !== "present" && !record.missingSince) shard.undated.add(record);
+    else shard.undated.delete(record);
+    const there = isThere(record);
+    if (shard.byFold && (was === null || was.there !== there || was.path !== record.relativePath)) {
+      if (was?.there) drop(shard.byFold, foldKey(was.path, platform), record);
+      if (there) put(shard.byFold, foldKey(record.relativePath, platform), record);
+    }
+    if (there !== (was?.there ?? false)) addressIndex = null;
+    for (const old of record.merged ?? []) aliases.set(old, record.fileId);
   };
-  // The records shard `key`'s file holds now ({ records: Map, text: what was read, null for no file }); one that does not
-  // read set aside (said), its previous version put back in its place where that reads.
-  function readShard(key, file) {
-    const parsed = (text) => {
-      try {
-        const value = JSON.parse(text);
-        return value && typeof value === "object" && value.files && typeof value.files === "object" ? value : null;
-      } catch {
-        return null;
-      }
-    };
-    let text;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch (error) {
-      if (error.code === "ENOENT") return { records: new Map(), text: null };
-      throw error;
+  /** `record` of `shard` with `fields` (undefined: the field taken off): nothing where it is so already. */
+  function alter(shard, record, fields) {
+    let field = false;
+    let evidence = false;
+    for (const key in fields) {
+      if (fields[key] === undefined ? !(key in record) : alike(record[key], fields[key])) continue;
+      if (key === "evidence") evidence = true;
+      else field = true;
     }
-    let value = parsed(text);
-    if (!value) {
-      // Kept beside, never written over; its previous version (files.json.prev) put back where that reads.
-      const aside = `${file}.unread-${now()}`;
-      try {
-        renameSync(file, aside);
-      } catch {}
-      text = null;
-      let previous = null;
-      try {
-        previous = readFileSync(`${file}.prev`, "utf8");
-      } catch {}
-      value = previous === null ? null : parsed(previous);
-      if (value) {
-        try {
-          copyFileSync(`${file}.prev`, file, constants.COPYFILE_EXCL);
-          text = previous;
-        } catch {}
-      }
-      // None to read: its records made again of what each file with something kept says of where it was (origin.json,
-      // 3p): "missing" at their paths, so that the folder read again gives them back by their paths and Native IDs.
-      const recovered = value ? null : recoveredRecords(key);
-      logger.warn?.(`[gallery] ${file} does not read: set aside as ${path.basename(aside)}, ${value ? "its previous version (files.json.prev) read instead" : recovered.size ? `${recovered.size} of its records made again of their origin.json, the rest of its files found again as new ones` : "its folder's files are found again as new ones"}`);
-      if (!value) return { records: recovered, text: null };
+    if (!field && !evidence) return;
+    const keys = NAMES.map((name) => LOOKUPS[name](record));
+    const was = { path: record.relativePath, there: isThere(record) };
+    for (const key in fields) {
+      if (fields[key] === undefined) delete record[key];
+      else record[key] = fields[key];
     }
-    const records = new Map();
-    const folderId = key === "" ? null : key;
-    for (const [fileId, raw] of Object.entries(value.files)) {
-      const record = recordOf(fileId, raw, folderId);
-      if (record) records.set(fileId, record);
-    }
-    return { records, text };
+    NAMES.forEach((name, at) => {
+      const key = LOOKUPS[name](record);
+      if (key === keys[at]) return;
+      drop(shard.by[name], keys[at], record);
+      put(shard.by[name], key, record);
+    });
+    if (evidence) shard.dirty.add(record.fileId);
+    if (!field) return;
+    standing(shard, record, was);
+    changedRecord(shard, record, [keys[0], LOOKUPS.path(record)]);
   }
-  // Shard `key`, read the first time it is asked for, and again when another process wrote it (looked at once a second at most).
-  function shardFor(key) {
-    let shard = shards.get(key);
-    if (shard) {
-      if (now() - shard.checked > FRESH_EVERY) {
-        shard.checked = now();
-        fresh(shard);
-      }
-      return shard;
-    }
-    const file = shardFile(key);
-    const stamp = stampOf(file);
-    const { records, text } = readShard(key, file);
-    shard = { key, file, records, byKey: new Map(), byFold: new Map(), stamp: text === null ? stampOf(file) : stamp, text, signed: "", dirty: new Set(), queue: Promise.resolve(), checked: now(), folds: undefined, prevKept: false, structure: 1, shaped: null };
-    for (const [fileId, record] of shard.records) {
-      // A file id in two shards (a move across folders cut short): the one whose file is there keeps it (the reviews' L6), the
-      // one first read where both or neither are.
-      if (where.has(fileId) && where.get(fileId) !== key) {
-        const other = shards.get(where.get(fileId));
-        if (other && fileThere(key, record) && !fileThere(other.key, other.records.get(fileId))) {
-          other.records.delete(fileId);
-          other.structure += 1;
-          where.set(fileId, key);
-        } else shard.records.delete(fileId);
-      } else where.set(fileId, key);
-    }
-    shard.signed = signature(shard);
-    shard.shaped = shard.signed;
-    indexed(shard);
-    shards.set(key, shard);
-    return shard;
+  /** `record` one of `shard`'s from now on (out of the one that had it first: letGo). */
+  function add(shard, record) {
+    const before = shard.records.get(record.fileId);
+    if (before) remove(shard, record.fileId);
+    out.delete(record.fileId);
+    shard.records.set(record.fileId, record);
+    where.set(record.fileId, shard.key);
+    for (const name of NAMES) put(shard.by[name], LOOKUPS[name](record), record);
+    standing(shard, record);
+    changedRecord(shard, record, [LOOKUPS.path(record)]);
   }
-  // Shard `key` read again when another process wrote it since (its stamp changed; `force`: whatever its stamp): its records as
-  // the file has them, a change of evidence kept here and not written yet laid over a record still where it was.
-  function fresh(shard, force = false) {
-    const stamp = stampOf(shard.file);
-    if (!force && stamp === shard.stamp) return;
-    const kept = new Map([...shard.dirty].map((fileId) => [fileId, shard.records.get(fileId)]).filter(([, record]) => record));
-    const { records, text } = readShard(shard.key, shard.file);
-    for (const [fileId, mine] of kept) {
-      const theirs = records.get(fileId);
-      if (theirs && theirs.relativePath === mine.relativePath && theirs.state === mine.state) {
+  /** Record `fileId` none of `shard`'s any more. */
+  function remove(shard, fileId) {
+    const record = shard.records.get(fileId);
+    if (!record) return;
+    shard.records.delete(fileId);
+    if (where.get(fileId) === shard.key) where.delete(fileId);
+    shard.dirty.delete(fileId);
+    for (const name of NAMES) drop(shard.by[name], LOOKUPS[name](record), record);
+    shard.absent.delete(record);
+    shard.undated.delete(record);
+    if (isThere(record)) {
+      if (shard.byFold) drop(shard.byFold, foldKey(record.relativePath, platform), record);
+      addressIndex = null;
+    }
+    changedRecord(shard, record, [LOOKUPS.path(record)]);
+  }
+  /** Record `fileId` out of `shard` with nothing of it to write there: another shard's from now on (whose write says so), or as another process left it. */
+  function letGo(shard, fileId) {
+    remove(shard, fileId);
+    shard.unwritten.delete(fileId);
+    shard.era += 1;
+  }
+  /** The file ids of `shard` whose records changed since it was last written: each its record as it is now, or none (taken out). */
+  const unwrittenIds = ({ unwritten, dirty }) => (dirty.size ? new Set([...unwritten, ...dirty]) : unwritten);
+  const isUnwritten = (shard) => shard.unwritten.size > 0 || shard.dirty.size > 0;
+  // Shard `key` with nothing in it yet. `busy`: a change of it under way; `others`: the file ids another process wrote meanwhile, `again`:
+  // any may be another (taken in as it ends); `during`: the evidence taken in while a reconcile goes over its records; `era`: another
+  // number once a record was taken out of it under a reconcile (letGo); `given`: the records a change of it made so far, by their paths
+  // (make); `behind`: the store was made again after it broke, what is held here is what holds and is to be written whole; `mended`: with
+  // it, that nothing of it is lost any more; `foreign`: the file ids another process wrote whose origin.json is to be looked at (syncOrigins).
+  const blank = (key) => ({
+    key, records: new Map(), by: Object.fromEntries(NAMES.map((name) => [name, new Map()])), byFold: null, absent: new Set(), undated: new Set(), // (byFold made as a path in another case is first asked for)
+    queue: Promise.resolve(), folds: undefined, dirty: new Set(), unwritten: new Set(), notes: createChangeNotes({ kept: () => 4 * (shards.get(key)?.records.size ?? 0) }), base: null, era: 0,
+    busy: false, others: new Set(), again: false, during: null, given: null, behind: false, mended: false, mixed: false, foreign: new Set(), originsOf: undefined,
+    unsaid: new Map(), waiting: new Map(), // (a path nothing was said of, one that waits for such a one -> since when: reconcile)
+  });
+  // Records `rows` (of the store, of a shard) in the order of their ids. A shard is in that order as it is read and once another process
+  // changed it (`mixed`), those made here since at its end: where several of its files changed places at once, the one gone over first tells.
+  const byId = (rows) => [...rows].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const inTurn = (shard) => {
+    if (shard.mixed) shard.records = new Map(byId(shard.records));
+    shard.mixed = false;
+  };
+  // Record `raw` the store has of `fileId` one of `shard`'s as it is read: nothing changed.
+  const keep = (shard, fileId, raw) => {
+    const record = recordOf(fileId, raw, folderOf(shard.key));
+    if (!record) return;
+    shard.records.set(fileId, record);
+    for (const name of NAMES) put(shard.by[name], LOOKUPS[name](record), record);
+    standing(shard, record);
+  };
+  // `records` (a Set of some of `shard`'s) in the order the shard has them, gone through once where there are several.
+  const inOrder = (shard, records) => {
+    if (records.size < 2) return [...records];
+    const out = [];
+    for (const record of shard.records.values()) if (records.has(record)) out.push(record);
+    return out;
+  };
+  // ---------- the store ----------
+  // The store, opened as it is first needed: a command's; a server's by load(), and here where something asks before it.
+  const kept = () => {
+    if (!store) use(open({ data, logger }));
+    return store;
+  };
+  // Store `next` this registry's from now on. What was read of another opening of it may be behind: read again.
+  const use = (next) => {
+    store = next;
+    owed = true;
+    lookedAt = now();
+    for (const shard of shards.values()) readAgain(shard);
+  };
+  // What `ask` answers of the store, what it lost made good first; asked again where it was found broken, and made again, as it was asked.
+  const asked = (ask) => {
+    kept();
+    if (owed) restore();
+    const answer = ask(store);
+    if (!store.behind) return answer;
+    takeOthers();
+    return ask(store);
+  };
+  /**
+   * What the store has of `fileId` (`row`: { shard, record }, or null) after another process wrote it, taken in: where it is now, and out of
+   * where it was. A shard a change is going over has it said (`others`), and it is taken in as that ends (settle).
+   */
+  function arrive(fileId, row) {
+    origins.delete(fileId); // (its origin.json is as whoever wrote it said, not as this process said last)
+    const to = row?.record ? row.shard : undefined;
+    const at = where.get(fileId);
+    if (to === undefined) out.add(fileId);
+    for (const shard of coming.values()) shard.others.add(fileId);
+    if (at !== undefined && at !== to) {
+      const holder = shards.get(at);
+      holder.mixed = true;
+      if (holder.busy) holder.others.add(fileId);
+      else letGo(holder, fileId);
+      where.delete(fileId);
+    }
+    if (to === undefined) return;
+    const shard = shards.get(to);
+    if (!shard) loadedAll = false; // (a folder come since: read as all are next asked for)
+    else if (shard.busy) shard.others.add(fileId);
+    else {
+      const theirs = recordOf(fileId, row.record, folderOf(to));
+      const mine = shard.records.get(fileId);
+      // Evidence taken in here and not written yet is laid over a record still where it was: what this process read or wrote last is
+      // the file's (M2).
+      const waiting = theirs && mine && shard.dirty.has(fileId) && theirs.relativePath === mine.relativePath && theirs.state === mine.state;
+      if (waiting) {
         theirs.evidence = mergedEvidence(theirs.evidence, mine.evidence);
-        if (mine.nativeId) theirs.nativeId = mine.nativeId; // what this process read or wrote last is the file's (M2)
-      } else shard.dirty.delete(fileId);
+        if (mine.nativeId) theirs.nativeId = mine.nativeId;
+      }
+      if (!theirs) letGo(shard, fileId);
+      else if (!mine) add(shard, theirs);
+      else {
+        alter(shard, mine, { ...Object.fromEntries(FIELDS.map((key) => [key, theirs[key]])), evidence: theirs.evidence });
+        if (theirs[MORE]) mine[MORE] = theirs[MORE];
+        else delete mine[MORE];
+      }
+      if (!waiting) shard.dirty.delete(fileId);
+      shard.unwritten.delete(fileId);
+      shard.foreign.add(fileId);
+      shard.mixed = true;
     }
-    for (const fileId of shard.records.keys()) if (!records.has(fileId) && where.get(fileId) === shard.key) where.delete(fileId);
-    for (const fileId of records.keys()) where.set(fileId, shard.key);
-    shard.records = records;
-    shard.text = text;
-    shard.stamp = text === null ? stampOf(shard.file) : stamp;
-    shard.signed = signature(shard);
-    restructured(shard, shard.signed);
-    indexed(shard);
   }
-  // The shard written whole over the text it was read as (false: another text there, nothing written), synced, renamed over;
-  // the version this process first replaces kept beside (files.json.prev), once.
-  async function writeShard(shard, signed) {
-    const files = Object.fromEntries([...shard.records].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([fileId, record]) => [fileId, stored(record)]));
-    const text = `${JSON.stringify({ version: REGISTRY_VERSION, files }, null, 1)}\n`;
-    await fs.mkdir(path.dirname(shard.file), { recursive: true });
-    if (shard.text !== null && !shard.prevKept) {
-      await fs.writeFile(`${shard.file}.prev`, shard.text).catch(() => {});
-      shard.prevKept = true;
+  // Every record of `shard` as the store has it now (what is not written of it here stays); a shard a change is going over, as that ends.
+  function readAgain(shard) {
+    if (shard.busy) {
+      shard.again = true;
+      return;
     }
-    if (!(await writeAtomic(shard.file, text, { expect: shard.text, sync: true }))) return false;
-    shard.text = text;
-    shard.stamp = stampOf(shard.file);
-    shard.signed = signed;
-    shard.dirty.clear();
+    const rows = kept().read(shard.key);
+    for (const fileId of new Set([...shard.records.keys(), ...rows.keys()])) {
+      if (shard.unwritten.has(fileId)) continue;
+      arrive(fileId, rows.has(fileId) ? { shard: shard.key, record: rows.get(fileId) } : kept().get(fileId));
+    }
+    inTurn(shard);
+  }
+  // Records `ids` of `shard` as the store has them, whatever was changed of them here (the evidence of one still where it was stays: arrive).
+  function takeBack(shard, ids) {
+    for (const fileId of [...ids]) {
+      const row = kept().get(fileId);
+      if (shard.records.has(fileId) && row?.shard !== shard.key) letGo(shard, fileId);
+      shard.unwritten.delete(fileId);
+      arrive(fileId, row);
+    }
+  }
+  /**
+   * What other processes wrote since the last look, taken in; what a write that failed left changed of a shard they wrote is as the store has
+   * it from then on (as until 0.5.3, which read the folder's records anew: else two present records of one file). "older" where the store was made again
+   * after it broke: it may be behind what is held here, so only what is not known here is taken from it, and all that is held is to be
+   * written back.
+   */
+  function takeOthers() {
+    const changed = kept().changes();
+    lookedAt = now();
+    if (!changed) return null;
+    if (!changed.older) {
+      const wrote = new Set();
+      for (const { id, shard, record } of changed.rows) {
+        wrote.add(shard).add(where.get(id));
+        arrive(id, record === null ? null : { shard, record });
+      }
+      if (changed.whole) for (const shard of [...shards.values(), ...coming.values()]) readAgain(shard);
+      for (const shard of shards.values()) {
+        if (shard.busy) continue; // (as its change ends: settle)
+        if ((changed.whole || wrote.has(shard.key)) && !shard.behind) takeBack(shard, shard.unwritten);
+        inTurn(shard);
+      }
+      return changed.whole ? "whole" : "rows";
+    }
+    // (What it lost made good first, of all but what is held here; that not done, the rest is all the same.)
+    let failed = null;
+    owed = true;
+    try {
+      restore();
+    } catch (error) {
+      failed = error;
+    }
+    for (const shard of coming.values()) shard.again = true;
+    for (const shard of shards.values()) {
+      for (const [fileId, raw] of kept().read(shard.key)) {
+        if (where.has(fileId)) continue;
+        shard.unwritten.add(fileId); // (one taken out here since the backup: out again)
+        const record = out.has(fileId) || aliases.has(fileId) ? null : recordOf(fileId, raw, folderOf(shard.key));
+        if (!record) continue;
+        const held = isThere(record) && some(shard.by.path, LOOKUPS.path(record), isThere);
+        add(shard, record);
+        if (held) gone(record);
+      }
+      for (const fileId of shard.records.keys()) shard.unwritten.add(fileId);
+      shard.behind = true;
+      shard.mended = !owed && Boolean(said?.originsSync);
+    }
+    scheduleFlush();
+    if (failed) throw failed;
+    return "older";
+  }
+  // What another process wrote of `shard` while a change of it was worked out (`others`), taken in where it is of other files than the
+  // change: the evidence of a record that is there and the change left as it is (one gone may be who a file come is, by it), a new record at a path none here has. Whether it was all so: the change
+  // stands, and is written; else it is made again.
+  function apart(shard) {
+    if (shard.again || shard.behind) return false;
+    const rows = [...shard.others].map((fileId) => [fileId, kept().get(fileId)]);
+    const clear = ([fileId, row]) => {
+      if (shard.unwritten.has(fileId)) return false;
+      const mine = shard.records.get(fileId);
+      if (row?.shard !== shard.key) return !mine;
+      const theirs = recordOf(fileId, row.record, folderOf(shard.key));
+      if (!theirs) return false;
+      return mine ? isThere(mine) && FIELDS.every((key) => alike(mine[key], theirs[key])) : !shard.by.path.has(LOOKUPS.path(theirs));
+    };
+    if (!rows.every(clear)) return false;
+    shard.others = new Set();
+    shard.busy = false; // (arrive takes them in at once)
+    for (const [fileId, row] of rows) arrive(fileId, row);
+    shard.busy = true;
     return true;
   }
-  // `task(shard)` run on shard `key`, one at a time in this process and under its lock across processes, the shard read
-  // again first when another process wrote it; written after when it changed (or evidence is waiting), over the text read:
-  // another there (written under it, its lock taken from a hung holder), read again and `task` run again.
+
+  // ---------- what the store lost ----------
+  // Where the store broke it is made again of its last backup, hours old at most, and what of the broken one still reads
+  // (./registry-prepare.mjs); a files.json of before that did not read is in it with nothing. Its shards are then said to be `lost`. What has
+  // happened since to a document something is kept of is in its own origin.json (syncOrigins): where it is, and which records were
+  // merged into it. So, once, before anything of those shards is read, by whichever process comes first (a command or the server):
+  //   - an origin.json and a record that name two places: the one written last holds. A record put elsewhere so keeps its evidence
+  //     but where the file there has another inode (a name that went to another file: the old inode would tell the wrong one);
+  //   - an origin.json that says its file is gone (`missing`, `trashed`): gone, since then, whatever file has its name now;
+  //   - an origin.json with no record: the record made again, there when its file is (a Native ID read there and another: not) or its folder
+  //     cannot be looked at now, else "missing";
+  //   - two there at one path: the one said to be there last, the other "missing" (its file went from there since);
+  //   - a record merged into another since: out again, the other one naming it.
+  // A file nothing is kept of is as the backup has it, or found again as a new one: no history to lose.
+  // Not by a registry with no `origins`, nor in a data folder that is only read: the mark stays for the next.
+  function restore() {
+    for (let tries = 1; owed; tries++) {
+      const lost = new Set(JSON.parse(kept().fact("lost") ?? "[]"));
+      const records = lost.size && said?.originsSync && !store.only ? lostRecords(lost) : null;
+      if (!records || store.writeNow({ ...records, mended: [...lost].filter((key) => !shards.has(key)) }, { beside: true }).written) {
+        owed = false;
+        if (records?.put.length) logger.warn?.(`[gallery] ${records.put.length} records made again, or put where their files are now, of what is kept of the files (origin.json)`);
+      } else if (tries >= WRITE_TRIES) throw new Error("the files' records kept changing while those lost were made again: try again.");
+      else takeOthers();
+    }
+  }
+  // The file at `file` for a document of Native ID `native`: its evidence; null for none there; false for another document. One that is in
+  // the cloud alone (a size, no block on the disk) is taken for the document's: read, it would be fetched.
+  function documentAt(file, native) {
+    try {
+      const stat = statSync(file, { bigint: true });
+      if (!stat.isFile()) return null;
+      const read = native && /\.html?$/i.test(file) && !(stat.size > 1024n && stat.blocks === 0n) ? contentEvidence(readFileSync(file), file).nativeId : null;
+      return read && read !== native ? false : statEvidence(stat);
+    } catch {
+      return null;
+    }
+  }
+  // What of shards `lost` is to be written by those rules: { put, remove } (the store's write). What is held here is left out (takeOthers' "older").
+  function lostRecords(lost) {
+    const since = new Date(now()).toISOString();
+    const timeOf = (value) => Date.parse(value ?? "") || 0;
+    const known = new Map(); // file id -> what its origin.json says; `gone`: its file is not there (since when, its trash entry), null: it is, undefined: not said (an older Gallery's)
+    for (const { fileId, origin } of said.originsSync()) {
+      if (typeof (origin.folderId ?? "") !== "string" || typeof origin.relativePath !== "string" || !origin.relativePath) continue;
+      const gone = !("missing" in origin) ? undefined : typeof origin.missing === "string" ? { missingSince: origin.missing, trashed: typeof origin.trashed === "string" ? origin.trashed : undefined } : null;
+      known.set(fileId, { key: origin.folderId ?? "", relativePath: origin.relativePath, native: nativeIdOf(origin.nativeId), recycled: typeof origin.recycled === "string" ? origin.recycled : null, merged: idsIn(origin.merged, fileId), gone, at: timeOf(origin.at) });
+    }
+    const merged = new Map(); // file id -> when it was said last to be merged into another
+    for (const { merged: ids, at } of known.values()) for (const fileId of ids) merged.set(fileId, Math.max(merged.get(fileId) ?? 0, at));
+    const passed = (fileId) => where.has(fileId) || out.has(fileId) || aliases.has(fileId);
+    const remove = new Set([...merged].filter(([fileId, at]) => {
+      const row = passed(fileId) ? null : store.get(fileId);
+      return row && lost.has(row.shard) && store.writtenAt(fileId) < at;
+    }).map(([fileId]) => fileId));
+    const come = new Map(); // file id -> { record, at }
+    // The file at a place, or null where its folder is not there now (a drive away, a folder out of the sidebar), which says nothing of its files.
+    const there = new Map(); // a folder -> whether it is
+    const fileAt = (key, relativePath) => {
+      const folder = key === "" ? path.dirname(relativePath) : rootFor(key);
+      if (folder && !there.has(folder)) there.set(folder, existsSync(folder));
+      return !there.get(folder) ? null : key === "" ? relativePath : path.join(folder, ...relativePath.split("/"));
+    };
+    for (const [fileId, { key, relativePath, native, recycled, merged: ids, gone, at }] of known) {
+      if (passed(fileId) || merged.has(fileId)) continue;
+      const row = store.get(fileId);
+      if (!lost.has(key) && !(row && lost.has(row.shard))) continue;
+      if (!row && shards.has(key) && !said.has(fileId)) continue; // (a folder held here, which knows it no more, and nothing is kept of it: given up)
+      const was = row ? recordOf(fileId, row.record, folderOf(row.shard)) : null;
+      const all = [...new Set([...(was?.merged ?? []), ...ids])];
+      const elsewhere = !was || row.shard !== key || LOOKUPS.path(was) !== exactKey(relativePath) || (was.recycled ?? null) !== recycled
+        || (gone !== undefined && ((was.state === "present") === Boolean(gone) || was.trashed !== gone?.trashed));
+      const wrote = store.writtenAt(fileId);
+      if (was && !(elsewhere && at > wrote)) {
+        if (all.length > (was.merged?.length ?? 0)) come.set(fileId, { record: { ...was, merged: all }, at: wrote });
+        continue;
+      }
+      const nativeId = native ?? was?.nativeId ?? null;
+      const file = fileAt(key, relativePath);
+      const found = file && documentAt(file, nativeId);
+      const record = recordOf(fileId, {
+        ...(was ? stored(was) : { format: (nativeId && /\.html?$/i.test(relativePath) ? "gallery-html" : formatOf(path.basename(relativePath))?.id) ?? null, created: new Date(at).toISOString() }),
+        relativePath, nativeId, revision: newRevision(), placeholder: undefined, trashed: gone?.trashed,
+        evidence: was && !(found && inodeOf(found) !== inodeOf(was.evidence)) ? was.evidence : { nativeId },
+        state: recycled || gone || found === false ? "missing" : found || !file ? "present" : was?.state,
+        missingSince: gone?.missingSince ?? was?.missingSince ?? since, recycled, merged: all,
+      }, folderOf(key));
+      if (record) come.set(fileId, { record, at });
+    }
+    // Where one gone was, the file there now may be another's, put there since the backup: the record the store has of its inode is there then
+    // (matchFiles' inode tiers), else the next reading would give the file to the one gone, by its path. Of no record known, that rule holds.
+    const names = new Map(); // a place -> { key, relativePath, evidence }, the file there now
+    for (const { key, relativePath, gone } of known.values()) {
+      const file = gone && lost.has(key) ? fileAt(key, relativePath) : null;
+      const evidence = file && documentAt(file, null);
+      if (evidence) names.set(`${key}\n${relativePath}`, { key, relativePath, evidence });
+    }
+    if (names.size) {
+      const inodes = new Set([...names.values()].map(({ evidence }) => evidence.ino));
+      const left = ({ fileId, evidence }) => inodes.has(evidence.ino) && !passed(fileId) && !come.has(fileId) && !remove.has(fileId);
+      const theirs = [...lost].flatMap((key) => [...store.read(key)].map(([fileId, raw]) => recordOf(fileId, raw, folderOf(key)))).filter((record) => record && left(record) && (!isThere(record) || leftPlace(record)));
+      const { pairs } = matchFiles(theirs.map((record) => ({ ...record, recent: true })), [...names].map(([relativePath, { evidence }]) => ({ relativePath, evidence })), { inodeOnly: true });
+      for (const { fileId, relativePath: place } of pairs) {
+        const { key, relativePath } = names.get(place);
+        const record = theirs.find((each) => each.fileId === fileId);
+        come.set(fileId, { record: recordOf(fileId, { ...stored(record), relativePath, state: "present", trashed: undefined, revision: newRevision() }, folderOf(key)), at: Infinity });
+      }
+    }
+    const places = new Map(); // shard key -> Map(a path -> those there: [{ record, at }])
+    for (const one of come.values()) {
+      if (!isThere(one.record)) continue;
+      const key = shardKey(one.record.folderId);
+      if (!places.has(key)) places.set(key, new Map());
+      const at = LOOKUPS.path(one.record);
+      places.get(key).set(at, [...(places.get(key).get(at) ?? []), one]);
+    }
+    for (const [key, there] of places) {
+      for (const [fileId, raw] of store.read(key)) {
+        if (passed(fileId) || come.has(fileId) || remove.has(fileId)) continue;
+        const record = recordOf(fileId, raw, folderOf(key));
+        const others = record && isThere(record) ? there.get(LOOKUPS.path(record)) : null;
+        if (!others) continue;
+        const origin = known.get(fileId);
+        others.push({ record, at: Math.max(store.writtenAt(fileId), origin?.key === key && exactKey(origin.relativePath) === LOOKUPS.path(record) ? origin.at : 0) });
+      }
+      for (const those of there.values()) for (const { record, at } of those.sort((a, b) => b.at - a.at).slice(1)) come.set(record.fileId, { record: { ...record, state: "missing", missingSince: since }, at });
+    }
+    return { put: [...come].map(([id, { record }]) => ({ id, shard: shardKey(record.folderId), record: stored(record) })), remove: [...remove] };
+  }
+  // The same for who only reads: at most once in FRESH_EVERY (`every`; -Infinity: now); one that cannot be looked at now goes by what is held here.
+  let unread = null; // why the last look failed, said once
+  function look(every = FRESH_EVERY) {
+    if (!store || now() - lookedAt <= every) return; // (closed: as it was)
+    try {
+      takeOthers();
+      unread = null;
+    } catch (error) {
+      lookedAt = now();
+      if (error.message !== unread) logger.warn?.(`[gallery] what another process may have written of the files' records was not read: ${error.message}`);
+      unread = error.message;
+    }
+  }
+  // Shard `shard`, read whole, this registry's from now on.
+  function settledIn(shard) {
+    for (const fileId of [...shard.records.keys()]) {
+      // Another shard has it here: taken there by a change not written yet, or before another process moved it (its row comes: takeOthers).
+      if (where.has(fileId)) letGo(shard, fileId);
+      else where.set(fileId, shard.key);
+    }
+    shards.set(shard.key, shard);
+    addressIndex = null;
+    return shard;
+  }
+  // Shard `key`, read the first time it is asked for.
+  function shardFor(key) {
+    if (shards.has(key)) {
+      look();
+      return shards.get(key);
+    }
+    const shard = blank(key);
+    for (const [fileId, raw] of byId(asked((store) => store.read(key)))) keep(shard, fileId, raw);
+    return settledIn(shard);
+  }
+  // Every change of `shard` written (one transaction; the records `where` says are another shard's are that one's to write): what
+  // changes while it is written is the next write's; not written (an error), they are waiting as before. Resolves to whether they are: not where
+  // another process wrote what they were worked out of (apart).
+  async function writeChanges(shard) {
+    for (;;) {
+      if (!isUnwritten(shard) && !shard.mended) return true;
+      if ((shard.others.size || shard.again) && !apart(shard)) return false;
+      const { dirty, unwritten, mended } = shard;
+      Object.assign(shard, { dirty: new Set(), unwritten: new Set(), mended: false });
+      const put = [];
+      const remove = [];
+      for (const fileId of unwrittenIds({ dirty, unwritten })) {
+        const record = shard.records.get(fileId);
+        if (record && where.get(fileId) === shard.key) put.push({ id: fileId, shard: shard.key, record: stored(record) });
+        else if (!where.has(fileId)) remove.push(fileId);
+      }
+      let written = false;
+      try {
+        ({ written } = await kept().write({ put, remove, mended: mended ? [shard.key] : [] }));
+      } finally {
+        if (!written) {
+          for (const fileId of dirty) if (shard.records.has(fileId)) shard.dirty.add(fileId);
+          for (const fileId of unwritten) shard.unwritten.add(fileId);
+          shard.mended ||= mended;
+        }
+      }
+      if (written) {
+        if (!shard.unwritten.size) shard.behind = false; // (broken again meanwhile: all of it once more)
+        for (const fileId of remove) out.add(fileId);
+        void syncOrigins(shard, { dirty, unwritten }).catch(() => {});
+        return true;
+      }
+      if (takeOthers() !== "older" && !(shard.others.size && apart(shard))) return false; // (made again after it broke: the same written to it)
+    }
+  }
+  // A change of `shard` over: what other processes wrote meanwhile taken in, and, where they wrote or it is to be made again (`redo`),
+  // the records it changed as the store has them, those it took from another shard back in that one; not where the store is `behind`: what
+  // is held here holds, and the change is made again on it.
+  function settle(shard, redo) {
+    const { others, again, unwritten, dirty } = shard;
+    shard.others = new Set();
+    shard.again = false;
+    const back = !shard.behind && (redo || others.size > 0 || again);
+    takeBack(shard, back ? new Set([...others, ...unwritten, ...(redo ? dirty : [])]) : others);
+    if (again) readAgain(shard);
+    else inTurn(shard);
+  }
+  // `task(shard)` run on shard `key`, one at a time in this process, what other processes wrote taken in first, and written after (with the evidence
+  // that was waiting) before it is answered. The same file's written by another meanwhile: put back, and `task` run again, the files it gives
+  // records given the same (`given`: whoever asked in between was told their ids).
   function change(key, task) {
     const shard = shardFor(key);
-    const run = shard.queue.then(() => withLock(shard.file, async () => {
-      for (let tries = 0; ; tries++) {
-        fresh(shard, tries > 0);
-        const before = shard.signed;
+    const run = shard.queue.then(async () => {
+      const given = new Map();
+      for (let tries = 1; ; tries++) {
+        takeOthers();
+        inTurn(shard);
+        shard.busy = true;
+        shard.given = given;
         let answer;
+        let done = true; // (a task that throws, or a write that fails, is not made again: what it changed waits)
         try {
           answer = await task(shard);
-        } catch (error) {
-          restructured(shard, signature(shard)); // a task that changed records before it threw: they are as it left them
-          throw error;
+          done = await writeChanges(shard);
+        } finally {
+          shard.during = null;
+          shard.given = null;
+          shard.busy = false;
+          settle(shard, !done);
         }
-        indexed(shard);
-        const after = signature(shard);
-        restructured(shard, after);
-        if (!shard.dirty.size && after === before) return answer;
-        const touched = new Set(shard.dirty);
-        if (await writeShard(shard, after)) {
-          void syncOrigins(shard, touched).catch(() => {});
-          return answer;
-        }
-        if (tries + 1 >= WRITE_TRIES) throw new Error(`${shard.file} kept changing while it was written: try again.`);
-        logger.warn?.(`[gallery] ${shard.file} was written by another process meanwhile: read again, the change made again`);
+        if (done) return answer;
+        if (tries >= WRITE_TRIES) throw new Error("the files' records kept changing while this was written: try again.");
+        logger.warn?.("[gallery] another process wrote the files' records meanwhile: read again, the change made again");
+        await new Promise((resolve) => setTimeout(resolve, Math.ceil(Math.random() * TRY_AFTER * tries)));
       }
-    }));
+    });
     shard.queue = run.catch(() => {});
     return run;
   }
+  // What a change of another shard left waiting in shards `keys` written with it (their evidence): not written, it waits.
+  const writeWaiting = async (keys) => {
+    for (const key of keys) {
+      if (!shards.has(key)) continue;
+      if (isUnwritten(shards.get(key))) await change(key, () => {}).catch((error) => logger.warn?.(`[gallery] the file registry's evidence not written: ${error.message}`));
+      void syncOrigins(shards.get(key), { dirty: new Set(), unwritten: new Set() }).catch(() => {}); // (a folder a file was taken from is a changed one: its first pass)
+    }
+  };
   const scheduleFlush = () => {
-    if (timer || closed) return;
+    if (timer || closed || store?.only) return;
     timer = setTimeout(() => {
       timer = null;
       void flush().catch((error) => logger.warn?.(`[gallery] the file registry's evidence not written: ${error.message}`));
@@ -449,7 +937,9 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
   async function flush() {
     clearTimeout(timer);
     timer = null;
-    await Promise.all([...shards.values()].filter((shard) => shard.dirty.size).map((shard) => change(shard.key, () => {})));
+    if (store?.only) return; // (a data folder that is only read: what a read said of a file is not kept, a change was refused as it was made)
+    // One being written has handed its changes to the write (writeChanges): waited for too, and written here where that one fails.
+    await Promise.all([...shards.values()].filter((shard) => isUnwritten(shard) || shard.mended || shard.busy).map((shard) => change(shard.key, () => {})));
   }
   // Whether the disk of shard `shard`'s folder takes a name in either case (probed once; a loose file's: the platform's).
   const folds = (shard) => {
@@ -460,59 +950,60 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     }
     return shard.folds;
   };
-  // The present record at `relativePath`: as it is spelled; else, where the disk takes either case (`fold`), the one record
-  // whose path is it in another case.
+  // The present record at `relativePath`: as it is spelled (the last of the shard's where two are there); else, where the disk takes
+  // either case (`fold`), the one record whose path is it in another case.
   const recordAt = (shard, relativePath, { fold = true } = {}) => {
-    const fileId = shard.byKey.get(exactKey(relativePath));
-    if (fileId) return shard.records.get(fileId) ?? null;
+    const here = [...each(shard.by.path, exactKey(relativePath))].filter(isThere);
+    if (here.length) return here.length === 1 ? here[0] : inOrder(shard, new Set(here)).at(-1);
     if (!fold || !folds(shard)) return null;
-    const alike = shard.byFold.get(foldKey(relativePath, platform));
-    return alike?.size === 1 ? shard.records.get([...alike][0]) ?? null : null;
+    if (!shard.byFold) {
+      shard.byFold = new Map();
+      for (const record of shard.records.values()) if (isThere(record)) put(shard.byFold, foldKey(record.relativePath, platform), record);
+    }
+    const alikes = [...each(shard.byFold, foldKey(relativePath, platform))];
+    return alikes.length === 1 ? alikes[0] : null;
   };
   // `wanted`: a file id asked for (the migration tool's, src/migrations: the id its plan wrote down), taken when no record has it.
   const make = (shard, { relativePath, evidence = null, format = null, placeholder = false, created = null, wanted = null, explicit = false }) => {
-    let fileId = isFileId(wanted) && !where.has(wanted) ? wanted : newId();
+    const before = shard.given?.get(relativePath); // (made as this change was made the first time)
+    const same = before && !where.has(before.fileId) && !kept().get(before.fileId) ? before : null;
+    let fileId = isFileId(wanted) && keyOfId(wanted) === undefined ? wanted : same?.fileId ?? newId();
     while (where.has(fileId)) fileId = newId();
     const given = evidenceOf(evidence ?? {});
     const record = {
       fileId, folderId: shard.key === "" ? null : shard.key, relativePath, format, evidence: given, state: "present",
-      nativeId: nativeIdOf(given.nativeId), created: created ?? new Date(now()).toISOString(), revision: newRevision(),
+      nativeId: nativeIdOf(given.nativeId), created: created ?? same?.created ?? new Date(now()).toISOString(), revision: same?.revision ?? newRevision(),
       ...(placeholder ? { placeholder: relativePath } : {}),
       ...(explicit ? { explicit: true } : {}),
     };
-    shard.records.set(fileId, record);
-    where.set(fileId, shard.key);
-    // A record not there that held the path gives it up (it keeps the path it had, for recovery; the index is the present one's).
-    shard.byKey.set(exactKey(relativePath), fileId);
+    shard.given?.set(relativePath, record);
+    add(shard, record); // (a record not there that held the path keeps it, for recovery)
     return record;
   };
+  const shardOfRecord = (record) => shards.get(shardKey(record.folderId));
   // A record's evidence taken in (a change of it marks the record to be written: its shard's `dirty`). Its Native ID is never
   // written over: evidence of another (another document at its path) is not taken, false said.
   const take = (record, evidence, { adopt = false } = {}) => {
     if (!evidence) return true;
-    if (!adopt && conflicts(record, evidence, shards.get(shardKey(record.folderId)), leftPlace)) return false;
-    const before = JSON.stringify(record.evidence);
-    record.evidence = mergedEvidence(record.evidence, evidence);
-    // A Native ID read that no other record has (or Gallery's own write, `adopt`): the file's from now on.
-    const read = nativeIdOf(evidence.nativeId);
-    if (read && read !== record.nativeId) record.nativeId = read;
-    else if (!record.nativeId && record.evidence.nativeId) record.nativeId = record.evidence.nativeId;
-    if (JSON.stringify(record.evidence) !== before) shards.get(shardKey(record.folderId))?.dirty.add(record.fileId);
+    if (!adopt && conflicts(record, evidence, shardOfRecord(record), leftPlace)) return false;
+    takeIn(record, evidence);
     return true;
   };
-  const gone = (record, state = "missing") => {
-    record.state = state;
-    record.missingSince ??= new Date(now()).toISOString();
+  // The same, known to be the record's own.
+  const takeIn = (record, evidence) => {
+    const next = saysMore(record.evidence, evidence) ? mergedEvidence(record.evidence, evidence) : record.evidence;
+    // A Native ID read that no other record has (or Gallery's own write, `adopt`): the file's from now on.
+    const read = nativeIdOf(evidence.nativeId);
+    const nativeId = read || record.nativeId || next.nativeId || record.nativeId;
+    if (next !== record.evidence || nativeId !== record.nativeId) alter(shardOfRecord(record), record, { evidence: next, nativeId });
   };
+  const gone = (record, state = "missing", since = new Date(now()).toISOString()) => alter(shardOfRecord(record), record, { state, missingSince: record.missingSince ?? since });
   const moveTo = (record, relativePath) => {
     if (record.relativePath === relativePath && record.state === "present") return;
-    if (record.placeholder && record.placeholder !== relativePath) delete record.placeholder;
-    record.relativePath = relativePath;
-    record.state = "present";
-    delete record.trashed;
-    delete record.recycled;
-    delete record.missingSince;
-    record.revision = newRevision();
+    alter(shardOfRecord(record), record, {
+      relativePath, state: "present", trashed: undefined, recycled: undefined, missingSince: undefined, revision: newRevision(),
+      ...(record.placeholder && record.placeholder !== relativePath ? { placeholder: undefined } : {}),
+    });
   };
   // Another Gallery document at the path of present record `record` (its evidence read there, its Native ID not the
   // record's): the record "missing" (its path kept, for recovery; requests by its id refused: no place), a new one there.
@@ -521,97 +1012,467 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     logger.warn?.(`[gallery] ${record.relativePath}: another Gallery document there now (another Native ID): a new file, the one known before kept as missing`);
     return make(shard, { relativePath: record.relativePath, evidence, format: record.format });
   };
-  // Which shard holds file `fileId`: every shard read first when none read so far does (load()'s, once).
+  // Every shard there is, the folders' in the order of their ids, the loose one last.
+  const keysThere = () => [...new Set([...readdirSafe(path.join(data, FOLDERS_SHARDS)).filter((name) => /^[\w-]+$/.test(name)), ...kept().shards().filter(Boolean)])].sort().concat("");
   let loadedAll = false;
   const loadAll = () => {
+    for (const key of keysThere()) shardFor(key);
     loadedAll = true;
-    for (const name of readdirSafe(path.join(data, FOLDERS_SHARDS))) if (isBareFolderId(name) || /^[\w-]+$/.test(name)) shardFor(name);
-    shardFor("");
   };
+  // A server's load: the store opened and every shard read with the others given their turn between.
+  async function loadSlowly() {
+    const opened = await openRegistryStore({ data, logger });
+    const before = store;
+    use(opened);
+    await before?.close();
+    restore();
+    for (const key of keysThere()) {
+      if (shards.has(key)) continue;
+      const shard = blank(key);
+      shard.busy = true;
+      coming.set(key, shard);
+      try {
+        let rows = await store.readSlices(key);
+        if (store.behind) {
+          takeOthers();
+          rows = await store.readSlices(key);
+        }
+        const clock = clockOf();
+        // By their ids, as byId, but not sorted in one go: those of the same first two letters together, then each group.
+        const groups = new Map();
+        for (const row of rows) {
+          if (clock.due()) await clock.turn();
+          const head = row[0].slice(0, 2);
+          const group = groups.get(head);
+          if (group) group.push(row);
+          else groups.set(head, [row]);
+        }
+        for (const head of [...groups.keys()].sort()) {
+          for (const [fileId, raw] of byId(groups.get(head))) {
+            if (clock.due()) await clock.turn();
+            keep(shard, fileId, raw);
+          }
+        }
+      } finally {
+        coming.delete(key);
+      }
+      if (shards.has(key)) continue; // (asked for meanwhile, and read at once)
+      shard.busy = false;
+      settle(settledIn(shard), false);
+    }
+    loadedAll = true;
+    timers = [setTimeout(() => void store?.backup(), backupFirst), setInterval(() => void store?.backup(), BACKUP_EVERY), setInterval(() => void lookKept().catch(() => {}), keptEvery)];
+    for (const each of timers) each.unref?.();
+    return registry;
+  }
+  // The key of the shard that has file `fileId`, one not read asked of the store; undefined where none has.
   const keyOfId = (fileId) => {
-    if (!where.has(fileId) && !loadedAll && isFileId(fileId)) loadAll();
-    return where.get(fileId);
+    look();
+    const key = where.get(fileId);
+    if (key !== undefined || !isFileId(fileId) || (!store && loadedAll)) return key;
+    const row = asked((store) => store.get(fileId));
+    return row && !shards.has(row.shard) ? row.shard : where.get(fileId); // (a shard read has it no more: taken out here, not written yet)
   };
-  const shardOfId = (fileId) => (keyOfId(fileId) !== undefined ? shardFor(keyOfId(fileId)) : null);
-  // Whether folder `folderId`'s root is a folder now (none registered: not to be told, taken as there).
+  const shardOfId = (fileId) => {
+    const key = keyOfId(fileId);
+    return key === undefined ? null : shardFor(key);
+  };
+  // Record `fileId`, for who only looks at it: of a shard not read, by itself from the store.
+  const recordOfId = (fileId) => {
+    const key = keyOfId(fileId);
+    if (key === undefined) return undefined;
+    if (shards.has(key)) return shards.get(key).records.get(fileId);
+    return recordOf(fileId, kept().get(fileId)?.record, folderOf(key)) ?? undefined;
+  };
+  // Whether folder `folderId`'s root is a folder now (none registered: not to be told, taken as there); UNSAID where the disk does not say.
   const rootThere = async (folderId) => {
     if (folderId === null) return true;
     const root = rootOf(folderId);
     if (!root) return true;
-    return fs.stat(root).then((stat) => stat.isDirectory(), () => false);
+    const stat = await lookAt(root, { follow: true });
+    return stat === UNSAID ? UNSAID : Boolean(stat?.isDirectory());
   };
 
   // documents/<file id>/origin.json (3p, F2's L4: ./document-states.mjs origin): where each file Gallery keeps something of
-  // is (its folder id, its path, its Native ID, its folder's root), so that a shard that does not read, or a data folder
-  // taken to another machine, finds its records again (recoveredRecords, recover). Written after its shard is, for a record
-  // whose place or Native ID changed since this process last looked (or whose evidence a write of the shard took in: a
+  // is (its folder id, its path, its Native ID, its folder's root, whether its file is gone, the records merged into it), so that a store that lost records, or a data folder
+  // taken to another machine, finds them again (restore, recover). Written after its shard is, for a record
+  // whose place, Native ID or being there changed since this process last looked (or whose evidence a write of the shard took in: a
   // commit, which keeps its history first), and only where something is kept of the file (states.has): never a folder made
   // for a file of no history. Each record looked at once a place (a large folder's shard written at each evidence flush never
-  // looks at its thousands of files again); one whose state comes later has its origin.json at its next write or move.
+  // looks at its thousands of files again); one whose state comes later has its origin.json at its next write or move, or a server's next look at documents/ (lookKept).
   // A pass reads documents/ once as it starts (states.keptIds) and asks has() with what it read: a record of no folder there is
   // passed without a look at the disk (052-ft5-origins: 160,000 existsSync in a row were 3.3 s of a large folder's first
   // read); a folder made there after it started is one whose state came later. documents/ that does not read: each record
   // asked of the disk, as before. The loop lets the event loop turn every ORIGINS_SLICE records (ORIGINS_SLICE_DISK when it
   // asks the disk), each record taken as the shard holds it then (a change made meanwhile is the one looked at).
-  const origins = new Map(); // file id -> the origin last looked at (its JSON)
-  async function syncOrigins(shard, touched = new Set()) {
-    if (!states?.origin) return;
+  // Every record of a shard is looked at once a process (its first write; again once its root is another); from then on those a write
+  // changed (`changes`: writeChanges') and those another process wrote since (`foreign`), so that a change costs its own records (`dirty`: those whose
+  // evidence it took in, looked at whatever was written last). A command's (none of its own `states`) never goes over a whole shard: its own
+  // changes alone. One pass after another, so that what is said last is what is so last.
+  const origins = new Map(); // file id of one with something kept -> the origin last written (its JSON)
+  let saying = Promise.resolve();
+  const syncOrigins = (shard, changes) => (saying = saying.catch(() => {}).then(() => sayOrigins(shard, changes)));
+  async function sayOrigins(shard, changes) {
+    if (!said?.origin) return;
     const root = shard.key === "" ? null : rootFor(shard.key) ?? null;
-    const read = states.keptIds ? await Promise.resolve().then(() => states.keptIds()).catch(() => null) : null;
-    const kept = read instanceof Set ? read : null;
-    const slice = kept ? ORIGINS_SLICE : ORIGINS_SLICE_DISK;
-    let count = 0;
-    for (const fileId of [...shard.records.keys()]) {
-      if (++count % slice === 0) await new Promise((resolve) => setImmediate(resolve));
-      const record = shard.records.get(fileId);
-      if (!record) continue;
-      const origin = { folderId: record.folderId, relativePath: record.relativePath, nativeId: record.nativeId ?? null, root, recycled: record.recycled ?? null };
-      const key = JSON.stringify(origin);
-      if (origins.get(record.fileId) === key && !touched.has(record.fileId)) continue;
-      origins.set(record.fileId, key);
-      if (states.has(record.fileId, kept)) await states.origin(record.fileId, origin);
+    const whole = Boolean(states) && shard.originsOf !== root;
+    if (whole) shard.originsOf = root; // (a write meanwhile looks at its own records alone)
+    try {
+      const ids = whole ? [...shard.records.keys()] : [...new Set([...unwrittenIds(changes), ...shard.foreign])];
+      shard.foreign = new Set();
+      const read = said.keptIds && (whole || ids.length > ORIGINS_FEW) ? await Promise.resolve().then(() => said.keptIds()).catch(() => null) : null;
+      const kept = read instanceof Set ? read : null;
+      const slice = kept ? ORIGINS_SLICE : ORIGINS_SLICE_DISK;
+      let count = 0;
+      for (const fileId of ids) {
+        if (++count % slice === 0) await new Promise((resolve) => setImmediate(resolve));
+        if (!shard.records.has(fileId) || !said.has(fileId, kept)) continue;
+        look(-Infinity); // (what another process wrote since: its place of before is never said after the one that process said)
+        const record = shard.records.get(fileId);
+        if (!record || shard.others.has(fileId)) continue; // (another folder's now, or taken in as a change under way ends)
+        const origin = { folderId: record.folderId, relativePath: record.relativePath, nativeId: record.nativeId ?? null, root, missing: record.state === "present" ? null : goodTime(record.missingSince), trashed: record.trashed ?? null, recycled: record.recycled ?? null, merged: record.merged ?? null };
+        const key = JSON.stringify(origin);
+        if (origins.get(fileId) === key && !changes.dirty.has(fileId)) continue;
+        origins.set(fileId, key);
+        await said.origin(fileId, origin);
+      }
+    } catch (error) {
+      if (whole) shard.originsOf = undefined;
+      throw error;
     }
   }
-  // The records of shard `key` made again of the origin.json files that name its folder: "missing" at their paths (none
-  // whose file id another shard holds).
-  function recoveredRecords(key, { root = null } = {}) {
-    const records = new Map();
-    if (!states?.originsSync || key === "") return records;
-    const rootKey = root ? path.resolve(root).toLowerCase() : null;
-    for (const { fileId, origin } of states.originsSync()) {
-      if (where.has(fileId) && where.get(fileId) !== key) continue;
-      const mine = origin.folderId === key || (rootKey && typeof origin.root === "string" && path.resolve(origin.root).toLowerCase() === rootKey);
-      if (!mine || typeof origin.relativePath !== "string" || !origin.relativePath) continue;
-      // One in the system's bin keeps that mark (told back by its inode alone: the review's low).
-      const record = recordOf(fileId, { relativePath: origin.relativePath, state: "missing", nativeId: origin.nativeId ?? null, evidence: { nativeId: origin.nativeId ?? null }, missingSince: new Date(now()).toISOString(), ...(typeof origin.recycled === "string" ? { recycled: origin.recycled } : {}) }, key);
-      if (record) records.set(fileId, record);
+  // What a server does now and then (KEPT_EVERY): a document whose first note, version or picture is kept with nothing of its record written
+  // (or by a command while no server ran: the first look goes over them all) has its origin.json too. One look at a folder's time where
+  // nothing is new.
+  let keptThen = { time: null, ids: new Set() };
+  let looking = false;
+  async function lookKept() {
+    if (looking || !said?.keptIds) return;
+    looking = true;
+    try {
+      const time = (await fs.stat(path.join(data, DOCUMENTS_FOLDER)).catch(() => null))?.mtimeMs;
+      if (time === undefined || time === keptThen.time) return;
+      const ids = await said.keptIds();
+      if (!ids) return;
+      look(-Infinity); // (one a command made known since)
+      const come = new Map(); // shard -> the file ids of it come since the last look
+      for (const fileId of ids) {
+        const shard = keptThen.ids.has(fileId) ? null : shards.get(where.get(fileId));
+        if (shard) come.set(shard, [...(come.get(shard) ?? []), fileId]);
+      }
+      // (Date.now, not `now`: against the disk's own clock.)
+      const settled = Date.now() - time > JUST_NOW;
+      if (!settled) for (const fileId of [...come.values()].flat()) if (!said.has(fileId)) ids.delete(fileId);
+      for (const [shard, those] of come) await syncOrigins(shard, { dirty: new Set(), unwritten: new Set(those) });
+      keptThen = { time: settled ? time : null, ids };
+    } finally {
+      looking = false;
     }
-    return records;
   }
   // The pairs across shards (3p) of files `come` of shard `key` that nothing of it is: [{ fileId, relativePath, from (the
   // shard key the record is in) }], by matchFiles' inode tiers alone over the records of the other shards gone in this very
   // while: present with their file away from their path (leftPlace: the other folder's watcher has not said so yet), or
   // "missing" for less than CROSS_RECENT; each of the same device and inode as one of `come` (looked up by it first: no
-  // other record's place is looked at).
+  // other record's place is looked at). `unsaid`: the inodes (inodeOf) of those records whose path the disk does not say anything of now.
   function acrossPairs(key, come) {
-    const withInode = come.filter((each) => inodeOf(each.evidence));
-    if (!withInode.length) return [];
+    const unsaid = new Set();
+    const withInode = come.filter(({ evidence }) => evidence.ino && evidence.dev);
+    if (!withInode.length) return { pairs: [], unsaid };
     if (!loadedAll) loadAll();
-    const inodes = new Set(withInode.map((each) => inodeOf(each.evidence)));
+    let inodes = null;
     const candidates = [];
+    const rooted = new Map(); // shard key -> its root, asked once (null: a folder taken off, whose records leftPlace would read the FolderRegistry for one by one)
+    const left = (record, { key: its }) => {
+      if (!rooted.has(its)) rooted.set(its, its === "" ? "" : rootFor(its) ?? null);
+      return rooted.get(its) !== null && leftPlace(record, rooted.get(its));
+    };
+    const consider = (record, other) => {
+      if (record.trashed) return;
+      const gone = Date.parse(record.missingSince ?? "");
+      const recent = record.state === "present" ? left(record, other) : Number.isFinite(gone) && now() - gone <= CROSS_RECENT;
+      if (recent === UNSAID) unsaid.add(inodeOf(record.evidence));
+      else if (recent) candidates.push({ ...record, recent: true, inodeOnly: true, shard: other.key });
+    };
     for (const other of shards.values()) {
       if (other.key === key) continue;
-      for (const record of other.records.values()) {
-        if (record.trashed || !inodes.has(inodeOf(record.evidence))) continue;
-        const gone = Date.parse(record.missingSince ?? "");
-        const recent = record.state === "present" ? leftPlace(record) : Number.isFinite(gone) && now() - gone <= CROSS_RECENT;
-        if (recent) candidates.push({ ...record, recent: true, inodeOnly: true, shard: other.key });
+      // The fewer of the two gone through: the files come looked up among its records, or its records among them.
+      if (withInode.length <= other.records.size) {
+        const found = new Set();
+        for (const one of withInode) for (const record of each(other.by.ino, one.evidence.ino)) if (inodeOf(record.evidence) === inodeOf(one.evidence)) found.add(record);
+        for (const record of found) consider(record, other);
+      } else {
+        if (other.records.size) inodes ??= new Set(withInode.map((one) => one.evidence.ino)); // (matchFiles compares the devices)
+        for (const record of other.records.values()) if (record.evidence.ino && inodes.has(record.evidence.ino)) consider(record, other);
       }
     }
-    if (!candidates.length) return [];
+    if (!candidates.length) return { pairs: [], unsaid };
     const { pairs } = matchFiles(candidates, withInode, { inodeOnly: true, now: now() });
-    return pairs.map((pair) => ({ ...pair, from: candidates.find((c) => c.fileId === pair.fileId).shard }));
+    const from = new Map(candidates.map(({ fileId, shard }) => [fileId, shard]));
+    return { pairs: pairs.map((pair) => ({ ...pair, from: from.get(pair.fileId) })), unsaid };
   }
+  // ---------- one folder inside another ----------
+  // The pairs of files `come` of folder `key` that nothing of it is with the records of the folders taken off the sidebar that hold it
+  // or are inside it (docs/folders.md "One folder inside another"; ../shared/folders.mjs foldersAround): a file is the innermost
+  // registered folder's that holds it, so that such a record counts as gone from the folder it was of. Resolves to [{ fileId, relativePath,
+  // by, from (that folder's id), unread?, late? }], one to one:
+  //   - "inode": the same inode, at the very place the record names (written over in place or not, as in one folder), or left by its file for
+  //     this path (matchFiles' tiers; a record whose file is there still is never another path's: a hard link of it is a new file); after every
+  //     one of these a record missing from before whose file is back (from the recycle bin: the same size and time too). `late`: a file told
+  //     so for having the time of making of the one that left its name (matchFiles: NTFS's tunnelling), that one not told yet;
+  //   - "path" (`place`): the file at the very path the record names, on the same device, whatever its inode (another program replaced it
+  //     whole meanwhile), as a file at the path of a present record of its own folder is that record's. Only while that folder is the one
+  //     that was taken off (its identity), while nothing of this one's has been known at that path since that one was taken off, within
+  //     PATH_KEPT of this one being added (later its own records would have been, and might be no more), and never a file that is another
+  //     record's of either folder by its inode or its Native ID (conflicts: b renamed onto the name a left).
+  // Never one of another Native ID. `unread`: a Gallery document's file that changed since the record's evidence, its content not read:
+  // not known to be that document, not to be taken until it is (readHanded); one at its own place with its own inode is, where it does not
+  // read (`sure`). Look-ups alone, by the files come: the records of a folder taken off are never gone through.
+  // `quiet`: a Set, given the inode (inodeOf) of each file come whose pair hangs on a place the disk does not say anything of now.
+  function handedPairs(key, come, { place = true, quiet = null } = {}) {
+    const around = key === "" || !come.length ? null : foldersAround(key, folders());
+    if (!around) return [];
+    const own = shardFor(key);
+    const ours = come.filter(({ relativePath }) => around.holds(relativePath));
+    const pairs = [];
+    const used = { records: new Set(), paths: new Set() };
+    const otherDocument = (record, { evidence }) => Boolean(nativeOfRecord(record) && evidence.nativeId && nativeOfRecord(record) !== evidence.nativeId);
+    const pair = (record, { relativePath, evidence }, by, from, { sure = false, late = false } = {}) => {
+      const same = evidence.ino === record.evidence.ino && evidence.size === record.evidence.size && evidence.mtimeMs === record.evidence.mtimeMs;
+      const unread = nativeOfRecord(record) && !evidence.nativeId && !evidence.sha256 && !same;
+      pairs.push({ fileId: record.fileId, relativePath, by, from, ...(unread ? { unread: true, sure } : {}), ...(late ? { late } : {}) });
+      used.records.add(record.fileId);
+      used.paths.add(relativePath);
+    };
+    const taken = around.removed.map((folder) => ({ ...folder, shard: shardFor(folder.id) })).filter(({ shard }) => shard.records.size);
+    // The records of `shard` at the place `relativePath` names in its folder.
+    const at = ({ from, shard }, relativePath) => {
+      const there = from(relativePath);
+      return there === null ? [] : [...each(shard.by.path, exactKey(there))].filter((record) => !used.records.has(record.fileId));
+    };
+    const thereIn = (folder, relativePath) => at(folder, relativePath).filter(isThere);
+    for (const folder of taken) for (const one of ours) {
+      const inode = used.paths.has(one.relativePath) ? null : inodeOf(one.evidence);
+      const record = inode && thereIn(folder, one.relativePath).find((known) => inodeOf(known.evidence) === inode && !otherDocument(known, one));
+      if (record) pair(record, one, "inode", folder.id, { sure: true });
+    }
+    for (const gone of [false, true]) for (const folder of taken) {
+      const { id, root, to, shard } = folder;
+      // Those of an inode it knows elsewhere: renamed, or moved within the two.
+      const moved = ours.filter(({ relativePath, evidence }) => !used.paths.has(relativePath) && inodeOf(evidence) && shard.by.ino.has(evidence.ino));
+      const candidates = new Map();
+      const beside = new Map(); // the records at the paths of `moved`: whether a file's time of making is that of the one that left its name (matchFiles)
+      for (const one of moved) {
+        for (const record of each(shard.by.ino, one.evidence.ino)) {
+          if (candidates.has(record.fileId) || used.records.has(record.fileId) || record.trashed || isThere(record) === gone || inodeOf(record.evidence) !== inodeOf(one.evidence)) continue;
+          const here = to(record.relativePath);
+          const recased = here !== null && foldKey(here, platform) === foldKey(one.relativePath, platform);
+          const left = gone || recased || leftPlace(record, root);
+          if (left === UNSAID) quiet?.add(inodeOf(record.evidence));
+          else if (left) candidates.set(record.fileId, { ...record, relativePath: here ?? "", recent: !gone, inodeOnly: true });
+        }
+        for (const record of [...at(folder, one.relativePath), ...each(own.by.path, exactKey(one.relativePath))]) beside.set(record.fileId, { ...record, relativePath: one.relativePath, recent: false, inodeOnly: true });
+      }
+      if (!candidates.size) continue;
+      const files = new Map(moved.map((one) => [one.relativePath, one]));
+      const others = [...beside.values()].filter(({ fileId }) => !candidates.has(fileId));
+      const unmet = new Set(others.map(({ relativePath }) => relativePath));
+      for (const { fileId, relativePath } of matchFiles([...candidates.values(), ...others], moved, { inodeOnly: true, now: now() }).pairs) {
+        if (!candidates.has(fileId)) continue;
+        const [record, one] = [shard.records.get(fileId), files.get(relativePath)];
+        pair(record, one, "inode", id, { late: unmet.has(relativePath) && bornApart(record.evidence, one.evidence) });
+      }
+    }
+    if (!place || !(now() - around.added <= PATH_KEPT)) return pairs;
+    const still = taken.filter(({ root, identity }) => !identity || folderIdentityNow(root) === identity);
+    for (const one of still.length ? ours : []) {
+      const { relativePath, evidence } = one;
+      if (used.paths.has(relativePath) || !evidence.dev) continue;
+      const mine = [...each(own.by.path, exactKey(relativePath))]; // this folder's own there: gone before the other was taken off, or since
+      for (const folder of still) {
+        if (mine.some((known) => isThere(known) || !(Date.parse(known.missingSince) < folder.off))) continue;
+        const record = thereIn(folder, relativePath).find((known) => known.evidence.dev === evidence.dev);
+        if (!record || otherDocument(record, one)) continue;
+        const clashes = [conflicts(record, evidence, folder.shard, (other) => leftPlace(other, folder.root)), conflicts(record, evidence, own, leftPlace)];
+        if (clashes.includes(UNSAID) && !clashes.includes(true)) quiet?.add(inodeOf(evidence));
+        if (clashes.some(Boolean)) continue;
+        pair(record, one, "path", folder.id);
+        break;
+      }
+    }
+    return pairs;
+  }
+  // The content of the files among `relatives` that a folder taken off may have as a Gallery document and that changed since
+  // (handedPairs' `unread`), read into `looked`: which document each is now. `unreadable(relative)`: told of one that does not read now.
+  async function readHanded(shard, relatives, looked, readOf, unreadable) {
+    const come = relatives.filter((relative) => looked.has(relative) && !recordAt(shard, relative, { fold: false })).map((relativePath) => ({ relativePath, evidence: looked.get(relativePath) }));
+    await inBatches(handedPairs(shard.key, come).filter((each) => each.unread), async ({ relativePath }) => {
+      const content = await readOf(relativePath).catch(() => null);
+      if (content === UNSAID) unreadable(relativePath);
+      else if (content) looked.set(relativePath, evidenceOf({ ...looked.get(relativePath), ...content }));
+    });
+  }
+  // Every pair of files `come` of folder `key` with a record of another shard that a reconcile takes: { pairs, handed, waiting }. Those that a
+  // folder taken off that holds it or is in it has there still, by their inode (handedPairs); then those moved here (acrossPairs: a record
+  // missing since a while among them); then the others of the folders taken off (`handed`: the first and these alone). `later(relativePath)`:
+  // whether more is to be known of the files there soon (a first read part way, a file the disk says nothing of now): those told by their path
+  // alone, and the `late`, are `waiting` (their paths), the file that is the record's own may be read yet. `unsaid`: the inodes of those come
+  // that hang on a record's place the disk does not say anything of now.
+  function pairsElsewhere(key, come, later) {
+    const unsaid = new Set();
+    const handed = handedPairs(key, come, { quiet: unsaid }).filter((each) => !each.unread || each.sure);
+    const there = handed.filter((each) => each.by === "inode" && isThere(shards.get(each.from).records.get(each.fileId)));
+    const taken = new Set(there.flatMap((each) => [each.fileId, each.relativePath]));
+    const free = (each) => !taken.has(each.fileId) && !taken.has(each.relativePath);
+    const elsewhere = acrossPairs(key, taken.size ? come.filter(free) : come);
+    for (const inode of elsewhere.unsaid) unsaid.add(inode);
+    const across = elsewhere.pairs.filter(free);
+    for (const each of across) taken.add(each.fileId).add(each.relativePath);
+    const waits = ({ by, late, relativePath }) => (by === "path" || late) && later(relativePath);
+    const theirs = [...there, ...handed.filter(free)];
+    const told = theirs.filter((each) => !waits(each));
+    return { pairs: [...told, ...across], handed: told, waiting: new Set(theirs.filter(waits).map((each) => each.relativePath)), unsaid };
+  }
+  // The record of `handed` (one of handedPairs) this shard's from now on, at its file's path, `evidence` taken in.
+  function takeHanded(shard, { fileId, relativePath, from }, evidence) {
+    const other = shards.get(from);
+    const record = { ...other.records.get(fileId), folderId: folderOf(shard.key) };
+    letGo(other, fileId);
+    add(shard, record);
+    alter(shard, record, { revision: newRevision() });
+    moveTo(record, relativePath);
+    take(record, evidence);
+    return record;
+  }
+  // ---------- what a reconcile goes over ----------
+  // A clock for a long loop: due() once it has held the server `stretch` ms (looked at each `step` calls), turn() gives the others theirs.
+  const clockOf = (deciding = false) => {
+    let since = performance.now();
+    let count = 0;
+    return {
+      start: () => void (since = performance.now()),
+      due: () => ++count % step === 0 && performance.now() - since >= stretch,
+      turn: async () => {
+        await turn(deciding);
+        since = performance.now();
+      },
+    };
+  };
+  // Evidence taken in of a file while a reconcile goes over its shard: said again after the reconcile's own, read before it.
+  const noteDuring = (shard, fileId, taken) => {
+    if (shard.during) shard.during.set(fileId, [...(shard.during.get(fileId) ?? []), taken]);
+  };
+  // A present record at a listed path: of the format it is listed as, marked explicit when its path is one opened by its path alone,
+  // else not (A3: one the scan lists now, a file moved out of a passed-over folder into a listed one, is listed as any).
+  const settled = (shard, record, format, explicit) => {
+    if ((format ?? record.format) !== record.format || explicit !== Boolean(record.explicit)) alter(shard, record, { format: format ?? record.format, explicit: explicit ? true : undefined });
+  };
+  // A copy of listing `present` as it is when this resolves, the others given their turn while it is copied.
+  async function listingOf(present, clock) {
+    if (typeof present.changedSince !== "function") return new Map(present);
+    const at = present.version;
+    const files = new Map();
+    for (const [relative, format] of present) {
+      if (clock.due()) await clock.turn();
+      files.set(relative, format);
+    }
+    const since = present.changedSince(at);
+    if (!since) return new Map(present);
+    for (const relative of since) {
+      if (present.has(relative)) files.set(relative, present.get(relative));
+      else files.delete(relative);
+    }
+    return files;
+  }
+  /**
+   * What a reconcile of `shard` goes over: every listed path and every record, or only what may be otherwise than the folder's last
+   * reading left it. After a reconcile of a listing that notes its changes (./folder-tree-index.mjs ListingMap) each of its paths is held
+   * by a present record of its format, each present record is at one of them, but for what `base` names: { listing, version (its
+   * notes from there), paths (whose records changed since: changedRecord), unheld (listed with no record: one being made, one deferred),
+   * unlisted (present records the listing has not: a folder that did not read), opened (the paths opened by themselves then) }. So the
+   * next one of the same listing looks at those, at the paths the listing's notes name and at the touched ones alone: at any other path the
+   * same record, the same format, nothing to say. Everything is gone over for `full`, another listing, one whose notes were let go, and
+   * where a path is not plainly spelled. A listing of a few with the whole folder unread (`partial` "": a file located by itself, C1)
+   * gives up no record but those `heard`: it and they are all there is to look at, and the folder's own base stands.
+   * `opened`: the explicit paths, each with its format where `present` has it not. Resolves to
+   * { files: Map(path -> format) of those gone over, in the listing's order; entries(): [a path's key, the path] of each; at(key): the
+   * path of that key; lists(key): whether the listing has it, gone over or not; few: whether it is a listing of a few alone; records(): the records to go over, in the shard's order
+   * (every state's); telling(): those a content could tell among the ones that may be off the listing; version: the listing's as it was
+   * read; offers: the paths of `offered` the listing has not; rebased: whether the folder's base is made again after }.
+   */
+  async function scopeOf(shard, { present, opened, offered, touched, full, partial, heard }, clock) {
+    const { base } = shard;
+    const noting = typeof present.changedSince === "function";
+    const plain = (relative) => exactKey(relative) === relative;
+    let paths = null;
+    let few = false;
+    const since = !full && noting && base?.listing === present ? present.changedSince(base.version) : null;
+    if (since) {
+      paths = new Set([...since, ...base.paths, ...base.unheld, ...base.unlisted, ...touched, ...heard]);
+      for (const [relative, format] of opened) if (!base.opened.has(relative) || base.opened.get(relative) !== format) paths.add(relative);
+      for (const relative of base.opened.keys()) if (!opened.has(relative)) paths.add(relative);
+    } else if (!full && partial.includes("")) {
+      few = true;
+      paths = new Set([...present.keys(), ...opened.keys(), ...heard]);
+    }
+    if (paths) for (const relative of offered.keys()) paths.add(relative);
+    if (paths && ![...paths].every(plain)) paths = null;
+    if (!paths) few = false;
+    // The listing as it is now (it may change while the others have their turn), and the records then.
+    const files = paths ? new Map() : await listingOf(present, clock);
+    const version = noting ? present.version : null;
+    if (paths?.size === 1) for (const relative of paths) if (present.has(relative)) files.set(relative, present.get(relative));
+    if (paths?.size > 1) for (const [relative, format] of present) if (paths.has(relative)) files.set(relative, format);
+    for (const [relative, format] of opened) if (format !== undefined && (!paths || paths.has(relative))) files.set(relative, format);
+    // A path offered (reconcile's `offered`) is none of the listing's; one a present record is at is gone over as a listed one.
+    const offers = new Set([...offered.keys()].filter((relative) => !files.has(relative) && !present.has(relative)));
+    for (const relative of offers) if (recordAt(shard, relative, { fold: false })) files.set(relative, offered.get(relative));
+    let odd = false; // a path not plainly spelled
+    if (!paths) for (const relative of files.keys()) {
+      if (clock.due()) await clock.turn();
+      if ((odd = !plain(relative))) break;
+    }
+    const spelled = odd ? new Map([...files.keys()].map((relative) => [exactKey(relative), relative])) : null; // a path's key -> the path
+    const at = (pathKey) => (spelled ? spelled.get(pathKey) : files.has(pathKey) ? pathKey : undefined);
+    return {
+      files, offers, at, version, few, rebased: noting && !few && !spelled,
+      lists: (pathKey) => (paths && !few && !paths.has(pathKey) ? true : at(pathKey) !== undefined),
+      *entries() {
+        if (spelled) yield* spelled;
+        else for (const relative of files.keys()) yield [relative, relative];
+      },
+      records: () => {
+        if (!paths) return shard.records.values();
+        const found = new Set();
+        for (const pathKey of paths) for (const record of each(shard.by.path, pathKey)) found.add(record);
+        return inOrder(shard, found);
+      },
+      *telling() {
+        const tells = (record) => record.evidence.sha256 || LOOKUPS.native(record);
+        if (paths && !few) {
+          for (const record of shard.absent) if (tells(record)) yield record;
+          for (const pathKey of paths) for (const record of each(shard.by.path, pathKey)) if (tells(record)) yield record;
+        } else for (const map of [shard.by.sha256, shard.by.native]) for (const key of map.keys()) yield* each(map, key);
+      },
+    };
+  }
+  // Whether file `seen`, at record `record`'s path, is another one than the record's (null: no record, or nothing looked at).
+  const anotherFile = (record, seen) => Boolean(record?.evidence.ino && seen?.ino && record.evidence.ino !== seen.ino);
+  // Whether a record of `shard` has no file: gone from before, or present at a path that is none of those there (`there`: Maps of them).
+  const lacksFile = (shard, ...there) => {
+    for (const record of shard.absent) if (!record.trashed) return true;
+    for (const record of shard.records.values()) if (isThere(record) && !there.some((paths) => paths.has(record.relativePath))) return true;
+    return false;
+  };
+  // Evidence `seen` of an offered file, its time of making that of the record of this shard its inode, size and time are. NTFS gives a file
+  // renamed onto a name another left within 15 s that one's time of making: of a listed file the record of the one that left says so
+  // (matchFiles, `tunnelled`); an offered one had none. (An inode of NTFS says which use of it, so it is never a later file's.)
+  const ownBirth = (shard, seen) => {
+    if (platform !== "win32" || !seen.ino || !seen.birthtimeNs) return seen;
+    for (const { evidence } of each(shard.by.ino, seen.ino)) {
+      if (evidence.birthtimeNs && evidence.birthtimeNs !== seen.birthtimeNs && evidence.dev === seen.dev && evidence.size === seen.size && evidence.mtimeMs === seen.mtimeMs) return evidenceOf({ ...seen, birthtimeNs: evidence.birthtimeNs });
+    }
+    return seen;
+  };
   // A record's Native ID, known or read.
   const nativeOfRecord = (record) => record.nativeId ?? record.evidence.nativeId ?? null;
   const baseName = (relative) => String(relative).split(/[\\/]/).pop();
@@ -622,31 +1483,74 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     knowRoot(folderId, root) {
       if (folderId !== null && folderId !== undefined && typeof root === "string") roots.set(shardKey(folderId), root);
     },
-    /** Every shard read (the folders' and the loose one's). */
+    /** Every shard read (the folders' and the loose one's); a server's in slices, once, a rejection being why its store does not open. */
     async load() {
-      loadAll();
-      return registry;
+      if (!server) {
+        loadAll();
+        return registry;
+      }
+      loading ??= loadSlowly().catch((error) => {
+        loading = null;
+        throw error;
+      });
+      return loading;
     },
     /** Record `fileId` (a frozen copy), or null. */
     get(fileId) {
-      const shard = shardOfId(fileId);
-      return copyOf(shard?.records.get(fileId));
+      return copyOf(recordOfId(fileId));
     },
     /** The present record at `relativePath` of folder `folderId` (a loose file's: folderId null, its absolute path), or null. */
     at(folderId, relativePath) {
       return copyOf(recordAt(shardFor(shardKey(folderId)), relativePath));
     },
-    /** Every record of folder `folderId` (copies; each state, the trash's too). */
-    records(folderId) {
-      return [...shardFor(shardKey(folderId)).records.values()].map(copyOf);
+    /** Every record of folder `folderId` (copies; each state, the trash's too); `which(record)`: those it answers true for alone. */
+    records(folderId, which = null) {
+      const records = [...shardFor(shardKey(folderId)).records.values()];
+      return (which ? records.filter(which) : records).map(copyOf);
     },
     /**
      * How many times the records of folder `folderId` changed (② of the file tree's plan: their fields but their evidence, as this
-     * process changed them or read them again from the file; restructured above): the same number while records() would list the
+     * process changed them or took in another's change; `notes` above): the same number while records() would list the
      * same records, so that a reader keeping what it worked out of them reads them again only once it is another.
      */
     structure(folderId) {
-      return shardFor(shardKey(folderId)).structure;
+      return shardFor(shardKey(folderId)).notes.version;
+    },
+    /** The file ids of the records of folder `folderId` that changed after `structure` was `version` (a Set; one no longer there among them), or null: any may have. */
+    changedSince(folderId, version) {
+      return shardFor(shardKey(folderId)).notes.since(version);
+    },
+    /** The paths those of them are at that are there and that the folder lists (changedSince; none opened by its path where its scan does not reach), no copy made of any; null: any record may have changed. */
+    pathsSince(folderId, version) {
+      const shard = shardFor(shardKey(folderId));
+      const since = shard.notes.since(version);
+      return since && [...since].map((fileId) => shard.records.get(fileId)).filter((record) => record && isThere(record) && !record.explicit).map((record) => record.relativePath);
+    },
+    /** The file ids of every record of folder `folderId`. */
+    ids(folderId) {
+      return [...shardFor(shardKey(folderId)).records.keys()];
+    },
+    /** Whether a present record of folder `folderId` is at `relativePath` as it is spelled (what at() answers of it, no copy made). */
+    holds(folderId, relativePath) {
+      return some(shardFor(shardKey(folderId)).by.path, exactKey(relativePath), isThere); // (asked of every file of a listing: folder-light.mjs)
+    },
+    /** The paths of the present records of folder `folderId` whose file is the one of evidence `evidence` (its device and inode) and has left that path; UNSAID where one of them is not said now. */
+    leftBy(folderId, evidence) {
+      const shard = shardFor(shardKey(folderId));
+      const inode = inodeOf(evidence);
+      const those = inode ? [...each(shard.by.ino, evidence.ino)].filter((record) => isThere(record) && inodeOf(record.evidence) === inode).map((record) => [record.relativePath, leftPlace(record)]) : [];
+      return those.some(([, seen]) => seen === UNSAID) ? UNSAID : those.filter(([, seen]) => seen).map(([relativePath]) => relativePath);
+    },
+    /** What is kept of folder `folderId` by `name` besides its records (note), a string, or null. */
+    noted(folderId, name) {
+      return kept().fact(`${name}-${shardKey(folderId)}`);
+    },
+    /** `value` (a string; null: none) kept so. Written when it resolves. */
+    async note(folderId, name, value) {
+      while (value !== registry.noted(folderId, name)) {
+        const { written } = await kept().write({ facts: { [`${name}-${shardKey(folderId)}`]: value } });
+        if (!written) takeOthers();
+      }
     },
     // A cold eight-character link needs only the local registry. No folder runtime or directory
     // walk, including for slow, filtered and collection-only folders. No persistent link records.
@@ -658,10 +1562,8 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
         try {
           active.push(shardFor(key));
         } catch (error) {
-          // A local registry shard may itself be unreadable. Keep the outline available, and
-          // signal unknown uniqueness (null) so other folders can still issue full addresses.
-          const shard = shards.get(key);
-          if (shard) shard.checked = -Infinity;
+          // The registry's store may itself be unreadable. Keep the outline available, and
+          // signal unknown uniqueness (null) so folders can still issue full addresses.
           logger.warn?.(`[gallery] Cannot read file ids for short links: ${error.message}`);
           return { conflicts: null, resolve: () => null };
         }
@@ -683,18 +1585,32 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
      * `fileId`: the id wanted for a new record (the migration tool's, src/migrations: its plan's), taken when no record has it;
      * `created`: a new record's creation time (an old document's, carried over), else now. `explicit`: a file opened by its path
      * where the folder's scan does not reach (A3): its record marked so (listed by no column, kept by reconcile while its runtime
-     * says it is there); false leaves a known record's mark as it is.
+     * says it is there); false leaves a known record's mark as it is. A file of a folder taken off the sidebar that holds this one or is
+     * inside it keeps its record (handedPairs): by its inode, and, `found` (a file that was there, not one Gallery just made), by its path.
      */
-    register({ folderId = null, relativePath, evidence = null, format = null, placeholder = false, fileId = null, created = null, explicit = false }) {
+    register({ folderId = null, relativePath, evidence = null, format = null, placeholder = false, fileId = null, created = null, explicit = false, found = false }) {
+      const from = new Set(); // the folder taken off it came from
       return change(shardKey(folderId), (shard) => {
         const known = recordAt(shard, relativePath, { fold: false });
         if (known) {
-          if (!take(known, evidence)) return copyOf(split(shard, known, evidenceOf(evidence)));
-          if (format) known.format = format;
-          if (explicit) known.explicit = true;
+          // (whether it is another's file not to be said now: left as it was, what is there taken in by the next reconcile)
+          const clash = evidence ? conflicts(known, evidence, shard, leftPlace) : false;
+          if (clash === true) return copyOf(split(shard, known, evidenceOf(evidence)));
+          if (evidence && clash === false) takeIn(known, evidence);
+          alter(shard, known, { ...(format ? { format } : {}), ...(explicit ? { explicit: true } : {}) });
           return copyOf(known);
         }
+        const [handed] = fileId || placeholder ? [] : handedPairs(shard.key, [{ relativePath, evidence: evidenceOf(evidence ?? {}) }], { place: found });
+        if (handed && (!handed.unread || handed.sure)) {
+          from.add(handed.from);
+          const record = takeHanded(shard, handed, evidence);
+          settled(shard, record, format, explicit);
+          return copyOf(record);
+        }
         return copyOf(make(shard, { relativePath, evidence, format, placeholder, created, wanted: fileId, explicit }));
+      }).then(async (record) => {
+        await writeWaiting(from);
+        return record;
       });
     },
     /**
@@ -710,8 +1626,9 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
      * a path Gallery is making a document at (新建: its record is made by register, with its placeholder), left alone.
      * `explicit`: the paths of `present` that are there only because they were opened by their path (A3: the folder's scan passes
      * them by; its runtime looks at each itself): the record at each marked `explicit`, the mark taken off every other present
-     * record of `present` (a file the scan lists again: listed as any). One of them gone is gone as any (missing, told again by
-     * its evidence: a rename in its folder). Null (not given): the caller says nothing of which are, so an explicit record whose
+     * record of `present` (a file the scan lists again: listed as any). A Map gives each one's format, and `present` need not hold them
+     * (the runtime's: its listing stays the scan's own); a Set names some of `present`'s. One of them gone is gone as any (missing, told
+     * again by its evidence: a rename in its folder). Null (not given): the caller says nothing of which are, so an explicit record whose
      * path `present` does not hold is left as it is (never made missing by a read that knows nothing of it: the review of A3).
      * `heard`: paths of records the caller looked at itself and found no longer holding their file, which may leave them though
      * `partial` covers them (C1: a file located while the folder's first full read is on its way, `partial` the whole folder, and
@@ -721,49 +1638,228 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
      * Gallery was not running into a folder read before the one it left) is left out for now, no record made of it, so that it is
      * followed as one once its old folder is read (a later reconcile of the same read, the last one whole) and never split in two
      * records; `deferred` lists them.
+     * `offered`: a Map of paths `present` does not hold, each to its format's id, that may be a record's file but are given no record of
+     * their own (0.5.4's plan for large folders, 3.2.3: a file registered only once it is used). Each is told as a new file at a listed path
+     * is, by the same rules and together with those: a record that lost its file goes to it, from this folder or another; two alike leave
+     * it in doubt. One that is no record's stays without one, nothing said of it. `claimed` lists those a present record is at now, which
+     * the caller lists from then on: a path neither listed nor offered is a file gone. Each is looked at (statOf) every time it is offered:
+     * the caller offers those come since. Not given: none. Of an offered file the content is read only where it has the size of a record without
+     * its file. `aside`: a Map of every file there with no record (each { format }; those offered among them): with `full`, all of them are
+     * offered where a record of the folder has no file, or another file is where a record's was; and a record somebody else gave one of them
+     * (another process) is no file gone, but `claimed`.
+     * What the registry cannot know of files it has no record of, it asks of who offers them: `stayed(relative, evidence)`: whether an offered
+     * file was there, by that name, before the news now taken in: a copy, no file moved: its content tells nothing (as a copy's that has a
+     * record). `cameFrom(evidence, own)`: of a file found where a record's was (`own`: that one's evidence), the path it was at before, true
+     * where it was there before by a name not known, null for a new one. It was there before, and the record's own file has another
+     * name now, one with no record (its inode, by the inode tiers of matchFiles): the two were renamed (a log turned over, a file set aside and another put in
+     * its place), and the record goes with its file. A file written anew at the path (a program that saves by a new file, the old one kept
+     * beside it) is the record's, as ever.
+     * `older`: the listing may be older than what the disk says now (a level read before another program renamed what is in it, taken in
+     * after): a listed path `statOf` says none is at (null) is taken as not listed. `nowhere` lists those, for the caller to take out of it.
+     * Three answers (../shared/there.mjs): `statOf` and `readOf` may say UNSAID, and `unsaid` names paths of the folder the caller could not
+     * look at itself (a file or a folder, listed or not): the disk does not say now what is there. Such a path is left out whole: a record at
+     * or under it stays as it is, no record is made for it, it takes no other's place. And what may hang on it waits (UNSAID_WAIT at most, from
+     * when it first did): a record whose file is gone, the file may be there; a file come that is like one of those, or whose own record is at such
+     * a path; a file at a record's path that is another's; one of a record in another folder whose place is not to be said. Only a file told by its
+     * inode is followed meanwhile. The answer's `unsaid` lists all of these, for the caller to look at again a little later (./folder-unsaid.mjs).
+     * A file of `aside` that may be the one of a record that waits is offered again at each round until that is told, and named in `unsaid`.
+     * `present` noting its own changes (./folder-tree-index.mjs ListingMap: `version`, `changedSince`, `keep`): only what changed since the
+     * last reconcile of it is gone over (scopeOf), `touched` naming the files whose content may have; any other Map, everything. The
+     * listing is read as the reconcile starts on the shard: what changes in it after is the next one's.
      * Resolves to { moved: [{ fileId, from, to, by }], made: [paths of new records], lost: [{ fileId, path }] (present before,
-     * not now), verdicts: Map(path -> verdict), dropped: [file ids], deferred: [paths left out by `defer`], skipped: "absent" (the folder's root not there: nothing
+     * not now), verdicts: Map(path -> verdict) of the paths gone over (one it does not name is "same"), dropped: [file ids], deferred: [listed paths given no record for now: by `defer`, or nothing said of them], claimed: [paths of `offered` a
+     * record is at], unsaid: [paths to look at again soon], silent: [those of them nothing is said of themselves, the others waiting for one], nowhere: [listed paths nothing is at], empty: [paths not told of, looked at too since a file told of is their record's by its inode], known: Map(path -> evidence) of the other offered ones looked at and told, skipped: "absent" (the folder's root not there, or not to be said: nothing
      * done), "replaced" (its root another folder now than the one registered: nothing done) or absent }.
      */
-    async reconcile(folderId, present, { touched = new Set(), full = false, partial = [], statOf = async () => null, readOf = null, expected = () => null, arriving = () => null, skip = () => false, explicit = null, heard = new Set(), defer = false } = {}) {
+    async reconcile(folderId, present, { touched = new Set(), full = false, partial = [], statOf = async () => null, readOf = null, expected = () => null, arriving = () => null, skip = () => false, explicit = null, heard = new Set(), defer = false, offered = new Map(), aside = new Map(), stayed = () => false, cameFrom = () => null, unsaid = new Set(), older = false } = {}) {
       const key = shardKey(folderId);
       const told = explicit !== null; // A3: whether the caller says which are explicit (else those not in `present` left alone)
-      explicit ??= new Set();
-      if (!(await rootThere(folderId))) return { moved: [], made: [], lost: [], verdicts: new Map(), dropped: [], skipped: "absent" };
-      if (folderId !== null && replaced(folderId)) return { moved: [], made: [], lost: [], verdicts: new Map(), dropped: [], skipped: "replaced" };
+      const opened = explicit instanceof Map ? new Map(explicit) : new Map([...(explicit ?? [])].map((relative) => [relative, undefined])); // (as they are now)
+      const root = await rootThere(folderId);
+      if (root !== true) return { moved: [], made: [], lost: [], verdicts: new Map(), dropped: [], unsaid: root === UNSAID ? [...new Set([...touched, ...unsaid])] : [], silent: root === UNSAID ? [...unsaid] : [], skipped: "absent" };
+      if (folderId !== null && replaced(folderId)) return { moved: [], made: [], lost: [], verdicts: new Map(), dropped: [], unsaid: [], silent: [], skipped: "replaced" };
       const shard = shardFor(key);
-      fresh(shard);
+      takeOthers();
+      const silent = new Set(unsaid); // the paths nothing is said of now
+      // Those nothing was said of before, and those that wait for them, the caller's news not naming them (it is of some files alone, or of
+      // none: a level read, a change of Gallery's own): looked at again as well, so that no answer comes while half of a rename is known.
+      const still = new Set(full ? [] : [...shard.unsaid.keys(), ...shard.waiting.keys()].filter((relative) => !touched.has(relative) && !silent.has(relative)));
+      const ask = { present, opened, offered, touched: silent.size || still.size ? new Set([...touched, ...silent, ...still]) : touched, full, partial, heard };
+      // (Those of `aside` that wait for one, among them: told once that is, so offered until then.)
+      const again = aside.size ? [...still].filter((relative) => aside.has(relative)) : [];
+      if (again.length) ask.offered = new Map([...offered, ...again.map((relative) => [relative, aside.get(relative).format])]);
+      const everyAside = () => new Map([...aside].map(([relative, { format }]) => [relative, format]));
+      if (full && aside.size && lacksFile(shard, present, opened, aside)) ask.offered = everyAside();
       // What is looked at outside the lock: the evidence of each new path, each touched one, each one (full); the content of
       // a file that changed where another Gallery document may be there now, and of new ones where a record not there may be
       // told by it.
       const looked = new Map();
-      const lookedAt = [...present.keys()].filter((relative) => full || touched.has(relative) || !recordAt(shard, relative, { fold: false }));
-      await inBatches(lookedAt, async (relative) => looked.set(relative, evidenceOf((await statOf(relative)) ?? {})));
-      if (readOf) {
-        const listed = new Set([...present.keys()].map(exactKey));
+      const clock = clockOf();
+      let before = await scopeOf(shard, ask, clock);
+      // Listed, and none there (a level read before another program renamed a file of it, and taken in after): as one not listed, so that
+      // its record goes with its file. Never one opened by its path alone, nor one Gallery is moving (each said by its own way).
+      const nowhere = new Set();
+      const lookedAt = [];
+      for (const relative of before.files.keys()) {
+        if (clock.due()) await clock.turn();
+        if (!silent.has(relative) && (full || touched.has(relative) || still.has(relative) || !recordAt(shard, relative, { fold: false }))) lookedAt.push(relative);
+      }
+      const look = (relatives) => inBatches(relatives, async (relative) => {
+        const seen = await statOf(relative);
+        if (seen === UNSAID || (!seen && still.has(relative))) silent.add(relative); // (listed, and gone since: the caller's to say)
+        else looked.set(relative, evidenceOf(seen ?? {}));
+        if (older && seen === null && !still.has(relative) && present.has(relative) && !opened.has(relative) && expected(relative) === null) nowhere.add(relative);
+      });
+      for (const relative of before.offers) if (!before.files.has(relative) && !silent.has(relative)) lookedAt.push(relative);
+      await look(lookedAt);
+      // Another file where a record's was, found by a read of everything: the record's own may be any of those with none.
+      if (full && ask.offered.size < aside.size && lookedAt.some((relative) => anotherFile(recordAt(shard, relative, { fold: false }), looked.get(relative)))) {
+        ask.offered = everyAside();
+        before = await scopeOf(shard, ask, clock);
+        const rest = [...before.offers].filter((relative) => !looked.has(relative) && !silent.has(relative));
+        await look(rest);
+        lookedAt.push(...rest);
+      }
+      // A file told of that is, by its inode, the file of a record still at a path nobody has said it left (the watch lost that name, or
+      // tells it a moment after: docs/folders.md "Bursts"): that path looked at in this round too, so that the file keeps its record and
+      // never has two. One by one, as each may lead to the next (three documents that changed their names round).
+      const more = new Set();
+      if (older && !full) {
+        const leftOf = (relative) => {
+          const seen = looked.get(relative);
+          const left = [];
+          if (seen?.ino) for (const record of each(shard.by.ino, seen.ino)) {
+            const at = record.relativePath;
+            if (at === relative || !isThere(record) || inodeOf(record.evidence) !== inodeOf(seen) || looked.has(at) || silent.has(at) || nowhere.has(at) || opened.has(at) || expected(at) !== null) continue;
+            // (Its name's case alone changed: a disk that tells no case apart finds the file at its old name still.)
+            const away = foldKey(at, platform) === foldKey(relative, platform) || leftPlace(record);
+            if (away === UNSAID) silent.add(at);
+            else if (away) left.push(at);
+          }
+          return left;
+        };
+        for (let these = [...looked.keys()]; these.length; ) {
+          const next = new Set();
+          for (const relative of these) {
+            if (clock.due()) await clock.turn();
+            for (const at of leftOf(relative)) next.add(at);
+          }
+          these = [...next];
+          for (const relative of these) more.add(relative);
+          await look(these);
+        }
+        if (more.size) {
+          heard = ask.heard = new Set([...heard, ...more]);
+          ask.touched = new Set([...ask.touched, ...more]);
+          before = await scopeOf(shard, ask, clock);
+          lookedAt.push(...[...more].filter((relative) => before.files.has(relative)));
+        }
+      }
+      if (nowhere.size && (await rootThere(folderId)) !== true) nowhere.clear();
+      // One of those the listing has no more (its folder renamed or taken away: the news named that alone): gone where the disk says so. A
+      // folder, or a file no record is at, stays not said until the caller looks at it.
+      const goneSince = new Set();
+      await inBatches(before.few ? [] : [...still].filter((relative) => shard.unsaid.has(relative) && !before.files.has(relative) && recordAt(shard, relative, { fold: false })), async (relative) => {
+        if ((await statOf(relative)) === null) goneSince.add(relative);
+      });
+      if (readOf && lookedAt.length) {
         const changed = (record, seen) => Boolean(seen && (seen.size !== record.evidence.size || seen.mtimeMs !== record.evidence.mtimeMs || (seen.ino && record.evidence.ino && seen.ino !== record.evidence.ino)));
         const reads = [];
+        const come = [];
+        clock.start();
         for (const relative of lookedAt) {
+          if (clock.due()) await clock.turn();
+          if (silent.has(relative)) continue;
           const record = recordAt(shard, relative, { fold: false });
-          if (record && (record.nativeId || record.evidence.nativeId || /\.html?$/i.test(relative)) && changed(record, looked.get(relative))) reads.push(relative);
+          if (!record) come.push(relative);
+          else if ((record.nativeId || record.evidence.nativeId || /\.html?$/i.test(relative)) && changed(record, looked.get(relative))) reads.push(relative);
         }
-        const tellable = [...shard.records.values()].some((record) => !record.trashed && (record.state !== "present" || !listed.has(exactKey(record.relativePath))) && (record.evidence.sha256 || record.nativeId || record.evidence.nativeId));
-        if (tellable) reads.push(...lookedAt.filter((relative) => !recordAt(shard, relative, { fold: false })));
-        await inBatches(reads.slice(0, READS_AT_MOST), async (relative) => {
-          const content = await readOf(relative).catch(() => null);
-          if (content) looked.set(relative, evidenceOf({ ...looked.get(relative), ...content }));
+        // Whether a record without its file here (or whose place is not said now) could be told by its content: only then are the new files read for theirs.
+        // An offered one, of which there may be tens of thousands, only where it has the size of such a record's (or is a page, told by its
+        // Native ID too), and none that was there before (`stayed`).
+        const quiet = (relative) => silent.has(relative) || shard.unsaid.has(relative) || shard.waiting.has(relative);
+        // By its content a record is told only by a file of its own name (src/core/documents/registry.mjs, its tiers), by its Native ID by any
+        // page: those of its name and its size are read first, and are no part of the `READS_AT_MOST`.
+        const nameAt = (relative) => foldKey(relative.slice(relative.lastIndexOf("/") + 1), platform);
+        const sizes = new Set();
+        const alike = new Set();
+        if (come.length) for (const record of before.telling()) {
+          if (clock.due()) await clock.turn();
+          if (record.trashed || (record.state === "present" && before.lists(LOOKUPS.path(record)) && !quiet(record.relativePath))) continue;
+          sizes.add(record.evidence.size);
+          alike.add(`${record.evidence.size}:${nameAt(record.relativePath)}`);
+        }
+        const likely = [];
+        if (sizes.size) for (const relative of come) {
+          if (clock.due()) await clock.turn();
+          const size = looked.get(relative)?.size;
+          const like = alike.has(`${size}:${nameAt(relative)}`);
+          const page = /\.html?$/i.test(relative);
+          if (before.offers.has(relative) && ((!sizes.has(size) && !page) || stayed(relative, looked.get(relative)))) continue;
+          if (like && likely.length < LIKELY_AT_MOST) likely.push(relative);
+          else reads.push(relative);
+        }
+        // There, and what it holds does not read now: left out too, and taken by its stat alone where that lasts.
+        const unreadable = (relative) => {
+          const since = shard.unsaid.get(relative);
+          if (since !== undefined && now() - since >= UNSAID_WAIT) return;
+          silent.add(relative);
+          looked.delete(relative);
+        };
+        const contents = (shard.contents ??= new Map());
+        if (contents.size > CONTENTS_KEPT) contents.clear();
+        await inBatches([...likely, ...reads.slice(0, READS_AT_MOST)], async (relative) => {
+          const seen = looked.get(relative);
+          const as = seen && `${seen.size}:${seen.mtimeMs}:${seen.ino}`;
+          const kept = contents.get(relative);
+          const content = kept && kept.as === as ? kept.content : await readOf(relative).catch(() => null);
+          if (content === UNSAID) return unreadable(relative);
+          if (!content) return;
+          looked.set(relative, evidenceOf({ ...seen, ...content }));
+          if (defer && as) contents.set(relative, { as, content });
         });
+        if (!defer) contents.clear();
+        await readHanded(shard, lookedAt, looked, readOf, unreadable);
       }
-      return change(key, (shard) => {
+      return change(key, async (shard) => {
         const moved = [];
         const made = [];
         const lost = [];
         const dropped = [];
         const verdicts = new Map();
-        const listed = new Map([...present.keys()].map((relative) => [exactKey(relative), relative]));
+        const clock = clockOf(true);
+        const { era } = shard;
+        const during = new Map(); // file id -> the evidence of it taken in while its shard is gone over: [{ evidence, adopt }]
+        shard.during = during;
+        const scope = await scopeOf(shard, ask, clock);
+        const { files, offers } = scope;
+        await inBatches([...nowhere], async (relative) => { if ((await statOf(relative)) !== null) nowhere.delete(relative); }); // (made again meanwhile)
+        if (scope.rebased) shard.base = null; // (made again at the end: a reconcile cut short leaves none)
         // A file at a present record's path: that file (its format as read now), but another Native ID.
         const vanished = [];
         const apart = new Map(); // file id -> the path another Native ID now holds (never matched to it)
+        const unlisted = new Set(); // the paths of present records the listing has not, kept
+        const found = []; // those of `aside` with a record all the same
+        const swapped = new Map(); // file id -> the path its own file is at now, another one put where it was
+        const unheld = new Set(); // the paths listed with no record, or whose file was not taken in: to be looked at again
+        // Three answers (above): what is not said now, since when, and who waits for it.
+        const time = now();
+        for (const relative of [...shard.unsaid.keys()]) if ((full || touched.has(relative) || goneSince.has(relative) || looked.has(relative)) && !silent.has(relative)) shard.unsaid.delete(relative);
+        for (const relative of silent) {
+          if (!shard.unsaid.has(relative)) shard.unsaid.set(relative, time);
+          if (!offers.has(relative)) unheld.add(relative);
+        }
+        const holding = shard.unsaid.size > 0 && [...shard.unsaid.values()].some((since) => time - since < UNSAID_WAIT);
+        const waits = new Set();
+        // (each path by its own time: one that waited long enough is decided then, by all there is to tell it, whatever else is not said yet)
+        const over = (relative) => shard.waiting.has(relative) && time - shard.waiting.get(relative) >= UNSAID_WAIT;
+        const wait = (relative) => {
+          const since = shard.waiting.get(relative) ?? time;
+          if (time - since >= UNSAID_WAIT) return false;
+          shard.waiting.set(relative, since);
+          waits.add(relative);
+          return true;
+        };
         // Whether `relativePath` is under a subfolder the listing did not read whole: its record not given up. (③: `partial` may hold
         // thousands of folders, a first read part way: each record's folders above it looked up in a set, never every folder of it.)
         const unreadDirs = new Set(partial);
@@ -772,163 +1868,304 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
           if (unreadDirs.has("")) return true;
           for (let dir = relativePath; dir.includes("/"); ) {
             dir = dir.slice(0, dir.lastIndexOf("/"));
-            if (unreadDirs.has(dir)) return true;
+            if (unreadDirs.has(dir) || shard.unsaid.has(dir)) return true;
           }
-          return unreadDirs.has(relativePath);
+          return unreadDirs.has(relativePath) || shard.unsaid.has(relativePath);
         };
-        for (const record of shard.records.values()) {
-          if (record.state !== "present" || record.trashed) continue;
-          const relative = listed.get(exactKey(record.relativePath));
-          if (relative === undefined) {
-            if (!unread(record.relativePath) && (told || !record.explicit)) vanished.push(record);
+        // Whether another record of the folder has left its place: gone by this round's own listing too, where the disk does not say of it
+        // (the two said alike: that one is given up or followed in this very round).
+        const leftHere = (other) => {
+          const seen = leftPlace(other);
+          return seen === UNSAID && !scope.lists(LOOKUPS.path(other)) && !unread(other.relativePath) ? true : seen;
+        };
+        // The one path with no record the file of `record` is at now, by the inode tiers, or null. (Those looked at by their inode, as one is first asked for.)
+        let byInode = null;
+        const ownNow = (record) => {
+          if (!byInode) {
+            byInode = new Map();
+            for (const [relative, seen] of looked) if (seen.ino && !some(shard.by.path, exactKey(relative), isThere)) put(byInode, inodeOf(seen), relative);
+          }
+          const those = [...each(byInode, inodeOf(record.evidence))];
+          if (those.length !== 1) return null;
+          return matchFiles([{ ...record, recent: true }], [{ relativePath: those[0], evidence: ownBirth(shard, looked.get(those[0])) }], { inodeOnly: true }).pairs[0]?.relativePath ?? null;
+        };
+        // The files at present records' places with another inode than theirs that are, by it, a document a folder taken off had there last (one
+        // folder inside another): that one's, never the record's (what a folder taken off keeps may be of a file gone long since).
+        const others = [];
+        for (const [relative, seen] of looked) {
+          if (clock.due()) await clock.turn();
+          if (seen.ino && anotherFile(recordAt(shard, relative, { fold: false }), seen)) others.push({ relativePath: relative, evidence: seen });
+        }
+        const doubtful = new Set(); // the inodes of those that may be
+        const theirs = new Set(handedPairs(key, others, { place: false, quiet: doubtful }).map((each) => each.relativePath));
+        // The present records, one after another, the others given their turn between (./file-registry.mjs's head, "In slices").
+        for (const record of scope.records()) {
+          if (clock.due()) await clock.turn();
+          if (!isThere(record) || shard.records.get(record.fileId) !== record) continue;
+          const pathKey = LOOKUPS.path(record);
+          const relative = scope.at(pathKey);
+          if (relative === undefined || nowhere.has(relative)) {
+            if (aside.has(record.relativePath)) { // given its record by somebody else since the caller looked: there, and to be listed
+              found.push(record.relativePath);
+              unlisted.add(pathKey);
+            } else if (!unread(record.relativePath) && (told || !record.explicit)) vanished.push(record);
+            else unlisted.add(pathKey);
             continue;
           }
           const seen = looked.get(relative);
-          if (seen && conflicts(record, seen, shard, leftPlace)) {
+          const clash = theirs.has(relative) || (seen ? (doubtful.has(inodeOf(seen)) ? UNSAID : conflicts(record, seen, shard, leftHere)) : false);
+          if (clash && (clash === UNSAID || holding) && wait(relative)) {
+            unheld.add(relative);
+            verdicts.set(relative, "same");
+            continue;
+          }
+          if (clash === true) {
             vanished.push(record);
             apart.set(record.fileId, relative);
             continue;
           }
-          const verdict = seen && record.evidence.ino && seen.ino && record.evidence.ino !== seen.ino ? "replaced" : "same";
-          if (seen) take(record, seen);
-          record.format = present.get(relative) ?? record.format;
+          const verdict = anotherFile(record, seen) ? "replaced" : "same";
+          const own = verdict === "replaced" && (offers.size || aside.size) ? ownNow(record) : null;
+          const mayHave = verdict === "replaced" && holding && own === null && aside.size > 0; // (its own file may be where nothing is said of)
+          const from = own === null && !mayHave ? null : cameFrom(seen, record.evidence);
+          const left = typeof from === "string" ? leftPlace({ folderId: record.folderId, relativePath: from, evidence: seen }) : from === true;
+          if (left && (left === UNSAID || mayHave) && wait(relative)) {
+            unheld.add(relative);
+            verdicts.set(relative, "same");
+            continue;
+          }
+          if (left === true && own !== null) {
+            vanished.push(record);
+            apart.set(record.fileId, relative);
+            swapped.set(record.fileId, own);
+            continue;
+          }
+          if (seen) {
+            takeIn(record, seen);
+            for (const { evidence, adopt } of during.get(record.fileId) ?? []) take(record, evidence, { adopt }); // read after what is taken in here
+          }
+          settled(shard, record, files.get(relative), opened.has(relative));
           verdicts.set(relative, verdict);
         }
         const away = new Set(vanished);
-        const staying = [...shard.records.values()].filter((record) => record.state === "present" && !record.trashed && !away.has(record));
-        const holds = new Set(staying.map((record) => exactKey(record.relativePath)));
+        const staying = (record) => isThere(record) && !away.has(record);
         const come = [];
-        for (const [pathKey, relative] of listed) if (!holds.has(pathKey) && !skip(relative)) come.push({ relativePath: relative, evidence: looked.get(relative) ?? evidenceOf({}) });
+        const deferred = []; // the files listed that no record is made of now
+        for (const [pathKey, relative] of scope.entries()) {
+          if (clock.due()) await clock.turn();
+          if (some(shard.by.path, pathKey, staying)) continue;
+          if (silent.has(relative)) deferred.push(relative);
+          else if (skip(relative) || nowhere.has(relative)) unheld.add(relative);
+          else come.push({ relativePath: relative, evidence: looked.get(relative) ?? evidenceOf({}) });
+        }
+        for (const relative of offers) {
+          if (clock.due()) await clock.turn();
+          if (!files.has(relative) && !skip(relative) && !silent.has(relative)) come.push({ relativePath: relative, evidence: ownBirth(shard, looked.get(relative) ?? evidenceOf({})) });
+        }
+        // ---- From here to the records gone, at once: who is who is decided and written down with nobody's turn between.
         // Gallery's own moves, as it said them: a file it moves (expected: from where to where) and one it brings back
         // (arriving: the record a path is coming to hold, from its own trash); a path it is making (skip: 新建's) left to it.
         const pairs = [];
+        const paired = new Set(); // the file ids of `pairs`
         const said = new Set();
+        const pair = (each) => {
+          pairs.push(each);
+          paired.add(each.fileId);
+        };
         for (const each of come) {
           const fileId = arriving(each.relativePath);
           const record = fileId ? shard.records.get(fileId) : null;
-          if (record && (record.state !== "present" || away.has(record)) && !pairs.some((pair) => pair.fileId === fileId)) {
-            pairs.push({ fileId, relativePath: each.relativePath, by: "expected" });
+          if (record && (record.state !== "present" || away.has(record)) && !paired.has(fileId)) {
+            pair({ fileId, relativePath: each.relativePath, by: "expected" });
             said.add(each.relativePath);
           }
         }
         for (const record of vanished) {
-          if (pairs.some((pair) => pair.fileId === record.fileId)) continue;
+          if (paired.has(record.fileId)) continue;
           const to = expected(record.relativePath);
           const target = to && come.find((each) => foldKey(each.relativePath, platform) === foldKey(to, platform) && !said.has(each.relativePath));
           if (target) {
-            pairs.push({ fileId: record.fileId, relativePath: target.relativePath, by: "expected" });
+            pair({ fileId: record.fileId, relativePath: target.relativePath, by: "expected" });
             said.add(target.relativePath);
           }
         }
+        for (const [fileId, relativePath] of swapped) {
+          if (paired.has(fileId) || said.has(relativePath)) continue;
+          pair({ fileId, relativePath, by: "inode" });
+          said.add(relativePath);
+        }
         // The rest by their evidence (the contract's matchFiles): those gone in this batch, and those missing or pending from
-        // before; a hash or a Native ID a present file that stays has (a copy's original) tells nothing.
-        const paired = new Set(pairs.map((pair) => pair.fileId));
-        const candidates = [
-          ...vanished.filter((record) => !paired.has(record.fileId)).map((record) => ({ ...record, recent: true, ...(apart.has(record.fileId) ? { not: apart.get(record.fileId) } : {}) })),
+        // before; a hash or a Native ID a present file that stays has (a copy's original) tells nothing. Told only of the files and the
+        // records that have something alike (their inode, Native ID, content or path): it pairs, and doubts, no others.
+        const near = new Set();
+        const asked = new Map(); // a look-up -> Map(key -> whether one of its records may be a file come): a content many files have asked of once
+        const mayBe = (record) => !paired.has(record.fileId) && (away.has(record) ? isThere(record) : record.state !== "present" && !record.trashed);
+        // (three answers: a file of the inode of a record whose own path is not said may be that one's, whoever else it is like: none is told it)
+        const quietAt = (record) => isThere(record) && (shard.unsaid.has(record.relativePath) || waits.has(record.relativePath));
+        const quietOnes = new Set(holding ? come.filter(({ relativePath, evidence }) => !over(relativePath) && some(shard.by.ino, evidence.ino, quietAt)).map((each) => each.relativePath) : []);
+        const untold = !shard.absent.size && !vanished.length ? [] : come.filter(({ relativePath, evidence }) => {
+          if (said.has(relativePath) || quietOnes.has(relativePath)) return false;
+          let close = false;
+          for (const [map, key] of [[shard.by.ino, evidence.ino], [shard.by.native, evidence.nativeId], [shard.by.sha256, evidence.sha256], [shard.by.path, exactKey(relativePath)]]) {
+            if (!map.has(key)) continue;
+            if (!asked.has(map)) asked.set(map, new Map());
+            let found = asked.get(map).get(key);
+            if (found === undefined) {
+              const those = [...each(map, key)].filter(mayBe);
+              for (const record of those) near.add(record);
+              asked.get(map).set(key, (found = those.length > 0));
+            }
+            close ||= found;
+          }
+          return close;
+        });
+        // Of those, a file that a folder taken off has the record of (one folder inside another) is that record's before a path, a Native ID or
+        // a content makes it one of this folder's own gone: that record was its file's after. Where one of this folder's has its inode: that
+        // one's if it went in this very batch; if it was gone before, the other's only if that is not.
+        const alike = (record, { evidence }) => mayBe(record) && inodeOf(record.evidence) === inodeOf(evidence) && !bornApart(record.evidence, evidence);
+        const hasIts = (each, may) => some(shard.by.ino, each.evidence.ino, (record) => alike(record, each) && may(record));
+        const later = (relative) => defer || (holding && !over(relative));
+        const first = pairsElsewhere(key, untold.filter((each) => !hasIts(each, (record) => away.has(record))), later);
+        const before = new Set(untold.filter((each) => hasIts(each, (record) => !away.has(record))).map((each) => each.relativePath));
+        const handed = first.handed.filter((each) => !before.has(each.relativePath) || (each.by === "inode" && isThere(shards.get(each.from).records.get(each.fileId))));
+        for (const relative of before) first.waiting.delete(relative);
+        const candidates = [...near].map((record) => (away.has(record)
+          ? { ...record, recent: true, ...(apart.has(record.fileId) ? { not: apart.get(record.fileId) } : {}) }
           // A record whose file went to the system's recycle bin (`recycled`): told back by its inode alone (put back from the
           // bin, the same file), never by its path, name, content or Native ID (another file made there meanwhile).
-          ...[...shard.records.values()].filter((record) => record.state !== "present" && !record.trashed && !paired.has(record.fileId)).map((record) => ({ ...record, recent: false, ...(record.recycled ? { inodeOnly: true } : {}) })),
-        ];
-        const held = { sha256: new Set(), nativeIds: new Set() };
-        for (const record of staying) {
-          if (record.evidence.sha256) held.sha256.add(record.evidence.sha256);
-          const native = record.nativeId ?? record.evidence.nativeId;
-          if (native) held.nativeIds.add(native);
-        }
-        const matched = matchFiles(candidates, come.filter((each) => !said.has(each.relativePath)), { held, now: now() });
-        pairs.push(...matched.pairs);
+          // One gone a moment ago in an earlier batch (`justGone`: a burst's news with no names, the new name found by a look after it):
+          // told by its inode and its time of making though it was written since, as one gone in this batch is.
+          : { ...record, recent: false, justGone: !record.trashed && now() - Date.parse(record.missingSince) <= CROSS_RECENT, ...(record.recycled ? { inodeOnly: true } : {}) }));
+        const held = { sha256: { has: (hash) => some(shard.by.sha256, hash, staying) }, nativeIds: { has: (native) => some(shard.by.native, native, staying) } };
+        const across = new Set(); // the shards records were taken from
+        const bring = (each) => {
+          const other = shards.get(each.from);
+          const record = other?.records.get(each.fileId);
+          if (!record) return;
+          letGo(other, each.fileId);
+          add(shard, { ...record, folderId: folderOf(key) });
+          pair({ fileId: each.fileId, relativePath: each.relativePath, by: each.by, fromFolder: each.from === "" ? null : each.from });
+          across.add(each.from);
+        };
+        handed.forEach(bring);
+        const early = new Set([...handed.map((each) => each.relativePath), ...first.waiting]);
+        for (const each of first.unsaid.size ? untold : []) if (first.unsaid.has(inodeOf(each.evidence)) && !over(each.relativePath)) early.add(each.relativePath); // (that one's or not: not to be said yet)
+        const matched = matchFiles(candidates, early.size ? untold.filter((each) => !early.has(each.relativePath)) : untold, { held, now: now() });
+        // (While something is not said, by the inode alone; one that waited long enough, or whose file did, by whatever tells it.)
+        for (const each of matched.pairs) if (!holding || each.by === "inode" || over(each.relativePath) || over(shard.records.get(each.fileId).relativePath)) pair(each);
         // Across shards (3p, F2's M4): a file come here that nothing of this folder is, and a record of another folder's
         // shard (or the loose one's) gone in this very while, its file away from its path or missing for less than
         // CROSS_RECENT, of the same device and inode: the inode tiers of matchFiles alone (1b's rules), one to one. That
-        // record moves into this shard, its file id and its state the same; taken out of its own after (across).
-        const left = come.filter((each) => !said.has(each.relativePath) && !matched.pairs.some((pair) => pair.relativePath === each.relativePath) && !matched.unsure.paths.has(each.relativePath));
-        const across = [];
-        for (const pair of acrossPairs(key, left)) {
-          const other = shards.get(pair.from);
-          const record = other?.records.get(pair.fileId);
-          if (!record) continue;
-          const next = { ...record, evidence: evidenceOf(record.evidence), folderId: key === "" ? null : key, relativePath: record.relativePath };
-          shard.records.set(pair.fileId, next);
-          where.set(pair.fileId, key);
-          pairs.push({ fileId: pair.fileId, relativePath: pair.relativePath, by: "inode", fromFolder: other.key === "" ? null : other.key, fromPath: record.relativePath });
-          across.push({ fileId: pair.fileId, from: other.key });
-        }
+        // record moves into this shard, its file id and its state the same, out of its own at once (one row written: the two folders' change).
+        const taken = new Set(pairs.map((each) => each.relativePath));
+        const left = come.filter((each) => !taken.has(each.relativePath) && !matched.unsure.paths.has(each.relativePath) && !quietOnes.has(each.relativePath));
+        const elsewhere = pairsElsewhere(key, left, later); // and those of a folder taken off that holds this one, or is inside it
+        elsewhere.pairs.forEach(bring);
+        for (const each of pairs) taken.add(each.relativePath);
+        const waiting = new Set([...first.waiting, ...elsewhere.waiting]);
         for (const { fileId, relativePath, by, fromFolder } of pairs) {
           const record = shard.records.get(fileId);
+          if (!record) continue; // (another folder's by now: a move made meanwhile)
           const from = record.relativePath;
           const back = fromFolder === undefined && exactKey(from) === exactKey(relativePath) && record.state !== "present";
-          if (fromFolder !== undefined) record.revision = newRevision(); // another folder's: a new place whatever its path
+          if (fromFolder !== undefined) alter(shard, record, { revision: newRevision() }); // another folder's: a new place whatever its path
           moveTo(record, relativePath);
           take(record, looked.get(relativePath));
-          record.format = present.get(relativePath) ?? record.format;
+          settled(shard, record, files.get(relativePath) ?? ask.offered.get(relativePath), opened.has(relativePath));
           verdicts.set(relativePath, back ? "same" : "moved");
           if (!back) moved.push({ fileId, from, to: relativePath, by, ...(fromFolder !== undefined ? { fromFolder } : {}) });
         }
-        const taken = new Set(pairs.map((pair) => pair.relativePath));
-        // ③ (`defer`): a path whose file may be a record kept under `partial` (by its inode, its hash, its Native ID) left for later.
-        const deferred = [];
-        const kept = defer ? staying.filter((record) => !listed.has(exactKey(record.relativePath))) : [];
-        const keptBy = { inodes: new Set(), sha256: new Set(), nativeIds: new Set() };
-        for (const record of kept) {
-          if (record.evidence.ino) keptBy.inodes.add(`${record.evidence.dev ?? ""}:${record.evidence.ino}`);
-          if (record.evidence.sha256) keptBy.sha256.add(record.evidence.sha256);
-          const native = record.nativeId ?? record.evidence.nativeId;
-          if (native) keptBy.nativeIds.add(native);
+        // A record in doubt is "pending" (待确认) where one of the files it may be is given a record; in doubt for offered files alone
+        // (`offered`: none is made of them, there would be nothing to choose from) it is "missing".
+        const doubted = new Set(matched.unsure.fileIds);
+        if (offers.size && doubted.size) {
+          const theirs = come.filter((each) => matched.unsure.paths.has(each.relativePath) && !offers.has(each.relativePath));
+          for (const fileId of matched.unsure.fileIds) {
+            const record = shard.records.get(fileId);
+            const like = record && theirs.some((each) => (record.evidence.ino && record.evidence.ino === each.evidence.ino) || (record.evidence.sha256 && record.evidence.sha256 === each.evidence.sha256) || (nativeOfRecord(record) && nativeOfRecord(record) === each.evidence.nativeId) || record.relativePath === each.relativePath);
+            if (!like) doubted.delete(fileId);
+          }
         }
-        const mayBeKept = (evidence) => Boolean(kept.length && evidence && ((evidence.ino && keptBy.inodes.has(`${evidence.dev ?? ""}:${evidence.ino}`)) || (evidence.sha256 && keptBy.sha256.has(evidence.sha256)) || (evidence.nativeId && keptBy.nativeIds.has(evidence.nativeId))));
-        for (const each of come) {
-          if (taken.has(each.relativePath)) continue;
-          if (mayBeKept(each.evidence)) {
-            deferred.push(each.relativePath);
+        const since = new Date(now()).toISOString();
+        for (const record of vanished) {
+          if (paired.has(record.fileId) || shard.records.get(record.fileId) !== record) continue;
+          if (holding && wait(record.relativePath)) { // its file may be where nothing is said of
+            unlisted.add(LOOKUPS.path(record));
             continue;
           }
-          make(shard, { relativePath: each.relativePath, evidence: each.evidence, format: present.get(each.relativePath) ?? null, explicit: explicit.has(each.relativePath) });
+          gone(record, doubted.has(record.fileId) ? "pending" : "missing", since);
+          lost.push({ fileId: record.fileId, path: record.relativePath });
+        }
+        for (const fileId of doubted) {
+          const record = shard.records.get(fileId);
+          if (record && record.state === "missing" && !holding) alter(shard, record, { state: "pending" });
+        }
+        // Missing records: their time gone known from now (one of before had none).
+        for (const record of [...shard.undated]) alter(shard, record, { missingSince: since });
+        // ---- Decided. The new files' records made, the others given their turn between.
+        // ③ (`defer`): a path whose file may be a record kept under `partial` (by its inode, its hash, its Native ID) left for later.
+        const kept = (record) => staying(record) && !scope.lists(LOOKUPS.path(record));
+        const mayBeKept = ({ ino, dev, sha256, nativeId }) => (Boolean(ino) && some(shard.by.ino, ino, (record) => (record.evidence.dev ?? "") === (dev ?? "") && kept(record))) || some(shard.by.sha256, sha256, kept) || some(shard.by.native, nativeId, kept);
+        // Three answers: a file like a record gone, waiting, or at a path nothing is said of (by its inode, its hash, its Native ID; a record gone
+        // before at its path too), or of a record in another folder whose place is not said: it may be that one's, no record made of it yet.
+        const doubting = holding || elsewhere.unsaid.size > 0 || first.unsaid.size > 0;
+        const inDoubt = ({ relativePath, evidence }) => {
+          if (elsewhere.unsaid.has(inodeOf(evidence)) || first.unsaid.has(inodeOf(evidence))) return true;
+          if (!holding) return false;
+          const waiting = (record) => (isThere(record) ? quietAt(record) : !record.trashed);
+          return quietOnes.has(relativePath) || some(shard.by.ino, evidence.ino, waiting) || some(shard.by.native, evidence.nativeId, waiting) || some(shard.by.sha256, evidence.sha256, waiting) || some(shard.by.path, exactKey(relativePath), (record) => !isThere(record) && !record.trashed);
+        };
+        // (None made where this folder was taken off and its files are another's now: its runtime is about to close.) An offered one is made none
+        // either; where it may be the file of a record that waits, it waits with it.
+        for (const each of come.length && handedOver(key, folders()) ? [] : come) {
+          const offered = offers.has(each.relativePath);
+          if (taken.has(each.relativePath) || (offered && !doubting)) continue;
+          if (clock.due()) await clock.turn();
+          if ((inDoubt(each) || (waiting.has(each.relativePath) && !defer)) && wait(each.relativePath)) {
+            if (offered) continue;
+            deferred.push(each.relativePath);
+            unheld.add(each.relativePath);
+            continue;
+          }
+          if (offered) continue;
+          if (defer && (waiting.has(each.relativePath) || mayBeKept(each.evidence))) {
+            deferred.push(each.relativePath);
+            unheld.add(each.relativePath);
+            continue;
+          }
+          make(shard, { relativePath: each.relativePath, evidence: each.evidence, format: files.get(each.relativePath) ?? null, explicit: opened.has(each.relativePath) });
           made.push(each.relativePath);
           verdicts.set(each.relativePath, matched.unsure.paths.has(each.relativePath) ? "pending" : "new");
         }
-        const pairedNow = new Set(pairs.map((pair) => pair.fileId));
-        for (const record of vanished) {
-          if (pairedNow.has(record.fileId)) continue;
-          gone(record, matched.unsure.fileIds.has(record.fileId) ? "pending" : "missing");
-          lost.push({ fileId: record.fileId, path: record.relativePath });
-        }
-        for (const fileId of matched.unsure.fileIds) {
-          const record = shard.records.get(fileId);
-          if (record && record.state === "missing") record.state = "pending";
-        }
-        // Each present record at a path of `present`: marked explicit when its path is one opened by its path alone, else not
-        // (A3: one the scan lists now, a file moved out of a passed-over folder into a listed one, is listed as any).
-        for (const record of shard.records.values()) {
-          if (record.state !== "present" || record.trashed) continue;
-          const relative = listed.get(exactKey(record.relativePath));
-          if (relative === undefined) continue;
-          if (explicit.has(relative)) record.explicit = true;
-          else delete record.explicit;
-        }
-        // Missing records: their time gone known from now (one of before had none); one gone MISSING_KEPT ms with nothing kept
-        // under its file id, and nothing naming it (a favorite; a collection, stage 3b), dropped by a full read (one with
-        // history, notes, review stays, for recovery; one in the system's recycle bin too, the same way).
-        let named = null;
-        for (const record of [...shard.records.values()]) {
-          if (record.state === "present") continue;
-          record.missingSince ??= new Date(now()).toISOString();
-          if (full && states && record.state === "missing" && !record.trashed && now() - Date.parse(record.missingSince) > MISSING_KEPT && !states.has(record.fileId) && ![record.fileId, ...(record.merged ?? [])].some(named ??= referencesNow())) {
-            shard.records.delete(record.fileId);
-            where.delete(record.fileId);
+        // One gone MISSING_KEPT ms with nothing kept under its file id, and nothing naming it (a favorite; a collection, stage 3b),
+        // dropped by a full read (one with history, notes, review stays, for recovery; one in the system's recycle bin too, the same way).
+        if (full && states) {
+          let named = null;
+          for (const record of inOrder(shard, shard.absent)) {
+            if (clock.due()) await clock.turn();
+            if (record.state !== "missing" || record.trashed || !(now() - Date.parse(record.missingSince) > MISSING_KEPT) || shard.records.get(record.fileId) !== record) continue;
+            if (states.has(record.fileId) || [record.fileId, ...(record.merged ?? [])].some(named ??= referencesNow())) continue;
+            remove(shard, record.fileId);
             dropped.push(record.fileId);
           }
         }
-        return { moved, made, lost, verdicts, dropped, across, deferred };
-      }).then(async (done) => {
-        // The records taken across: out of their own shards now (a cut short leaves one in both: the shard whose file is
-        // there keeps it as it is read, shardFor).
-        for (const { fileId, from } of done.across ?? []) {
-          await change(from, (other) => {
-            other.records.delete(fileId);
-          }).catch((error) => logger.warn?.(`[gallery] ${fileId}: not taken out of the shard it came from: ${error.message}`));
-          where.set(fileId, key);
+        // The offered paths a record is at now: the caller lists them from here on (until it does, they are looked at each time).
+        const claimed = found;
+        const known = new Map();
+        for (const relative of offers) {
+          if (clock.due()) await clock.turn();
+          if (some(shard.by.path, exactKey(relative), isThere)) claimed.push(relative);
+          else if (looked.has(relative) && !waits.has(relative)) known.set(relative, looked.get(relative)); // (one that waits: come still, as far as is told)
         }
-        const { across: _, ...answer } = done;
+        for (const relative of claimed) unlisted.add(exactKey(relative));
+        if (!partial.includes("")) for (const relative of [...shard.waiting.keys()]) if (!waits.has(relative)) shard.waiting.delete(relative);
+        if (scope.rebased && shard.era === era) {
+          shard.base = { listing: present, version: scope.version, paths: new Set(), unheld, unlisted, opened };
+          present.keep?.(scope.version);
+        }
+        return { moved, made, lost, verdicts, dropped, across, deferred, claimed, known, unsaid: [...new Set([...silent, ...waits])], silent: [...silent], nowhere: [...nowhere], empty: [...more] };
+      }).then(async ({ across, ...answer }) => {
+        await writeWaiting(across);
         return answer;
       });
     },
@@ -947,26 +2184,25 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
           return copyOf(record);
         });
       }
-      // Across folders: added to the other shard first, then taken out of this one (a cut short leaves it in both: the one
-      // read first keeps it).
-      return (async () => {
-        const record = shardFor(from).records.get(fileId);
+      // Across folders: one row, which says the other folder from then on.
+      shardFor(from);
+      return change(to, (shard) => {
+        const own = shards.get(where.get(fileId));
+        const record = own?.records.get(fileId);
         if (!record) return null;
-        const moving = { ...record, evidence: evidenceOf(record.evidence) };
-        const made = await change(to, (shard) => {
-          const holder = recordAt(shard, relativePath, { fold: false });
-          if (holder) throw Object.assign(new Error(`${relativePath} is another file's`), { code: "TAKEN" });
-          const next = { ...moving, folderId: to === "" ? null : to };
-          moveTo(next, relativePath);
-          shard.records.set(fileId, next);
-          return copyOf(next);
-        });
-        await change(from, (shard) => {
-          shard.records.delete(fileId);
-        });
-        where.set(fileId, to);
-        return made;
-      })();
+        const holder = recordAt(shard, relativePath, { fold: false });
+        if (holder && holder.fileId !== fileId) throw Object.assign(new Error(`${relativePath} is another file's`), { code: "TAKEN" });
+        let next = record;
+        if (own !== shard) {
+          letGo(own, fileId);
+          add(shard, (next = { ...record, folderId: folderOf(to) }));
+        }
+        moveTo(next, relativePath);
+        return copyOf(next);
+      }).then(async (moved) => {
+        await writeWaiting([from]);
+        return moved;
+      });
     },
     /** Record `fileId`'s state set (`state`: one of FILE_STATES; `trashed`: its trash entry, with "missing"). */
     mark(fileId, state, { trashed } = {}) {
@@ -976,17 +2212,10 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
       return change(key, (shard) => {
         const record = shard.records.get(fileId);
         if (!record) return null;
-        if (state === "present") {
-          record.state = "present";
-          delete record.trashed;
-          delete record.recycled;
-          delete record.missingSince;
-        } else {
+        if (state === "present") alter(shard, record, { state, trashed: undefined, recycled: undefined, missingSince: undefined });
+        else {
           gone(record, state);
-          if (typeof trashed === "string") {
-            record.trashed = trashed;
-            delete record.placeholder;
-          }
+          if (typeof trashed === "string") alter(shard, record, { trashed, placeholder: undefined });
         }
         return copyOf(record);
       });
@@ -1007,28 +2236,25 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
         if (typeof fields.relativePath === "string" && fields.relativePath !== record.relativePath) {
           const holder = recordAt(shard, fields.relativePath, { fold: false });
           if (holder && holder.fileId !== fileId && (fields.state ?? record.state) === "present") throw Object.assign(new Error(`${fields.relativePath} is another file's`), { code: "TAKEN" });
-          record.relativePath = fields.relativePath;
-          record.revision = newRevision();
+          alter(shard, record, { relativePath: fields.relativePath, revision: newRevision() });
         }
-        if (fields.state === "present") {
-          if (record.state !== "present") record.revision = newRevision();
-          record.state = "present";
-          delete record.missingSince;
-          delete record.recycled;
-        } else if (FILE_STATES.includes(fields.state)) gone(record, fields.state);
+        if (fields.state === "present") alter(shard, record, { state: "present", missingSince: undefined, recycled: undefined, ...(record.state !== "present" ? { revision: newRevision() } : {}) });
+        else if (FILE_STATES.includes(fields.state)) gone(record, fields.state);
+        const set = {};
+        if (typeof fields.created === "string" && goodTime(fields.created)) set.created = goodTime(fields.created);
         // In the system's recycle bin (3p): when it went there (null: no more); "missing" with it.
-        if (typeof fields.created === "string" && goodTime(fields.created)) record.created = goodTime(fields.created);
-        if (fields.recycled === null) delete record.recycled;
-        else if (typeof fields.recycled === "string" && record.state !== "present") record.recycled = fields.recycled;
+        if (fields.recycled === null) set.recycled = undefined;
+        else if (typeof fields.recycled === "string" && record.state !== "present") set.recycled = fields.recycled;
         if (Array.isArray(fields.declined)) {
           const declined = [...new Set([...(record.declined ?? []), ...fields.declined.filter((each) => isFileId(each) && each !== fileId)])];
-          if (declined.length) record.declined = declined;
+          if (declined.length) set.declined = declined;
         }
-        if (fields.trashed === null) delete record.trashed;
-        else if (typeof fields.trashed === "string") record.trashed = fields.trashed;
-        if (fields.placeholder === null) delete record.placeholder;
-        else if (typeof fields.placeholder === "string") record.placeholder = fields.placeholder;
-        if (typeof fields.format === "string") record.format = fields.format;
+        if (fields.trashed === null) set.trashed = undefined;
+        else if (typeof fields.trashed === "string") set.trashed = fields.trashed;
+        if (fields.placeholder === null) set.placeholder = undefined;
+        else if (typeof fields.placeholder === "string") set.placeholder = fields.placeholder;
+        if (typeof fields.format === "string") set.format = fields.format;
+        alter(shard, record, set);
         if (fields.evidence) take(record, fields.evidence);
         return copyOf(record);
       });
@@ -1047,12 +2273,10 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
       // the watcher's batch (the reviews' F1 M1), which pairs both by their evidence (reconcile); null said meanwhile, so that
       // what reads it for this record (a page's text, a commit) takes it as gone.
       if (conflicts(record, evidence, shard, leftPlace)) return null;
-      const before = JSON.stringify(record.evidence);
+      const before = record.evidence;
       take(record, evidence);
-      if (JSON.stringify(record.evidence) !== before) {
-        shard.dirty.add(fileId);
-        scheduleFlush();
-      }
+      noteDuring(shard, fileId, { evidence, adopt: false });
+      if (record.evidence !== before) scheduleFlush();
       return copyOf(record);
     },
     /**
@@ -1061,22 +2285,21 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
      * after never leaves its record with the evidence of before (the next start would not know the file). Resolves to the
      * record once written.
      */
-    // `now` false (the server's DocumentService, 1c review L7): taken in memory at once, which the watcher's next batch
-    // judges by, and the shard written with the other evidence within EVIDENCE_FLUSH (and as the registry closes), so that
-    // typing in a data file's cell does not write and sync the folder's whole shard each time; true (a command with no
-    // server, before it lets the file's lock go): written now.
+    // `now` false (the server's DocumentService): the write is not waited for, and one that fails waits for the next. True (a command with no
+    // server, before it lets the file's lock go): it is.
     written(fileId, evidence, { now = true } = {}) {
       const shard = shardOfId(fileId);
       const record = shard?.records.get(fileId);
       if (!record || !evidence) return Promise.resolve(copyOf(record));
       take(record, evidence, { adopt: true }); // Gallery's own write: what it wrote is the file's (its Native ID too), never a conflict
-      if (!now) {
-        shard.dirty.add(fileId);
+      noteDuring(shard, fileId, { evidence, adopt: true });
+      const writing = change(shard.key, (current) => copyOf(current.records.get(fileId)));
+      if (now) return writing;
+      writing.catch((error) => {
+        logger.warn?.(`[gallery] the file registry's evidence not written: ${error.message}`);
         scheduleFlush();
-        return Promise.resolve(copyOf(record));
-      }
-      // Written now (a reread of the shard meanwhile keeps the evidence waiting: `dirty`).
-      return change(shard.key, (current) => copyOf(current.records.get(fileId)));
+      });
+      return Promise.resolve(copyOf(record));
     },
     /**
      * Whether file evidence `evidence` read at record `fileId`'s path (its stat's: statEvidence; a read's) is another record's file
@@ -1089,7 +2312,7 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     },
     /** Record `fileId`'s place (src/core/documents/place.mjs), from its folder's root; null for one not present, or a folder not registered. */
     placeOf(fileId) {
-      const record = shardOfId(fileId)?.records.get(fileId);
+      const record = recordOfId(fileId);
       if (!record || record.state !== "present" || record.trashed) return null;
       if (record.folderId === null) {
         // A file opened by itself (6.9, 2b): the smallest scope, itself and the assets/ beside it (its references read from its
@@ -1107,10 +2330,9 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
       if (key === undefined) return null;
       const record = await change(key, (shard) => {
         const was = shard.records.get(fileId);
-        shard.records.delete(fileId);
+        remove(shard, fileId);
         return copyOf(was);
       });
-      where.delete(fileId);
       if (states) await states.archive(fileId).catch((error) => logger.warn?.(`[gallery] ${fileId}: its state not set aside: ${error.message}`));
       return record;
     },
@@ -1150,37 +2372,33 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
       const takesPlace = into.state !== "present" && from.state === "present" && !from.trashed;
       const named = [...new Set([...(into.merged ?? []), fromId, ...(from.merged ?? [])])].filter((each) => each !== intoId);
       const declined = [...new Set([...(into.declined ?? []), ...(from.declined ?? [])])].filter((each) => each !== intoId && each !== fromId);
-      // In 甲's shard at once: 甲 out and, taking its place, 乙 in (two present records never at one path); 乙 out of its
-      // own shard after (a cut short leaves 乙 in both: the shard whose file is there keeps it as it is read).
+      // One write, whichever folders they are of: 甲's row out and, taking its place, 乙's with 甲's folder (two present records never at one path).
       const target = takesPlace ? fromKey : intoKey;
       const record = await change(target, (shard) => {
-        const next = target === intoKey ? shard.records.get(intoId) : { ...into, evidence: evidenceOf(into.evidence), folderId: fromKey === "" ? null : fromKey };
-        if (!next) throw Object.assign(new Error(`no record ${intoId}`), { code: "MISSING" });
-        if (target === fromKey) shard.records.delete(fromId);
+        const theirs = shards.get(where.get(fromId));
+        const own = shards.get(where.get(intoId));
+        if (!theirs || !own) throw Object.assign(new Error(`no record ${theirs ? intoId : fromId}`), { code: "MISSING" });
+        const from = theirs.records.get(fromId);
+        const into = own.records.get(intoId);
+        const fields = { ...(named.length ? { merged: named } : {}), declined: declined.length ? declined : undefined };
         if (takesPlace) {
-          const holder = recordAt(shard, from.relativePath, { fold: false });
-          if (holder && holder.fileId !== fromId && holder.fileId !== intoId) throw Object.assign(new Error(`${from.relativePath} is another file's`), { code: "TAKEN" });
-          next.relativePath = from.relativePath;
-          next.state = "present";
-          delete next.trashed;
-          delete next.recycled;
-          delete next.missingSince;
-          next.revision = newRevision();
-          next.evidence = mergedEvidence(next.evidence, from.evidence);
-          next.format = from.format ?? next.format;
-          if (from.nativeId) next.nativeId = from.nativeId;
+          if (some(shard.by.path, exactKey(from.relativePath), (holder) => isThere(holder) && holder.fileId !== fromId && holder.fileId !== intoId)) throw Object.assign(new Error(`${from.relativePath} is another file's`), { code: "TAKEN" });
+          Object.assign(fields, {
+            relativePath: from.relativePath, state: "present", trashed: undefined, recycled: undefined, missingSince: undefined, revision: newRevision(),
+            evidence: mergedEvidence(into.evidence, from.evidence), format: from.format ?? into.format, ...(from.nativeId ? { nativeId: from.nativeId } : {}),
+          });
         }
-        if (named.length) next.merged = named;
-        if (declined.length) next.declined = declined;
-        else delete next.declined;
-        shard.records.set(intoId, next);
-        where.set(intoId, target);
+        letGo(theirs, fromId);
+        shard.unwritten.add(fromId); // (no shard's from now on: its row taken out by this write)
+        let next = into;
+        if (own !== shard) {
+          letGo(own, intoId);
+          add(shard, (next = { ...into, folderId: folderOf(target) }));
+        }
+        alter(shard, next, fields);
         return copyOf(next);
       });
-      if (target !== fromKey) await change(fromKey, (shard) => { shard.records.delete(fromId); });
-      if (target !== intoKey) await change(intoKey, (shard) => { shard.records.delete(intoId); });
-      where.set(intoId, target);
-      where.delete(fromId);
+      await writeWaiting(new Set([fromKey, intoKey]));
       for (const old of named) aliases.set(old, intoId);
       // What is kept of 甲 merged into 乙's by the state store, told the file as it is now (the hash of its text, as the edit
       // engine's review keeps it: the review that saw it stays, the review's M3) and whose file it is (`own`).
@@ -1189,6 +2407,8 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
       const bytes = file ? await fs.readFile(file).catch(() => null) : null;
       const current = bytes ? createHash("sha256").update(bytes).digest("hex").slice(0, 16) : null;
       const state = states?.merge ? await states.merge(fromId, intoId, { current, own: takesPlace ? "from" : "into" }).catch((error) => ({ error: error.message })) : null;
+      const holder = shards.get(where.get(intoId));
+      if (holder) void syncOrigins(holder, { dirty: new Set([intoId]), unwritten: new Set() }).catch(() => {}); // (one nothing was kept of has 甲's now)
       return { record, state };
     },
     /**
@@ -1224,8 +2444,9 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
       const strength = { inode: 8, native: 4, content: 2, name: 1 };
       const out = [];
       for (const shard of shards.values()) {
-        for (const other of shard.records.values()) {
-          if (other.fileId === fileId || other.state !== "present" || other.trashed || record.declined?.includes(other.fileId)) continue;
+        const alikes = new Set([...each(shard.by.ino, record.evidence.ino), ...each(shard.by.native, nativeOfRecord(record)), ...each(shard.by.sha256, record.evidence.sha256)]);
+        for (const other of inOrder(shard, alikes)) {
+          if (other.fileId === fileId || !isThere(other) || record.declined?.includes(other.fileId)) continue;
           const why = [];
           if (inodeOf(record.evidence) && inodeOf(record.evidence) === inodeOf(other.evidence)) why.push("inode");
           if (nativeOfRecord(record) && nativeOfRecord(record) === nativeOfRecord(other)) why.push("native");
@@ -1240,7 +2461,7 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     /** Every record "pending" (待确认) of every shard (copies). */
     pending() {
       if (!loadedAll) loadAll();
-      return [...shards.values()].flatMap((shard) => [...shard.records.values()].filter((record) => record.state === "pending")).map(copyOf);
+      return [...shards.values()].flatMap((shard) => inOrder(shard, new Set([...shard.absent].filter((record) => record.state === "pending")))).map(copyOf);
     },
     /**
      * The records of folder `folderId` made again of the origin.json files that name it, or whose folder's root was `root`
@@ -1250,12 +2471,16 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     recover(folderId, { root = null } = {}) {
       const key = shardKey(folderId);
       if (!loadedAll) loadAll();
+      const rootKey = root ? path.resolve(root).toLowerCase() : null;
       return change(key, (shard) => {
         let count = 0;
-        for (const [fileId, record] of recoveredRecords(key, { root })) {
-          if (where.has(fileId)) continue;
-          shard.records.set(fileId, record);
-          where.set(fileId, key);
+        for (const { fileId, origin } of key === "" ? [] : said?.originsSync?.() ?? []) {
+          const mine = origin.folderId === key || (rootKey && typeof origin.root === "string" && path.resolve(origin.root).toLowerCase() === rootKey);
+          if (!mine || typeof origin.relativePath !== "string" || !origin.relativePath || keyOfId(fileId) !== undefined) continue;
+          // One in the system's bin keeps that mark (told back by its inode alone: the review's low).
+          const record = recordOf(fileId, { relativePath: origin.relativePath, state: "missing", nativeId: origin.nativeId ?? null, evidence: { nativeId: origin.nativeId ?? null }, missingSince: new Date(now()).toISOString(), recycled: origin.recycled, merged: origin.merged }, key);
+          if (!record) continue;
+          add(shard, record);
           count++;
         }
         return count;
@@ -1263,10 +2488,22 @@ export function createFileRegistry({ data = dataDirectory(), rootOf = (folderId)
     },
     /** What is kept in memory and not written yet, written now. */
     flush,
-    /** Written, and no more timers. */
+    /** Written, the store closed (a server's backed up first), and no more timers. What was read is answered as it was; a change opens it again. */
     async close() {
       closed = true;
-      await flush();
+      onClose();
+      await loading?.catch(() => {});
+      loading = null;
+      for (const each of timers) clearTimeout(each); // (an interval's too)
+      try {
+        await flush();
+      } finally {
+        await Promise.race([saying.catch(() => {}), new Promise((resolve) => setTimeout(resolve, SAID_BY).unref?.())]); // (where each file is: not left for the process's end)
+        if (server) await store?.backup();
+        const was = store;
+        store = null;
+        await was?.close();
+      }
     },
   };
   return registry;
@@ -1286,17 +2523,17 @@ function readdirSafe(folder) {
   }
 }
 
-// One registry a data folder in a process: the folders' runtimes, the server and the commands of one process share it.
+// One registry a data folder in a process: the folders' runtimes, the server and the commands of one process share it, until it is closed.
 const registries = new Map();
-/** The FileRegistry of data folder `data` this process shares (made the first time it is asked for). */
+/**
+ * The FileRegistry of data folder `data` this process shares (made the first time it is asked for; nothing is read until a record is).
+ * One asked for without `states` (a command's) gives no record up and sets nothing aside, and writes and reads origin.json all the same.
+ */
 export function sharedFileRegistry({ data = dataDirectory(), ...options } = {}) {
   const key = path.resolve(data);
   if (!registries.has(key)) {
-    const registry = createFileRegistry({ data, ...options });
-    void registry.load();
+    const registry = createFileRegistry({ data, ...(options.states ? {} : { origins: createDocumentStates({ data }) }), ...options, onClose: () => void (registries.get(key) === registry && registries.delete(key)) });
     registries.set(key, registry);
   }
   return registries.get(key);
 }
-
-export { LOOSE_SHARD, REGISTRY_FILE };

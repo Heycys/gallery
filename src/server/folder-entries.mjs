@@ -8,6 +8,7 @@ import { formatOf, looksLike, officeOf, previewLimit, previewOf, typeOf } from "
 import { HEAD_BYTES, JPEG_MOST, imageSize } from "../shared/image-size.mjs";
 import { stampOfStat } from "../render/media-ref.mjs";
 import { mediaTypeOf } from "../shared/media.mjs";
+import { sameFile } from "../shared/same-file.mjs";
 import { sniffText } from "./folder-explicit.mjs";
 
 // 「全部文件」 (A4 of the workbench plan, docs/folders.md "All files"): a folder's real folders and files, one level at a time, as the
@@ -65,7 +66,7 @@ export const goodLevel = (dir) => dir === "" || (typeof dir === "string" && !dir
  * The names of one folder of the disk (`target`, absolute), as 「全部文件」 and the walk of quick open's names (./folder-names.mjs) both
  * read a level (2.1 of the 0.5.2 file tree: one way of reading a level, one way of calling what is there): { entries: [{ name, kind }],
  * more } (`kind` folder-scan.mjs entryKind's: "symlink", "directory", "other"; `more`: the folder held more than `readMost` names, those
- * read kept). Read a batch at a time (fs.opendir), the server's turn given between two batches; the system's error thrown as it is
+ * read kept). Read a batch at a time through a handle (readDirents, told `readMost`), the server's turn given between two batches; the system's error thrown as it is
  * (ENOENT, ENOTDIR, EACCES, EPERM, EBUSY…). Nothing of a file read, no link followed.
  */
 export async function readLevelNames(target, { readMost = READ_MOST } = {}) {
@@ -278,11 +279,12 @@ const placedPlainly = (root, target, platform) => (path.dirname(target) === path
  * name says, src/shared/format-rows.mjs formatOf), text? (a file of no format whose first 8 KB read as UTF-8 text: ./folder-explicit.mjs
  * sniffText, what folder/locate opens read only, so the workbench opens it rather than this page), image? (a picture its route below
  * shows), to? (where a link leads, as the system says it), doc? (its row where the registry knows it: `docOf`), preview? (a file of a
- * preview's kind: previewFacts, never sniffed as text: an ASCII PDF is a PDF), office? ("xls", "xlsb": an old Excel file by its name,
+ * preview's kind: previewFacts, never sniffed as text: an ASCII PDF is a PDF; a picture's `writes`, "save" or "copy", what the picture
+ * view may write of it once turned or cropped: ./picture-write.mjs mayOf, none where nothing may be), office? ("xls", "xlsb": an old Excel file by its name,
  * officeOf; never sniffed as text, so the workbench shows its information page and never a text page) }. 400 "path", 404 "missing" (none there, or reached
- * through a link). Nothing else of the file read. `place`: { root, platform, docOf(relative) }.
+ * through a link). Nothing else of the file read. `place`: { root, platform, docOf(relative), writes(relative, stat) }.
  */
-export async function entryFacts({ root, platform = process.platform, docOf = () => null }, relative) {
+export async function entryFacts({ root, platform = process.platform, docOf = () => null, writes = () => null }, relative) {
   if (!relative || !goodLevel(relative)) return [400, { ok: false, reason: "path", message: "要文件夹里的一个文件的路径" }];
   const target = path.join(root, ...relative.split("/"));
   const stat = await fsp.lstat(target).catch(() => null);
@@ -297,11 +299,12 @@ export async function entryFacts({ root, platform = process.platform, docOf = ()
   const text = plain && !row && !preview && !office && !pictured(name) ? await sniffText(target) : false;
   const to = link ? await fsp.readlink(target).catch(() => null) : null;
   const doc = plain ? await docOf(relative) : null;
+  const may = preview?.sized ? await writes(relative, stat) : null; // a picture's alone: its row says sized
   return [200, {
     ok: true, name, path: relative, kind, size: stat.size, mtime: stat.mtimeMs,
     ...(row ? { format: row.id } : {}), ...(text ? { text: true } : {}), ...(plain && pictured(name) && stat.size <= PREVIEW_MOST ? { image: true } : {}),
     ...(to ? { to } : {}), ...(doc ? { doc } : {}),
-    ...(preview ? { preview: await previewFacts(preview, target, name, stat) } : {}),
+    ...(preview ? { preview: { ...(await previewFacts(preview, target, name, stat)), ...(may ? { writes: may } : {}) } } : {}),
     ...(office ? { office } : {}),
   }];
 }
@@ -313,7 +316,7 @@ async function headOf(target, length) {
   try {
     handle = await fsp.open(target, "r");
     const [ours, theirs] = await Promise.all([handle.stat({ bigint: true }), fsp.lstat(target, { bigint: true })]);
-    if (!ours.isFile() || !theirs.isFile() || ours.dev !== theirs.dev || ours.ino !== theirs.ino) return null;
+    if (!ours.isFile() || !theirs.isFile() || !sameFile(ours, theirs)) return null;
     const buffer = Buffer.alloc(Math.max(0, Math.min(length, Number(ours.size))));
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     return new Uint8Array(buffer.buffer, buffer.byteOffset, bytesRead);
@@ -331,8 +334,8 @@ export const LOOK_BYTES = 4096;
  * The facts of a file of preview row `row` (src/shared/format-rows.mjs PREVIEWS: a picture, a PDF, a sound, a video; docs/folders.md
  * "Previews") at `target` (`name` its name, `stat` its lstat): { kind (the row's id), type (the media type its extension says), stamp
  * (its size and times' stamp: render/media-ref.mjs stampOfStat, the ETag its bytes are sent with), looks (whether its first bytes are
- * of its kind: looksLike; a .png that holds a page's HTML does not), width?, height?, format? (a picture's, from its header alone:
- * image-size.mjs, never decoded; a JPEG read up to JPEG_MOST to find it), large? ("bytes", "pixels": previewLimit, said before
+ * of its kind: looksLike; a .png that holds a page's HTML does not), width?, height?, format?, animated? (a picture's, from its header
+ * alone: image-size.mjs, never decoded; a JPEG read up to JPEG_MOST to find it), large? ("bytes", "pixels": previewLimit, said before
  * anything decodes it) }. Its head alone is read, through a handle that is still the file.
  */
 export async function previewFacts(row, target, name, stat) {
@@ -347,7 +350,7 @@ export async function previewFacts(row, target, name, stat) {
   const large = previewLimit(row, { name, size: stat.size, width: measured?.width ?? 0, height: measured?.height ?? 0 });
   return {
     kind: row.id, type: typeOf(row, name), stamp: stampOfStat(stat), looks: head ? looksLike(row, head, name) : false,
-    ...(measured ? { width: measured.width, height: measured.height, format: measured.format } : {}),
+    ...(measured ? { width: measured.width, height: measured.height, format: measured.format, ...(measured.animated ? { animated: true } : {}) } : {}),
     ...(large ? { large } : {}),
   };
 }

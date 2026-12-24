@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { UNSAID, lookAt, unsaidError } from "./there.mjs";
 
 export function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -96,17 +97,40 @@ export async function writeAtomic(file, text, { expect, sync = false, mode = und
  * there by then (a program's, put at the free name) stays, and the error is thrown all the same. A disk that gives no inode
  * (0: some network shares) is told by size and time of last write alone. What a look cannot close is the moment between it and
  * the unlink (docs/folders.md "Not yet"). Resolves to undefined when moved cleanly.
+ *
+ * Every look has three answers (docs/folders.md "Three answers"): a name the disk does not say of is not free, not gone and no other file.
+ * It is asked again as long as a held name is tried again. The new name never said: the file is the one looked at before the link,
+ * while the old name still is; the old name never said: given up, by the count of the file's names (one more than before: both are
+ * there, and the new one goes). "UNSAID" thrown then, one name left. Only where neither name can be looked at are both left.
  */
 export async function moveNoReplace(from, to) {
   const taken = () => Object.assign(new Error(`EEXIST: something is at ${to}`), { code: "EEXIST" });
-  const there = () => fs.lstat(to).then(() => true, () => false);
-  const stat = await fs.lstat(from);
-  if (stat.isDirectory()) {
+  const look = (target) => lookAt(target, { bigint: true });
+  const pause = (attempt) => new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+  // `act` until it answers something else than UNSAID, for as long as a held name is tried.
+  const said = async (act) => {
+    for (let attempt = 0; ; attempt++) {
+      const answer = await act();
+      if (answer !== UNSAID || attempt >= 9) return answer;
+      await pause(attempt);
+    }
+  };
+  // Whether something is at the new name (thrown where that is not said: nothing done yet).
+  const there = async () => {
+    const now = await said(() => look(to));
+    if (now === UNSAID) throw unsaidError(to);
+    return now !== null;
+  };
+  const before = await said(() => look(from));
+  if (before === UNSAID) throw unsaidError(from);
+  if (before === null) throw Object.assign(new Error(`ENOENT: no such file or directory, ${from}`), { code: "ENOENT" });
+  if (before.isDirectory()) {
     if (await there()) throw taken();
     try {
       return await fs.rename(from, to);
     } catch (error) {
-      if ((error.code === "EPERM" || error.code === "ENOTEMPTY" || error.code === "EEXIST") && (await there())) throw taken();
+      const now = ["EPERM", "ENOTEMPTY", "EEXIST"].includes(error.code) ? await look(to) : null;
+      if (now !== null && now !== UNSAID) throw taken();
       throw error;
     }
   }
@@ -119,36 +143,52 @@ export async function moveNoReplace(from, to) {
     return fs.rename(from, to); // no hard links here: renamed after a look
   }
   // The file linked: what the new name holds right after the link. None there by then (taken away at once): the move not
-  // done, the old name left as it is.
-  const linked = await fs.lstat(to, { bigint: true }).catch(() => null);
-  if (!linked) throw Object.assign(new Error(`ENOENT: ${to} gone right after it was linked`), { code: "ENOENT" });
-  // What name `file` holds now: "linked" (the file moved), "gone", or "other" (another file, or one that does not read).
+  // done, the old name left as it is. Not said: the file there was before the link, if the old name holds it still.
+  let linked = await said(() => look(to));
+  if (linked === null) throw Object.assign(new Error(`ENOENT: ${to} gone right after it was linked`), { code: "ENOENT" });
+  if (linked === UNSAID) {
+    const now = await said(() => look(from));
+    if (now === UNSAID) throw unsaidError(to);
+    if (now === null) return undefined;
+    if (!sameFile(before, now)) return { left: "changed" };
+    linked = before;
+  }
+  // What name `file` holds now: "linked" (the file moved; `names`: how many names it has), "gone", "other" (another file) or "unsaid".
   const holds = async (file) => {
-    const now = await fs.lstat(file, { bigint: true }).catch((error) => (error.code === "ENOENT" ? false : null));
-    if (now === false) return "gone";
-    return sameFile(linked, now) ? "linked" : "other";
+    const now = await look(file);
+    if (now === UNSAID) return { is: "unsaid" };
+    if (now === null) return { is: "gone" };
+    return sameFile(linked, now) ? { is: "linked", names: now.nlink } : { is: "other" };
   };
   for (let attempt = 0; ; attempt++) {
-    const old = await holds(from);
+    const old = (await holds(from)).is;
     if (old === "gone") return undefined; // taken away by another program: the new name is the file's
     if (old === "other") return { left: "changed" }; // another file at the old name now: never taken away
+    let failed;
     try {
+      if (old === "unsaid") throw unsaidError(from);
       return await fs.unlink(from);
     } catch (error) {
-      if (error.code === "ENOENT" && attempt < 9) continue; // gone between the look and the unlink: looked at again
-      if (attempt < 9 && ["EBUSY", "EPERM", "EACCES"].includes(error.code)) {
-        await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
-        continue;
-      }
-      // Given up: the new name taken away while it is still the file linked and the old name holds it too.
-      if ((await holds(to)) === "linked") {
-        const back = await holds(from);
-        if (back === "linked") await fs.unlink(to).catch(() => {});
-        else if (back === "gone") return undefined;
-        else return { left: "changed" };
-      }
-      throw error;
+      failed = error;
     }
+    if (attempt < 9 && failed.code === "ENOENT") continue; // gone between the look and the unlink: looked at again
+    if (attempt < 9 && ["EBUSY", "EPERM", "EACCES", "UNSAID"].includes(failed.code)) {
+      await pause(attempt);
+      continue;
+    }
+    // Given up: the new name taken away while it is still the file linked and the old name holds it too (one of the two not said: by the
+    // names the file has, one more than before the link).
+    const [made, back] = [await holds(to), await holds(from)];
+    const both = (one, other) => one.is === "linked" && (other.is === "linked" || (other.is === "unsaid" && one.names > before.nlink));
+    if (both(made, back) || both(back, made)) {
+      for (let again = 0; again < 10; again++) {
+        const gone = await fs.unlink(to).then(() => true, (error) => error.code === "ENOENT");
+        if (gone) break;
+        await pause(again);
+      }
+    } else if (made.is === "linked" && back.is === "gone") return undefined;
+    else if (made.is === "linked" && back.is === "other") return { left: "changed" };
+    throw failed;
   }
 }
 

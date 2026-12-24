@@ -242,14 +242,26 @@
 .settings-scroll .about-copy { color: var(--settings-muted); }
 .settings-scroll .about-say-text { max-height: none; line-height: 1.8; }
 .settings-about {
-  margin: auto; width: min(100%, 360px); text-align: center; overflow-wrap: anywhere;
+  margin: auto; width: min(100%, 480px); text-align: center; overflow-wrap: anywhere;
 }
+/* 整页的字和框 360 宽；只有几份版本的那一行（.about-copies-row）用到 480，英文也放得下一行 */
+.settings-about .about-check, .about-copies > :not(.about-copies-row) { width: min(100%, 360px); margin-inline: auto; }
 .settings-brand { display: flex; flex-direction: column; align-items: center; gap: 5px; margin-bottom: 18px; }
 .settings-brand > span { font: 400 25px/1.2 Georgia, 'Times New Roman', serif; letter-spacing: -.045em; }
 .settings-brand small { font-size: 13px; color: var(--settings-muted); }
 .settings-about .about-check { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 10px; }
 .settings-about .setting-action { width: auto; height: 32px; padding-inline: 14px; }
 .settings-about .about-check > p { margin-top: 9px; color: var(--settings-muted); font-size: 13px; }
+/* 几份 Gallery 的版本不一样时的一行（Copies.tsx）：和上面更新的那几行一样的字，字和按钮合起来居中，放得下就是一行 */
+.about-copies { margin-top: 14px; font-size: 13px; font-variant-numeric: tabular-nums; outline: none; }
+.about-copies .about-text { margin: 0; font-size: 13.5px; }
+.about-copies .about-detail { margin-top: 4px; color: var(--settings-muted); text-wrap: pretty; }
+.about-copies .about-say { text-align: start; margin-top: 8px; }
+.about-copies .about-say-text { white-space: pre-line; } /* 几份 Skill 的命令，一行一条 */
+.about-copies-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; min-height: 32px; }
+.about-copies .about-sync { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 88px; height: 28px; padding: 0 10px; font-size: 13px; }
+.about-copies .about-sync[aria-disabled="true"] { cursor: default; background: var(--btnPriBg); }
+.about-copies .about-spinner { width: 12px; height: 12px; }
 .settings-about .settings-service {
   display: flex; justify-content: center; align-items: baseline; gap: 8px; margin: 20px auto 0;
   position: relative; padding-top: 14px; width: min(100%, 256px); flex-wrap: wrap;

@@ -1,7 +1,8 @@
 import { FOLDED_LINES, NOTITLE, NOWRAP, validFolded } from "./code-lines.mjs";
 
 // A code block's reading state on the page that edits it (0.5.2, 03 §4: 阅读时的折叠、临时换行、代码区域高度…不触发保存):
-// folded to its header, its long lines wrapped or scrolled, the lines whose structure is folded, its frame's height. The file's
+// folded to its header, its long lines wrapped or scrolled, the lines whose structure is folded, its frame's height, an HTML
+// block shown as the card its code draws (0.5.4). The file's
 // own (doc-code--folded, doc-code--nowrap, data-folded-lines, --doc-code-height: what its author or an Agent wrote) is where it
 // starts, kept as it is; what the reader does is the page's alone, on attributes of the editor's own (data-ge-*, never written,
 // never in an export of the view), kept in this browser (src/editor/page/view-state.mjs) and drawn over the file's: the kit's
@@ -16,40 +17,39 @@ export const VIEW_FOLD = "data-ge-view-fold";
 export const VIEW_WRAP = "data-ge-view-wrap";
 /** The lines whose structure is folded now (as data-folded-lines writes them, "" none), over the file's. */
 export const VIEW_LINES = "data-ge-view-lines";
-/** Its frame's height is the reader's: "px" (the custom property below holds it) or "auto" (no height of its own: the kit's 40 lines). */
+/** Its frame's height is the reader's: "px" (the custom property below holds it) or "auto" (no height of its own: the kit's, CODE_TALLEST at most). */
 export const VIEW_HEIGHT = "data-ge-view-height";
-/** The frame's height the reader dragged it to (on the block's style, beside its marker VIEW_HEIGHT="px"). */
+/** The tallest a frame of no height of its own grows, in px: 29 lines (styles/code.css's max-height). */
+export const CODE_TALLEST = 600;
+/** The frame's height the reader dragged it to ("none": every line), on the block's style, beside its marker VIEW_HEIGHT="px". */
 export const VIEW_CODE_HEIGHT = "--ge-view-code-height";
-/** Every attribute of a block's reading state (what a change of it is watched by). */
-export const VIEW_ATTRIBUTES = [VIEW_FOLD, VIEW_WRAP, VIEW_LINES, VIEW_HEIGHT];
 
-// A visual block's source shown (可视化块, 0.5.2: the kit's visual.js): a block shows what it draws alone until its </> opens its
-// code above the drawing, and closes it again. The reader's on every page and never kept: not in the file, not in this browser
-// (no attribute of VIEW_ATTRIBUTES, which page/view-state.mjs keeps), every opening of the page showing the drawing. On the page
-// that edits it is the editor's attribute (never written, an export of the view takes every data-ge-* off); on any other page
-// (a reading view, an export) the kit's own, which an export of the view takes off (the code component's runtime.attrs).
-/** A visual block's source shown on the page that edits it: "source" (none: its drawing alone). */
+// How a block whose code can be drawn shows (可视化块, 0.5.2; one look at a time and one place to switch it since 0.5.4: the kit's
+// visual.js): the card its code draws ("card"), or its code as any code block ("source"). Of itself a visual block (language
+// gallery, gallery-card) shows its card and plain HTML its code (visualLookOf's `null`); what is the reader's stands over that. On
+// the page that edits it is the editor's attribute (never written; an export of the view takes every data-ge-* off), and of plain
+// HTML shown as its card kept in this browser as the folds are (page/view-state.mjs), never of a visual block's code shown: each
+// opening shows its card. On any other page (a reading view, an export) it is the kit's own, which a copy of the view carries
+// (ui.js), so that it opens as it was seen, and nothing else writes.
+/** The look the reader chose on the page that edits it: "card" or "source" (none: the block's own). */
 export const VIEW_VISUAL = "data-ge-view-visual";
-/** The same on a page that does not edit it: the kit's mark (present: its source shown). */
-export const VISUAL_SOURCE = "data-doc-visual-source";
+/** The same on a page that does not edit it: the kit's. */
+export const VISUAL_LOOK = "data-doc-visual-look";
+/** Every attribute of a block's reading state (what a change of it is watched by). */
+export const VIEW_ATTRIBUTES = [VIEW_FOLD, VIEW_WRAP, VIEW_LINES, VIEW_HEIGHT, VIEW_VISUAL];
 
-/** Whether a visual block shows its source now (either mark). */
-export const visualSourceNow = (block) => block?.getAttribute?.(VIEW_VISUAL) === "source" || Boolean(block?.hasAttribute?.(VISUAL_SOURCE));
+/** The look the reader chose for a block (either attribute), or null: the block's own. */
+export function visualLookOf(block) {
+  const look = block?.getAttribute?.(VIEW_VISUAL) ?? block?.getAttribute?.(VISUAL_LOOK);
+  return look === "card" || look === "source" ? look : null;
+}
 
-/**
- * Show a visual block's source (`on`) or its drawing alone: the editor's attribute where the page edits (`editing`), else the
- * kit's; the other one off either way. Returns whether anything changed.
- */
-export function setVisualSource(block, on, { editing = false } = {}) {
-  if (!block?.setAttribute) return false;
-  const before = visualSourceNow(block) + "|" + block.getAttribute(VIEW_VISUAL) + "|" + block.hasAttribute(VISUAL_SOURCE);
-  const mine = editing ? VIEW_VISUAL : VISUAL_SOURCE;
-  const other = editing ? VISUAL_SOURCE : VIEW_VISUAL;
-  block.removeAttribute(other);
-  if (!on) block.removeAttribute(mine);
-  else if (editing) block.setAttribute(VIEW_VISUAL, "source");
-  else block.setAttribute(VISUAL_SOURCE, "");
-  return before !== visualSourceNow(block) + "|" + block.getAttribute(VIEW_VISUAL) + "|" + block.hasAttribute(VISUAL_SOURCE);
+/** Set the look of a block (null: its own again): the editor's attribute where the page edits (`editing`), else the kit's; the other one off either way. */
+export function setVisualLook(block, look, { editing = false } = {}) {
+  block.removeAttribute(editing ? VISUAL_LOOK : VIEW_VISUAL);
+  const mine = editing ? VIEW_VISUAL : VISUAL_LOOK;
+  if (look === null) block.removeAttribute(mine);
+  else if (block.getAttribute(mine) !== look) block.setAttribute(mine, look);
 }
 
 /**
@@ -89,6 +89,9 @@ export function codeLinesNow(block) {
 /** The file's frame height of a code block ("" none). */
 export const fileCodeHeight = (block, name = "--doc-code-height") => block?.style?.getPropertyValue(name).trim() ?? "";
 
+/** The height that shows every line of a code block: none of its own where the kit's frame does, else "none". */
+export const wholeCodeHeight = (block) => ((block?.querySelector?.(":scope > pre")?.scrollHeight ?? 0) > CODE_TALLEST ? "none" : "");
+
 /** A code block's frame height now: the reader's ("auto": none of its own), else its file's; "" for none. */
 export function codeHeightNow(block, name = "--doc-code-height") {
   const view = block?.getAttribute?.(VIEW_HEIGHT);
@@ -99,16 +102,19 @@ export function codeHeightNow(block, name = "--doc-code-height") {
 
 /**
  * Set a code block's reading state, on the page alone: `fold` and `wrap` true or false, `lines` folded lines ("" none), `height` a
- * height ("120px"; "" none of its own); null takes the reader's off (the file's again). A value the same as its file's takes it off
- * too: a block of no reading state is as its file says. Returns whether anything changed.
+ * height ("120px"; "none" every line, "" none of its own), `visual` "card" (an HTML block as the card it draws); null takes the reader's off (the
+ * file's again). A value the same as its file's takes it off too: a block of no reading state is as its file says. Returns
+ * whether anything changed.
  */
-export function setCodeView(block, { fold, wrap, lines, height } = {}, name = "--doc-code-height") {
+export function setCodeView(block, { fold, wrap, lines, height, visual } = {}, name = "--doc-code-height") {
   if (!block?.setAttribute) return false;
-  const before = block.getAttribute(VIEW_FOLD) + "|" + block.getAttribute(VIEW_WRAP) + "|" + block.getAttribute(VIEW_LINES) + "|" + block.getAttribute(VIEW_HEIGHT) + "|" + block.style.getPropertyValue(VIEW_CODE_HEIGHT);
+  const said = () => [...VIEW_ATTRIBUTES.map((attribute) => block.getAttribute(attribute)), block.style.getPropertyValue(VIEW_CODE_HEIGHT)].join("|");
+  const before = said();
   const put = (attribute, value) => (value === null ? block.removeAttribute(attribute) : block.getAttribute(attribute) !== value && block.setAttribute(attribute, value));
   if (fold !== undefined) put(VIEW_FOLD, fold === null || fold === block.classList.contains(FOLDED) ? null : fold ? "1" : "0");
   if (wrap !== undefined) put(VIEW_WRAP, wrap === null || wrap === !block.classList.contains(NOWRAP) ? null : wrap ? "1" : "0");
   if (lines !== undefined) put(VIEW_LINES, lines === null || lines === (block.getAttribute(FOLDED_LINES) ?? "") ? null : lines);
+  if (visual !== undefined) put(VIEW_VISUAL, visual);
   if (height !== undefined) {
     const file = fileCodeHeight(block, name);
     const mine = height === null || height === file ? null : height;
@@ -117,16 +123,21 @@ export function setCodeView(block, { fold, wrap, lines, height } = {}, name = "-
     else block.style.removeProperty(VIEW_CODE_HEIGHT);
     if (block.getAttribute("style") === "") block.removeAttribute("style");
   }
-  const after = block.getAttribute(VIEW_FOLD) + "|" + block.getAttribute(VIEW_WRAP) + "|" + block.getAttribute(VIEW_LINES) + "|" + block.getAttribute(VIEW_HEIGHT) + "|" + block.style.getPropertyValue(VIEW_CODE_HEIGHT);
-  return before !== after;
+  return before !== said();
 }
 
-/** What a code block's file says of each ({ fold, wrap, lines, height }: as setCodeView takes them), where its reading state starts. */
+/**
+ * What a code block's file says of each ({ fold, wrap, lines, height }: as setCodeView takes them; of `visual` its language: the card
+ * the reader asked for is of code in that language), where its reading state starts.
+ */
 export function codeFileOf(block, name = "--doc-code-height") {
-  return { fold: block.classList.contains(FOLDED), wrap: !block.classList.contains(NOWRAP), lines: block.getAttribute(FOLDED_LINES) ?? "", height: fileCodeHeight(block, name) };
+  return { fold: block.classList.contains(FOLDED), wrap: !block.classList.contains(NOWRAP), lines: block.getAttribute(FOLDED_LINES) ?? "", height: fileCodeHeight(block, name), visual: block.getAttribute("data-language") ?? "" };
 }
 
-/** A code block's reading state as kept ({ fold?, wrap?, lines?, height? }: only what it has of its own), or null for none. */
+/**
+ * A code block's reading state as kept ({ fold?, wrap?, lines?, height?, visual? }: only what it has of its own; `visual` an HTML
+ * block's "card" alone, never a visual block's code shown), or null for none.
+ */
 export function codeViewOf(block) {
   const state = {};
   const fold = block.getAttribute(VIEW_FOLD);
@@ -138,18 +149,20 @@ export function codeViewOf(block) {
   if (lines !== null) state.lines = lines;
   if (height === "auto") state.height = "";
   else if (height === "px") state.height = block.style.getPropertyValue(VIEW_CODE_HEIGHT).trim();
+  if (block.getAttribute(VIEW_VISUAL) === "card") state.visual = "card";
   return Object.keys(state).length ? state : null;
 }
 
 const HEIGHT = /^(\d{1,4}(?:\.\d{1,2})?)px$/;
-const fitHeight = (value) => value === "" || (typeof value === "string" && HEIGHT.test(value) && Number(HEIGHT.exec(value)[1]) >= 40 && Number(HEIGHT.exec(value)[1]) <= 4000);
+const fitHeight = (value) => value === "" || value === "none" || (typeof value === "string" && HEIGHT.test(value) && Number(HEIGHT.exec(value)[1]) >= 40 && Number(HEIGHT.exec(value)[1]) <= 4000);
 
-/** A code block's reading state as kept (a browser's store, which a hand may have edited), what fits of it ({ fold, wrap, lines, height }); null for nothing. */
+/** A code block's reading state as kept (a browser's store, which a hand may have edited), what fits of it ({ fold, wrap, lines, height, visual }); null for nothing. */
 export function fitCodeView(state) {
   const fit = {};
   if (typeof state?.fold === "boolean") fit.fold = state.fold;
   if (typeof state?.wrap === "boolean") fit.wrap = state.wrap;
   if (state?.lines === "" || validFolded(state?.lines)) fit.lines = state.lines;
   if (fitHeight(state?.height)) fit.height = state.height;
+  if (state?.visual === "card") fit.visual = "card";
   return Object.keys(fit).length ? fit : null;
 }

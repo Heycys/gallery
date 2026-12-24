@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { promisify } from "node:util";
 import { markdownNoteLines } from "../../src/cli/notes.mjs";
 import { excerptOf } from "../../src/shared/annotations.mjs";
@@ -172,7 +173,7 @@ try {
     if (fileIds.has(relative)) return fileIds.get(relative);
     for (let tries = 0; tries < 40; tries++) {
       for (const folder of await fs.readdir(path.join(data, "folders")).catch(() => [])) {
-        const files = JSON.parse(await fs.readFile(path.join(data, "folders", folder, "files.json"), "utf8").catch(() => "{}")).files ?? {};
+        const files = recordsOnDisk(data, folder);
         const found = Object.entries(files).find(([, record]) => record.relativePath === relative);
         if (found) return fileIds.set(relative, found[0]).get(relative);
       }

@@ -257,19 +257,25 @@ try {
   }
 
   // ---------- the store's moveDoc ----------
-  const store = await openFolderStore({ id: "fp-aaaaaa", root, state: path.join(temporary, "store-state") });
+  const shelf = path.join(temporary, "shelf"); // (its files really there, moved as the routes move them: one that is not has no record made)
+  await fs.mkdir(path.join(shelf, "dir"), { recursive: true });
+  for (const name of ["a.md", "b.md"]) await fs.writeFile(path.join(shelf, name), `# ${name}\n`);
+  const store = await openFolderStore({ id: "fp-aaaaaa", root: shelf, state: path.join(temporary, "store-state") });
   await store.reconcile(new Map([["a.md", "markdown"], ["b.md", "markdown"]]));
   const [a, b] = ["a.md", "b.md"].map((relative) => store.list().find((doc) => doc.path === relative).id);
   const born = store.recordOf(a).born;
   const revision = store.registry.get(a).revision;
+  await fs.rename(path.join(shelf, "a.md"), path.join(shelf, "dir", "c.md"));
   assert.deepEqual(await store.moveDoc(a, "dir/c.md"), { from: "a.md", to: "dir/c.md" });
-  assert.deepEqual([store.recordOf(a).path, store.recordOf(a).born, store.idOf(path.join(root, "dir", "c.md"))], ["dir/c.md", born, a], "the path alone changes");
+  assert.deepEqual([store.recordOf(a).path, store.recordOf(a).born, store.idOf(path.join(shelf, "dir", "c.md"))], ["dir/c.md", born, a], "the path alone changes");
   assert.notEqual(store.registry.get(a).revision, revision, "and its location revision (a place handed out before it is stale)");
   assert.equal(await store.moveDoc(a, "b.md"), null, "never onto a present document's path");
+  await fs.rm(path.join(shelf, "b.md"));
   await store.reconcile(new Map([["dir/c.md", "markdown"]]));
   assert.equal(store.recordOf(b).gone, true);
+  await fs.rename(path.join(shelf, "dir", "c.md"), path.join(shelf, "b.md"));
   assert.deepEqual(await store.moveDoc(a, "b.md"), { from: "dir/c.md", to: "b.md" }, "a missing record gives its path up");
-  assert.deepEqual([store.idOf(path.join(root, "b.md")), store.recordOf(b).gone, store.recordOf(b).path], [a, true, "b.md"], "it stays, missing, the path it had kept for recovery");
+  assert.deepEqual([store.idOf(path.join(shelf, "b.md")), store.recordOf(b).gone, store.recordOf(b).path], [a, true, "b.md"], "it stays, missing, the path it had kept for recovery");
 } finally {
   server.close();
   await runtime.close().catch(() => {});

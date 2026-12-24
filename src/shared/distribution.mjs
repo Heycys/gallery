@@ -52,6 +52,14 @@ export function desktopLayout(root, platform = process.platform) {
 }
 
 /**
+ * Where npm puts the `gallery` command of its global package at `root` (<prefix>/node_modules/@heycys/gallery, below lib/ but on
+ * Windows). An install takes it away together with the old package and writes it after the new one's last file, so that a package
+ * without it is one npm was stopped over. Only a path.
+ */
+export const npmCommand = (root, platform = process.platform) =>
+  platform === "win32" ? path.resolve(root, "..", "..", "..", "gallery.cmd") : path.resolve(root, "..", "..", "..", "..", "bin", "gallery");
+
+/**
  * Whether `cli` (a gallery launcher, <package>/bin/gallery.mjs) is the desktop app's and is there now, with the Node beside it:
  * its package's release.json says "distribution": "desktop", and both files exist. What gallery startup reads of a login item
  * another Gallery registered (src/shared/startup.mjs).

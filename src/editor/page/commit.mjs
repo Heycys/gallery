@@ -1,4 +1,4 @@
-import { ELEMENT_ID, blocksText, ownHTML, ownText, plainText, captureLayout, collectEdits, collectParagraph, drawFormulas, editableAhead, editorHandles, firstByAttribute, identityOf, inLacked, isEmpty, keepLine, knownElements, largeMarkdown, lockHost, madeFrom, markFrames, matchesSource, nestedBlocks, partOwner, prepareBlock, rebuildable, serializeInner, setOwnHTML, shownAs, snapshotLayout, textEnd, withLeads } from "./core.mjs";
+import { CLOSED, ELEMENT_ID, blocksText, ownHTML, ownText, plainText, captureLayout, collectEdits, collectParagraph, drawFormulas, editableAhead, editorHandles, firstByAttribute, identityOf, inLacked, isEmpty, keepLine, knownElements, largeMarkdown, lockHost, madeFrom, markFrames, matchesSource, nestedBlocks, partOwner, prepareBlock, rebuildable, serializeInner, setOwnHTML, shownAs, snapshotLayout, textEnd, withLeads } from "./core.mjs";
 import { BLOCK_TYPES, HOSTS, SEALED, accepts, blockTypeOf, boxIn, boxOwner, boxRole, capsFor, emptyYields, holdsStraight, shapeOfTag, takesBox } from "../components/registry.mjs";
 import { PARAGRAPH } from "../components/kit.mjs";
 import { COPY_KEYS } from "../components/figure/index.mjs";
@@ -56,6 +56,8 @@ const GIVEN_KEPT = 6;
 // How many units on each side of a block made on the page the revert check is told of (besideOf): where a
 // write took that many of the file's out with it, its place is told no more.
 const BESIDE = 3;
+// How many times the file is asked what one text block nothing sends is (asked).
+const ASKS = 3;
 
 /**
  * root: the document; map: the page's map (instrument), extended here as blocks are committed;
@@ -136,6 +138,10 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   let serial = restore?.serial ?? 0;
   // Units of the file without an id yet that the page asked to name (idFor), until a commit has.
   const naming = new Set();
+  // The text blocks of the page's no commit sends (collectEdits `adrift`) that a commit has asked the file about: asked once,
+  // and again only once the page has taken one in as a block of the file (registerBlock) and lost it anew, ASKS times at most.
+  const asked = new WeakSet();
+  const asks = new WeakMap(); // each one asked of -> how many times
 
   // ---------- the table ----------
   // identity -> { unit, block, box }: what of the file the element of that identity is (a paragraph
@@ -640,8 +646,25 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     const blanks = new Set(collected.blank);
     const lacked = lacking();
     return collected.edits.filter((edit) => !skipText(edit, blanks, false, lacked)).length + collected.units.filter((change) => !skipUnit(change, blanks, false)).length
+      + adriftIn(collected).filter((host) => !asked.has(host)).length
       + [...naming].filter((id) => map.units[id] && !map.units[id].blockId && !removed.has(id) && unitElement(id)).length;
   }
+
+  // The text blocks nothing sends (collectEdits `adrift`) of the units the file has as far as the page knows. The page took each
+  // for one the file has none of, or never took it in: a mistake of the page's, whatever made it (a code block's code no press
+  // had opened, when the commit of a paragraph beside it was answered, until 0.5.4). The next commit asks the file what its unit
+  // is (build), and the answer makes it a block of the file again, starting from the file's words (registerBlock), so that the
+  // reader's go with the commit after it; one the file has none of is held back from then on (unsent: 未保存, a red frame, listed
+  // for the reader once the page is gone), never silent. Those of a unit deleted and back on the page (undo) wait
+  // for the commit that puts it back, those of one held, given up or taken out by someone else's write for its card.
+  const adriftIn = (collected) => {
+    if (!collected.adrift?.length) return [];
+    const lacked = lacking();
+    return collected.adrift.filter((host) => {
+      const unit = unitAround(host);
+      return unit !== null && ![...chain(unit)].some((at) => removed.has(at) || removedWith.has(at) || lacked.has(at) || issues.has(issueKey("unit", at)) || discarded.has(issueKey("unit", at)));
+    });
+  };
 
   // The outermost blocks made on the page around blocks no commit can carry yet (`nodes`).
   const unfinished = (nodes) => {
@@ -659,12 +682,19 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   // around each, where it has any. A block of the file that must keep some text is not one of them:
   // the file has its text.
   function drafts(collected) {
-    return heldBack(collected).map(blocksText).filter(Boolean);
+    return heldBack(collected, true).map(blocksText).filter(Boolean);
   }
 
   // Those blocks, and a block of the file holding structure its words cannot (collectEdits `strays`): the
   // file keeps what it had while the page shows more, so it is no more saved than they are.
-  const heldBack = ({ blank, unplaced, strays = [] }) => [...unfinished([...blank, ...unplaced]), ...strays.filter((node) => unfinished([node]).length === 0)];
+  // So with a text block nothing sends, once the file has been asked of it (unsent; `all`, before that too: the crash buffer).
+  const heldBack = (collected, all = false) => {
+    const { blank, unplaced, strays = [] } = collected;
+    const adrift = (all ? adriftIn(collected) : unsent(collected)).filter((host) => !strays.includes(host));
+    return [...unfinished([...blank, ...unplaced]), ...strays.filter((node) => unfinished([node]).length === 0), ...adrift];
+  };
+  /** The text blocks nothing sends (adriftIn) that the file, asked, has none of: what is in them is not saved (`collected`: collect()'s). */
+  const unsent = (collected) => adriftIn(collected).filter((host) => asked.has(host));
   // Whether every change waits (a block holding such structure: build).
   const holdsAll = (collected) => (collected.strays?.length ?? 0) > 0;
 
@@ -716,12 +746,12 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     const touch = new Map();
     // `moves`: the units the page shows moved, whether or not the commit carries their move (apply: a unit that
     // waits stands where the file has it).
-    const pending = { texts: new Map(), units: new Map(), made: new Map(), restores: new Map(), html: new Map(), snapshot, moves: new Set(changes.filter((change) => change.move).map((change) => change.id)) };
-    // Every new text block's html as sent: what it starts from once committed.
+    const pending = { texts: new Map(), units: new Map(), made: new Map(), restores: new Map(), html: new Map(), snapshot, moves: new Set(changes.filter((change) => change.move).map((change) => change.id)), adrift: new Set(adriftIn(collected)) };
+    // Every new text block's html as sent: what it starts from once committed (none of one nothing sends: adriftIn).
     // (Each of its three kinds asked apart: a list of them has the browser match every element of the page to each.)
     if (!requestOnly) {
       for (const selector of ["[data-ge-new][contenteditable='true']", "[data-ge-convert] [contenteditable='true']", "[contenteditable='true'][data-ge-convert]"]) {
-        for (const host of root.querySelectorAll(selector)) if (!pending.html.has(host)) pending.html.set(host, serializeInner(host));
+        for (const host of root.querySelectorAll(selector)) if (!pending.html.has(host) && !pending.adrift.has(host)) pending.html.set(host, serializeInner(host));
       }
     }
     // A unit takes along what its component says (a Sheet tab, its panel: boxOwner), so a change in
@@ -989,13 +1019,16 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
         pending.named.push(id);
       }
     }
+    // Those of the text blocks nothing sends: what the file says of them comes with the answer (adopt).
+    const asking = [...pending.adrift].filter((host) => !asked.has(host));
+    for (const host of asking) touchAround(host);
     // collect() already projected the marks. Only new proposals or a page that has
     // changed since then need them again (always when there is no observer).
     if (proposals.size !== proposed || !current(collected)) marks();
-    else if (!requestOnly && largeMarkdown(map) && texts.length === 1 && !ops.length && !pending.named.length && !pending.made.size) {
+    else if (!requestOnly && largeMarkdown(map) && texts.length === 1 && !ops.length && !pending.named.length && !pending.made.size && !pending.adrift.size) {
       wordSaves.set(pending, structure);
     }
-    if (texts.length === 0 && ops.length === 0 && pending.named.length === 0) return null;
+    if (texts.length === 0 && ops.length === 0 && pending.named.length === 0 && asking.length === 0) return null;
     return { request: { opening: map.version, texts, units: ops, touch: [...touch.values()], pageIds: pageIds() }, pending };
   }
 
@@ -1031,17 +1064,20 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   // a copy's text, which the page shows as it was pasted). Showing other words (typed while the commit was on its way into a block the file
   // has, though the page took it for gone), it starts from the file's text, as the page shows
   // that, so that the page's own words go with the next commit.
+  // (One nothing sent, asked of (`pending.adrift`), starts from the file's text whatever it shows, its spaces too.)
   const registerBlock = (host, pending, file = null, unit = null) => {
+    const lost = pending.adrift?.has(host) ?? false;
     const start = () => pending.html.get(host)
-      ?? (file && !matchesSource(host, file.inner) ? shownAs(host, file.inner, file.atoms) : null)
+      ?? (file && (lost || !matchesSource(host, file.inner)) ? HOSTS[host.getAttribute("data-ge-kind")]?.baseline?.(file.inner, host.ownerDocument) ?? shownAs(host, file.inner, file.atoms) : null)
       ?? serializeInner(host);
+    if ((asks.get(host) ?? 0) < ASKS) asked.delete(host);
     const known = blockOf(host);
     if (known !== null && map.blocks[known]) {
       const block = map.blocks[known];
       if (file?.path && !block.self) block.path = file.path;
-      if (block.gone || pending.html.has(host)) {
+      if (block.gone || pending.html.has(host) || lost) {
         const html = start();
-        Object.assign(block, { gone: false, tag: host.localName, kind: host.getAttribute("data-ge-kind") ?? block.kind });
+        Object.assign(block, { gone: false, unit: unit ?? block.unit, tag: host.localName, kind: host.getAttribute("data-ge-kind") ?? block.kind });
         sources.set(known, html);
         baselines.set(known, html);
       }
@@ -1145,13 +1181,49 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   // its way, it is in the file all the same, and the next commit takes it out), and the boxes a
   // unit has are those the file gives it (every list item takes lists, for one).
 
+  // What stands for the text blocks of `element` (a unit of the page) that are its own, no unit's inside it, in the page's order
+  // (PLACES): those the reader can type in, and those of the file's that cannot be typed in now and are there all the same, one
+  // waiting to be prepared (later.mjs), one locked (its words given up), one not opened yet (CLOSED). A text block with no such
+  // element is off the page; one the page shows and nobody can type in now is not.
+  const placesOf = (element) => ownPlaces(element, `${PLACES}, [${CLOSED}]`);
+  // A text block of a kind not one of the page's until it is opened, readied by its component (`prepare`: its CLOSED mark; in `unit`,
+  // its unit's element, where the caller has it), its baseline kept with this page's own: a page taken up runs beside another whose
+  // components these are (autosave.mjs recover), and that one's numbers are other blocks.
+  const prepareClosed = (block, unit = undefined) => {
+    const baseline = pageOfHost(block.kind)?.prepare?.(block, unit);
+    if (baseline !== undefined) baselines.set(block.id, baseline);
+  };
+  // A text block not opened yet (`place`: its CLOSED element, in page unit `unit`, whose element is `element`) is the one the file
+  // gives as `file`: the block of the map it names, at the place the file says; its text the file's where `own` (nobody else
+  // wrote). It holds none of the reader's words, so nothing of the page's is lost by that. One that names none of that unit's (a
+  // unit made anew around it) names a new one from now on, as a load of the page would have it. Returns the block's id.
+  const registerClosed = (place, file, unit, element, own) => {
+    const known = map.blocks[Number(place.getAttribute(CLOSED))];
+    if (known && !known.gone && known.unit === unit) {
+      if (file.path && !known.self) known.path = file.path;
+      if (own && sources.get(known.id) !== file.inner) {
+        sources.set(known.id, file.inner);
+        if (known.inner !== file.inner) {
+          Object.assign(known, { inner: file.inner, atoms: file.atoms ?? [] });
+          baselines.set(known.id, HOSTS[file.kind].baseline(file.inner, element.ownerDocument));
+        }
+      }
+      return known.id;
+    }
+    const id = map.blocks.length;
+    map.blocks.push({ id, tag: known?.tag ?? place.localName, kind: file.kind, caps: file.caps ?? [], inner: file.inner, atoms: file.atoms ?? [], unit, ...(file.self ? { self: true } : { path: file.path }) });
+    sources.set(id, file.inner);
+    prepareClosed(map.blocks[id], element);
+    return id;
+  };
+
   // The box of `element` (a unit of the page) that is the file's box of `kind` (and `key`), as its component says.
   const boxElement = (element, { kind, key }) => boxIn(element, kind, key ?? null);
   // The text blocks of a sealed unit (what a component drew around them moves a path off), which are
   // those the file gives in its order, or null: what is sealed holds no blocks of its own.
   const inFileOrder = (element, blocks) => {
     if (!SEALED || !element.matches(SEALED)) return null;
-    const hosts = [...element.querySelectorAll("[contenteditable='true']")].filter((host) => host.parentElement?.closest("[data-ge-unit], [data-ge-unit-kind]") === element);
+    const hosts = placesOf(element);
     return hosts.length === blocks.length ? hosts : null;
   };
   // The text block of `element` (a unit of the page) that is the file's { self } or { path } one: the first
@@ -1161,7 +1233,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   // the page standing still for a minute after each commit there.
   const blockElement = (element, block, find = pathIndex(element)) => {
     // Its own text: the element itself, or the span of its own its description's `title` names (a Sheet tab's name).
-    if (block.self) return element.matches("[contenteditable='true']") ? element : BLOCK_TYPES[blockTypeOf(element)]?.title?.(element) ?? null;
+    if (block.self) return element.matches(PLACES) ? element : BLOCK_TYPES[blockTypeOf(element)]?.title?.(element) ?? null;
     if (!Array.isArray(block.path) || block.path[0] !== "unit") return null;
     return find(JSON.stringify(block.path));
   };
@@ -1288,9 +1360,18 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       const matched = new Set();
       const inOrder = inFileOrder(element, fact.blocks);
       const find = pathIndex(element);
+      // Those of a kind not one of the page's until it is opened (HOSTS `closed`: a code block's code), the first of the file's
+      // the first on the page: opened, it stands in an element of the editor's, not opened, in what the kit drew of it, at no path
+      // of the file's either way. Never opened, it is no text block the page could show by its identity (hostOf), and it was taken
+      // for one the file has no more: every word typed in it once opened was no change of any block, and never saved.
+      const closed = fact.blocks.some((block) => HOSTS[block.kind]?.closed) ? placesOf(element).filter((node) => node.hasAttribute(CLOSED) || HOSTS[node.getAttribute("data-ge-kind")]?.closed) : [];
       for (const [index, block] of fact.blocks.entries()) {
-        const host = blockElement(element, block, find) ?? inOrder?.[index];
+        const host = (HOSTS[block.kind]?.closed ? closed.shift() : null) ?? blockElement(element, block, find) ?? inOrder?.[index];
         if (!host) continue;
+        if (host.hasAttribute(CLOSED)) {
+          matched.add(registerClosed(host, block, unit, element, alone));
+          continue;
+        }
         const fresh = blockOf(host) === null;
         const own = registerBlock(host, pending, block, unit);
         matched.add(own);
@@ -1301,7 +1382,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       // a load of the page shows it.
       if (made.has(unit)) for (const host of element.querySelectorAll("[data-ge-part]")) if (blockOf(host) === null) pageOfUnit(element)?.notText?.(host);
       // Its text blocks the file no longer has went with it: off the page, or the text of what it
-      // was before this commit converted it.
+      // was before this commit converted it. (Never one the file gave above, whatever the page shows of it: `matched`, by placesOf.)
       for (const block of map.blocks) {
         if (block.unit !== unit || block.gone || matched.has(block.id) || (hostOf(block.id) && !converted.has(unit))) continue;
         block.gone = true;
@@ -1407,6 +1488,8 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   };
   // A unit the file dropped while the page may still show it: its element (whichever stands for it)
   // is made on the page from now on, and so are its text blocks and boxes (sync-state.mjs asMade).
+  // Code of it not opened yet (CLOSED) stays as the kit drew it: written with the block from those lines, the text the file had (the kit
+  // puts a line break between two), and one of the file's again with the answer (registerClosed), or opened by a press meanwhile.
   const drop = (id) => {
     if (!map.units[id]) return;
     unbind("unit", id, true);
@@ -1491,6 +1574,10 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
     const applying = changes;
     // Asked once: a unit the file could not name (gone meanwhile) is not asked for again and again.
     for (const id of pending.named ?? []) naming.delete(id);
+    for (const host of pending.adrift ?? []) if (!asked.has(host)) {
+      asked.add(host);
+      asks.set(host, (asks.get(host) ?? 0) + 1);
+    }
     if (!paragraph) marks();
     const conflicts = [];
     const merged = [];
@@ -1846,7 +1933,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
       needsMarks = false;
     } else marks();
     noteShapes(new Set(Object.keys(receipt.hashes ?? {}).map(Number))); // the types the units it wrote show as now (a conversion's)
-    return { conflicts, merged, stale, outdated: shownAgain, forced: [...landed], rekeyed };
+    return { conflicts, merged, stale, outdated: shownAgain, forced: [...landed], rekeyed, asked: (pending.adrift?.size ?? 0) > 0 };
   }
 
   // A text committed: what it replaced (the first time this page committed it), what it is now, and what
@@ -2461,7 +2548,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
         pageOfUnit(element)?.arrived?.(element);
         arrived?.(element);
       }
-      for (const block of framing.closed) pageOfHost(block.kind)?.prepare?.(block);
+      for (const block of framing.closed) prepareClosed(block);
       // The frames of what was put in, as a load marks them: read once the marks say what is a box and a text block.
       markFrames(root, framing.layout, framing.hosts);
     }
@@ -2871,7 +2958,7 @@ export function createCommits({ root, map, baselines, units, boxes, getLayout, s
   if (!restore?.shapesSeen) noteShapes(); // the types the units show as the page opens
 
   return {
-    build, apply, collect, current, marks, counts, buffer, texts, resolve, committed, idWritten, unjournal, placedUnits, besideOf, takenOut, putBack, heldWithin, unitOf, unitText, holdsNothing, written, carry, shapesOf, shapeHistory, carryShapes, named, dataOfUnit, heldOtherwise, rewrite, issues, removed, pageIds, idFor, shapeIndex,
+    build, apply, collect, current, marks, counts, unsent, buffer, texts, resolve, committed, idWritten, unjournal, placedUnits, besideOf, takenOut, putBack, heldWithin, unitOf, unitText, holdsNothing, written, carry, shapesOf, shapeHistory, carryShapes, named, dataOfUnit, heldOtherwise, rewrite, issues, removed, pageIds, idFor, shapeIndex,
     pendingOf, pullView, knownFrame, pulled, unseen,
     /** Whether `element` is an empty paragraph made on a Markdown page that waits for words (collectEdits `quiet`). */
     quiet: (element) => quietNodes.has(element),
@@ -3073,13 +3160,17 @@ function pathFrom(unit, host, steps = new Map()) {
   return ["unit", ...path];
 }
 
+// The text blocks of the page: those that can be typed in, and those of the file's that cannot now (waiting to be prepared,
+// locked). One not opened yet (CLOSED) is asked for besides.
+const PLACES = "[contenteditable='true'], [data-ge-block]";
+const ownPlaces = (unit, selector) => [...unit.querySelectorAll(selector)].filter((node) => node.parentElement?.closest("[data-ge-unit], [data-ge-unit-kind]") === unit);
+
 // The text blocks of `unit` (a unit of the page) that are its own, no unit's inside it, by their path (pathFrom,
 // as JSON): the first of each, in the page's order.
 function hostsByPath(unit) {
   const steps = new Map();
   const found = new Map();
-  for (const host of unit.querySelectorAll("[contenteditable='true']")) {
-    if (host.parentElement?.closest("[data-ge-unit], [data-ge-unit-kind]") !== unit) continue;
+  for (const host of ownPlaces(unit, PLACES)) {
     const path = JSON.stringify(pathFrom(unit, host, steps));
     if (!found.has(path)) found.set(path, host);
   }

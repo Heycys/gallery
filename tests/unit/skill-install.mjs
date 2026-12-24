@@ -40,17 +40,17 @@ const { version } = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.j
 const { range } = skillRange(version);
 let round = 0;
 
-/** A fresh home (HOME, USERPROFILE, CLAUDE_CONFIG_DIR, CODEX_HOME under it: `agents` the ones made), data and cache folders (GALLERY_DATA_DIR: its list of skill folders) and workspace. */
+/** A fresh home (HOME, USERPROFILE, GALLERY_INSTALLS_HOME; CLAUDE_CONFIG_DIR, CODEX_HOME under it: `agents` the ones made), data and cache folders (GALLERY_DATA_DIR: its list of skill folders) and workspace. */
 function setting({ agents = [] } = {}) {
   const base = path.join(temp, `run-${++round}`);
   const home = path.join(base, "home");
   fs.mkdirSync(home, { recursive: true });
-  const claude = path.join(base, "claude-config");
-  const codex = path.join(base, "codex-home");
+  const claude = path.join(home, "claude-config");
+  const codex = path.join(home, "codex-home");
   if (agents.includes("claude")) fs.mkdirSync(claude);
   if (agents.includes("codex")) fs.mkdirSync(codex);
   const workspace = path.join(base, "workspace");
-  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, GALLERY_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_DATA_DIR: path.join(base, "data"), GALLERY_CACHE_DIR: path.join(base, "cache") };
+  const env = { ...process.env, HOME: home, USERPROFILE: home, GALLERY_INSTALLS_HOME: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, GALLERY_WORKSPACE: workspace, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_DATA_DIR: path.join(base, "data"), GALLERY_CACHE_DIR: path.join(base, "cache") };
   return { base, home, claude, codex, workspace, env };
 }
 const gallery = (args, { env, cwd = temp }) => {
@@ -125,11 +125,14 @@ try {
     assert.equal(kept.lines.length, 1);
     assert.ok(kept.lines[0].includes(`Kept the newer Gallery skill ${future}`), kept.stdout);
     assert.deepEqual(digest(target), before, "an older CLI cannot replace a more recent skill");
-    // An older Gallery skill there: a file it had and this one has not goes.
+    // An older Gallery skill there with a file no Gallery skill has: replaced, the folder that was there kept whole in the data folder, said.
     write(path.join(target, "references", "gone.md"), "an older reference\n");
     write(path.join(target, "SKILL.md"), skillMd("gallery"));
     const updated = gallery(["skill", "install", "--dir", target], { env });
-    assert.deepEqual([updated.code, updated.lines], [0, [`Updated the Gallery skill ${version}: ${target}`, "下一步：open a new Agent session to use it."]], updated.stderr);
+    const aside = path.join(env.GALLERY_DATA_DIR, "old-skills");
+    const [moved] = fs.readdirSync(aside);
+    assert.deepEqual([updated.code, updated.lines], [0, [`Updated the Gallery skill ${version}: ${target}`, `  The folder there held files that are not Gallery's: it is kept whole, ${path.join(aside, moved)}.`, "下一步：open a new Agent session to use it."]], updated.stderr);
+    assert.equal(fs.readFileSync(path.join(aside, moved, "references", "gone.md"), "utf8"), "an older reference\n");
     assert.deepEqual(digest(target), digest(expected), "replaced whole");
     assert.deepEqual(fs.readdirSync(path.dirname(target)), ["gallery"], "no folder of the swap left beside it");
     assert.equal(fs.existsSync(workspace), false, "no workspace made: nothing was copied into one");
@@ -271,7 +274,7 @@ try {
   // the run's own (setting).
   {
     const installedAt = (folder) => {
-      for (const file of ["src/cli/gallery.mjs", "src/cli/usage.mjs", "src/cli/usage-sections.mjs", "src/cli/updates.mjs", "src/cli/update-fetch.mjs", "src/cli/skill-record.mjs", "src/cli/skill-write.mjs", "src/shared/user-directory.mjs", "src/shared/distribution.mjs", "src/shared/versions.mjs", "src/shared/files.mjs", "src/shared/project-id.mjs", "src/shared/format-rows.mjs", "src/shared/text-tiers.mjs"]) {
+      for (const file of ["src/cli/gallery.mjs", "src/cli/usage.mjs", "src/cli/usage-sections.mjs", "src/cli/updates.mjs", "src/cli/update-fetch.mjs", "src/cli/skill-record.mjs", "src/cli/skill-write.mjs", "src/shared/user-directory.mjs", "src/shared/distribution.mjs", "src/shared/versions.mjs", "src/shared/files.mjs", "src/shared/there.mjs", "src/shared/project-id.mjs", "src/shared/format-rows.mjs", "src/shared/text-tiers.mjs"]) {
         fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
         fs.copyFileSync(path.join(projectRoot, file), path.join(folder, file));
       }

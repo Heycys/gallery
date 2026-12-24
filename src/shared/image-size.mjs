@@ -8,6 +8,7 @@
 //   WebP  VP8, VP8L, VP8X                               BMP   its DIB header (a negative height is one drawn top down)
 //   ICO   its largest image                             AVIF  the largest `ispe` of its boxes
 //   SVG   its root's width and height (plain numbers, or px), else its viewBox's
+// A PNG or a WebP of more than one frame says so (`animated`: an acTL before the first IDAT, VP8X's own bit): it is never written back.
 // A file whose head says none of these, or is cut before its size: null. A JPEG's SOFn may stand past a long head (its EXIF, its
 // colour profile): `more` then says to read JPEG_MOST of it and ask once more (a head that long already: null).
 
@@ -25,11 +26,20 @@ const i32le = (b, at) => b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 
 const ascii = (b, at, text) => at + text.length <= b.length && [...text].every((letter, index) => b[at + index] === letter.charCodeAt(0));
 const sized = (format, width, height) => (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 ? { format, width, height } : null);
 
+const moving = (found, animated) => (found && animated ? { ...found, animated: true } : found);
+// An animated PNG says so before its first picture (acTL), as far as this head reaches.
+function framed(b, from) {
+  for (let at = from; at + 8 <= b.length && !ascii(b, at + 4, "IDAT");) {
+    if (ascii(b, at + 4, "acTL")) return true;
+    at += 12 + u32be(b, at);
+  }
+  return false;
+}
 function png(b) {
   // The chunks from byte 8: an IHDR first (a CgBI one of Apple's before it).
   for (let at = 8; at + 16 <= b.length && at < 64;) {
     const length = u32be(b, at);
-    if (ascii(b, at + 4, "IHDR")) return at + 16 <= b.length ? sized("png", u32be(b, at + 8), u32be(b, at + 12)) : null;
+    if (ascii(b, at + 4, "IHDR")) return at + 16 <= b.length ? moving(sized("png", u32be(b, at + 8), u32be(b, at + 12)), framed(b, at + 12 + length)) : null;
     if (!ascii(b, at + 4, "CgBI")) return null;
     at += 12 + length;
   }
@@ -89,7 +99,7 @@ function jpeg(b) {
 }
 
 function webp(b) {
-  if (ascii(b, 12, "VP8X")) return b.length >= 30 ? sized("webp", u24le(b, 24) + 1, u24le(b, 27) + 1) : null;
+  if (ascii(b, 12, "VP8X")) return b.length >= 30 ? moving(sized("webp", u24le(b, 24) + 1, u24le(b, 27) + 1), (b[20] & 2) !== 0) : null;
   if (ascii(b, 12, "VP8L")) {
     if (b.length < 25 || b[20] !== 0x2f) return null;
     const bits = u32le(b, 21);
@@ -157,7 +167,7 @@ function svg(b) {
 
 /**
  * The size of the picture whose file begins with `head` (a Uint8Array, HEAD_BYTES of it at most is looked at for a raster; a JPEG
- * read further when `more` asks): { format ("png", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg"), width, height }, { format:
+ * read further when `more` asks): { format ("png", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg"), width, height, animated? }, { format:
  * "jpeg", more: n } (its SOFn stands past the head: read its first n bytes and ask again), or null (no picture this reads, or a head
  * cut before its size). Its header alone is read, nothing decoded.
  */

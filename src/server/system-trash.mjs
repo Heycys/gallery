@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { UNSAID, lookAt } from "../shared/there.mjs";
 import { moveNoReplace } from "./document-writes.mjs";
 
 // The system's recycle bin (3p; the user's choice: a delete in a real file tree goes to the system's recycle bin first, with
@@ -713,7 +714,8 @@ export async function putEach(put, targets, { cancelled = () => false, each = as
   return answers;
 }
 
-const exists = (target) => fs.lstat(target).then(() => true, () => false);
+// (what the disk does not say now may be there: a name not free, an item the bin itself says of)
+const exists = async (target) => (await lookAt(target)) !== null;
 const sameDevice = async (a, b) => {
   const [x, y] = await Promise.all([fs.stat(a).catch(() => null), fs.stat(b).catch(() => null)]);
   return Boolean(x && y && x.dev === y.dev);
@@ -745,8 +747,9 @@ const withIdentity = async (handle) => {
   return identity ? { ...handle, identity } : null;
 };
 // The item at `handle.stored` put back at `to`: "gone" (none there, or another item at its name: the bin emptied since and
-// another put in it, S3-4), "taken" (something at `to`: never written over) or done.
+// another put in it, S3-4), "unsaid" (the disk does not say now what is there: asked again later), "taken" (something at `to`: never written over) or done.
 async function putBack(handle, to) {
+  if (handle?.stored && (await lookAt(handle.stored)) === UNSAID) return { ok: false, reason: "unsaid" };
   if (!handle?.stored || !sameIdentity(handle.identity, await identityOf(handle.stored))) return { ok: false, reason: "gone" };
   await fs.mkdir(path.dirname(to), { recursive: true });
   try {

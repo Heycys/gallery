@@ -329,4 +329,41 @@ assert.equal(session.placeOf(null), null);
   assert.deepEqual(back.map((each) => each.tabs.tabs.map((tab) => tab.slug)), [[doc("a").slug, doc("b").slug]], "the next start brings the main window back with its tabs, not the small one");
 }
 
+// ---------- the last start's windows held (0.5.4: a start that opened the small window alone) ----------
+{
+  const where = path.join(temporary, "held", "session.json");
+  const doc = (name) => ({ kind: "document", slug: `~fp-${"a".repeat(26)}/${name.padEnd(26, "b")}`, title: name });
+  const before = session.createSession({ file: where });
+  before.put(1, { tabs: { v: 1, active: 1, tabs: [doc("a"), doc("c")] }, hash: "#~x/a", place: { bounds: { x: 1, y: 2, width: 900, height: 700 } }, kind: "main" });
+  before.put(2, { tabs: { v: 1, active: 0, tabs: [doc("d")] }, kind: "main" });
+  before.flush();
+  const written = fs.readFileSync(where, "utf8");
+  const slugs = (windows) => windows.map((each) => each.tabs.tabs.map((tab) => tab.title));
+
+  // A file looked at in the small window, closed, the app quits: the file is as it was, to the byte (nothing was written)
+  const quick = session.createSession({ file: where, delay: 5 });
+  quick.hold(quick.read());
+  quick.put(7, { place: { bounds: { x: 0, y: 0, width: 880, height: 760 } }, kind: "mini" });
+  quick.put(7, { tabs: { v: 1, active: 0, tabs: [doc("e")] }, hash: "#~x/e" });
+  quick.drop(7);
+  quick.flush();
+  assert.equal(fs.readFileSync(where, "utf8"), written, "the small window alone writes nothing over the last start's windows");
+  const held = session.closedMains(quick.windows(), new Set([7]));
+  assert.deepEqual(held.map(([id]) => session.isHeld(id)), [true, true], "they are given as main windows not open, under ids no window has");
+  assert.equal(session.isHeld(1), false);
+
+  // Something else written meanwhile (a main window opened from the small one): they are in that write too, before it
+  quick.put(9, { tabs: { v: 1, active: 0, tabs: [doc("f")] }, kind: "main" });
+  quick.flush();
+  assert.deepEqual(slugs(session.createSession({ file: where }).read()), [["a", "c"], ["d"], ["f"]], "the next start has them all");
+  // The person asks for Gallery (index.cjs restoreMains: dropped as they are opened again, each put under its window's id)
+  for (const [id, each] of held) {
+    quick.drop(id);
+    quick.put(20 - id, { ...each, kind: "main" });
+  }
+  quick.flush();
+  assert.deepEqual(slugs(session.createSession({ file: where }).read()).sort(), [["a", "c"], ["d"], ["f"]].sort(), "opened again: kept as any window is, none twice");
+  quick.hold(null); // no session: nothing to hold
+}
+
 console.log("desktop-session: ok");

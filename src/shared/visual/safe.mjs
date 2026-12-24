@@ -15,7 +15,7 @@ import { calledIn, cleanStyleAttribute, cleanStylesheet } from "./css.mjs";
 //   - the server's side (./report.mjs visualReport, `gallery check`'s) parses it with parse5 as the template does and walks
 //     the same walk (cleanTree below, one function over either tree) for what a reader would not see;
 //   - what is taken out is said in a reader's short phrases (`dropped`: "<script>", "onclick", "CSS 的 url()"), in the order
-//     first met, each once: shown under the source (the page editor) and said by `gallery check`; never dropped silently.
+//     first met, each once: said by the block's switch (the kit's tooltip) and by `gallery check`; never dropped silently.
 //
 // Elements: those of the lists kept; the dropped ones taken out with what they hold; any other taken off, what it holds kept.
 // Attributes: the list's; id (and the attributes naming ids) prefixed with the block's own (gv<n>-), so that no id of a
@@ -377,6 +377,28 @@ function scopeOf(container, prefix) {
   return `[data-doc-visual="${own}"]`;
 }
 
+// Source `text` parsed in a <template> of `document` and kept to the list there: { top (its fragment), dropped, css }, or { limited }.
+function cleaned(document, text, options) {
+  const early = sourceLimited(text);
+  if (early) return { limited: early };
+  const template = document.createElement("template");
+  template.innerHTML = text;
+  const top = template.content;
+  const limited = measure(top, DOM_TREE);
+  return limited ? { limited } : { top, limited: null, ...cleanTree(top, DOM_TREE, options) };
+}
+
+/**
+ * Whether source `source` drawn shows a reader anything: within VISUAL_LIMITS, and what the list keeps of it holds words, a
+ * picture, a line, a drawing, or a box of its own styles (a page of scripts alone, an empty element show nothing). What says of
+ * plain HTML code that a card of it can be shown (the kit's visual.js); nothing of it is put on the page.
+ */
+export function visualShows(source, document = globalThis.document) {
+  const { top, css, limited } = cleaned(document, String(source ?? ""), { prefix: "gv0-", scope: '[data-doc-visual="0"]' });
+  if (limited) return false;
+  return Boolean(top.textContent.trim() || top.querySelector("img, hr, svg > *, .doc-visual-image, [style]") || (css && top.firstElementChild));
+}
+
 /**
  * Draw visual block source `source` into `container` (its frame, div.doc-visual[data-doc-visual="n"]: emptied first):
  * parsed in a <template> of the container's document, kept to the list, its rules put first in one <style>. { dropped,
@@ -388,16 +410,8 @@ export function visualInto(container, source, { prefix = "gv0-", remote = true, 
   if (!PREFIX.test(prefix)) throw new Error(`visualInto: the prefix "${prefix}" is not an id's start`);
   const document = container.ownerDocument;
   container.replaceChildren();
-  const text = String(source ?? "");
-  const early = sourceLimited(text);
-  if (early) return { dropped: [], limited: early };
-  const template = document.createElement("template");
-  template.innerHTML = text;
-  const top = template.content;
-  const limited = measure(top, DOM_TREE);
+  const { top, dropped, css, limited } = cleaned(document, String(source ?? ""), { prefix, scope: scopeOf(container, prefix), remote, resolveImage });
   if (limited) return { dropped: [], limited };
-  const scope = scopeOf(container, prefix);
-  const { dropped, css } = cleanTree(top, DOM_TREE, { prefix, scope, remote, resolveImage });
   if (css) {
     const style = document.createElement("style");
     style.textContent = css;
@@ -409,6 +423,9 @@ export function visualInto(container, source, { prefix = "gv0-", remote = true, 
 
 /** A phrase of `dropped` in English (the page's words in English: the kit's and the editor's own say them so). */
 export function droppedInEnglish(phrase) {
+  // An AI answer's card's (./cards.mjs), which hold what it writes.
+  const card = /^([\s\S]*) 的(结果|动作)$/.exec(phrase);
+  if (card) return card[2] === "结果" ? `the result of ${card[1]}` : `${card[1]}'s action`;
   return String(phrase)
     .replace(/^CSS 的选择器（太多）$/, "too many CSS selectors")
     .replace(/^CSS 的选择器 /, "CSS selector ")

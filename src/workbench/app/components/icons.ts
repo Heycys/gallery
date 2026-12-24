@@ -177,6 +177,10 @@ export const ICONS = {
   eraser: '<svg viewBox="0 0 20 20"><path d="M8.25 16.25 3.75 11.75a1.5 1.5 0 0 1 0-2.1l6-6a1.5 1.5 0 0 1 2.1 0l4.5 4.5a1.5 1.5 0 0 1 0 2.1l-6.15 6z"/><path d="M8.25 16.25h8M6.5 7l6.5 6.5"/></svg>',
   chevronUp: svgOf("chevronUp"),
   // 看图（文件视图，features/preview/ImageView.tsx）：上一张、下一张的箭头，全屏的四角朝外、退出全屏的四角朝里（和多维表格的整页打开同一幅）
+  // 看图底部的 bar 和图片的右键菜单（features/preview/PictureBar.tsx）：裁剪（和图片块的一样）、顺时针转 90°、图片后面的背景；自绘，20 格
+  crop: '<svg viewBox="0 0 20 20"><path d="M6 2.75V13a1 1 0 0 0 1 1h10.25"/><path d="M2.75 6H13a1 1 0 0 1 1 1v10.25"/></svg>',
+  rotate: '<svg viewBox="0 0 20 20"><rect x="2.75" y="8.5" width="8.25" height="8.25" rx="1.5"/><path d="M7.25 4.25h4.5a3.5 3.5 0 0 1 3.5 3.5v3.5"/><path d="m12.75 8.9 2.5 2.5 2.5-2.5"/></svg>',
+  backdrop: '<svg viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13" rx="2.5"/><path d="M6 3.5h4V10H3.5V6A2.5 2.5 0 0 1 6 3.5zM10 10h6.5v4a2.5 2.5 0 0 1-2.5 2.5h-4z" fill="currentColor" stroke="none"/></svg>',
   chevronLeft: svgOf("chevronLeft"),
   expand: svgOf("expand"),
   shrink: svgOf("shrink"),

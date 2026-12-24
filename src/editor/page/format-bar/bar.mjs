@@ -11,7 +11,8 @@ import { typeGrid } from "../type-grid.mjs";
 import { allows, pageProfile } from "../profile.mjs";
 import { addStyle, appear, button, element, fadeIn, fadeOut, mount, still } from "../ui.mjs";
 import { ORDERS, barRows, defaultOrder, keepOrder, merged, readOrder, sameOrder, shownOrder } from "./order.mjs";
-import { EASE, SLIDE, createReorder } from "./reorder.mjs";
+import { EASE, SLIDE } from "../lift.mjs";
+import { createReorder } from "./reorder.mjs";
 import { onPreferences } from "../../../shared/preferences.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 

@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { promisify } from "node:util";
 
 // 5a-S (docs/folders.md "What a column lists", "The commands"): Gallery makes no
@@ -343,8 +344,8 @@ try {
     assert.ok(!/提示：没有起 Gallery 的服务/.test(result.stdout), result.stdout);
     const shard = async () => {
       for (const id of await fs.readdir(path.join(data, "folders")).catch(() => [])) {
-        const text = await fs.readFile(path.join(data, "folders", id, "files.json"), "utf8").catch(() => null);
-        if (text) return Object.values(JSON.parse(text).files);
+        const files = Object.values(recordsOnDisk(data, id));
+        if (files.length) return files;
       }
       return [];
     };

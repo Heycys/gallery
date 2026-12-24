@@ -3,7 +3,7 @@ import { rowGroup, treeRow } from './rowGroup';
 import { FileIcon, Icon, parentName } from '../../components/Icon';
 import type { IconName } from '../../components/icons';
 import type { MenuEntry } from '../../components/Menu';
-import { openMenu, usePopoverOwner } from '../../components/Popover';
+import { openMenu, usePopoverOwner, type PopoverOptions } from '../../components/Popover';
 import { useStore } from '../../lib/store';
 import { cls } from '../../lib/util';
 import { openOwnTab, openReport } from '../../state/navigation';
@@ -15,21 +15,23 @@ import { followFolders, folderKey, foldersStore, loadLevel, warmBin } from '../.
 import { setAllFiles, setExpandedKey, toggleExpandedKey } from '../../state/tree';
 import { useColumnLevels, useColumnModel, useDrawnAll } from '../../state/treeModel';
 import type { TreeRow } from '../../../../shared/tree-rows.mjs';
+import { shortPath } from '../../../../shared/short-path.mjs';
 import { useColumnWindow } from './columnWindow';
-import { EntryDirRow, EntryFileRow } from './SidebarAllFiles';
+import { EntryDirRow, EntryFileRow, registerNamed } from './SidebarAllFiles';
 import type { EntryFile, EntryFolder } from '../../workspace/api';
 import { LeftoversNote } from './LeftoversNote';
 import { addLooseFolder, changeFolderIcon, changeIcon, chooseFolderRoot, copyFolderPath, copyLoosePath, copyMigrationAsk, duplicateFolderDoc, forgetLooseFile, renameFolderEntry, revealFolderPath, toggleFavorite, trashFolderEntry } from '../../workspace/commands';
 import { RenameInput, renameOnF2, secondClick, startRename, useRenaming, type RenameScope } from './RenameInput';
 import { useSessionIcon } from '../report/useSessionTitle';
 import { openIconPicker, useIconPicking } from './iconPicker';
-import type { FolderCoverage, FolderEntryDir, FolderEntryDoc, FolderExtras, FolderGapReason, FolderInfo } from '../../workspace/types';
+import type { FolderCoverage, FolderEntryDir, FolderEntryDoc, FolderExtras, FolderGapReason, FolderInfo, FolderNamedDoc } from '../../workspace/types';
+import { onePick, trashPicks } from '../../workspace/batch';
 import { learnFolderDocs, workspaceStore } from '../../workspace/store';
 import { bareFolderId } from '../../../../shared/project-id.mjs';
 import { projectBase } from '../../../../shared/workspace-address.mjs';
 import { folderPictureUrl } from '../../../../shared/media.mjs';
 import { t } from '../../../../shared/i18n/index.mjs';
-import { addToCollectionEntry, collectionsShown, referencedFoot } from './collectionMenus';
+import { addToCollectionEntry, collectionsShown, referencedFoot, type WithDoc } from './collectionMenus';
 import { folderNewEntries, openNewMenu, pageNewEntries } from './newMenu';
 import { convertEntry } from './convertMenu';
 import { DatabaseRow, DatabaseRows, leaveFull, useDatabaseRows } from './SidebarDatabases';
@@ -61,7 +63,7 @@ export function FolderRows({ id, info, current, label }: { id: string; info: Fol
   // 刚换过去、新的那一种要画的层还没读好时照旧画原来的，读好再整栏一次换过去（不先缩成「正在读取文件夹…」再撑开）
   const all = useDrawnAll(id);
   if (!info) return null;
-  if (!info.there) return <div className="sb-note inset folder-note" data-tip={info.root}>{t('找不到这个文件夹：{0}', info.root)}</div>;
+  if (!info.there) return <div className="sb-note inset folder-note one-line" data-tip={info.root}>{t('找不到这个文件夹')}</div>; // 路径在提示里，栏里不写
   // 根换成了另一个文件夹（服务器不读它）：一句话，两个选择（docs/folders.md「The registry and the state」）
   if (info.replaced) return (
     <div className="sb-note inset folder-note folder-replaced" data-tip={info.root}>
@@ -77,7 +79,7 @@ export function FolderRows({ id, info, current, label }: { id: string; info: Fol
 }
 
 /**
- * 一栏的行（文件树 ④ 的扁平行，docs/workbench.md「Local folder columns」）：模型里的每一行（drawn：下层正在读的那一句不画，和原来一样）一个元素，
+ * 一栏的行（文件树 ④ 的扁平行，docs/workbench.md「Local folder columns」）：模型里的每一行一个元素，
  * 都在 .folder-rows（role="tree"）里、彼此并列；文件夹、文档、文件、多维表格、说明各是一种行，自己不带下一层。外观和原来套着画的一个像素都不差
  * （行之间照旧 1px，说明的上下边距照旧，箭头转向看行上的 aria-expanded）。同一篇一时出现在两层里（外部移动后旧的那层还没重读）时，后一个的 key 带 #2。
  * 迁移留下的旧资料（LeftoversNote.tsx）：「文档」视图最上面一张只给一次的小卡片；「全部文件」照磁盘列出，不提示。栏底是「其他文件 / 隐藏文件」
@@ -121,12 +123,10 @@ function WaitRow({ row }: { row: TreeRow }) {
 function ColumnRow({ id, row, all, current }: { id: string; row: TreeRow; all: boolean; current: string | null }) {
   if (row.kind === 'dir') return all
     ? <EntryDirRow id={id} folder={row.item as EntryFolder} depth={row.depth} open={row.expanded} dim={Boolean(row.dim)} />
-    : row.unknown
-      ? <FolderUnknownRow id={id} folder={row.item as FolderEntryDir} depth={row.depth} open={row.expanded} />
-      : <FolderDirRow id={id} folder={row.item as FolderEntryDir} depth={row.depth} open={row.expanded} current={current} />;
+    : <FolderDirRow id={id} folder={row.item as FolderEntryDir} depth={row.depth} open={row.expanded} current={current} />;
   if (row.kind === 'doc') return all
-    ? <FolderDocRow id={id} doc={row.item as FolderEntryDoc} depth={row.depth} current={current} realName faded={Boolean(row.dim)} />
-    : <FolderDocRow id={id} doc={row.item as FolderEntryDoc} depth={row.depth} current={current} page={Boolean(row.page)} open={row.expanded} />;
+    ? <FolderDocRow id={id} doc={row.item as FolderEntryDoc | FolderNamedDoc} depth={row.depth} current={current} realName faded={Boolean(row.dim)} />
+    : <FolderDocRow id={id} doc={row.item as FolderEntryDoc | FolderNamedDoc} depth={row.depth} current={current} page={Boolean(row.page)} open={row.expanded} />;
   if (row.kind === 'file') return <EntryFileRow id={id} file={row.item as EntryFile} depth={row.depth} current={current} dim={Boolean(row.dim)} />;
   if (row.kind === 'db') return <ColumnDatabaseRow id={id} doc={row.id ?? ''} database={row.db ?? ''} depth={row.depth} />;
   return <NoteRow row={row} all={all} />;
@@ -141,31 +141,20 @@ function ColumnDatabaseRow({ id, doc, database, depth }: { id: string; doc: stri
 }
 
 /**
- * 一栏里的一句说明（模型的 note 行，不能选、不能拖）：第一层正在读、一层读不出来、这里没有能列的、第一遍还没读完、没读到的文件夹（FolderGaps 的几行）、
+ * 一栏里的一句说明（模型的 note 行，不能选、不能拖）：一层读了一阵还一行都没有（0.8 秒才说，state/treeModel.ts watchLate）、一层读不出来、这里没有能列的、没读到的文件夹（FolderGaps 的几行）、
  * 「全部文件」一层没列全。字和样子照原来各层自己画的
  */
 function NoteRow({ row, all }: { row: TreeRow; all: boolean }) {
   const depth = { '--depth': row.depth } as CSSProperties;
   switch (row.note) {
-    case 'loading': return <div className="sb-note inset wait">{t('正在读取文件夹…')}</div>;
-    case 'error': return <div className="sb-note inset folder-note" style={depth}>{t('这个文件夹读不出来：{0}', row.error ?? '')}</div>;
+    case 'loading': return <div className={cls('sb-note inset wait', row.depth > 0 && 'folder-direct')} style={depth}>{t('正在读取文件夹…')}</div>;
+    case 'error': return <div className="sb-note inset folder-note one-line" style={depth} data-tip={row.error ?? undefined}>{t('这个文件夹读不出来')}</div>;
     case 'empty': return <div className="sb-note inset folder-note">{all ? t('这个文件夹是空的') : t('这里没有 Gallery 能打开的文件（Markdown、HTML、CSV、JSONL、文本）')}</div>;
-    case 'pending': return <div className="sb-note inset wait folder-pending">{t('还有文件待发现…')}</div>;
     case 'cut': return <div className="sb-note inset entry-cut" style={depth}>{row.more ? t('还有至少 {0} 项没有列出', (row.cut ?? 0).toLocaleString()) : t('还有 {0} 项没有列出', (row.cut ?? 0).toLocaleString())}</div>;
-    case 'direct-pending':
-    case 'direct-failed': return row.coverage ? <FolderDirect coverage={row.coverage as FolderCoverage} depth={row.depth} /> : null;
+    // 展开的一层自己读失败了（③，docs/folders.md「Scanning」，coverage.direct）：没有权限、读不出来。钩子：.folder-direct[data-direct]
+    case 'direct-failed': return <div className="sb-note inset folder-note folder-direct one-line" data-direct="failed" data-tip-cut="" style={depth}>{(row.coverage as FolderCoverage | undefined)?.reason === 'denied' ? t('没有权限读取这个文件夹') : t('这个文件夹读不出来')}</div>;
     default: return row.coverage && row.note?.startsWith('gaps-') ? <FolderGap coverage={row.coverage as FolderCoverage} kind={row.note.slice(5)} /> : null;
   }
-}
-
-/**
- * 展开的一层自己还没读到（③，docs/folders.md「Scanning」，coverage.direct；模型的 direct-pending、direct-failed 说明行）：pending 排着或正在读（上面列的是登记表里已经有的），
- * failed 读失败了（没有权限、读不出来）。钩子：.folder-direct[data-direct]
- */
-function FolderDirect({ coverage, depth }: { coverage: FolderCoverage; depth: number }) {
-  const pending = coverage.direct === 'pending';
-  const text = pending ? t('正在读取文件夹…') : coverage.reason === 'denied' ? t('没有权限读取这个文件夹') : t('这个文件夹读不出来');
-  return <div className={cls('sb-note inset folder-note folder-direct', pending && 'wait')} data-direct={coverage.direct} style={{ '--depth': depth } as CSSProperties}>{text}</div>;
 }
 
 /**
@@ -189,42 +178,40 @@ function ScopeToggle({ id, all }: { id: string; all: boolean }) {
  */
 export const FORMAT_ICONS: Record<string, IconName> = { markdown: 'fileText', 'gallery-html': 'page', 'web-html': 'web', csv: 'fileTable', xlsx: 'sheets', jsonl: 'fileBraces', text: 'fileType', json: 'fileBracesCorner', yaml: 'fileSliders', latex: 'fileSigma', code: 'fileCode', 'gallery-legacy': 'folderDoc' };
 
-/** 没读到的文件夹按原因分的三类（①）：文件夹太多（到了扫描的上限）、没有权限、别的读错（读的时候没了、盘不在、读出错） */
+/** 没读到的文件夹按原因分的几类（①）：没有权限、别的读错（读的时候没了、盘不在、读出错）；budget（文件夹没有尽头的盘，套得太深或者太多）侧栏不说，点开照样读 */
 const gapKind = (reason: FolderGapReason) => (reason === 'budget' || reason === 'denied' ? reason : 'other');
-/** 每一类在行里直接说出路径的最多几个（光标停着时说服务器给的全部，最多 20 个） */
+/** 每一类在提示里说出路径的最多几个，长的路径中间截短（shared/short-path.mjs）；多的说「等」 */
 const GAPS_NAMED = 3;
 /**
  * 一栏没读全（①，docs/folders.md「What a read did not reach」，docs/workbench.md「Local folder columns」）：第一层最后，每一类没读到的一行淡灰的字
- * （模型的 gaps-<类> 说明行，tree-rows.mjs gapNotes：一类一行，这里画其中一类），说几个、最浅的几个是哪些（「文件夹太多，有 2 个文件夹没有读到：Z、A/19998」）；
- * 光标停着时是那一类的全部路径（服务器给的前 20 个）和它们怎么样。根本身没读到（没有权限、读不出来，kind 是 root）只说这一句，代替「这里没有…」。
- * 用户的话，不说 cut、partial。钩子：.folder-gaps[data-kind]（budget、denied、other、root）
+ * （模型的 gaps-<类> 说明行，tree-rows.mjs gapNotes：一类一行，这里画其中一类）。永远只占一行，栏里不写路径：没有权限、读不出来的说几个，
+ * 是哪些在提示里（最浅的几个）。根本身没读到（kind 是 root）只说这一句，代替
+ * 「这里没有…」。用户的话，不说 cut、partial。钩子：.folder-gaps[data-kind]（denied、other、root）
  */
 function FolderGap({ coverage, kind }: { coverage: FolderCoverage; kind: string }) {
   const gaps = coverage.gaps ?? [];
   if (kind === 'root') {
     const root = gaps.find(gap => gap.path === '');
-    return <div className="sb-note inset folder-note folder-gaps" data-kind="root" data-reason={root?.reason}>{root?.reason === 'denied' ? t('没有权限读取这个文件夹') : t('这个文件夹读不出来')}</div>;
+    return <div className="sb-note inset folder-note folder-gaps one-line" data-kind="root" data-reason={root?.reason} data-tip-cut="">{root?.reason === 'denied' ? t('没有权限读取这个文件夹') : t('这个文件夹读不出来')}</div>;
   }
   const count = Object.entries(coverage.reasons ?? {}).filter(([reason]) => gapKind(reason as FolderGapReason) === kind).reduce((sum, [, n]) => sum + (n ?? 0), 0);
   const paths = gaps.filter(gap => gapKind(gap.reason) === kind).map(gap => gap.path);
-  const shown = paths.slice(0, GAPS_NAMED).join(t('、'));
-  const names = count > Math.min(GAPS_NAMED, paths.length) ? t('{0} 等', shown) : shown;
-  const tip = count > paths.length ? t('{0} 等', paths.join(t('、'))) : paths.join(t('、'));
-  const [text, sub] = kind === 'budget'
-    ? [t('文件夹太多，有 {0} 个文件夹没有读到：{1}', count.toLocaleString(), names), t('这些文件夹里的文档没有列在这里，「显示全部文件」能逐层打开它们')]
-    : kind === 'denied'
-      ? [t('有 {0} 个文件夹没有权限读取：{1}', count.toLocaleString(), names), t('Gallery 没有权限读取这些文件夹，里面的文档没有列在这里')]
-      : [t('有 {0} 个文件夹读不出来：{1}', count.toLocaleString(), names), t('读的时候出了错，里面的文档没有列在这里')];
-  return <div className="sb-note inset folder-gaps" data-kind={kind} data-tip={tip} data-sub={sub}>{text}</div>;
+  const named = paths.slice(0, GAPS_NAMED).map(path => shortPath(path)).join(t('、'));
+  const tip = count > Math.min(GAPS_NAMED, paths.length) ? t('{0} 等', named) : named;
+  const [text, sub] = kind === 'denied'
+    ? [t('有 {0} 个文件夹没有权限读取', count.toLocaleString()), t('Gallery 没有权限读取这些文件夹，里面的文档没有列在这里')]
+    : [t('有 {0} 个文件夹读不出来', count.toLocaleString()), t('读的时候出了错，里面的文档没有列在这里')];
+  return <div className="sb-note inset folder-gaps one-line" data-kind={kind} data-tip={tip} data-sub={sub}>{text}</div>;
 }
 
 /**
  * 文档行的 ··· 和右键共用四组。多选入口放在第一组，三个子菜单放在第三组，回收区单列。
  * 顶栏星标管理收藏，收藏区自己的行保留取消收藏。文件夹、单独打开的文件和旧版文档保留各自的操作。
  * 新建（Gallery 文档、Markdown、新建其他…、新建文件夹）和导入为 Gallery 文档… 不在这里：MF-17 起它们在文件夹那一行和栏头的 ＋ 弹出的菜单里（newMenu.tsx）。
+ * known：还没有文件 id 的一篇（0.5.4，docs/folders.md「Files used」）：菜单照样马上打开、一样的几项，选了要文件 id 的那一项才按路径登记（known），再做；移到回收站不用登记。
  * 没有头、没有更换图标（行首的图标自己就是按钮）。renameScope：重命名在哪一行上原地改（文件夹那一栏里的是 folder，收藏里的那一行是 fav：SidebarFavorites.tsx）
  */
-export function folderRowMenu(id: string, target: { doc?: string; dir?: string; legacy?: boolean; loose?: FolderInfo; format?: string; large?: boolean; kids?: string }, { path, name, renameKey, renameScope = 'folder', pick = [] }: { path: string; name: string; renameKey: string; renameScope?: RenameScope; pick?: MenuEntry[] }): MenuEntry[] {
+export function folderRowMenu(id: string, target: { doc?: string; dir?: string; known?: Known; legacy?: boolean; loose?: FolderInfo; format?: string; large?: boolean; kids?: string }, { path, name, renameKey, renameScope = 'folder', pick = [] }: { path: string; name: string; renameKey: string; renameScope?: RenameScope; pick?: MenuEntry[] }): MenuEntry[] {
   const dir = target.dir;
   // 单独打开的文件（2b）：复制路径 / 添加所在的文件夹（它就成了那个文件夹里的一篇）/ 从侧边栏移除（文件不动）；不在这里改名、删除
   const loose = target.loose?.loose;
@@ -242,18 +229,25 @@ export function folderRowMenu(id: string, target: { doc?: string; dir?: string; 
     { icon: 'folder', label: t('在文件夹中显示'), onSelect: () => void revealFolderPath(id, path) },
     ...(pick.length ? [{ kind: 'sep' as const }, ...pick] : []),
   ];
-  const collected = target.doc && collectionsShown();
+  const known = target.known;
+  const file: string | WithDoc | undefined = target.doc ?? (known && (act => known(one => act(one.id))));
+  const collected = file && collectionsShown();
   const entry = target.doc ? `~${id}/${target.doc}` : null;
   // 这一篇是哪种（行给的，收藏里的那一行没给时按侧栏读到的）：Gallery 文档和 Markdown 能创建副本（5a-B）
-  const format = entry !== null ? target.format ?? workspaceStore.get().reports[entry]?.format : undefined;
+  const format = entry !== null ? target.format ?? workspaceStore.get().reports[entry]?.format : known ? target.format : undefined;
   const copyable = format === 'gallery-html' || format === 'markdown';
   // 大文件和没有转换目标的格式不显示转换子菜单。
-  const convert = entry !== null && !(target.large ?? workspaceStore.get().reports[entry]?.large) ? convertEntry(id, target.doc!, format, name, t('转换为其他格式')) : null;
+  const convert = file && !(target.large ?? (entry !== null && workspaceStore.get().reports[entry]?.large)) ? convertEntry(id, file, format, name, t('转换为其他格式')) : null;
   warmBin(id);
-  const rename: MenuEntry = { icon: 'rename', label: t('重命名'), tip: t('改的是文件名，别的文档里指向它的链接可以一并更新'), onSelect: () => startRename(renameKey, renameScope) };
+  const rename: MenuEntry = { icon: 'rename', label: t('重命名'), tip: t('改的是文件名，别的文档里指向它的链接可以一并更新'), onSelect: () => (known ? known(one => startRename(`~${id}/${one.id}`, renameScope)) : startRename(renameKey, renameScope)) };
   const copyPath: MenuEntry = { icon: 'fileCode', label: t('复制路径'), tip: dir !== undefined ? t('这个文件夹在电脑上的位置') : t('这份文档在电脑上的位置，可以直接告诉 Agent'), onSelect: () => copyFolderPath(id, path) };
   const reveal: MenuEntry = { icon: 'folder', label: t('在文件夹中显示'), onSelect: () => void revealFolderPath(id, path) };
-  const trash: MenuEntry = { icon: 'trash', label: dir !== undefined ? t('移到回收站') : t('移到回收区'), tip: dir !== undefined ? t('移走整个文件夹，包含侧栏没列出的文件，可以撤销') : t('按回收区设置移走，可以撤销'), danger: true, onSelect: () => void trashFolderEntry(id, target, name, path) };
+  const trash: MenuEntry = { icon: 'trash', label: dir !== undefined ? t('移到回收站') : t('移到回收区'), tip: dir !== undefined ? t('移走整个文件夹，包含侧栏没列出的文件，可以撤销') : t('按回收区设置移走，可以撤销'), danger: true, onSelect: () => {
+    // 还没有文件 id 的：按路径移走，不为删它登记；Markdown 的一篇旁边可能有子页面，先登记，照平常的问
+    if (!known) void trashFolderEntry(id, target, name, path);
+    else if (format === 'markdown') known(one => void trashFolderEntry(id, { doc: one.id }, name, path), false);
+    else void trashPicks(onePick(id, 'file', path), { confirm: false });
+  } };
   if (dir !== undefined) return [
     rename, { kind: 'sep' },
     copyPath, reveal, { kind: 'sep' },
@@ -266,18 +260,21 @@ export function folderRowMenu(id: string, target: { doc?: string; dir?: string; 
     copyPath,
     ...pick,
     { kind: 'sep' },
-    ...(copyable ? [{ icon: 'duplicate' as const, label: t('创建副本'), tip: t('在同一个文件夹里复制一份'), onSelect: () => void duplicateFolderDoc(id, target.doc!) }] : []),
-    ...(entry !== null ? openElsewhereEntries({ kind: 'document', slug: entry }) : []),
+    ...(copyable ? [{ icon: 'duplicate' as const, label: t('创建副本'), tip: t('在同一个文件夹里复制一份'), onSelect: () => (known ? known(one => void duplicateFolderDoc(id, one.id)) : void duplicateFolderDoc(id, target.doc!)) }] : []),
+    ...(entry !== null ? openElsewhereEntries({ kind: 'document', slug: entry })
+      : known ? openElsewhereEntries({ kind: 'document', slug: `~${id}/${path}` }, { use: act => known(one => act({ kind: 'document', slug: `~${id}/${one.id}` }), false) }) : []),
     reveal,
     { kind: 'sep' },
-    ...(collected ? [addToCollectionEntry(target.doc!, name)] : []),
+    ...(collected ? [addToCollectionEntry(file, name)] : []),
     moveToEntry(id, 'doc', path, target.doc, target.kids),
     ...(convert ? [convert] : []),
     { kind: 'sep' },
     trash,
-    ...(collected ? referencedFoot(`~${id}/${target.doc}`) : []),
+    ...(collected && entry !== null ? referencedFoot(entry) : []),
   ];
 }
+/** 还没有文件 id 的一篇：先按路径登记，再用它做 act（read：侧栏那一层也重新读到了再做，要在那一行上接着做的事用） */
+type Known = (act: (one: FolderEntryDoc) => void, read?: boolean) => void;
 
 /**
  * 多选（docs/workbench.md「Choosing several」）在文档菜单第一组、文件夹菜单第三组（本地文件夹那一栏的行才有：它们带 data-pick；收藏、合集、单独打开的文件的没有）：
@@ -293,44 +290,6 @@ export function pickEntries(row: HTMLElement | null): MenuEntry[] {
   const all: MenuEntry = { icon: 'tTodo', label: t('全选'), tip: t('这一栏里看得见的都选上（收着的文件夹里的不算）'), onSelect: () => pickAll(column) };
   if (state.set.has(pick) || coveredIn(column, row.dataset.path ?? '', state)) return [all];
   return [{ icon: 'check', label: t('选择'), onSelect: () => pickRow(column, pick) }, all];
-}
-
-/**
- * 还没读到的文件夹（③，docs/folders.md「Scanning」，层里 unknown 的那一项；模型里 unknown 的 dir 行）：上一层读到了它的名字，它自己还没读（文件夹太多排在后面、正在读、读失败了）。
- * 行首照旧是文件夹图标，右边一个淡灰的「?」，光标停着时说「还没读到这里」；可以展开（服务器先读它这一层，答之前列的是登记表里有的，下一层是模型里它后面的几行）。
- * 不是普通的文件夹行（没有 folder-dir、data-pick、data-scope）：没有 ＋、···、右键菜单，不能选、不能拖、不能改图标。读到以后上一层重新读，它变成普通的一行
- * （里面没有侧栏列的文档就不列了）。钩子：.row.folder-unknown
- */
-function FolderUnknownRow({ id, folder, depth, open }: { id: string; folder: FolderEntryDir; depth: number; open: boolean }) {
-  const key = folderKey(id, folder.path);
-  const toggle = () => toggleExpandedKey(key);
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
-    else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); setExpandedKey(key, e.key === 'ArrowRight'); }
-  };
-  return (
-    <div
-      className="row has-kids folder-unknown"
-      {...treeRow(folder.name, 'toggle', depth)}
-      aria-expanded={open}
-      style={{ '--depth': depth } as CSSProperties}
-      data-id={key}
-      data-depth={depth}
-      data-folder={id}
-      data-path={folder.path}
-      onClick={toggle}
-      onKeyDown={onKeyDown}
-      onContextMenu={e => e.preventDefault()}
-    >
-      <button className="row-chevron" tabIndex={-1} aria-expanded={open} aria-label={open ? t('折叠') : t('展开')} onClick={e => { e.stopPropagation(); toggle(); }}>
-        <Icon name="chevron" />
-      </button>
-      <span className="row-icon"><span className="pg-icon"><FileIcon fallback="folderClosed" file={{ name: folder.name, folder: true, open, parent: parentName(folder.path) }} /></span></span>
-      <div className="row-title" data-tip-cut="">{folder.name}</div>
-      <span className="row-tag row-unknown-mark" data-tip={t('还没读到这里')} aria-label={t('还没读到这里')}>?</span>
-    </div>
-  );
 }
 
 /** 「文档」里文件夹那一行（一栏的扁平行里的一行，下一层是模型里它后面的几行）：open 是它展开着（模型说的） */
@@ -431,7 +390,8 @@ export function LooseRows({ ids, current, faded = false }: { ids: string[]; curr
       {shown.map(id => {
         const level = levels[id]?.[''];
         const read = level && typeof level === 'object' && 'documents' in level ? level.documents[0] : undefined;
-        return <LooseRow key={id} id={id} doc={read ?? looseDoc(id, folders[id])} current={current} loose={folders[id]} faded={faded} />;
+        const doc = read?.id === undefined ? looseDoc(id, folders[id]) : read;
+        return <LooseRow key={id} id={id} doc={doc} current={current} loose={folders[id]} faded={faded} />;
       })}
     </>
   );
@@ -469,9 +429,13 @@ export const splitName = (name: string) => {
  * 展开后它那一层（文件夹在前、文档在后，assets/ 不列）画在这一行下面（模型里它后面的几行；open 是它展开着）。点标题照旧打开这一页，箭头、→ ← 才展开收起；收着时右边不写数字（它是页面，
  * 不是文件夹），里面有外部刚改了、读者还没看的照文件夹那样亮蓝点。拖动的钩子：data-page（能放进去成为子页面）、data-kids（同名文件夹的路径）、data-kids-count。
  * 打开着的这一篇的多维表格：一栏里是模型里它后面的几行（ColumnDatabaseRow），「临时文件」里是 LooseRow 画在它下面
+ * 还没有文件 id 的（FolderNamedDoc，0.5.4：先按名字列出来的，docs/folders.md「A level from its names」；很大的文件夹里没用到的 JSON、YAML、文本，「Files used」）：
+ * 同一行、同一个样子；点它、改名、换图标、从菜单里选了什么时先按路径登记（known），再照平常的做；打开菜单不登记，拖动放下时才登记（useTreeDnd.ts）
  */
-export function FolderDocRow({ id, doc, depth, current, loose, realName = false, faded = false, page: canPage = false, open: shown = false }: { id: string; doc: FolderEntryDoc; depth: number; current: string | null; loose?: FolderInfo; realName?: boolean; faded?: boolean; page?: boolean; open?: boolean }) {
-  const entry = `~${id}/${doc.id}`;
+export function FolderDocRow({ id, doc: given, depth, current, loose, realName = false, faded = false, page: canPage = false, open: shown = false }: { id: string; doc: FolderEntryDoc | FolderNamedDoc; depth: number; current: string | null; loose?: FolderInfo; realName?: boolean; faded?: boolean; page?: boolean; open?: boolean }) {
+  const named = given.id === undefined;
+  const doc: FolderEntryDoc = named ? { ...given, id: '' } : given;
+  const entry = `~${id}/${doc.id || doc.path}`;
   const legacy = doc.format === 'gallery-legacy';
   const gallery = doc.format === 'gallery-html';
   const [stem, extension] = legacy ? [doc.name, ''] : gallery && !realName ? [splitName(doc.name)[0], ''] : splitName(doc.name);
@@ -488,14 +452,24 @@ export function FolderDocRow({ id, doc, depth, current, loose, realName = false,
   const picking = useIconPicking(ownerKey);
   const menuOpen = usePopoverOwner(ownerKey);
   const renaming = useRenaming(entry, 'folder');
-  // 多选（usePick.tsx）：这一行的 key 是 doc:<文件 id>；单独打开的文件那一节的不能选
-  const pick = usePick(loose ? null : id, loose ? null : `doc:${doc.id}`, doc.path);
-  const entries = () => pickedMenu(rowRef.current) ?? folderRowMenu(id, { doc: doc.id, legacy, loose, format: doc.format, large: doc.large, kids: kids?.dir }, { path: doc.path, name: doc.name, renameKey: entry, pick: pickEntries(rowRef.current) });
-  const onMore = (e: MouseEvent<HTMLButtonElement>) => { e.stopPropagation(); openMenu(e.currentTarget, entries(), { placement: 'right-start', ownerKey }); };
+  // 多选（usePick.tsx）：这一行的 key 是 doc:<文件 id>，还没有 id 的是 file:<路径>（登记了选着的跟着换：state/selection.ts watch）；单独打开的文件那一节的不能选
+  const pick = usePick(loose ? null : id, loose ? null : named ? `file:${doc.path}` : `doc:${doc.id}`, doc.path);
+  /** 用有文件 id 的这一篇做 use：还没有的先按路径登记（read：这一层也重新读到了再做，要在这一行上接着做的事用）；登记不了时说一句，不做 */
+  const known: Known = (use, read = true) => {
+    if (!named) { use(doc); return; }
+    void registerNamed(id, doc.path, read).then(one => { if (one) use(one); });
+  };
+  const entriesOf = (one: FolderEntryDoc) => pickedMenu(rowRef.current) ?? folderRowMenu(id, { ...(one.id ? { doc: one.id } : { known }), legacy, loose, format: one.format, large: one.large, kids: kids?.dir }, { path: doc.path, name: doc.name, renameKey: `~${id}/${one.id}`, pick: pickEntries(rowRef.current) });
+  const menuAt = (anchor: HTMLElement, at: Pick<PopoverOptions, 'placement' | 'point'>) => {
+    // 菜单马上打开，不为它登记；.html 的名字说不出它是不是 Gallery 文档（菜单不一样），先问
+    if (!named || doc.format !== 'web-html' || pickedMenu(rowRef.current)) { openMenu(anchor, entriesOf(doc), { ...at, ownerKey }); return; }
+    known(one => { if (anchor.isConnected) openMenu(anchor, entriesOf(one), { ...at, ownerKey: `row:folder:~${id}/${one.id}` }); });
+  };
+  const onMore = (e: MouseEvent<HTMLButtonElement>) => { e.stopPropagation(); menuAt(e.currentTarget, { placement: 'right-start' }); };
   const onContextMenu = (e: MouseEvent<HTMLDivElement>) => {
     if ((e.target as Element).closest('input, .row-rename')) return;
     e.preventDefault();
-    openMenu(e.currentTarget, entries(), { ownerKey, point: { x: e.clientX, y: e.clientY } });
+    menuAt(e.currentTarget, { point: { x: e.clientX, y: e.clientY } });
   };
   // 打开着的这一篇以页面上报的图标为准（换了还没读回侧栏时），和 Gallery 文档的行一样
   const liveIcon = useSessionIcon(entry);
@@ -504,12 +478,15 @@ export function FolderDocRow({ id, doc, depth, current, loose, realName = false,
   const databases = useDatabaseRows(entry);
   const here = entry === current && databases.full === null;
   // intent（TB3）：Ctrl、⌘+点击和中键是新标签（桌面版，state/tabOpen.ts），直接开（同一个文件开着就换过去）；当前标签里先看是不是退出整页的多维表格
-  const openPage = (intent: OpenIntent = 'replace') => { if (!renaming && (intent !== 'replace' || !leaveFull(entry))) void openReport(entry, { reveal: false, intent }); };
+  const openPage = (intent: OpenIntent = 'replace') => {
+    if (named) { known(one => void openReport(`~${id}/${one.id}`, { reveal: false, intent }), false); return; }
+    if (!renaming && (intent !== 'replace' || !leaveFull(entry))) void openReport(entry, { reveal: false, intent });
+  };
   const toggleKids = () => { if (kidsKey) toggleExpandedKey(kidsKey); };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!renaming && pick.key(e)) return;
     if (e.target !== e.currentTarget || renaming || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (!legacy && !loose && !pick.picking && renameOnF2(e, () => startRename(entry, 'folder'))) return;
+    if (!legacy && !loose && !pick.picking && renameOnF2(e, () => known(one => startRename(`~${id}/${one.id}`, 'folder')))) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPage(); }
     // 有子页面的一页：→ ← 展开、收起（和文件夹那一行一样；回车、空格照旧是打开这一页）
     else if (hasKids && kidsKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); setExpandedKey(kidsKey, e.key === 'ArrowRight'); }
@@ -520,7 +497,7 @@ export function FolderDocRow({ id, doc, depth, current, loose, realName = false,
     if (legacy) { openPage(); return; }
     const anchor = rowRef.current?.querySelector<HTMLElement>('.row-icon') ?? rowRef.current;
     if (!anchor) return;
-    void openIconPicker({ anchor, owner: ownerKey, value: icon, pictures: false, onPick: value => void changeIcon({ kind: 'document', slug: entry }, value) });
+    known(one => void openIconPicker({ anchor, owner: `row:folder:~${id}/${one.id}`, value: named ? one.icon ?? null : icon, pictures: false, onPick: value => void changeIcon({ kind: 'document', slug: `~${id}/${one.id}` }, value) }));
   };
   // 图片图标：Markdown 的在文件夹的状态目录（图标路由），Gallery 文档的在它旁边（文件夹的媒体路由，按它写在页眉里的相对地址）
   const pictureSrc = (value: string) => (gallery ? `${projectBase(id)}${folderPictureUrl(doc.id, value)}` : `${projectBase(id)}/__gallery/folder/icon?value=${encodeURIComponent(value)}`);
@@ -540,6 +517,7 @@ export function FolderDocRow({ id, doc, depth, current, loose, realName = false,
       style={{ '--depth': depth } as CSSProperties}
       data-id={entry}
       data-scope="folder"
+      data-named={named ? '' : undefined}
       data-depth={depth}
       data-format={doc.format}
       data-path={doc.path}
@@ -548,7 +526,7 @@ export function FolderDocRow({ id, doc, depth, current, loose, realName = false,
       data-kids-count={kids ? kids.count : undefined}
       onClick={e => { if (pick.click(e)) return; if (!secondClick(e)) openPage(clickIntent(e)); }}
       {...middleOpens(how => openPage(how))}
-      onDoubleClick={e => { if (!renaming && !pick.picking) ownTabOnDoubleClick(e, () => void openOwnTab({ kind: 'document', slug: entry })); }}
+      onDoubleClick={e => { if (!renaming && !pick.picking) ownTabOnDoubleClick(e, () => known(one => void openOwnTab({ kind: 'document', slug: `~${id}/${one.id}` }), false)); }}
       onKeyDown={onKeyDown}
       onContextMenu={onContextMenu}
     >
@@ -569,7 +547,7 @@ export function FolderDocRow({ id, doc, depth, current, loose, realName = false,
       {!renaming && (
         <div className="row-actions">
           {/* ＋（一页才有）：新建子页面的菜单（和文件夹的 ＋ 一样的几项，第一项和这一页同类），都建进它的同名文件夹（newMenu.tsx pageNewEntries） */}
-          {page && <button className="row-act" data-tip={t('新建子页面')} aria-label={t('新建子页面')} aria-haspopup="menu" aria-expanded={menuOpen} onClick={e => { e.stopPropagation(); openNewMenu(e.currentTarget, pageNewEntries(id, doc), { ownerKey, placement: 'right-start' }); }}><Icon name="plus" /></button>}
+          {page && <button className="row-act" data-tip={t('新建子页面')} aria-label={t('新建子页面')} aria-haspopup="menu" aria-expanded={menuOpen} onClick={e => { e.stopPropagation(); const button = e.currentTarget; known(one => { if (button.isConnected) openNewMenu(button, pageNewEntries(id, { ...one, kids: doc.kids }), { ownerKey: `row:folder:~${id}/${one.id}`, placement: 'right-start' }); }); }}><Icon name="plus" /></button>}
           <button className="row-act" data-tip={legacy ? t('复制给 Agent 的话、复制路径…') : t('改名、删除等…')} aria-label={t('更多操作')} aria-haspopup="menu" aria-expanded={menuOpen} onClick={onMore}><Icon name="more" /></button>
         </div>
       )}

@@ -42,7 +42,7 @@ export async function shownFrame(t, page, src, timeout = 20000) {
     for (const frame of page.frames()) {
       if (frame === page.mainFrame() || frame.isDetached()) continue;
       const element = await frame.frameElement().catch(() => null);
-      if (!element || !(await element.evaluate((node, src) => node.isConnected && node.classList.contains("report-frame") && !node.hasAttribute("data-pending") && node.getAttribute("src") === src, src).catch(() => false))) continue;
+      if (!element || !(await element.evaluate((node, src) => node.isConnected && node.classList.contains("report-frame") && !node.hasAttribute("data-pending") && node.getAttribute("src")?.replace("?ahead", "") === src, src).catch(() => false))) continue;
       if (await frame.evaluate(() => Boolean(document.querySelector("[data-doc-ready]")) && document.documentElement.hasAttribute("data-ge-save")).catch(() => false)) found = frame;
     }
     return Boolean(found);
@@ -190,7 +190,7 @@ export async function threeTabs(t, helpers) {
   await t.page.evaluate(async (id) => (await import("/src/workbench/app/state/navigation.ts")).switchTab(id), tabs.ids[keyOf(t, "sample")]);
   const frame = await shownFrame(t, t.page, pagePath(t, "sample"));
   t.check(Boolean(frame), "the sample's page again");
-  await until(t, () => t.page.evaluate(() => document.querySelectorAll("iframe.report-frame").length <= 1), 6000);
+  await until(t, () => t.page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length <= 1), 6000);
   const now = await tabsOf(t.page);
   t.check(JSON.stringify(now.keys) === JSON.stringify(["another", "sample", "third"].map((slug) => keyOf(t, slug))) && now.active === keyOf(t, "sample"), "three tabs, the sample's active", JSON.stringify(now));
   return { frame: await shownFrame(t, t.page, pagePath(t, "sample")), ids: now.ids };

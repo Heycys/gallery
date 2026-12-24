@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FOLDER_READ_LIMIT } from "../shared/folders.mjs";
+import { UNSAID, lookAt } from "../shared/there.mjs";
 import { wikiParts } from "../shared/wikilinks.mjs";
 import { baseName, linkTarget, linktextOf, wikiFile, wikiTarget } from "./folder-links.mjs";
 
@@ -10,7 +11,7 @@ import { baseName, linkTarget, linktextOf, wikiFile, wikiTarget } from "./folder
 //   GET /__gallery/folder/backlinks?doc=<doc id> | ?path=<relative path>   the workbench's and a page's (one of the two)
 // `routes.backlinks(query, { params, signal })` answers [status, body]: { ok, count, items: [{ slug, folder, name, dir, format,
 // mtime }] (50 at most, the newest first), more (how many past them), pending (the index still read), partial (a file it could not
-// read, a folder that did not answer) }. The runtime answers it at once, the folder's first full read done or not, having refused
+// read, one of more links than are kept, a folder not read whole or that did not answer), reading? (a folder still being read) }. The runtime answers it at once, the folder's first full read done or not, having refused
 // another site's request and a query of neither or both, a `doc` of no file id's shape, a `path` not relative (400 `query`).
 //
 // The index, never made as the runtime starts nor in its first full read: the first ask starts it once the first read is done
@@ -24,7 +25,7 @@ import { baseName, linkTarget, linktextOf, wikiFile, wikiTarget } from "./folder
 //                            its target ends in, `.md` left off, any other ending kept, in lower case; `n:<name>\t<as written>`
 //                            where the link wrote more than the name (a folder, `.md`), checked at an ask as a click finds it
 //   i:<Native ID>            a page block's data-doc-target
-// Each source's keys (500 at most) and the time of its file when read are kept (a source of no link its time alone); a key names its
+// Each source's keys (500 at most, one more where it has more: `partial`, whatever is asked for) and the time of its file when read are kept (a source of no link its time alone); a key names its
 // sources (one id, or a list). 2,000,000 keys at most: past them a source is not taken (`partial`). Kept in cache/links/<folder
 // id>.json 30 s after a change (one write at a time; written as the runtime closes): at the next start a source whose file's time
 // is the registry's (its evidence) is not read again. A file past FOLDER_READ_LIMIT is not read, nor a cloud drive's placeholder
@@ -39,7 +40,7 @@ import { baseName, linkTarget, linktextOf, wikiFile, wikiTarget } from "./folder
 // file left out. Another folder open now (deps.running()) is asked by its absolute path and its Native ID (its `a:` and `i:` keys),
 // 1.5 s at most each (`partial` past it).
 
-const VERSION = 1;
+const VERSION = 2; // (2: a source of more than DOC_KEYS_MOST links keeps one more, which says so)
 const READ_SLICE = 40;
 const READ_AT_ONCE = 8;
 const CHECKS_AT_ONCE = 64; // the sources of a name checked side by side in an ask
@@ -254,6 +255,7 @@ export function createBacklinks(deps) {
   const unread = new Set(); // too large to read
   const remote = new Set(); // a cloud drive's placeholder
   const skipped = new Set(); // not taken: past keysMost
+  const cut = new Set(); // of more links than are kept (DOC_KEYS_MOST)
   let total = 0; // the entries held
   let started = false;
   let built = false; // a whole pass done
@@ -306,6 +308,7 @@ export function createBacklinks(deps) {
     const entries = entriesOf(docId);
     for (const key of new Set(entries.map(keyOfEntry))) take(key, docId);
     total -= entries.length;
+    cut.delete(docId);
     held.delete(docId);
     if (stamps.delete(docId) || entries.length) dirty = true;
   }
@@ -325,6 +328,7 @@ export function createBacklinks(deps) {
       held.set(docId, entries.join("\n"));
       for (const key of new Set(entries.map(keyOfEntry))) put(key, docId);
       total += entries.length;
+      if (entries.length > DOC_KEYS_MOST) cut.add(docId);
     }
     dirty = true;
     return true;
@@ -357,6 +361,7 @@ export function createBacklinks(deps) {
         held.set(docId, entries.join("\n"));
         for (const key of new Set(entries.map(keyOfEntry))) put(key, docId);
         total += entries.length;
+        if (entries.length > DOC_KEYS_MOST) cut.add(docId);
       }
       if (Date.now() - slice > READ_SLICE) {
         await turn();
@@ -422,8 +427,12 @@ export function createBacklinks(deps) {
   }
   async function readOne(doc, format) {
     const file = path.join(deps.root, ...doc.path.split("/"));
-    const stat = await fs.stat(file, { bigint: true }).catch(() => null);
+    const stat = await lookAt(file, { follow: true, bigint: true });
     if (closed) return;
+    if (stat === UNSAID) { // not to be said now (../shared/there.mjs): what it held before kept, looked at again
+      unread.add(doc.id);
+      return;
+    }
     if (!stat?.isFile()) {
       forget(doc.id);
       drop(doc.id);
@@ -449,7 +458,7 @@ export function createBacklinks(deps) {
     }
     reads++;
     forget(doc.id);
-    const entries = linkKeysOf(bytes.toString("utf8"), format, { from: doc.path, root: deps.root, dialect: dialectNow(), inner: deps.inner() ?? "", platform: platform() });
+    const entries = linkKeysOf(bytes.toString("utf8"), format, { from: doc.path, root: deps.root, dialect: dialectNow(), inner: deps.inner() ?? "", platform: platform(), most: DOC_KEYS_MOST + 1 });
     hold(doc.id, mtime, entries);
   }
   // One pass: a whole one (every record looked at, those whose time is not the one read read again) or the documents touched.
@@ -539,9 +548,10 @@ export function createBacklinks(deps) {
 
   // ---------- asking ----------
   const docsNow = () => {
-    const at = store().structure?.() ?? null;
+    const records = store().structure?.() ?? null;
+    const at = records === null ? null : `${records}.${store().light?.version ?? 0}`;
     if (!listed || at === null || at !== listedAt) {
-      listed = store().list();
+      listed = store().list({ light: true });
       listedAt = at;
     }
     return listed;
@@ -553,7 +563,7 @@ export function createBacklinks(deps) {
     const names = new Map();
     return {
       isFile: (relative) => {
-        if (!files.has(relative)) files.set(relative, fs.stat(path.join(deps.root, ...relative.split("/"))).then((stat) => stat.isFile(), () => false));
+        if (!files.has(relative)) files.set(relative, lookAt(path.join(deps.root, ...relative.split("/")), { follow: true }).then((stat) => stat === UNSAID || Boolean(stat?.isFile())));
         return files.get(relative);
       },
       named: deps.filesNamed ? (name) => {
@@ -567,7 +577,7 @@ export function createBacklinks(deps) {
   async function reaches(from, written, target, looked = lookups()) {
     const inner = deps.inner() ?? "";
     const found = wikiTarget(docsNow(), from, written, { inner });
-    if (found.doc) return Boolean(target.id) && found.doc.id === target.id;
+    if (found.doc) return target.id ? found.doc.id === target.id : Boolean(found.doc.light) && found.doc.path === target.path;
     if (found.ambiguous || found.missing === undefined) return false;
     const file = await wikiFile(from, written, { ...looked, inner }).catch(() => null);
     return Boolean(file?.path) && pathKey(file.path, platform()) === pathKey(target.path, platform());
@@ -579,7 +589,8 @@ export function createBacklinks(deps) {
   /**
    * The sources of the folder that link to `target`: one of its own ({ fileId } or { path }, from the root) by every key, or another
    * folder's file ({ absPath, nativeId }) by its `a:` and `i:` keys. Starts the index (deps.ready first): { sources: [{ slug, mtime }],
-   * pending, partial } (pending: still read; partial: a file not read, keys past their limit).
+   * pending, partial, reading? } (pending: still read; partial: a file not read, keys past their limit, a folder of it not read, and
+   * `reading` while that is on its way: the runtime's `unread`).
    */
   async function linksTo(target = {}) {
     if (deps.loose || deps.single || closed || !store()) return { sources: [], pending: false, partial: false };
@@ -595,7 +606,7 @@ export function createBacklinks(deps) {
     } else {
       own = target.fileId ? store().recordOf(target.fileId) : null;
       const at = own ? own.path : typeof target.path === "string" ? target.path : null;
-      if (!at) return { sources: [], pending: busy(), partial: false };
+      if (!at) return { sources: [], pending: busy(), ...notWhole() };
       of(pathKey(at, platform()));
       if (target.nativeId) of(nativeKey(target.nativeId));
       if (vaultNow()) {
@@ -620,8 +631,12 @@ export function createBacklinks(deps) {
     }
     if (target.fileId) found.delete(target.fileId);
     const sourcesFound = [...found].map((slug) => ({ slug, mtime: stamps.get(slug) ?? 0 }));
-    return { sources: sourcesFound, pending: busy(), partial: unread.size + remote.size + skipped.size > 0 };
+    return { sources: sourcesFound, pending: busy(), ...notWhole() };
   }
+  const notWhole = () => {
+    const folder = deps.unread?.() ?? null;
+    return { partial: Boolean(folder) || unread.size + remote.size + skipped.size + cut.size > 0 || Boolean(store()?.light?.others), ...(folder === "reading" ? { reading: true } : {}) };
+  };
   /** Source `slug` as a row of the list ({ slug, folder, name, dir, format, mtime }), or null: no such source now. */
   function itemOf(slug, mtime = stamps.get(slug) ?? 0) {
     const record = store()?.recordOf(slug);
@@ -697,7 +712,8 @@ export function createBacklinks(deps) {
     }
     const pending = answers.some(({ answer }) => answer.pending);
     const partial = late || answers.some(({ answer }) => answer.partial);
-    return [200, { ok: true, count, items, more: count - items.length, pending, partial }];
+    const reading = answers.some(({ answer }) => answer.reading);
+    return [200, { ok: true, count, items, more: count - items.length, pending, partial, ...(reading ? { reading } : {}) }];
   }
 
   const api = {
@@ -730,8 +746,8 @@ export function createBacklinks(deps) {
         else return;
       }
     },
-    /** { sources, keys, entries, unread, remote, skipped, built, pending }: the tests' and the probe's. */
-    progress: () => ({ sources: stamps.size, keys: sources.size, entries: total, unread: unread.size, remote: remote.size, skipped: skipped.size, built, pending: busy() }),
+    /** { sources, keys, entries, unread, remote, skipped, cut, built, pending }: the tests' and the probe's. */
+    progress: () => ({ sources: stamps.size, keys: sources.size, entries: total, unread: unread.size, remote: remote.size, skipped: skipped.size, cut: cut.size, built, pending: busy() }),
     /** The documents' files read so far (the tests'). */
     get reads() { return reads; },
     /** The cache written now (the tests'). */

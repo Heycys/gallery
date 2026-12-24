@@ -52,7 +52,7 @@ export const newGrantId = (random) => `pv-${newFileId(random)}`;
 // Why `written` (a path as asked) is no path to grant, by its text alone, or null: Windows' network (\\server\share, //server) and
 // device paths (\\.\, \\?\) and a stream's (x.png:name) are never asked of the disk (a network path would make Windows reach a
 // server, and hand it the person's sign-in).
-function shapeRefusal(written, platform) {
+export function shapeRefusal(written, platform) {
   if (typeof written !== "string" || !written || written.length > PATH_MOST || written.includes("\0")) return "path";
   if (platform === "win32") {
     if (/^[\\/]{2}/.test(written)) return "network";
@@ -65,10 +65,11 @@ function shapeRefusal(written, platform) {
 /**
  * The grants of data folder `data` and their routes (above). `placeOf(target)`: the registered folder holding the real path `target`,
  * { folder (its project id), relative }, or null (./projects.mjs placeOfFile). `check(request)`: a POST's check ({ body } or { error:
- * [status, answer] }: the home's edits.check). `changed()`: the workbench told its sidebar changed. `platform`, `open`, `show`: the
+ * [status, answer] }: the home's edits.check). `changed()`: the workbench told its sidebar changed. `loose()`: the
+ * records of the files opened by themselves (the sidebar's 临时文件 lists them and the grants: ../shared/recent-files.mjs). `platform`, `open`, `show`: the
  * system's (the tests' own: an opener and a file manager that start nothing).
  */
-export function createPreviewGrants({ data = dataDirectory(), placeOf = () => null, check, changed = () => {}, platform = process.platform, open = openInEditor, show = reveal } = {}) {
+export function createPreviewGrants({ data = dataDirectory(), placeOf = () => null, check, changed = () => {}, loose = () => [], platform = process.platform, open = openInEditor, show = reveal } = {}) {
   let writing = Promise.resolve();
   // One change of the records at a time, on the records as they are then.
   const change = (work) => {
@@ -132,7 +133,7 @@ export function createPreviewGrants({ data = dataDirectory(), placeOf = () => nu
       return [...records.filter((record) => record !== known), granted].slice(-PREVIEWS_MOST);
     });
     // Opened by the user (each way here is: gallery open, the desktop app's): first in the sidebar's 临时文件.
-    await openedRecent(granted.id, { data }).catch(() => {});
+    await openedRecent(granted.id, { data, loose }).catch(() => {});
     changed();
     return [200, { ok: true, id: granted.id, file: granted.path, name: granted.name, kind: row.id }];
   }

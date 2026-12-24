@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { folderKey, folderStateDirectory, internalPlace, readFolders } from "../shared/folders.mjs";
+import { GALLERY_READ_LIMIT, folderKey, folderStateDirectory, internalPlace, readFolders } from "../shared/folders.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
 import { findPreviewServer } from "../shared/preview-server.mjs";
 import { folderProjectId } from "../shared/project-id.mjs";
@@ -10,7 +10,7 @@ import { projectBase } from "../shared/workspace-address.mjs";
 import { createDocumentLifecycle } from "./document-lifecycle.mjs";
 import { offlineDocumentService } from "./document-service.mjs";
 import { createDocumentStates } from "./document-states.mjs";
-import { evidenceAt, sharedFileRegistry } from "./file-registry.mjs";
+import { contentEvidence, evidenceAt, sharedFileRegistry } from "./file-registry.mjs";
 import { createFolderRuntime } from "./folder-runtime.mjs";
 import { formatOfFile } from "./html-detect.mjs";
 import { adoptLoose, looseRegistry, looseStateDirectory } from "./loose-files.mjs";
@@ -55,9 +55,17 @@ export function oneFileRegistry(files, folderId, relativePath) {
     load: () => files.load(),
     get: (id) => files.get(id),
     at: (id, relative) => (id === folderId && mine(relative) ? record() : null),
+    holds: (id, relative) => id === folderId && mine(relative) && record()?.state === "present",
+    leftBy: () => [],
+    // What is kept of the folder (whether it is a very large one: folder-light.mjs) is its own runtime's to settle.
+    noted: () => null,
+    note: async () => {},
     records: (id) => (id === folderId && record() ? [record()] : []),
     // No count of its structure: what reads it reads its one record each time (folder-store.mjs structure(), ② of the file tree).
     structure: () => null,
+    changedSince: () => null,
+    pathsSince: () => null,
+    ids: (id) => (id === folderId && record() ? [record().fileId] : []),
     register: (options) => (mine(options?.relativePath) ? files.register({ ...options, folderId }) : Promise.reject(Object.assign(new Error(`one file mounted: ${options?.relativePath}`), { code: "FENCE" }))),
     // The one file looked at (its evidence as it is now): present, or missing; nothing else of the shard.
     async reconcile(id, present, { statOf = async () => null } = {}) {
@@ -138,8 +146,8 @@ export async function takeLooseIn(entry, { files, states = null, file = null }) 
   return adoptLoose(files, { folderId: entry.id, root, inside, states });
 }
 
-/** The errors of a data folder this process may not write (an Agent's sandbox). */
-export const UNWRITABLE_CODES = Object.freeze(["EPERM", "EACCES", "EROFS"]);
+/** The errors of a data folder this process may not write (an Agent's sandbox), the files' records' own among them (./registry-db.mjs). */
+export const UNWRITABLE_CODES = Object.freeze(["EPERM", "EACCES", "EROFS", "READONLY"]);
 /** What a command says of it (one line, after 问题：…). */
 export const UNWRITABLE_SAID = (code) => `Gallery 的数据文件夹写不进（${code}，Agent 的沙盒常这样），这条命令要在那里记下这篇的状态，什么也没做：请用户放行 gallery 的写入，或者在 Gallery 的服务开着时再运行（那时由服务来写）`;
 
@@ -202,7 +210,9 @@ export async function mountFile(file, { data = dataDirectory(), documents = null
     record = files.at(folderId, relativePath);
   }
   if (!record && register) {
-    record = await files.register({ folderId, relativePath, evidence: await evidenceAt(target), format: await formatOfFile(target) });
+    // (An .html with its content: which Gallery document it is, where a folder taken off knew one at this path.)
+    const bytes = /\.html?$/i.test(target) && stat.size <= GALLERY_READ_LIMIT ? await fs.readFile(target).catch(() => null) : null;
+    record = await files.register({ folderId, relativePath, evidence: { ...(await evidenceAt(target)), ...(bytes ? contentEvidence(bytes, target) : {}) }, format: await formatOfFile(target), found: true });
     if (folderId === null && record.folderId !== null) record = files.at(null, target);
   }
   if (!record) return { refused: "unknown" };

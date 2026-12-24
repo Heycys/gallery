@@ -60,7 +60,7 @@ const tabsOf = (page) => page.evaluate(() => ({
   tabs: [...document.querySelectorAll(".topbar .doc-tab")].map((node) => ({
     key: node.dataset.key, name: node.querySelector(".doc-tab-name")?.textContent ?? "", active: node.getAttribute("aria-selected") === "true", missing: node.classList.contains("missing"),
   })),
-  frames: document.querySelectorAll("iframe.report-frame").length,
+  frames: document.querySelectorAll("iframe.report-frame:not([data-warm])").length,
   missingPage: document.querySelector(".tab-missing")?.textContent ?? null,
   hash: decodeURIComponent(location.hash),
 }));

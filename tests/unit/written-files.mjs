@@ -210,6 +210,21 @@ const shown = (doc, id) => {
   assert.equal(shown(doc, "block"), "/__gallery/edit/asset/demo/assets/a.png?v=333333333333", "the picture kept");
   assert.equal(shown(doc, "link"), "/~fp-abcdefghijklmnopqrstuvwxyz/__gallery/edit/file/demo/assets/a.png?v=444444444444");
   // A picture changed meanwhile (the editor showing it anew): what changed it says.
+  // A Markdown document's pictures (0.5.4), at its folder's picture route as its file writes them: the written file's own, one of its
+  // name found another way (an embed, "/…"); another document's, another file, a web address left.
+  {
+    const { window } = new JSDOM(`<!doctype html><main>${[
+      "/~fp-abc/__gallery/folder/file/demo?src=pics%2Fa%20b.png", "/~fp-abc/__gallery/folder/file/demo?src=a%20b.png&wiki=1", "/~fp-abc/__gallery/folder/file/demo?src=%2Fpics%2Fa%2520b.png&v=0123",
+      "/~fp-abc/__gallery/folder/file/demo?src=pics%2Fc%20(1).png", "/~fp-abc/__gallery/folder/file/other?src=pics%2Fa%20b.png", "https://example.com/pics/a b.png",
+    ].map((src) => `<img src="${src.replaceAll("&", "&amp;")}">`).join("")}</main>`, { url: "http://127.0.0.1/" });
+    const shown = () => [...window.document.images].map((img) => img.getAttribute("src").replace("/~fp-abc/__gallery/folder/file/", ""));
+    assert.equal(await swapFiles(window.document, { "pics/a b.png": "777777777777", "pics/c (1).png": "888888888888" }, { slug: "demo", load: () => true }), 4);
+    assert.deepEqual(shown(), ["demo?src=pics%2Fa%20b.png&v=777777777777", "demo?src=a%20b.png&wiki=1&v=777777777777", "demo?src=%2Fpics%2Fa%2520b.png&v=777777777777", "demo?src=pics%2Fc%20(1).png&v=888888888888", "other?src=pics%2Fa%20b.png", "https://example.com/pics/a b.png"]);
+    assert.equal(await swapFiles(window.document, { "old/a b.png": "999999999999", "pics/a b.png": "777777777777" }, { slug: "demo", load: () => true }), 1, "two of a name: each its own (the embed names neither)");
+    assert.deepEqual([shown()[0], shown()[2]], ["demo?src=pics%2Fa%20b.png&v=777777777777", "demo?src=%2Fpics%2Fa%2520b.png&v=777777777777"]);
+    window.close();
+  }
+
   const racing = swapFiles(doc, { "assets/b.png": "555555555555" }, { slug: "demo", load: async () => { await pause(10); return true; } });
   doc.getElementById("other").setAttribute("src", "/__gallery/edit/asset/demo/assets/c.png");
   await racing;
@@ -282,6 +297,49 @@ const loading = (win, ms = 0, asked = []) => {
   await pause(400);
   assert.equal(shown(doc, "block"), "/__gallery/edit/asset/demo/assets/a.png?v=333333333333", "the last stamp shown");
   assert.deepEqual(asked.map((url) => url.slice(-12)), ["222222222222", "333333333333"]);
+}
+// A Markdown page's pictures of one name in two folders, both written again one after the other (the review of 2026-12-23: each pass
+// matched them by their last name to the file it was told of alone, the watcher by every file heard of, so the two swapped each other's
+// stamps without end, the page's main thread at 82%): each its own stamp, once, and nothing after.
+{
+  const at = (src, more = "") => `/~fp-abc/__gallery/folder/file/demo?src=${encodeURIComponent(src)}${more}`;
+  const { win, doc, hear } = live(`<img id="light" src="${at("light/flow.png")}" alt=""><img id="dark" src="${at("./dark/flow.png")}" alt=""><img id="named" src="${at("flow.png", "&amp;wiki=1")}" alt=""><img id="else" src="${at("other/flow.png")}" alt="">`);
+  const asked = loading(win);
+  followFiles({ slug: "demo", win });
+  hear({ "light/flow.png": "aaaaaaaa1111" });
+  await pause(60);
+  assert.equal(shown(doc, "light"), at("light/flow.png", "&v=aaaaaaaa1111"));
+  hear({ "dark/flow.png": "bbbbbbbb2222" });
+  await pause(500);
+  assert.deepEqual([shown(doc, "light"), shown(doc, "dark"), shown(doc, "else")], [at("light/flow.png", "&v=aaaaaaaa1111"), at("./dark/flow.png", "&v=bbbbbbbb2222"), at("other/flow.png")], "each its own stamp, one no news was of left");
+  assert.equal(Number(doc.documentElement.getAttribute("data-ge-files-swapped")), 4, "each once; the embed by its name alone, which may find either, at each");
+  assert.equal(asked.length, 4, `as many pictures asked for (${asked.length})`);
+  // The embed: whichever of the two it finds, it is asked for anew when either is written again.
+  const before = shown(doc, "named");
+  hear({ "light/flow.png": "cccccccc3333" });
+  await pause(100);
+  assert.notEqual(shown(doc, "named"), before);
+  assert.deepEqual([shown(doc, "light"), shown(doc, "dark")], [at("light/flow.png", "&v=cccccccc3333"), at("./dark/flow.png", "&v=bbbbbbbb2222")]);
+}
+// Which file an address may show: the reference's own first; one read from the folder's root ("/…", a vault's path) the file whose way
+// from the document ends it; an embed one of its name or path wherever it is; any other name's, another folder's, never.
+{
+  const files = { "../pics/a.png": "111111111111", "b.png": "222222222222", "../files/deep/c.png": "333333333333", "a.png": "444444444444" };
+  const cases = [
+    ["../pics/a.png", "", "111111111111"], ["/pics/a.png", "", "111111111111444444444444"], ["x/../../pics/./a.png", "", "111111111111"], ["pics/a.png", "", "111111111111444444444444"],
+    ["/docs/b.png", "", "222222222222"], ["./b.png#x", "", "222222222222"], ["../other/b.png", "", null], ["a.png", "", "444444444444"], ["a.png", "&wiki=1", "444444444444"],
+    ["c.png", "", null], ["c.png", "&wiki=1", "333333333333"], ["deep/c.png", "&wiki=1", "333333333333"], ["shallow/c.png", "&wiki=1", null], ["C.PNG", "&wiki=1", "333333333333"],
+  ];
+  const { window } = new JSDOM("<!doctype html><main></main>", { url: "http://127.0.0.1/" });
+  for (const [src, wiki, stamp] of cases) {
+    const img = window.document.createElement("img");
+    const address = `/~fp-abc/__gallery/folder/file/demo?src=${encodeURIComponent(src)}${wiki}`;
+    img.setAttribute("src", address);
+    window.document.querySelector("main").replaceChildren(img);
+    await swapFiles(window.document, files, { slug: "demo", load: () => true });
+    assert.equal(img.getAttribute("src"), stamp ? `${address}&v=${stamp}` : address, `${src}${wiki}`);
+  }
+  window.close();
 }
 // The pages of a document: a link shown with its icon pasted back (a copy of a page of no editor, 演示视图's) is known by
 // its served address, named by its stamp or by none.

@@ -15,7 +15,8 @@
 // GALLERY_DESKTOP_TEST_QUIT=<file> quits once that file is there (closes every Gallery window, as their close buttons do, when it
 // says "close"); GALLERY_DESKTOP_TEST_MENU=<file> presses the menu item whose id that file says, once it is there and only when the
 // item is on (then takes the file away; the log says `test: menu <id>: …`), and GALLERY_DESKTOP_TEST_OPEN=<file> gives 文件 ›
-// 打开文件… the paths in that file (one a line) in place of the open dialog's (D5).
+// 打开文件… the paths in that file (one a line) in place of the open dialog's (D5). GALLERY_DESKTOP_TEST_FREE_MB=<n> stands for the
+// machine's free memory (spare.cjs), and GALLERY_DESKTOP_TEST_DRAWN=1 has the hidden windows draw as shown ones do, for what is timed.
 const started = Date.now();
 const fs = require("node:fs");
 const path = require("node:path");
@@ -97,12 +98,19 @@ function main() {
   const { described, filesIn, originOf, externalAllowed, frameOptions, pageMayOpen, trustedSender, workbenchAddress } = require("./rules.cjs");
   const { createServer } = require("./server.cjs");
   const { isPrintWindow } = require("./pdf.cjs");
-  const { MINI_FIRST, MOST_WINDOWS, OPENED_FILES, OPEN_EVERY, createLimiter, createRecent, kindOf, openedFilesOf, placeAtPoint, pointOf, routeOf } = require("./windows.cjs");
-  // The app's Gallery windows: never a hidden window printing a PDF (pdf.cjs).
-  const galleryWindows = () => BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed() && !isPrintWindow(window));
+  const { MINI_FIRST, MOST_WINDOWS, OPENED_FILES, OPEN_EVERY, createLimiter, createRecent, kindOf, openedFilesOf, openingAddress, placeAtPoint, pointOf, routeOf, startsSmall, waits, waitsAs } = require("./windows.cjs");
+  // The app's Gallery windows: never a hidden window printing a PDF (pdf.cjs), nor a window made ready (spare.cjs: the small window kept
+  // ready, `spare`, and the main window for a tab on its way out, `tabSpare`: no window of the person's until a file or the tab takes
+  // it), so that nothing here counts, lists, asks or keeps either.
+  let spare = null;
+  let tabSpare = null;
+  const isSpare = (window) => spare?.is(window) === true || tabSpare?.is(window) === true;
+  /** Both told what became of `window` (each heeds its own only). */
+  const tellSpares = (tell) => { for (const each of [spare, tabSpare]) if (each) tell(each); };
+  const galleryWindows = () => BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed() && !isPrintWindow(window) && !isSpare(window));
   const frontWindow = () => {
     const focused = BrowserWindow.getFocusedWindow();
-    return focused && !isPrintWindow(focused) ? focused : galleryWindows().at(-1) ?? null;
+    return focused && !isPrintWindow(focused) && !isSpare(focused) ? focused : galleryWindows().at(-1) ?? null;
   };
   // The windows' kinds (windows.cjs; docs/desktop.md "The small window"): "main", or "mini" for the small window where the system's
   // files go when 设置 says so. A window a page opens (window.open) is a main one. The order they were last used in, the most recent
@@ -151,7 +159,7 @@ function main() {
   // ---- 5. once ready ---------------------------------------------------------------------------------------------------------
   const { secure } = require("./security.cjs");
   const { buildMenu, PAGE_COMMANDS } = require("./menu.cjs");
-  const { createWindowState, makeWindow, offlinePage, settle, webPreferences } = require("./window.cjs");
+  const { background, createWindowState, drawUnseen, makeWindow, offlinePage, settle, webPreferences } = require("./window.cjs");
   const { wordsFor } = require("./words.cjs");
   // The window's title bar (titlebar.cjs; docs/desktop.md "The title bar"): the menu's keys and Alt on Windows, the buttons' colors,
   // the app's look the workbench's (kept in desktop.json for the next start).
@@ -161,6 +169,7 @@ function main() {
   let miniState = null; // the small window's place (window-mini.json): its own, never window.json
   // Where the files the system hands over open (设置's 「从资源管理器打开的文件」, desktop.json `openedFiles`: windows.cjs OPENED_FILES)
   let openedFiles = openedFilesOf(state.openedFiles);
+  let smallStart = null; // the id of the small window this start opened alone (startsSmall), until it is given a file
   let address = null; // the workbench's, from the last answer
   const targets = new Map(); // window id → the address it was to show when it got the offline page
   const listening = new Map(); // web contents id → the menu commands its page listens for
@@ -169,12 +178,12 @@ function main() {
   let stopping = false;
   // The windows' tabs kept across a restart (session.cjs, TB8; docs/desktop.md "Tabs kept across a restart").
   const { createSession, hashOf, MOST_BYTES: MOST_TABS_BYTES } = require("./session.cjs");
-  const { closedMains, forgetOnClose, windowsHolding } = require("./session.cjs");
+  const { closedMains, forgetOnClose, isHeld, windowsHolding } = require("./session.cjs");
   const kept = createSession({ file: files.session, log });
   const startHashes = new Map(); // window id → the #… it opens on (a window of the last start's: arrive)
   const handTabs = new Set(); // window ids whose next page gets the tabs kept for them (the app loaded it: a restart, the server back)
   const addressTakers = new Set(); // web contents ids whose page opens a file's address as a tab (onOpenAddress)
-  const waiting = new Map(); // window id → { urls, timer }: files' addresses for a page on its way, until it opens them as tabs
+  const waiting = new Map(); // window id → { urls, tab, timer }: files' addresses (and a tab's) for a page on its way, until it opens them as tabs
   let quitting = false; // a quit under way: a window that closes keeps its place in the session
   let installer;
   const requestedVersion = argv => argv.find(arg => typeof arg === "string" && /^--gallery-update=\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(arg))?.split("=")[1];
@@ -195,7 +204,7 @@ function main() {
   const closing = createClosing({
     app, BrowserWindow, ipcMain, dialog, trusted: (event) => askedBy(event), words: () => words, log, test, env,
     flushStorage: () => session.defaultSession.flushStorageData(),
-    onQuitCancelled: () => { stopOnQuit = false; quitting = false; installer?.cancel(); },
+    onQuitCancelled: () => { stopOnQuit = false; quitting = false; installer?.cancel(); spare?.soon(); },
     // A hidden window printing a PDF is never asked, nor waited for (pdf.cjs; endPrinting below).
     windows: galleryWindows,
   });
@@ -215,7 +224,7 @@ function main() {
   function openFiles(how = "command line") {
     if (!pendingFiles.length || !opener || !answered) return;
     log(`open: ${pendingFiles.length} file(s) to open (${how}): ${pendingFiles.join(", ")}`);
-    void opener.open(pendingFiles.splice(0), { window: null, how, find: true });
+    void opener.open(pendingFiles.splice(0), { window: null, how, find: true }).catch(() => {}).then(() => leaveSmallStart("none of the start's files opened"));
   }
   // The files the system hands over after the server's first answer (a second start's command line, Finder's open-file; before it,
   // they wait for it with the start's own, one batch: openFiles): gathered into batches as they come (open.cjs createBurst: Explorer
@@ -242,15 +251,20 @@ function main() {
   // gallery open's, `how` the way it came) goes where windows.cjs routeOf says: the window that holds it already (holdersOf), where its
   // page shows that tab, else the main window most recently used; with 设置's 「在独立小窗口打开」 the small window (the one that holds
   // it, else the small window, else a new one, the rest of the batch waiting for its page), never a main window.
-  function showAddress(url, target, { fileId = null, find = false, how = null } = {}) {
+  function showAddress(url, target, { fileId = null, find = false, how = null, tab = false } = {}) {
     if (originOf(url) !== serverOrigin()) return;
     let window = null;
     let holder = false;
     if (find && !target) {
       const route = routeOf({ how, way: openedFiles, holding: holdersOf(fileId), mains: windowsOf("main").map((each) => each.id), minis: windowsOf("mini").map((each) => each.id) });
       if (route.create === "mini") {
+        const ready = takeSpare(url);
+        if (ready) return log(`open: window ${ready.id}: the small window kept ready takes it (${how})`);
         const made = openWindowSafely(url, { kind: "mini" });
-        if (made) markLoading(made);
+        if (made) {
+          markLoading(made);
+          bringForward(made); // at once, before its workbench has painted: the window on its way is seen
+        }
         log(`open: ${made ? `window ${made.id}: a small window made for it` : "no small window made"} (${how})`);
         return;
       }
@@ -267,6 +281,7 @@ function main() {
       openWindowSafely(url);
       return;
     }
+    if (window.id === smallStart) smallStart = null; // the small window this start opened alone has its file
     const contents = window.webContents;
     if (addressTakers.has(contents.id)) {
       contents.send("desktop:open-address", url);
@@ -281,20 +296,185 @@ function main() {
       markLoading(window);
       log(`open: window ${window.id}: its page does not listen: the address loaded${holder ? " (the window that holds it)" : ""}`);
     } else {
-      const held = waiting.get(window.id) ?? { urls: [], timer: null };
-      held.urls.push(url);
-      clearTimeout(held.timer);
-      held.timer = setTimeout(() => {
-        waiting.delete(window.id);
-        log(`open: window ${window.id}: its page took no address as a tab: ${held.urls.length} in window(s) of their own`);
-        for (const each of held.urls) showAddress(each, "new");
-      }, ADDRESS_WAIT);
-      waiting.set(window.id, held);
+      const held = holdFor(window);
+      if (tab) held.tab = url;
+      else {
+        held.urls.push(url);
+        clearTimeout(held.timer);
+        held.timer = setTimeout(() => {
+          const urls = held.urls.splice(0);
+          if (!held.tab) waiting.delete(window.id);
+          log(`open: window ${window.id}: its page took no address as a tab: ${urls.length} in window(s) of their own`);
+          for (const each of urls) showAddress(each, "new");
+        }, ADDRESS_WAIT);
+      }
     }
-    if (!test) {
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.focus();
+    bringForward(window);
+  }
+  // When a window first came on the screen (while testing: when it would have), in the log: what is timed from (desktop/tests/tab-out-speed.mjs).
+  const onScreen = new Set(); // window ids
+  function noteShown(window) {
+    if (onScreen.has(window.id)) return;
+    onScreen.add(window.id);
+    log(`window ${window.id}: on the screen`);
+  }
+  // A window shown in front of the others (never while testing: GALLERY_DESKTOP_SHOW=1 shows it where it is); not one that waits for its
+  // document to be drawn (unseen, below: it is shown as it is).
+  function bringForward(window) {
+    if (window.isDestroyed() || unseen.has(window.id)) return;
+    noteShown(window);
+    if (test) return showTesting ? window.showInactive() : undefined;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  }
+
+  // ---- the small window kept ready (spare.cjs; docs/desktop.md "The small window kept ready") --------------------------------------
+  // A file taken by it: it becomes the small window, where window-mini.json says now (the screen the pointer is on, the first time),
+  // its page given the address, and it is shown once the document is drawn (desktop:window-shows), SHOW_WITHIN at most: before that
+  // it would show an empty workbench. A small window that was left maximized is shown at once and maximized (which shows a window),
+  // its document drawn at that size. Returns the window, or null when none is ready (a small window is then made as before).
+  const SHOW_WITHIN = 1000;
+  const drawnInTests = test && env.GALLERY_DESKTOP_TEST_DRAWN === "1"; // manage
+  const unseen = new Map(); // window id → { timer, since, rest }: taken, shown once its document is drawn (rest: it draws as if shown until then)
+  function takeSpare(url) {
+    const window = spare?.take(server.identity());
+    if (!window) return null;
+    if (!addressTakers.has(window.webContents.id)) { // it said it stands ready, and listens no more: not to be given anything
+      window.destroy();
+      return null;
+    }
+    try {
+      return giveSpare(window, url);
+    } catch (error) { // the file is not lost with it: a window is made for it
+      log(`spare: window ${window.id} not given: ${error.stack ?? error}`);
+      window.destroy();
+      return null;
+    }
+  }
+  function giveSpare(window, url) {
+    const placed = miniState.place(0);
+    settle(window, placed);
+    window.setBackgroundColor(background());
+    log(`window ${window.id}: the small window, at ${placed.x},${placed.y} ${placed.width}x${placed.height}${placed.maximized ? ", maximized" : ""}${placed.fullScreen ? ", full screen" : ""}`);
+    adopt(window, placed);
+    if (placed.maximized || placed.fullScreen) {
+      if (placed.maximized) window.maximize();
+      if (placed.fullScreen) window.setFullScreen(true);
+      bringForward(window);
+    } else unseen.set(window.id, { since: Date.now(), rest: drawUnseen(window), timer: setTimeout(() => reveal(window, "its document not drawn yet"), SHOW_WITHIN) });
+    window.webContents.send("desktop:open-address", url);
+    spare.soon();
+    return window;
+  }
+  function reveal(window, why) {
+    const held = unseen.get(window.id);
+    if (!held) return;
+    clearTimeout(held.timer);
+    held.rest();
+    unseen.delete(window.id);
+    if (window.isDestroyed()) return;
+    log(`window ${window.id}: shown ${Date.now() - held.since} ms after it was taken: ${why}`);
+    bringForward(window);
+    if (drawnInTests) drawUnseen(window);
+  }
+  // ---- the main window made ready for a tab (spare.cjs; docs/desktop.md "The main window made ready for a tab") ---------------------
+  // A page says a tab is on its way out of its window (desktop:ready-window: dragged to the window's edge, or its menu open): a main
+  // window is made then, where nobody sees it, on the address the page gives (the tab's, saying that it waits: windows.cjs waits), and
+  // the tab let go gets it (desktop:open-window), at the point it was let go at and on the screen at once, whether its workbench is
+  // there yet or not. The tab back in its window, Esc, or the menu closed: it is let go of LINGER ms later (a tab that goes in and out
+  // again finds it still there), and after ASKED_FOR in any case. With no tab on its way out there is none.
+  const LINGER = 5000;
+  const ASKED_FOR = 60_000;
+  let asking = null; // { id: the web contents that asked, address: what its window loads, until: when it counts no more }
+  function readyWindow(id, url) {
+    if (url) {
+      if (galleryWindows().length >= MOST_WINDOWS) return;
+      asking = { id, address: url, until: Date.now() + ASKED_FOR };
+      // One still there of a moment ago goes to the new address: only once its page is there, or its process would be started anew
+      const window = tabSpare?.window();
+      if (window && !window.isDestroyed() && originOf(window.webContents.mainFrame?.url ?? "") && window.webContents.getURL() !== url) {
+        tabSpare.unready(window);
+        loadOver(window, url);
+      }
+      tabSpare?.soon();
+    } else if (asking?.id === id) {
+      asking.until = Math.min(asking.until, Date.now() + LINGER);
+      tabSpare?.soon(LINGER);
+    }
+  }
+  // A window made ready sent to another address, over a page that listens. That page is there until the next one is (10 to 50 ms, more on
+  // a busy machine), and what it was given meanwhile would go with it: the tab nowhere, its window empty. From here on the window counts
+  // as one whose page is on its way: what the old page still says is not heard (desktop:open-address-listen), and the tab's address waits
+  // for the next one. Until that one is there (did-navigate, known by what its address waits as: a page of a moment before may still
+  // arrive), or the load ends otherwise.
+  const comingTo = new Map(); // web contents id → the address on its way
+  function loadOver(window, url) {
+    const id = window.webContents.id;
+    comingTo.set(id, url);
+    addressTakers.delete(id);
+    const over = () => { if (comingTo.get(id) === url) comingTo.delete(id); };
+    window.loadURL(url).then(over, over);
+  }
+  // The address a window made ready was given, until its page has opened it (its address then says no more that it waits). A page may be
+  // loaded again before that (F5 on a window just shown, its list of files not read yet): the address went with the page, and the next one
+  // is given it again (did-navigate), or the window would stay empty, F5 after F5.
+  const tabGiven = new Map(); // window id → the address
+  // An address waits for the window's page to listen (desktop:open-address-listen). A tab's (`tab`) waits however long the page takes: the
+  // window is there for it; the others (files) as showAddress says.
+  function holdFor(window) {
+    const held = waiting.get(window.id) ?? { urls: [], tab: null, timer: null };
+    waiting.set(window.id, held);
+    return held;
+  }
+  // The window made for it: the small window kept ready when there is one (the setting is on), which is a main window from here on
+  // (the preload asks for its kind anew as its page loads): its process runs already, and the workbench loads in a fifth of a second.
+  // Another small one is kept ready once it is quiet again. Else a window of its own, of the size it will have (window.json's). It draws
+  // as a shown one does all along: what it holds is drawn by the time it is shown (its first picture took 0.2 s of the tab's wait).
+  let restTabWindow = () => {};
+  // Until a tab is let go into it, it is silent: a tab's menu opened alone loads the tab's page there, and a web page may play as it comes.
+  function soundOf(window, on) {
+    window.webContents.setAudioMuted(!on);
+    log(`tab window: window ${window.id}: sound ${window.webContents.isAudioMuted() ? "off" : "on"}`);
+  }
+  function makeTabWindow() {
+    const placed = { ...windowState.place(0), maximized: false, fullScreen: false };
+    const small = spare?.ready() ? spare.take(server.identity()) : null;
+    if (small) {
+      kinds.set(small.id, "main");
+      log(`tab window: window ${small.id}, the small window kept ready, is made a main one`);
+      settle(small, placed);
+      soundOf(small, false);
+      loadOver(small, asking.address);
+    }
+    const window = small ?? openWindowSafely(asking.address, { ready: true, placed });
+    if (!small) soundOf(window, false); // (its page is still to be asked for)
+    restTabWindow = drawUnseen(window);
+    return window;
+  }
+  // The window for a tab let go: the one made ready, shown at `placed` and given `url`; null when there is none (one is made then).
+  // A page that listens takes the address as a tab, as a file's is taken; one whose workbench is on its way is given it once it
+  // listens (waiting). The address is never loaded over the one on its way: that would start the window's process anew (1.3 s, measured).
+  function takeTabSpare(url, placed) {
+    asking = null; // with none made yet too: the tab gets a window of its own, and none is made after it
+    const window = tabSpare?.take(server.identity(), { early: true });
+    if (!window) return null;
+    if (!drawnInTests) restTabWindow();
+    try {
+      settle(window, placed);
+      settle(window, placed); // again: a window moved to a screen of another scale takes its size at the first (nothing when it is there)
+      window.setBackgroundColor(background());
+      log(`window ${window.id}: at ${placed.x},${placed.y} ${placed.width}x${placed.height}`);
+      adopt(window, placed);
+      soundOf(window, true);
+      if (!addressTakers.has(window.webContents.id)) markLoading(window);
+      tabGiven.set(window.id, url);
+      showAddress(url, window, { tab: true });
+      return window;
+    } catch (error) { // the tab is not lost with it: a window is made for it
+      log(`tab window: window ${window.id} not given: ${error.stack ?? error}`);
+      window.destroy();
+      return null;
     }
   }
   // A window whose workbench is on its way (loading a page of the server's: a reload, a start's page, one an address was loaded into):
@@ -354,15 +534,26 @@ function main() {
   }
   // A main window in front: the one most recently used, else the session's opened again, else a new one (a second start with no file,
   // macOS's Dock icon: only small windows open, or none).
+  // The last start's windows held by a start that opened the small window alone come first (session.cjs hold): the person asks for
+  // Gallery, and has not seen them yet, a main window opened from the small one meanwhile notwithstanding.
   function showMain() {
-    const window = frontMain() ?? restoreMains() ?? openWindowSafely(address);
-    if (!window || test) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+    const held = kept.windows().some(([id]) => isHeld(id)) ? restoreMains() : null;
+    const window = held ?? frontMain() ?? restoreMains() ?? openWindowSafely(address);
+    if (window) bringForward(window);
+  }
+  // The small window a start opened alone (startsSmall) that got no file (none of them could be opened, the server did not start): the
+  // main windows open after all, as a start with no file opens them, and it goes.
+  function leaveSmallStart(why) {
+    const window = smallStart === null ? null : BrowserWindow.fromId(smallStart);
+    smallStart = null;
+    if (!window || window.isDestroyed() || quitting) return;
+    log(`window ${window.id}: ${why}: the main window opened in the small one's place`);
+    showMain();
+    window.destroy();
   }
   // What was not opened, one line each, in one message (a dialog nobody sees while testing: logged).
   function tellNotOpened(lines, target) {
+    leaveSmallStart("nothing of the start's to show in it"); // before the message, whose window it would be
     const parent = target && target !== "new" && !target.isDestroyed() ? target : frontWindow();
     log(`open: said: ${lines.join(" | ")}`);
     message({ type: "warning", message: words.notOpened, detail: lines.join("\n") }, parent);
@@ -391,19 +582,20 @@ function main() {
 
   // A window, the first or one a page opened: shown once painted (never while testing), its failed loads turned into the offline page.
   // Its place kept in its kind's file (window.json, the small window's window-mini.json); in front of the others (recent) until another
-  // is used. A main window made anew forgets the main window the session kept closed (forgetClosedMains).
-  function manage(window, placed = null) {
+  // is used. A main window made anew forgets the main window the session kept closed (forgetClosedMains). `ready`: the small window
+  // kept ready, managed as the others but for what makes it the person's (adopt), which comes as a file takes it.
+  function manage(window, placed = null, { ready: keptReady = false } = {}) {
     const place = placed ?? popupPlace;
     if (!placed && popupPlace) settle(window, popupPlace);
     popupPlace = null;
     const kind = kindOfWindow(window);
     kinds.set(window.id, kind);
-    (kind === "mini" ? miniState : windowState).follow(window, place);
-    recent.add(window.id);
-    if (kind === "main" && !restoring) forgetClosedMains(window.id);
-    window.once("ready-to-show", () => {
+    // (while testing, GALLERY_DESKTOP_TEST_DRAWN=1: the hidden windows draw as shown ones do, for what is timed: window.cjs drawUnseen)
+    if (drawnInTests && !keptReady) drawUnseen(window);
+    if (!keptReady) window.once("ready-to-show", () => {
       if (!shown) log(`window ${window.id}: painted`);
       shown = true;
+      noteShown(window);
       if (!test) window.show();
       else if (showTesting) window.showInactive();
     });
@@ -422,6 +614,10 @@ function main() {
       shownBefore = url;
       if (listening.delete(id)) refreshMenu();
       addressTakers.delete(id);
+      if (comingTo.has(id) && waitsAs(comingTo.get(id)) === waitsAs(url)) comingTo.delete(id);
+      if (!waits(url)) tabGiven.delete(window.id);
+      else if (tabGiven.has(window.id)) holdFor(window).tab = tabGiven.get(window.id);
+      tellSpares((each) => each.unready(window));
       // The workbench arrived from about:blank (the window opened while the server answered) or from the offline page: neither stays
       // in the window's history, so that the mouse's back button or history.back() never takes the window back to them (a blank
       // page with no workbench, which 重新载入 only reloads). Only at that arrival: what the workbench later adds to its history stays.
@@ -431,6 +627,7 @@ function main() {
         log(`window ${window.id}: the workbench arrived, its history before it cleared (${contents.navigationHistory.length()} left)`);
       }
     });
+    contents.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame && !waits(url)) tabGiven.delete(window.id); });
     contents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
       if (!isMainFrame || code === -3) return; // -3: a load another one replaced, or one the app kept from happening
       if (listening.delete(id)) refreshMenu(); // Chromium's error page in the page's place
@@ -438,8 +635,11 @@ function main() {
       failed = true;
       unmarkLoading(window.id);
       log(`window ${window.id}: ${described(url)} did not load (${code} ${description})`);
-      showOffline(window, url, `${description} (${code})`);
+      if (isSpare(window)) return setImmediate(() => tellSpares((each) => each.failed(window, "its page did not load")));
+      showOffline(window, openingAddress(url), `${description} (${code})`);
     });
+    // The small window kept ready is made once the person's windows have stood still a while: their documents come first
+    contents.on("did-stop-loading", () => { if (!isSpare(window)) spare?.soon(); });
     contents.on("did-finish-load", async () => {
       const url = contents.getURL();
       if (failed || !serverOrigin() || originOf(url) !== serverOrigin()) return;
@@ -452,22 +652,48 @@ function main() {
       void titleBar.loaded(window, frame === "true" || bridge !== "object", () => !contents.isDestroyed() && contents.getURL() === url);
       if (env.GALLERY_DESKTOP_QUIT_AFTER_LOAD === "1") setTimeout(() => app.quit(), 500);
     });
-    closing.follow(window);
+    contents.on("render-process-gone", () => setImmediate(() => {
+      tellSpares((each) => each.failed(window, "its page crashed"));
+      reveal(window, "its page crashed"); // taken, and gone before its document was drawn: seen, as any window whose page crashed is
+    }));
     titleBar.follow(window);
     contents.on("destroyed", () => {
       offlineShown.delete(id);
       addressTakers.delete(id);
+      comingTo.delete(id);
       if (listening.delete(id)) refreshMenu();
     });
     window.on("closed", () => {
       targets.delete(window.id);
+      onScreen.delete(window.id);
+      tabGiven.delete(window.id);
       unmarkLoading(window.id);
       recent.remove(window.id);
       opening.forget(id);
-      if (!galleryWindows().length) setImmediate(() => endPrinting("no Gallery window is left"));
+      readyWindow(id, null); // the page that asked for one went with its window
+      clearTimeout(unseen.get(window.id)?.timer);
+      unseen.get(window.id)?.rest();
+      unseen.delete(window.id);
+      tellSpares((each) => each.gone(window));
+      if (!galleryWindows().length) setImmediate(() => {
+        endPrinting("no Gallery window is left");
+        if (!galleryWindows().length) tellSpares((each) => each.drop("no Gallery window is left")); // the app quits with its last window (window-all-closed)
+      });
+      else spare?.soon();
     });
-    followSession(window, kind);
+    if (!keptReady) adopt(window, place);
     window.on("closed", () => kinds.delete(window.id));
+  }
+  // What makes `window` one of the person's: its place kept as it moves (`place`, where it opened), in front of the others, asked
+  // before it closes, in the session. A window made for the person as it is made; the one kept ready as a file takes it.
+  function adopt(window, place) {
+    const kind = kindOfWindow(window);
+    (kind === "mini" ? miniState : windowState).follow(window, place);
+    recent.add(window.id);
+    if (kind === "main" && !restoring) forgetClosedMains(window.id);
+    closing.follow(window);
+    followSession(window, kind);
+    spare?.soon();
   }
   // A main window made anew (not one of the session's opened again) while the session keeps one that is closed (the last main window
   // closed while a small window stayed open: forgetOnClose): that one is forgotten, as a window closed beside another always was, so
@@ -475,7 +701,8 @@ function main() {
   function forgetClosedMains(except) {
     const open = new Set(galleryWindows().map((each) => each.id));
     open.add(except);
-    const gone = closedMains(kept.windows(), open);
+    // Never the last start's that this one held: the person did not close them (session.cjs hold)
+    const gone = closedMains(kept.windows(), open).filter(([id]) => !isHeld(id));
     for (const [id] of gone) kept.drop(id);
     if (gone.length) log(`session: ${gone.length} closed main window(s) forgotten: window ${except}, a main window, was made`);
   }
@@ -496,6 +723,7 @@ function main() {
       const hash = hashOf(contents.getURL(), serverOrigin());
       if (hash || kept.has(id)) kept.put(id, { ...(hash ? { hash } : {}), place: placeNow(window), kind });
     };
+    if (kind === "mini") kept.put(id, { place: placeNow(window), kind }); // its kind first, whatever its page hands in: never written
     let timer = null;
     const soon = () => {
       clearTimeout(timer);
@@ -589,12 +817,12 @@ function main() {
 
   // A window, made where window.json says (the small window: window-mini.json); when that fails (a file no window can be made of), made
   // where a first one goes.
-  function openWindowSafely(url, { at = null, placed = null, kind = "main" } = {}) {
+  function openWindowSafely(url, { at = null, placed = null, kind = "main", ready: keptReady = false } = {}) {
     try {
-      return openWindow(url, { at, placed, kind });
+      return openWindow(url, { at, placed, kind, keptReady });
     } catch (error) {
       log(`window: not made where ${kind === "mini" ? "window-mini.json" : "window.json"} says, made where a first one goes:`, error);
-      return openWindow(url, { fresh: true, kind });
+      return openWindow(url, { fresh: true, kind, keptReady });
     }
   }
 
@@ -603,14 +831,16 @@ function main() {
   // 880 by 760 on the screen the pointer is on). A main window opened beside others goes 24 down and right of window.json's place, but
   // not one of the session's opened again (restoring): the main window kept while the small window stayed open came back 24 off and
   // never maximized, a little further each time (the review of 052-desktop-windows).
-  function openWindow(url, { fresh = false, at = null, placed: given = null, kind = "main" } = {}) {
+  // `keptReady`: a window made ready (spare.cjs), shown by nothing here.
+  function openWindow(url, { fresh = false, at = null, placed: given = null, kind = "main", keptReady = false } = {}) {
     const mini = kind === "mini";
     const state = mini ? miniState : windowState;
     const placed = given && !fresh ? given : at && !fresh ? state.placeAt(at) : state.place(!mini && !restoring && galleryWindows().length ? 24 : 0, { fresh });
-    const window = makeWindow({ placed, version, test, show: showTesting, log, kind });
+    const window = makeWindow({ placed, version, test, show: showTesting, log, kind, unseen: keptReady });
     kinds.set(window.id, kindOf(kind));
-    log(`window ${window.id}: ${mini ? "the small window, " : ""}at ${placed.x},${placed.y} ${placed.width}x${placed.height}${placed.maximized ? ", maximized" : ""}${placed.fullScreen ? ", full screen" : ""}`);
-    manage(window, placed);
+    if (keptReady) log(`${mini ? "spare" : "tab window"}: window ${window.id} made, nobody's until a ${mini ? "file" : "tab"} takes it`);
+    else log(`window ${window.id}: ${mini ? "the small window, " : ""}at ${placed.x},${placed.y} ${placed.width}x${placed.height}${placed.maximized ? ", maximized" : ""}${placed.fullScreen ? ", full screen" : ""}`);
+    manage(window, placed, { ready: keptReady });
     if (url) window.loadURL(url).catch(() => {}); // a failure is did-fail-load's
     else {
       // Start the renderer in parallel with the server. Once its address is
@@ -633,7 +863,11 @@ function main() {
   // The server's answer, given to the windows: the first opens on it; the others come back to it (after the offline page, or
   // on its new port).
   async function arrive(answer) {
-    const windows = galleryWindows();
+    if (!answer.ok) leaveSmallStart("the service did not start");
+    // What is ready came from the server as it was: another is made of the one that answers now (a tab's when one is asked for again)
+    tellSpares((each) => { each.drop("the service was started or found again"); each.reset(); });
+    spare?.soon();
+    const windows = galleryWindows().filter((window) => window.id !== smallStart); // that one loads its file's address (showAddress)
     if (!answer.ok) {
       for (const window of windows) showOffline(window, targets.get(window.id) ?? window.webContents.getURL() ?? address ?? "", answer.message);
       return;
@@ -740,7 +974,7 @@ function main() {
   ipcMain.on("desktop:save-tabs", (event, text) => {
     if (!askedBy(event) || typeof text !== "string" || Buffer.byteLength(text, "utf8") > MOST_TABS_BYTES) return;
     const window = BrowserWindow.fromWebContents(event.sender);
-    if (!window || isPrintWindow(window)) return;
+    if (!window || isPrintWindow(window) || isSpare(window)) return;
     let tabs = null;
     try {
       tabs = JSON.parse(text);
@@ -763,6 +997,7 @@ function main() {
       addressTakers.delete(id);
       return;
     }
+    if (comingTo.has(id)) return; // a page on its way out (loadOver): the next one listens for itself
     addressTakers.add(id);
     // What waited for this page (files opened while it was on its way): now, as tabs
     const window = BrowserWindow.fromWebContents(event.sender);
@@ -771,8 +1006,18 @@ function main() {
     if (!held) return;
     clearTimeout(held.timer);
     waiting.delete(window.id);
-    for (const url of held.urls) if (originOf(url) === serverOrigin()) event.sender.send("desktop:open-address", url);
-    log(`open: window ${window.id}: its page opens the ${held.urls.length} address(es) that waited in tabs`);
+    const urls = [...(held.tab ? [held.tab] : []), ...held.urls];
+    for (const url of urls) if (originOf(url) === serverOrigin()) event.sender.send("desktop:open-address", url);
+    log(`open: window ${window.id}: its page opens the ${urls.length} address(es) that waited in tabs`);
+  });
+  // What a window's page shows (the preload's windowShows): one made ready stands with no document, listening; the small window a file
+  // took has its document drawn. Said by any other window, nothing.
+  ipcMain.on("desktop:window-shows", (event, what) => {
+    if (!askedBy(event)) return;
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return;
+    if (what === "nothing" && addressTakers.has(event.sender.id)) tellSpares((each) => each.said(window, what));
+    if (what === "document") reveal(window, "its document drawn");
   });
   ipcMain.on("desktop:listen", (event, command, on) => {
     if (!askedBy(event) || !PAGE_COMMANDS.includes(command)) return;
@@ -781,7 +1026,8 @@ function main() {
     if (on) heard.add(command);
     else heard.delete(command);
     listening.set(id, heard);
-    if (on && command === "check-updates") offerUpdate(BrowserWindow.fromWebContents(event.sender));
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (on && command === "check-updates" && !isSpare(window)) offerUpdate(window);
     refreshMenu();
   });
   // ---- 0.5.2: the small window, a tab moved to another window (windows.cjs; docs/desktop.md "The small window") -------------------
@@ -802,10 +1048,26 @@ function main() {
     }
     return true;
   };
+  // The kind of the window a page is in, asked by the preload of a window made as the small one (it may be a main one by now: makeTabWindow).
+  ipcMain.on("desktop:window-kind", (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    event.returnValue = window ? kindOfWindow(window) : "main";
+  });
+  // readyWindow(address): a tab of the page is on its way out of its window (the address its window waits on), or no longer (nothing).
+  ipcMain.on("desktop:ready-window", (event, asked) => {
+    if (!askedBy(event)) return;
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || isPrintWindow(window) || isSpare(window)) return;
+    if (!asked) return readyWindow(event.sender.id, null);
+    const url = pageAddress(asked, "readyWindow");
+    if (url && waits(url)) readyWindow(event.sender.id, url);
+  });
   // openWindow(address, at): a main window of its own on the address, made by the app (never window.open: no opener, nothing of the
   // page's session storage copied, the editor's crash buffer's slot among it: the spec's 03 §4), not given the tabs of any (takeTabs:
   // null, the address's one tab). `at` (the page's screenX and screenY: a tab let go there) times the page's zoom is the screen's
-  // point it opens at, on a screen whatever the point (windows.cjs placeAtPoint); without it, as a window a page opens (24 down and right).
+  // point it opens at, on a screen whatever the point (windows.cjs placeAtPoint); without it, as a window a page opens (24 down and
+  // right). The one made ready for a tab when there is one (takeTabSpare); either way it is on the screen at once, before its workbench
+  // has painted.
   ipcMain.handle("desktop:open-window", (event, asked, at) => {
     if (!askedBy(event)) return false;
     const url = pageAddress(asked, "openWindow");
@@ -817,8 +1079,10 @@ function main() {
     const point = pointOf(at, event.sender.getZoomFactor());
     const size = windowState.place(0);
     const placed = (point && placeAtPoint(point, size, screen.getAllDisplays().map((display) => display.workArea))) || windowState.place(24);
-    const window = openWindowSafely(url, { placed });
-    log(`window: openWindow: ${window ? `window ${window.id}` : "no window"}${point ? ` at the point ${point.x},${point.y}` : ""}`);
+    const ready = takeTabSpare(url, placed);
+    const window = ready ?? openWindowSafely(url, { placed });
+    if (!ready && window) bringForward(window);
+    log(`window: openWindow: ${window ? `window ${window.id}` : "no window"}${point ? ` at the point ${point.x},${point.y}` : ""}${ready ? ", made ready" : ""}`);
     return Boolean(window);
   });
   // toMainWindow(address): the address in the main window (mainWindowFor: the one most recently used, else the session's opened
@@ -846,6 +1110,10 @@ function main() {
     openedFiles = way;
     writeJson(files.state, { ...(readJson(files.state) ?? {}), openedFiles: way });
     log(`window: the files the system hands over open in ${way === "mini" ? "the small window" : "a tab of the main window"}`);
+    if (way === "mini") {
+      spare.reset();
+      spare.soon();
+    } else spare.drop("the files open in the main window again");
     return true;
   });
 
@@ -971,6 +1239,32 @@ function main() {
     miniState = createWindowState(files.miniWindow, log, { first: MINI_FIRST, home: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea });
     opener = require("./open.cjs").createOpener({ server, serverOrigin, show: showAddress, tell: tellNotOpened, words, log });
     secure({ serverOrigin, external, newWindow, opened: manage, test, log });
+    const { createSpare } = require("./spare.cjs");
+    const sparing = {
+      log,
+      // (while testing, GALLERY_DESKTOP_TEST_FREE_MB stands for the machine's free memory: what else runs on it decides nothing)
+      ...(test && env.GALLERY_DESKTOP_TEST_FREE_MB ? { freeMemory: () => Number(env.GALLERY_DESKTOP_TEST_FREE_MB) * 1024 ** 2 } : {}),
+      // The server the windows are on, when it answers now as its announcement says (nothing started)
+      identity: async () => {
+        const running = await server.found();
+        return running?.ok && originOf(running.address) === serverOrigin() ? server.identity() : null;
+      },
+    };
+    spare = createSpare({
+      ...sparing,
+      make: () => openWindowSafely(address, { kind: "mini", ready: true }),
+      wanted: () => openedFiles === "mini" && answered && !quitting && Boolean(serverOrigin()) && galleryWindows().length > 0,
+      busy: () => galleryWindows().some((window) => window.webContents.isLoading() || unseen.has(window.id)),
+    });
+    // The main window for a tab on its way out: made at once when a page says so, whatever else loads
+    tabSpare = createSpare({
+      ...sparing,
+      name: "tab window",
+      after: 0,
+      again: 10_000,
+      make: makeTabWindow,
+      wanted: () => asking !== null && Date.now() < asking.until && answered && !quitting && Boolean(serverOrigin()) && galleryWindows().length > 0 && galleryWindows().length < MOST_WINDOWS,
+    });
     // 检查更新… asks the app (desktop/main/updates.cjs, D4): GitHub through Electron's net (the system's proxy), the app's version.
     const mac = process.platform === "darwin";
     const enabled = app.isPackaged && !test && !env.GALLERY_UPDATE_FEED &&
@@ -999,8 +1293,17 @@ function main() {
     closing.keepStorage();
     refreshMenu();
     log("ready");
-    // The windows of the last start (session.json; a file that is no session: none), else one window
-    if (!restoreWindows(kept.read()).length) openWindowSafely(null);
+    // The windows of the last start (session.json; a file that is no session: none), else one window. Files handed over for the small
+    // window with Gallery not running: that window alone (0.5.4), the last start's held for the person's asking for Gallery
+    // (showMain, the small window's back arrow) or for the next start.
+    const last = kept.read();
+    const alone = startsSmall({ files: pendingFiles.length, way: openedFiles }) ? openWindowSafely(null, { kind: "mini" }) : null;
+    if (alone) {
+      smallStart = alone.id;
+      kept.hold(last);
+      bringForward(alone);
+      log(`window ${alone.id}: the small window alone, for ${pendingFiles.length} file(s): ${last.length} window(s) of the last start held`);
+    } else if (!restoreWindows(last).length) openWindowSafely(null);
     if (askMove) {
       const moved = await askToMove();
       if (moved) return;

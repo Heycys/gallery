@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { verdict } from "../formats/gallery-html/index.mjs";
 import { said, saying } from "../shared/i18n/index.mjs";
-import { PAGE, UNDO_FOR, barePictures, itemOf } from "./document-lifecycle.mjs";
+import { goneSync, mayBeThereSync } from "../shared/there.mjs";
+import { PAGE, UNDO_FOR, barePictures, itemOf, unseenOf } from "./document-lifecycle.mjs";
 import { BATCHES_KEPT, BATCH_MOST } from "./folder-batch.mjs";
 import { referencesTo, relinkHtml } from "./folder-relink.mjs";
+import { eachText } from "./texts-read.mjs";
 
 // A column's selection moved into another column at once (batch-across; docs/folders.md "Batch operations", "Into another
 // column"): what ./folder-batch.mjs is for a move in one column, for two. One for the server (./projects.mjs makes it and wires
@@ -74,30 +75,29 @@ export function carriedBy(moves, key) {
  * names). A link that leads nowhere already is none, nor one inside a folder that moves whole while it holds: one it writes
  * from the root (`/资料/s.md`, a vault's `资料/s.md`) to a page of its own reads otherwise once the folder lies deeper or higher,
  * and is one (`from` and `to` the same item); its pictures the move writes to where they went with it (moveAcross).
+ * `staying: false`: `within` alone is wanted, the documents that stay are not read (a run's order asks no more).
  */
-export async function linksOf(source, target, moves) {
+export async function linksOf(source, target, moves, { staying = true } = {}) {
   const goes = carriedBy(moves, source.nameKey);
   const comes = carriedBy(moves.map(({ from, to }) => ({ from: to, to: from })), target.nameKey);
-  const docs = source.store.list();
-  const docsThen = [...target.store.list(), ...docs.flatMap((doc) => {
+  const docs = source.store.list({ light: true });
+  const docsThen = [...target.store.list({ light: true }), ...docs.flatMap((doc) => {
     const at = goes(doc.path);
     return at ? [{ ...doc, path: at.path }] : [];
   })];
-  const here = (relative) => existsSync(absolute(source, relative));
+  const here = (relative) => mayBeThereSync(absolute(source, relative));
   const there = (relative) => {
     const was = comes(relative);
-    return existsSync(absolute(target, relative)) || Boolean(was && here(was.path));
+    return mayBeThereSync(absolute(target, relative)) || Boolean(was && here(was.path));
   };
   const links = { inbound: [], outbound: [], within: [] };
-  for (const doc of docs) {
-    if (!LINKING.has(doc.format)) continue;
-    const got = await source.textOf(doc.id);
-    if (!got || got.problem) continue;
+  await eachText(source, docs.filter((doc) => LINKING.has(doc.format) && (staying || goes(doc.path))), async (doc, got) => {
+    if (!got || got.problem) return;
     // An .html never opened that declares itself a Gallery document is one, as a single move reads it (moveAcross). A plain page
     // (batch-ui, the note trash-many left) that stays is read for what of it leads to what moves (an <img>'s src, an <a>'s href:
     // relinkHtml's), counted with `inbound` (and `pages`), never written; one that moves, nothing of it read, as before.
     const plain = doc.format === "web-html" && !verdict(got.text).gallery;
-    if (plain && goes(doc.path)) continue;
+    if (plain && goes(doc.path)) return;
     const at = goes(doc.path);
     const named = new Map(); // a path of the old folder it names -> whether every link of it to that path holds
     // Its attributes' references (a Gallery document's, a piece of HTML of a Markdown file's: an <img>, an <a>), as the move reads them.
@@ -137,7 +137,7 @@ export async function linksOf(source, target, moves) {
     }
     if (inbound) links.inbound.push(doc.path);
     if (inbound && plain) links.pages = (links.pages ?? 0) + 1;
-  }
+  }, { silent: () => {} });
   return links;
 }
 
@@ -219,10 +219,16 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
     if (typeof into !== "string" || !target.lists(into)) return no(404, "dir", "找不到要移到的文件夹");
     const [own, there] = [source.side(), target.side()];
     const under = (relative, folder) => own.nameKey(relative) === own.nameKey(folder) || own.nameKey(relative).startsWith(`${own.nameKey(folder)}/`);
-    const { look, passedAt } = source.batches();
+    const { look, saidOr, passedAt, use } = source.batches();
+    // Folders no read reached yet read first (docs/folders.md "A folder never read").
+    const chosen = [...asked.values()];
+    const missed = await lifecycle.readFirst(own, { fileIds: chosen.filter(({ kind }) => kind === "doc").map(({ value }) => value), dirs: chosen.filter(({ kind, value }) => kind === "dir" && value && source.lists(value)).map(({ value }) => value) });
+    await lifecycle.readFirst(there, { into });
+    await use([...asked.values()].map(({ value }) => value)); // (of them, the files listed with no record: folder-light.mjs)
     const looked = new Map();
+    const quiet = await lifecycle.waitingAt(own, chosen.map(({ kind, value }) => (kind === "doc" ? own.store.recordOf(value)?.path : kind === "dir" ? value : null)).filter(Boolean));
     for (const [key, { kind, value }] of asked) {
-      const entry = await look(own, key, kind, value);
+      const entry = saidOr(await look(own, key, kind, value), quiet);
       // A file chosen that is a document now (look's `was`), chosen besides as that document: once, as the document chosen.
       const had = looked.get(entry.key);
       if (had && (!had.was || entry.was)) continue;
@@ -247,7 +253,7 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
       entries.splice(entries.indexOf(entry), 0, item);
       item.along = entry.key;
       entry.with = item.key;
-      entry.subpages = own.store.list().filter((doc) => under(doc.path, folder) && doc.path !== folder).length;
+      entry.subpages = own.store.list({ light: true }).filter((doc) => under(doc.path, folder) && doc.path !== folder).length;
       if (along.ask) entry.mixed = { folder: along.folder, others: along.others, names: along.names, ...(along.cut ? { cut: true } : {}) };
     }
     const covers = entries.filter((entry) => entry.kind === "dir" && entry.verdict === "ok").sort((a, b) => a.path.length - b.path.length);
@@ -268,7 +274,7 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
       if (inside.some((doc) => own.isLegacy(doc.id))) Object.assign(entry, refuse(entry, "legacy", "旧版 Gallery 文档在这里只能看：可以让 Agent 迁移成单个 .html"));
       // One column's folder may lie in another's: never into itself.
       else if (entry.kind === "dir" && inDisk(absolute(own, entry.path), absolute(there, into))) Object.assign(entry, refuse(entry, "inside", "文件夹不能移到它自己里面"));
-      else if (names.has(there.nameKey(entry.name)) || existsSync(absolute(there, dest))) Object.assign(entry, refuse(entry, "taken", said("「{0}」里已经有「{1}」了", where, entry.name)));
+      else if (names.has(there.nameKey(entry.name)) || mayBeThereSync(absolute(there, dest))) Object.assign(entry, refuse(entry, "taken", said("「{0}」里已经有「{1}」了", where, entry.name)));
       else if (passedAt(there, dest, entry.kind === "dir") || inside.some((doc) => passedAt(there, `${dest}${doc.path.slice(entry.path.length)}`, false))) Object.assign(entry, refuse(entry, "passed", said("移到「{0}」以后，侧栏不再列出「{1}」（那里的 .gitignore 写了它，或者文件夹设置排除了它）：换个地方", where, entry.name)));
     }
     const byName = new Map();
@@ -282,8 +288,9 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
       else if (entry.verdict === "refused" && item.verdict === "ok") Object.assign(item, refuse(item, entry.reason, entry.message));
     }
     const live = free();
-    const question = live.length ? await lifecycle.acrossQuestion(own, there, { moves: movesIn(live, into), inside: insideOf(own, live, into) }) : null;
-    const links = linksSaid(question);
+    const notes = lifecycle.notesOf(own, there);
+    const question = live.length ? await lifecycle.acrossQuestion(own, there, { moves: movesIn(live, into), inside: insideOf(own, live, into), notes }) : null;
+    const links = { ...linksSaid(question), ...notes.said(), ...missed };
     prune();
     const id = randomBytes(9).toString("base64url");
     batches.set(id, { id, from, to, into, at: Date.now(), entries, running: false, cancelled: false, total: 0, done: 0, results: new Map(), ran: false, made: [], copies: new Map(), folder: null });
@@ -332,7 +339,7 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
       const goes = carriedBy(each.made, own.nameKey);
       return (relative) => {
         const at = goes(relative)?.path ?? null;
-        return at !== null && existsSync(absolute(there, at)) ? at : null;
+        return at !== null && mayBeThereSync(absolute(there, at)) ? at : null;
       };
     };
     const now = placed(batch);
@@ -341,7 +348,7 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
     return {
       arrived: (relative) => {
         const at = now(relative);
-        if (at !== null || !then.length || existsSync(absolute(own, relative))) return at;
+        if (at !== null || !then.length || mayBeThereSync(absolute(own, relative))) return at;
         for (const before of then) {
           const was = before(relative);
           if (was !== null) return was;
@@ -370,7 +377,7 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
       logger.warn?.(`[gallery] ${absolute(own, from)}: moved across folders in a batch: ${error.message}`);
       // Thrown once it was across (what follows a move: the columns told, a link written): it has moved, and is said so; what it
       // took along is there, its references to it not known written (`missed`).
-      if (existsSync(absolute(there, dest)) && (!existsSync(absolute(own, from)) || inside.some(({ docId }) => target.knows(docId)))) return { ok: true, moved: true, from, dest, inside, copied: [], missed: batch.copies.size > copies ? inside.map(({ to }) => nameOf(to)) : [], across: false, kept: null };
+      if (mayBeThereSync(absolute(there, dest)) && (goneSync(absolute(own, from)) || inside.some(({ docId }) => target.knows(docId)))) return { ok: true, moved: true, from, dest, inside, copied: [], missed: batch.copies.size > copies ? inside.map(({ to }) => nameOf(to)) : [], across: false, kept: null };
       return { ok: false, reason: "move", message: said("没能移动「{0}」：{1}", entry.name, error.message) };
     }
   }
@@ -408,9 +415,9 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
       const question = await lifecycle.acrossQuestion(own, there, { moves: movesIn(todo, batch.into), inside: insideOf(own, todo, batch.into) });
       if (question && links !== "keep" && links !== "update") return [200, { ok: true, batch: batch.id, ask: "links", broken: true, ...linksSaid(question) }];
       // The order: what a document draws from goes first (linksOf's `within`).
-      const found = await linksOf(own, there, movesIn(todo, batch.into));
+      const found = await linksOf(own, there, movesIn(todo, batch.into), { staying: false });
       // The old folder's documents as they were before: what the links read once all are across.
-      const before = own.store.list();
+      const before = own.store.list({ light: true });
       batch.ran = true;
       const ids = [];
       for (const entry of ordered(todo, found.within)) {
@@ -461,14 +468,14 @@ export function createAcrossBatches({ lifecycle, open, logger = console }) {
         before, links, asked: question?.asked ?? [],
       }).catch((error) => {
         logger.warn?.(`[gallery] links of a batch across folders not written: ${error.message}`);
-        return { updated: 0, missed: moved.flatMap((result) => result.docs.map(({ to }) => nameOf(to))), propsLeft: [], wikis: 0, left: {}, unasked: [] };
+        return { partial: true, updated: 0, missed: moved.flatMap((result) => result.docs.map(({ to }) => nameOf(to))), propsLeft: [], wikis: 0, left: {}, unasked: [] };
       });
       const now = await open(batch.to).catch(() => null);
       const facts = now ? (await Promise.all(ids.map((docId) => now.factsOf(docId).catch(() => null)))).filter(Boolean) : [];
       const missed = [...new Set([...moved.flatMap((result) => result.missed ?? []), ...written.missed])];
       // Stopped or failed half way: the links of one that stayed to one that went lead nowhere now, and no one was asked about them.
       const unasked = written.unasked.length ? { count: written.unasked.reduce((sum, each) => sum + each.count, 0), names: written.unasked.slice(0, 5).map((each) => each.name), more: written.unasked.length > 5 } : null;
-      return [200, { ok: true, batch: batch.id, results: resultsOf(batch), docs: facts, undo: false, updated: written.updated, missed, propsLeft: written.propsLeft, wikis: written.wikis, left: written.left, ...(unasked ? { unasked } : {}) }];
+      return [200, { ok: true, batch: batch.id, results: resultsOf(batch), docs: facts, undo: false, ...unseenOf(written), updated: written.updated, missed, propsLeft: written.propsLeft, wikis: written.wikis, left: written.left, ...(unasked ? { unasked } : {}) }];
     } finally {
       batch.at = Date.now();
       batch.running = false;

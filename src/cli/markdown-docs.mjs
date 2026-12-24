@@ -3,9 +3,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { FORMATS, extensionsOf, formatById, formatOf } from "../formats/registry.mjs";
 import { lineOf as lineAt, lineRange, lineStarts, mergedLines } from "../formats/markdown/lines.mjs";
+import { placeholderStat } from "../server/folder-backlinks.mjs";
 import { formatOfFile } from "../server/html-detect.mjs";
 import { oldLayoutSource } from "./arguments.mjs";
+import { lightFilesOf } from "../server/folder-light.mjs";
 import { SKIPPED, detectDialect, rulesOf, scanFolder } from "../server/folder-scan.mjs";
+import { ListingMap } from "../server/folder-tree-index.mjs";
 import { fileLanguage, htmlLang } from "../shared/file-language.mjs";
 import { createDocumentStates, SHADOW_IDS_FILE } from "../server/document-states.mjs";
 import { contentEvidence, evidenceAt, sharedFileRegistry } from "../server/file-registry.mjs";
@@ -14,7 +17,8 @@ import { migrateAlone } from "../server/state-migration.mjs";
 import { mountFile, takeLooseIn } from "../server/file-mount.mjs";
 import { looseStateDirectory } from "../server/loose-files.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
-import { FOLDER_READ_LIMIT, dialectOf, folderEntry, folderKey, folderRoot, folderSettings, folderStateDirectory, foldersEnabled, readFolders, rootReplaced } from "../shared/folders.mjs";
+import { FOLDER_READ_LIMIT, GALLERY_READ_LIMIT, dialectOf, folderEntry, folderKey, folderRoot, folderSettings, folderStateDirectory, foldersEnabled, readFolders, rootReplaced } from "../shared/folders.mjs";
+import { UNSAID, lookAt, saysGone } from "../shared/there.mjs";
 import { namedPlace } from "../shared/page-address.mjs";
 import { pageId, pageLink } from "../shared/page-links.mjs";
 import { PROJECT_ID, bareFolderId, folderProjectId, isFolderId } from "../shared/project-id.mjs";
@@ -118,10 +122,12 @@ export async function knownDocs(id) {
 /**
  * The documents of folder `id` at `root` as its runtime knows them once it reads the folder: the folder read (`present`:
  * scanFolder's docs, else read now) and taken in by the FileRegistry as the runtime takes it (reconcile: a file moved told by
- * its evidence, a new one given its file id, one gone kept "missing"). A Map as knownDocs'. `known`: not needed (kept for the
+ * its evidence, a new one given its file id, one gone kept "missing"; in a folder of very many files its JSON, YAML and text files none before they
+ * are used: ../server/folder-light.mjs). A Map as knownDocs'. `known`: not needed (kept for the
  * callers that hand knownDocs' answer).
  */
 export async function scannedDocs(id, root, known = null, present = null, partial = []) {
+  const began = Date.now();
   void known;
   if ((await serverRuns()) || rootReplaced(folderEntry(id))) return knownDocs(id);
   if (!present) {
@@ -141,24 +147,37 @@ export async function scannedDocs(id, root, known = null, present = null, partia
   // .agent/plan.md opened in Gallery), each there still as a plain file (a file, no link on its way: reachedPlainly) taken in
   // beside what the scan lists, as the folder's runtime takes them (its explicitPresent): a read of the whole folder with no
   // server (gallery list) never makes them missing (the review of A3). One gone is gone as any (missing, told by its inode).
+  const light = lightFilesOf(records, bareFolderId(id));
+  await light.ended(present.size, !partial.length);
+  const listing = new ListingMap();
+  // One the disk does not say of now (`unsaid`: src/shared/there.mjs) stays as it is.
   const explicit = new Set();
+  const unsaid = new Set();
   for (const record of records.records(bareFolderId(id))) {
     if (record.state !== "present" || record.trashed || !record.explicit || present.has(record.relativePath)) continue;
     const target = file(record.relativePath);
-    if (!(await fs.lstat(target).catch(() => null))?.isFile() || !(await reachedPlainly(root, target).catch(() => false))) continue;
+    const stat = await lookAt(target);
+    const plain = stat === UNSAID ? UNSAID : Boolean(stat?.isFile()) && (await reachedPlainly(root, target, { unsaid: UNSAID }).catch(() => UNSAID));
+    if (plain === UNSAID) unsaid.add(record.relativePath);
+    if (plain !== true) continue;
     present.set(record.relativePath, record.format ?? "markdown");
     explicit.add(record.relativePath);
   }
-  await sharedFileRegistry().reconcile(bareFolderId(id), present, {
-    full: true, partial, explicit,
-    statOf: (relative) => evidenceAt(file(relative)),
+  await listing.replaceAll(present);
+  const { present: listed, ...parted } = light.part(listing);
+  const done = await records.reconcile(bareFolderId(id), listed, {
+    full: true, partial, explicit, unsaid, ...parted,
+    statOf: (relative) => evidenceAt(file(relative), { unsaid: UNSAID }),
     readOf: async (relative) => {
-      const stat = await fs.stat(file(relative)).catch(() => null);
-      if (!stat || stat.size > FOLDER_READ_LIMIT) return null;
-      const bytes = await fs.readFile(file(relative)).catch(() => null);
-      return bytes ? contentEvidence(bytes, relative) : null;
+      const stat = await lookAt(file(relative), { follow: true });
+      if (stat === UNSAID) return UNSAID;
+      // (One only in the cloud: never downloaded for it. A Gallery document as large as its page reads one: who it is stands in it.)
+      if (!stat || placeholderStat(stat) || stat.size > (/\.html?$/i.test(relative) ? GALLERY_READ_LIMIT : FOLDER_READ_LIMIT)) return null;
+      const bytes = await fs.readFile(file(relative)).catch((error) => (saysGone(error) ? null : UNSAID));
+      return bytes && bytes !== UNSAID ? contentEvidence(bytes, relative) : bytes;
     },
   });
+  if (!done.skipped) await light.saw(began, true).catch(() => {});
   return knownDocs(id);
 }
 

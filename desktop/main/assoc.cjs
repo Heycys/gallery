@@ -10,6 +10,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const childProcess = require("node:child_process");
+const { openerOf, watchOpener } = require("./opener.cjs");
 
 /** The IPC channels of window.galleryDesktop.fileTypes and openDefaultApps (the preload invokes them by these names). */
 const FILE_TYPES_CHANNEL = "desktop:file-types";
@@ -184,8 +185,9 @@ function samePath(a, b, platform) {
 /**
  * Windows's answer (what WINDOWS_QUERY printed) for the page: { ok, exts: { [ext]: { type, app: { name, gallery } | null, offered } } },
  * or null when it is not that. Each extension is a type of its own (the person's choice is kept by extension). The default app is
- * Gallery when its identifier is one of Gallery's (`HeycysGallery.<…>`, any install) or its executable is this app's (`exe`: a choice
- * made by browsing to Gallery.exe in 选择其他应用). A name the shell does not give (an app with none) is the identifier's.
+ * Gallery when its identifier is one of Gallery's (`HeycysGallery.<…>`, any install) or its executable is this app's (`exe`, or the
+ * launcher beside it, opener.cjs: a choice made by browsing to Gallery.exe, or GalleryOpen.exe, in 选择其他应用). A name the shell does
+ * not give (an app with none) is the identifier's.
  */
 function readWindowsAnswer(stdout, { exts, exe } = {}) {
   let list;
@@ -201,7 +203,7 @@ function readWindowsAnswer(stdout, { exts, exe } = {}) {
     if (!one || typeof one !== "object" || typeof one.ext !== "string" || !wanted.has(one.ext)) continue;
     const id = typeof one.id === "string" ? one.id : "";
     const shown = nameOf(one.name) || nameOf(id);
-    const gallery = /^HeycysGallery\./i.test(id) || samePath(one.exe, exe, "win32");
+    const gallery = /^HeycysGallery\./i.test(id) || samePath(one.exe, exe, "win32") || samePath(one.exe, openerOf(exe), "win32");
     out[one.ext] = { type: one.ext, app: shown || gallery ? { name: shown || "Gallery", gallery } : null, offered: typeof one.offered === "boolean" ? one.offered : null };
   }
   for (const ext of wanted) if (!out[ext]) out[ext] = { type: ext, app: null, offered: null };
@@ -361,13 +363,15 @@ function bundleOf(executable) {
  * `trusted` says is the workbench's (the server's origin, the top frame) and null (fileTypes) or false (openDefaultApps) for any other
  * sender. The page's arguments are the language its page speaks (a string, cut to 16 characters) and the file its active tab shows (a
  * whole path, read on macOS only, fileAsked). `platform` and `execFile` are the unit's to give (a system and programs of its own).
- * Returns the pair createAssoc made.
+ * Returns the pair createAssoc made. An installed app on Windows also looks, once and a little later, whether the launcher its file types
+ * run is still there (opener.cjs watchOpener).
  */
 function registerAssoc({ ipcMain, app, trusted, shell, log, test = false, env = process.env, platform = process.platform, execFile }) {
   const executable = typeof app.getPath === "function" ? app.getPath("exe") : process.execPath;
+  const root = test && env.GALLERY_INSTALLER_CLASSES_KEY ? String(env.GALLERY_INSTALLER_CLASSES_KEY) : "Software";
+  if (typeof app.getPath === "function") watchOpener({ platform, packaged: app.isPackaged, test, root, exe: executable, progId: readTypes()[0]?.progId, execFile, log });
   const assoc = createAssoc({
-    platform, execFile, packaged: app.isPackaged, shell, log, test,
-    root: test && env.GALLERY_INSTALLER_CLASSES_KEY ? String(env.GALLERY_INSTALLER_CLASSES_KEY) : "Software",
+    platform, execFile, packaged: app.isPackaged, shell, log, test, root,
     exe: platform === "win32" ? executable : "", bundlePath: platform === "darwin" ? bundleOf(executable) : "",
   });
   ipcMain.handle(FILE_TYPES_CHANNEL, (event, language, file) => (trusted(event) ? assoc.fileTypes(typeof language === "string" ? language.slice(0, 16) : "", typeof file === "string" ? file : null) : null));

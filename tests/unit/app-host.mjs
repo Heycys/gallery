@@ -84,8 +84,8 @@ try {
   const routes = [
     ...commands.map((name) => `/__gallery/workspace/${name}`),
     "/__gallery/workspace/folder-batch-across",
-    "/__gallery/startup", "/__gallery/workspace/folder-move", "/__gallery/migrate", "/__gallery/workspace/pending", "/__gallery/workspace/collections",
-    "/__gallery/workspace/loose", "/__gallery/workspace/loose-forget", "/__gallery/workspace/recent-files", "/__gallery/workspace/migration",
+    "/__gallery/startup", "/__gallery/copies", "/__gallery/workspace/folder-move", "/__gallery/migrate", "/__gallery/workspace/pending", "/__gallery/workspace/collections",
+    "/__gallery/workspace/loose", "/__gallery/workspace/open-file", "/__gallery/workspace/loose-forget", "/__gallery/workspace/recent-files", "/__gallery/workspace/migration",
     "/__gallery/reveal", "/__gallery/extensions", "/__gallery/extensions/settings", "/__gallery/extensions/workbench-error", "/__gallery/extensions/install", "/__gallery/extensions/remove",
     "/__gallery/edit/emoji-library", "/__gallery/pages/home/cards", "/__gallery/pages/home/hint",
     // 发送给 Agent (0.5.2, src/server/agents/service.mjs)

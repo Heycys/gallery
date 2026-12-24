@@ -1,9 +1,12 @@
-import { openSettingsSection } from "../settings-window.mjs";
+import { openSettingsSection, pickLanguage } from "../settings-window.mjs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { installerName } from "../../../src/cli/updates.mjs";
+import { galleryVersion } from "../../../src/shared/preview-server.mjs";
+import { standInCopies } from "../../fixtures/copies-stand-in.mjs";
 import { addByCommand } from "./folder-sidebar.mjs";
 
 // 设置 › 安装 Skill… and 检查更新… (the desktop plan's 1.3, 1.4, D4; docs/workbench.md "Install Skill and Check for updates").
@@ -23,12 +26,20 @@ import { addByCommand } from "./folder-sidebar.mjs";
 //   installer: 下载 opens it, 查看更新说明; no installer: 查看发布页; GitHub refusing: 403; offline), and a desktop window (a
 //   window.galleryDesktop stand-in whose checkUpdates is desktop/main/updates.cjs itself, run here against the feed: the shell's
 //   version and platform compared, openExternal given the download). Pictures of each with GALLERY_D4_SHOTS.
+// copiesInStep: the copies of one computer at different versions (**One version** there), on a computer made up in a temporary folder
+//   with an npm of the test's own (tests/fixtures/copies-stand-in.mjs): nothing said while they agree, asked once and not by a small
+//   window or a page in a frame; npm's older: the icon beside 设置, its words, About's row, not again for the same two versions; 一键同步
+//   running (a second click, a page left and opened again), done, gone at the next opening; npm failing with the command, 重试; npm
+//   cut half way: 没有装好, brought right by 重试; the server not answering while it runs; the skills alone behind; those left to the
+//   user, with their commands, and the user's own files of one updated; npm's the newer, with an installer of the app or none yet; an update that is ready alone in the sidebar, one found by the releases' page (via) 手动下载.
+//   Pictures with GALLERY_COPIES_SHOTS=<folder>.
 
 const require = createRequire(import.meta.url);
 const desktopUpdates = require("../../../desktop/main/updates.cjs");
 const desktopAssoc = require("../../../desktop/main/assoc.cjs");
 const SHOTS = process.env.GALLERY_D4_SHOTS ?? "";
 const ASSOC_SHOTS = process.env.GALLERY_ASSOC_SHOTS ?? "";
+const COPIES_SHOTS = process.env.GALLERY_COPIES_SHOTS ?? "";
 
 /** The scenario's stand-in for npm's registry and GitHub's API: `mode.npm` and `mode.github` say what each answers. */
 async function startFeed() {
@@ -639,6 +650,316 @@ export async function updateReady(t) {
     localStorage.removeItem("gallery:language");
     localStorage.removeItem("gallery/workbench:sidebar");
   });
+}
+
+/** About's row of the copies, as shown; null when there is none. */
+const copiesRow = (t) => t.page.evaluate(() => {
+  const row = document.querySelector(".about-copies");
+  if (!row) return null;
+  const button = row.querySelector(".about-sync"), style = button && getComputedStyle(button);
+  return {
+    state: row.dataset.state,
+    text: row.querySelector(".about-text").textContent,
+    detail: row.querySelector(".about-detail")?.textContent ?? "",
+    details: [...row.querySelectorAll(".about-detail")].map((each) => each.textContent),
+    button: button?.textContent ?? "",
+    busy: button?.getAttribute("aria-disabled") === "true",
+    flat: !button || (parseFloat(style.borderTopWidth) === 0 && style.boxShadow === "none"),
+    copy: row.querySelector(".about-say")?.dataset.copy ?? null,
+    lines: Math.round(row.querySelector(".about-copies-row").getBoundingClientRect().height / 32),
+  };
+});
+
+export async function copiesInStep(t) {
+  if (!["win32", "darwin"].includes(process.platform)) return t.check(true, "no desktop app on this system");
+  const { page } = t;
+  const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-copies-")));
+  const computer = standInCopies(home);
+  const now = galleryVersion, icon = ".sb-foot .ws-copies";
+  let asked = 0;
+  const count = (request) => { if (request.method() === "GET" && request.url().endsWith("/__gallery/copies")) asked++; };
+  page.on("request", count);
+  const inState = async (state, timeout = 10000) => {
+    await waitUntil(t, async () => ((await copiesRow(t))?.state ?? "") === state, timeout);
+    return copiesRow(t);
+  };
+  /** The workbench opened (again), and its one question answered. */
+  const open = async () => {
+    asked = 0;
+    await openWorkbench(t);
+    const once = await waitUntil(t, () => asked === 1, 15000);
+    await t.sleep(200);
+    return once;
+  };
+  const leave = async () => {
+    await page.keyboard.press("Escape");
+    await waitUntil(t, () => page.evaluate(() => !document.querySelector(".settings-shell")), 3000);
+  };
+  const shot = async (name) => {
+    if (!COPIES_SHOTS) return;
+    await fs.mkdir(COPIES_SHOTS, { recursive: true });
+    for (const scheme of ["dark", "light"]) {
+      await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
+      await t.sleep(250);
+      const clip = await page.evaluate(() => {
+        const r = (document.querySelector(".settings-shell") ?? document.querySelector(".sidebar")).getBoundingClientRect();
+        const top = document.querySelector(".settings-shell") ? r.top : r.bottom - 160;
+        return { x: Math.max(0, r.left), y: Math.max(0, top), width: Math.min(innerWidth, r.width), height: Math.min(innerHeight, r.bottom) - Math.max(0, top) };
+      });
+      await page.screenshot({ path: path.join(COPIES_SHOTS, `${name}-${scheme}.png`), clip, captureBeyondViewport: false });
+    }
+  };
+  try {
+    await page.browserContext().overridePermissions(new URL(t.home()).origin, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]);
+    // All at one version: asked once, nothing said.
+    computer.set({ desktop: now, npm: now, skills: { ".factory": now } });
+    computer.npm();
+    await t.restart({ env: { ...computer.env, GALLERY_TEST_DISTRIBUTION: "desktop", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_REGISTRY: "https://registry.npmjs.org/" } });
+    t.check(await open(), "the opened workbench asks", String(asked));
+    await t.sleep(3000);
+    t.check(asked === 1 && !await page.$(icon), "once, and no icon while every copy agrees", String(asked));
+    await openSettingsSection(t, "about");
+    await waitUntil(t, () => asked > 1);
+    await t.sleep(500);
+    t.check(asked > 1 && !await copiesRow(t), "About reads it again and says nothing", String(asked));
+    await leave();
+
+    // npm's older, a skill older still: the icon, its words, About.
+    computer.set({ desktop: now, npm: "0.0.1", skills: { ".factory": "0.0.1" } });
+    await open();
+    t.check(await waitUntil(t, () => page.$(icon)), "an icon beside 设置");
+    const foot = await page.$eval(icon, (el) => {
+      const box = el.getBoundingClientRect(), next = el.nextElementSibling.getBoundingClientRect(), style = getComputedStyle(el);
+      return { tip: el.dataset.tip, label: el.getAttribute("aria-label"), gap: next.left - box.right, level: Math.abs(next.top - box.top), flat: parseFloat(style.borderTopWidth) === 0 && style.boxShadow === "none", alone: !document.querySelector(".ws-update, .ws-update-ready") };
+    });
+    const said = `命令行（npm）还是 0.0.1，桌面版是 ${now}`;
+    t.check(foot.tip === said && foot.label === said && foot.gap >= 0 && foot.gap <= 10 && foot.level < 1 && foot.flat && foot.alone, "it says which copy is which version, before the theme button", JSON.stringify(foot));
+    await shot("sidebar");
+    await page.click(icon);
+    let row = await inState("differ");
+    t.check(row?.text === said && row.button === "一键同步" && row.flat && !row.busy && !row.detail && row.lines === 1, "it opens About: which is which and 一键同步, on one line", JSON.stringify(row));
+    await shot("differ");
+    await leave();
+    t.check(!await page.$(icon), "seen: the icon goes");
+    await open();
+    t.check(!await page.$(icon), "and does not come back for the same two versions");
+    computer.set({ desktop: now, npm: "0.0.2", skills: { ".factory": "0.0.1" } });
+    await open();
+    t.check(await waitUntil(t, () => page.$(icon)), "another version of it: the icon again");
+
+    // 一键同步, npm held: running, one run whatever is clicked, still there for a page opened again.
+    await openSettingsSection(t, "about");
+    await inState("differ");
+    computer.npm({ held: true });
+    const place = () => page.$eval(".about-sync", (el) => { const box = el.getBoundingClientRect(); return [box.left, box.top, box.width].map(Math.round).join(); });
+    const stood = await place();
+    await page.click(".about-sync");
+    row = await inState("running");
+    t.check(row?.button === "同步中" && row.busy && !await page.$(icon) && await place() === stood, "running: said on the button, which stays where it was", JSON.stringify([row, stood, await place()]));
+    await page.click(".about-sync");
+    await shot("running");
+    await leave();
+    await openWorkbench(t);
+    await openSettingsSection(t, "about");
+    row = await inState("running");
+    t.check(row?.busy && row.text === `命令行（npm）还是 0.0.2，桌面版是 ${now}`, "left and opened again: still running", JSON.stringify(row));
+    computer.release();
+    row = await inState("done", 30000);
+    t.check(row?.text === `都已经是 ${now} 了，新开的 Agent 会话会读到新的 Skill。` && !row.button && !row.copy, "done, in one line", JSON.stringify(row));
+    t.check(computer.npmVersion() === now && computer.skillVersion(".factory") === now && computer.calls().filter(([name]) => name === "install").length === 1, "npm's command and the skill are at the app's version, by one npm install", JSON.stringify(computer.calls()));
+    await shot("done");
+    await leave();
+    asked = 0;
+    await openSettingsSection(t, "about");
+    await waitUntil(t, () => asked > 0);
+    await t.sleep(500);
+    t.check(!await copiesRow(t), "the next opening says nothing");
+    await leave();
+
+    // npm refused: why, the command to copy, 重试.
+    computer.set({ desktop: now, npm: "0.0.1" });
+    computer.npm({ fail: "EACCES" });
+    await openSettingsSection(t, "about");
+    await inState("differ");
+    await page.click(".about-sync");
+    row = await inState("failed", 30000);
+    const command = `npm i -g @heycys/gallery@${now}`;
+    t.check(row?.text === said && row.detail.includes("写入权限") && !/sudo/.test(row.detail) && row.copy === command && row.button === "重试" && !row.busy, "npm could not write: why, and the command", JSON.stringify(row));
+    await page.click(".about-copies .about-copy");
+    t.check(await waitUntil(t, () => page.evaluate((command) => navigator.clipboard.readText().then((text) => text === command), command)), "the command is copied");
+    await shot("failed");
+    await leave();
+    await openSettingsSection(t, "about");
+    t.check((await inState("failed"))?.copy === command, "still said at the next opening, while it stands");
+    if (COPIES_SHOTS) {
+      await page.setViewport({ width: 420, height: 760 });
+      await shot("failed-narrow");
+      await page.setViewport({ width: 1280, height: 900 });
+    }
+    computer.npm({ fail: "ENOTFOUND" });
+    await page.click(".about-sync");
+    t.check(await waitUntil(t, async () => (await copiesRow(t))?.detail.includes("没能连上 npm"), 30000), "no network: said so", JSON.stringify(await copiesRow(t)));
+    computer.npm();
+    await page.click(".about-sync");
+    row = await inState("done", 30000);
+    t.check(row?.text === `都已经是 ${now} 了。` && computer.npmVersion() === now, "重试 brings it level; no word of skills when none was written", JSON.stringify(row));
+    await leave();
+
+    // npm cut half way, the new version's package.json there already: not said to be done, by this page or one opened later.
+    computer.set({ desktop: now, npm: "0.0.1" });
+    computer.npm({ cut: true });
+    await openSettingsSection(t, "about");
+    await inState("differ");
+    await page.click(".about-sync");
+    row = await inState("failed", 30000);
+    t.check(row?.text === "命令行（npm）没有装好" && row.copy === command && row.button === "重试" && computer.npmVersion() === now, "npm cut half way: not installed whole, with the command", JSON.stringify(row));
+    await shot("cut");
+    await leave();
+    await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (/copies/i.test(key)) localStorage.removeItem(key); });
+    await open();
+    t.check(await waitUntil(t, () => page.$(icon)) && await page.$eval(icon, (el) => el.dataset.tip) === "命令行（npm）没有装好", "the icon says it to a page opened later");
+    await openSettingsSection(t, "about");
+    await inState("failed");
+    // 重试, the server not answering for a while (npm's own server stops while its package is replaced).
+    computer.npm({ held: true });
+    const before = computer.calls().length;
+    await page.click(".about-sync");
+    await inState("running");
+    // (The page says so as it is clicked: its request may still be on its way, and one cut off starts nothing.)
+    t.check(await waitUntil(t, () => computer.calls().length > before, 10000), "the server at it");
+    await page.setOfflineMode(true);
+    row = await inState("lost", 20000);
+    t.check(row?.text === "没有连上本地服务" && !row.button && row.detail.includes("gallery open"), "no answer for some seconds: said, not 同步中 without end", JSON.stringify(row));
+    await shot("lost");
+    await page.setOfflineMode(false);
+    row = await inState("running");
+    t.check(row?.button === "同步中", "it answers again: still running", JSON.stringify(row));
+    computer.release();
+    row = await inState("done", 30000);
+    t.check(row?.text === `都已经是 ${now} 了。` && computer.npmVersion() === now, "重试 installs it whole", JSON.stringify(row));
+    await leave();
+
+    // One skill in a git work tree, one with a file of the user's own.
+    const checkout = path.join(path.dirname(path.dirname(computer.skillFolder(".codex"))), ".git");
+    computer.set({ desktop: now, npm: now, skills: { ".codex": "0.0.1", ".factory": "0.0.1" } });
+    await fs.writeFile(checkout, "");
+    await fs.writeFile(path.join(computer.skillFolder(".factory"), "my-notes.md"), "mine");
+    await openSettingsSection(t, "about");
+    row = await inState("differ");
+    t.check(row?.text === "有 1 份 Agent 的 Skill 还是旧版本" && !row.copy, "the one 一键同步 brings up is counted", JSON.stringify(row));
+    await page.click(".about-sync");
+    row = await inState("done", 30000);
+    t.check(row?.text === `能一起更新的都已经是 ${now} 了。` && row.copy === "gallery skill install" && row.details.length === 2 && row.details[0].includes("old-skills") && row.details[1].startsWith("1 份 Skill 不会自动更新"), "not said to be all level: the one left with its command, and where the user's own files are", JSON.stringify(row));
+    t.check(computer.skillVersion(".codex") === "0.0.1" && computer.skillVersion(".factory") === now, "the one in git untouched");
+    await shot("done-left");
+    await leave();
+    await openSettingsSection(t, "about");
+    row = await inState("left");
+    t.check(row?.text === "有 1 份 Agent 的 Skill 还是旧版本" && !row.button && row.copy === "gallery skill install", "said at the next opening too, with nothing to click", JSON.stringify(row));
+    await shot("left");
+    await leave();
+    await fs.rm(path.dirname(checkout), { recursive: true });
+
+    // The skills alone; then npm's copy the newer one.
+    computer.set({ desktop: now, npm: now, skills: { ".factory": "0.0.1" } });
+    await open();
+    t.check(!await page.$(icon), "a skill behind alone is no reminder");
+    await openSettingsSection(t, "about");
+    row = await inState("differ");
+    t.check(row?.text === "有 1 份 Agent 的 Skill 还是旧版本" && row.button === "一键同步", "skills behind: how many", JSON.stringify(row));
+    await shot("skills");
+    await page.click(".about-sync");
+    t.check((await inState("done", 30000))?.text.includes("Skill") && computer.skillVersion(".factory") === now, "and brought level");
+    await leave();
+    computer.set({ desktop: now, npm: "98.0.0" });
+    await open();
+    t.check(!await page.$(icon), "the desktop app the older one: its own update says so, no icon");
+    await openSettingsSection(t, "about");
+    row = await inState("desktop");
+    t.check(row?.text === `桌面版还是 ${now}，命令行（npm）是 98.0.0` && !row.button && row.detail.includes("检查更新"), "About says it and points at 检查更新, with no 一键同步", JSON.stringify(row));
+    await shot("desktop-older");
+    await leave();
+
+    if (COPIES_SHOTS) {
+      computer.set({ desktop: now, npm: "0.0.3" });
+      computer.npm({ held: true });
+      await openWorkbench(t);
+      await pickLanguage(t, "English");
+      await leave();
+      await open();
+      await waitUntil(t, () => page.$(icon));
+      await shot("en-sidebar");
+      await openSettingsSection(t, "about");
+      await inState("differ");
+      row = await copiesRow(t);
+      t.check(row.text === `The npm command is still 0.0.3, the desktop app is ${now}` && row.lines === 1, "in English on one line too", JSON.stringify(row));
+      await shot("en-differ");
+      await page.click(".about-sync");
+      await inState("running");
+      await shot("en-running");
+      computer.release();
+      await inState("done", 30000);
+      await shot("en-done");
+      computer.set({ desktop: now, npm: "0.0.3" });
+      computer.npm({ fail: "EACCES" });
+      await leave();
+      await openSettingsSection(t, "about");
+      await inState("differ");
+      await page.click(".about-sync");
+      await inState("failed", 30000);
+      await shot("en-failed");
+      await pickLanguage(t, "中文");
+      await leave();
+    }
+
+    // The app's own check found no newer one: not pointed at it.
+    await page.evaluateOnNewDocument(() => {
+      window.galleryDesktop = { apiVersion: 1, version: "0.0.9", platform: "win32", arch: "x64", checkUpdates: async () => ({ ok: true, state: "latest", latest: "0.0.9", source: "github", distribution: "desktop", version: "0.0.9" }), installUpdate: async () => ({ phase: "idle" }) };
+    });
+    computer.set({ desktop: now, npm: "98.0.0" });
+    await open();
+    await choose(t, "检查更新…");
+    t.check(await waitUntil(t, async () => (await copiesRow(t))?.detail === "桌面版还没有 98.0.0 的安装包，有了以后会提示你更新。"), "no installer of that version yet: said so", JSON.stringify(await copiesRow(t)));
+    await shot("no-installer");
+    await leave();
+
+    // Not asked by a page in a frame, nor by a page of one file.
+    computer.set({ desktop: now, npm: "0.0.4" });
+    asked = 0;
+    await page.goto(new URL("/?present", t.home()).href, { waitUntil: "load" });
+    await t.sleep(4000);
+    t.check(asked === 0, "a presentation asks nothing", String(asked));
+
+    // An update that is ready has the place; one found by the releases' page is downloaded by hand.
+    await page.evaluateOnNewDocument(() => {
+      window.__calls = [];
+      window.__phase = "ready";
+      window.galleryDesktop = {
+        apiVersion: 1, version: "0.0.9", platform: "win32", arch: "x64",
+        checkUpdates: async () => ({ ok: true, state: "newer", latest: "99.0.0", source: "github", distribution: "desktop", version: "0.0.9", via: "page", page: "https://github.com/Heycys/gallery/releases/tag/v99.0.0", download: "https://github.com/Heycys/gallery/releases/download/v99.0.0/Gallery-Setup-99.0.0-x64.exe" }),
+        installUpdate: async (action) => { window.__calls.push(action); return { phase: window.__phase, latest: "99.0.0" }; },
+        openExternal: async (url) => { window.__calls.push(url); return true; },
+      };
+    });
+    await open();
+    t.check(await waitUntil(t, () => page.$(".ws-update-ready")) && !await page.$(icon), "a downloaded update keeps its icon, and there is one alone");
+    await page.evaluate(() => { window.__phase = "idle"; window.dispatchEvent(new Event("focus")); });
+    t.check(await waitUntil(t, () => page.evaluate(() => !document.querySelector(".ws-update-ready") && !!document.querySelector(".ws-update"))) && !await page.$(icon), "nor beside 有新版本");
+    await page.click(".ws-update");
+    await page.waitForFunction(() => document.querySelector(".about-download")?.textContent === "手动下载", { timeout: 5000 }).catch(() => {});
+    row = await inState("differ");
+    t.check(row?.text === `命令行（npm）还是 0.0.4，桌面版是 ${now}`, "About has both: the update, and the copies under it", JSON.stringify(row));
+    await shot("with-update");
+    await page.click(".about-download");
+    const calls = await page.evaluate(() => window.__calls);
+    t.check(calls.at(-1).endsWith("Gallery-Setup-99.0.0-x64.exe") && !calls.includes("download"), "found by the releases' page: 手动下载 opens the installer's address, the app's own download not asked", JSON.stringify(calls));
+    await leave();
+  } finally {
+    computer.release();
+    page.off("request", count);
+    await t.restart();
+    await fs.rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
 }
 
 export async function updateCheck(t) {

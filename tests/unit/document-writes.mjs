@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { SPAN_GAP, SPAN_WINDOW, SPLICE_CHUNK, SPLICE_IN_PLACE, readSpans, spliceFile } from "../../src/server/document-writes.mjs";
 import { createFolderRuntime } from "../../src/server/folder-runtime.mjs";
 import { openFolderStore } from "../../src/server/folder-store.mjs";
@@ -440,16 +441,16 @@ const csv = `id,v\n${Array.from({ length: 40 }, (_, at) => `${at + 1},value${Str
   await assert.rejects(f.write("aaaaaaaaaaaaaaaaaaaaaaaaaa", await f.planOf("a.csv", { start: 0, end: 2, bytes: Buffer.from("ID") }), {}), (error) => error.code === "MISSING", "no such file: nothing written");
   const before = f.store.registry.get(id);
   await f.store.registry.flush();
-  const shard = path.join(f.store.states.data, "folders", f.store.folderId, "files.json");
-  const shardBefore = await fs.readFile(shard, "utf8");
+  const onDisk = () => recordsOnDisk(f.store.states.data, f.store.folderId)[id];
+  const recordBefore = onDisk();
   const start = csv.indexOf("7,value007") + 2;
   assert.equal(await f.write(id, await f.planOf("a.csv", { start, end: start + 8, bytes: Buffer.from("VALUE007") }), { file: f.target("a.csv") }), true);
   const after = f.store.registry.get(id);
-  // The server's service: the evidence in the registry's memory before the queue goes on (what the watcher judges by), the
-  // folder's shard not written and synced again at every cell (the review's L7): written with the rest within its flush.
-  assert.equal(await fs.readFile(shard, "utf8"), shardBefore, "the shard not written at the write");
-  await f.store.registry.flush();
-  assert.ok((await fs.readFile(shard, "utf8")).includes(after.evidence.sha256), "written at the flush");
+  // The server's service: the evidence in the registry's memory before the queue goes on (what the watcher judges by), its write to the
+  // disk begun and not waited for (until 0.5.3 the folder's whole shard, held back for its flush: the review's L7; now its one record's).
+  assert.notEqual(after.evidence.sha256, recordBefore.evidence.sha256);
+  for (const end = Date.now() + 3000; onDisk().evidence.sha256 !== after.evidence.sha256 && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(onDisk().evidence.sha256, after.evidence.sha256, "on the disk a moment later, no flush asked for");
   const stat = await fs.stat(f.target("a.csv"));
   assert.equal(after.evidence.size, stat.size);
   assert.equal(after.evidence.mtimeMs, Number((await fs.stat(f.target("a.csv"), { bigint: true })).mtimeNs) / 1e6, "the registry has the file's evidence after Gallery's own write, before the queue goes on");

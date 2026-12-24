@@ -366,7 +366,7 @@ export async function folderDataSettings(t, helpers) {
   await frame.evaluate(() => { window.__gone = true; window.__galleryEditReload(); });
   let again = null;
   await waitFor(t, async () => {
-    again = t.page.frames().find((each) => each.url().includes("/generated/") && !each.isDetached()) ?? null;
+    again = t.docFrames()[0] ?? null;
     return Boolean(again && (await again.evaluate(() => !window.__gone && document.documentElement.hasAttribute("data-doc-ready") && document.querySelectorAll(".dv-head-row > .dv-th").length > 0).catch(() => false)));
   }, 10000);
   t.check(Boolean(again), "the page loaded again");

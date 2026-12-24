@@ -1,7 +1,9 @@
 import path from "node:path";
 import { chooseTarget, readReference, referenceHref, referencePath } from "../core/documents/references.mjs";
 import { folderRoot, foldersShown } from "../shared/folders.mjs";
+import { firstOf } from "../shared/in-slices.mjs";
 import { FOLDER_PREFIX } from "../shared/project-id.mjs";
+import { latestFirst } from "../workbench/index.mjs";
 
 // The documents of every registered folder, as one library (3e; docs/folders.md
 // "References between documents", "Cards across folders"): what a page block, "@" and the data cards name across folders.
@@ -9,7 +11,7 @@ import { FOLDER_PREFIX } from "../shared/project-id.mjs";
 // workspace's routes; a PlaceResolver stays its folder's own (src/core/documents/place.mjs), this is the one door across
 // them. It keeps nothing of its own: each folder's runtime says what of it may be referred to (`referable`: its Gallery
 // documents and its Markdown documents, with their Native IDs where they have one), what a document's facts are
-// (`documentFacts`, the cards'), its text (`documentText`, a table card's) and writes its to-dos (`setTodos`); the rules
+// (`documentFacts`, `everyFacts` and `recentFacts`, the cards': ./folder-facts.mjs), its text (`documentText`, a table card's) and writes its to-dos (`setTodos`); the rules
 // of the reference itself are the core's (src/core/documents/references.mjs), pure.
 //
 //   session()                     the documents read once for what one request or one page asks (its lifetime: never kept
@@ -21,30 +23,11 @@ import { FOLDER_PREFIX } from "../shared/project-id.mjs";
 //   resolve(from, { href, target })  what a reference of the document at place `from` names: { found: doc, block } (`doc`:
 //                                 { fileId, project, folderId, path, file, format, nativeId }), { candidates: [doc…], block },
 //                                 { gone: true }, or null for a reference that names no document (an anchor, a web address)
-//   facts(fileId) all() text(fileId) setTodos(fileId, items) placeOf(fileId)   the cards' (null / [] for none)
+//   facts(fileId) all() recent(limit) some(fileIds) text(fileId) setTodos(fileId, items) placeOf(fileId)   the cards' (null / [] for none)
 //   listen(tell) / told(kinds)    what changed in a folder's documents, told the pages that read the cards (each runtime's tellData)
 //   roots()                       the registered folders' roots (a moved document's links into them written for its new place)
 //   running()                     0.5.2 双链: the registered folders whose runtimes are open now, [{ project, name, runtime }]: a
 //                                 backlink or a peek asked of another folder, never one opened for it
-
-// How many documents' facts are read at once for the cards (each a file read and parsed), the event loop let go between
-// each one's (3e's review: a folder of thousands read at once held up the server for over a second).
-const FACTS_AT_ONCE = 8;
-const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
-// `jobs` each run by `run` (never rejecting), `atOnce` at a time, the event loop let go after each: their answers in their order.
-async function inTurns(jobs, run, atOnce = FACTS_AT_ONCE) {
-  const answers = new Array(jobs.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < jobs.length) {
-      const at = next++;
-      answers[at] = await run(jobs[at]);
-      await nextTurn();
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(atOnce, jobs.length) }, worker));
-  return answers;
-}
 
 /**
  * `folderIds()`: the project ids (fp-<folder id>) of the folders registered now; `runtimeOf(project)`: that folder's
@@ -166,16 +149,20 @@ export function createDocumentLibrary({ folderIds = () => foldersShown() ?? [], 
     return null;
   }
 
-  // Every library document's facts, read FACTS_AT_ONCE at a time (inTurns); one reading of them shared by every ask made
-  // while it runs (the home's cards ask for the to-dos, the recent and the statistics at once), until a change is told
-  // (told: an ask after it reads anew).
-  let reading = null;
-  async function readAll() {
-    const all = await readFolders();
-    const jobs = all.flatMap((folder) => folder.docs.map((doc) => [folder.runtime, doc.fileId]));
-    const facts = await inTurns(jobs, async ([runtime, fileId]) => (runtime.documentFacts ? runtime.documentFacts(fileId).catch(() => null) : null));
-    return facts.filter(Boolean);
+  // The facts each registered folder's runtime gives by `ask(runtime)`, one after another's (a folder that cannot say: none).
+  async function factsOfEach(ask) {
+    const found = await Promise.all((folderIds() ?? []).map(async (project) => {
+      const runtime = await runtimeOf(project).catch(() => null);
+      return runtime?.everyFacts ? ask(runtime).catch((error) => {
+        logger.warn?.(`[gallery] ${runtime.root}: its documents not read for the cards: ${error.message}`);
+        return [];
+      }) : [];
+    }));
+    return found.flat();
   }
+  // Every library document's facts; one reading of them shared by every ask made while it runs (the home's cards ask for the to-dos and
+  // the statistics at once), until a change is told (told: an ask after it reads anew).
+  let reading = null;
 
   const library = {
     // Registered project ids without enumerating any documents (for shortening copied links).
@@ -186,11 +173,20 @@ export function createDocumentLibrary({ folderIds = () => foldersShown() ?? [], 
     /** Every library document's facts (the cards': src/workbench/index.mjs), each with its folder's project id. */
     all() {
       if (reading) return reading;
-      const pending = readAll().finally(() => {
+      const pending = factsOfEach((runtime) => runtime.everyFacts()).finally(() => {
         if (reading === pending) reading = null;
       });
       reading = pending;
       return pending;
+    },
+    /** The first `limit` of them by when their files were last written (latestFirst), no other document's text read for it. */
+    async recent(limit) {
+      return firstOf(await factsOfEach((runtime) => runtime.recentFacts(limit)), limit, latestFirst);
+    },
+    /** Those of documents `fileIds` that all() would have, no other document looked at. */
+    async some(fileIds) {
+      const facts = await Promise.all([...new Set(fileIds)].map(async (fileId) => (await ownerOf(fileId))?.runtime.documentFacts?.(fileId, { listed: true }).catch(() => null)));
+      return facts.filter(Boolean);
     },
     async facts(fileId) {
       const owner = await ownerOf(fileId);

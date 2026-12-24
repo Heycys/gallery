@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { JSDOM } from "jsdom";
-import { argvOf, autostartName, createStartup, inTemporaryFolder, launchedBy, startupAvailable, startupNode } from "../../src/shared/startup.mjs";
+import { argvOf, autostartName, borrowedHome, createStartup, inTemporaryFolder, launchedBy, startupAvailable, startupNode } from "../../src/shared/startup.mjs";
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-startup-"));
 // The login item is never the real one here: a fake registry that answers for one value name, the test's own (GALLERY_AUTOSTART_NAME,
@@ -55,10 +55,21 @@ async function guardAndNames() {
   assert.equal(inTemporaryFolder(path.join(temporary, "real"), path.join(via)), true, "and the temporary folder reached through one");
   assert.equal(inTemporaryFolder(path.join(elsewhere, "real", "data"), temporary), false);
 
+  // ---------- borrowedHome: the environment's home against the account's own ----------
+  const account = path.join(elsewhere, "real");
+  assert.equal(borrowedHome({ home: account, account }), null, "the account's own home");
+  assert.equal(borrowedHome({ home: path.join(elsewhere, "real", "h"), account }), path.join(elsewhere, "real", "h"), "a folder inside it is another");
+  assert.equal(borrowedHome({ home: account, account: null }), null, "the system names none");
+  if (process.platform === "win32") assert.equal(borrowedHome({ home: account.toUpperCase(), account }), null, "whatever its case");
+  assert.ok(os.userInfo().homedir, "the system names the account's home whatever the environment says");
+  const { stdout: said } = await promisify(execFile)(process.execPath, ["-e", "import(process.argv[1]).then(m => console.log(m.borrowedHome()))", new URL("../../src/shared/startup.mjs", import.meta.url).href],
+    { env: { ...process.env, USERPROFILE: account, HOME: account } });
+  assert.equal(said.trim(), account, "a process given another home by its environment has a borrowed one");
+
   // ---------- the real names, turned away from the temporary folder: a registry that must never be asked ----------
   const forbidden = async (program, args) => { throw new Error("the registry was asked: " + program + " " + args.join(" ")); };
   const warnings = [];
-  const seen = (platform, extra = {}) => ({ platform, home: path.join(root, `guard-home-${platform}`), workspace: path.join(root, "文档"), cli, available: true, run: forbidden, warn: line => warnings.push(line), env: {}, ...extra });
+  const seen = (platform, extra = {}) => ({ platform, home: path.join(root, `guard-home-${platform}`), workspace: path.join(root, "文档"), cli, available: true, run: forbidden, borrowed: null, warn: line => warnings.push(line), env: {}, ...extra });
   for (const platform of ["win32", "darwin"]) {
     const home = path.join(root, `guard-home-${platform}`), data = path.join(root, `guard data ${platform}`);
     // The default names with the data folder in the system's temporary folder (os.tmpdir(), the real one: root is made in it).
@@ -97,6 +108,16 @@ async function guardAndNames() {
     const outside = path.join(sibling, `outside-${platform}`);
     const real = createStartup(seen(platform, { data: path.join(outside, "data"), home: path.join(outside, "home"), temporary, cli: path.join(elsewhere, "gallery.mjs"), run: answers }));
     assert.equal((await real.sync()).enabled, true, `${platform}: outside the temporary folder the real names register`);
+    // The same folders with a home that is not the signed-in account's: a trial, wherever it is kept. The item is not read, let alone changed.
+    warnings.length = 0;
+    const lent = path.join(outside, "home");
+    const trial = createStartup(seen(platform, { data: path.join(outside, "trial"), home: lent, temporary, cli: path.join(elsewhere, "gallery.mjs"), borrowed: lent }));
+    assert.deepEqual(await trial.sync(), { supported: true, available: false, enabled: false, requested: true }, `${platform}: with a borrowed home nothing is registered`);
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0].includes(lent) && /home folder/.test(warnings[0]), "the warning says which home");
+    await assert.rejects(trial.set(true), /home folder/);
+    assert.equal((await trial.unregister()).removed, false);
+    assert.equal(await fs.stat(path.join(outside, "trial")).catch(() => null), null, "no launcher script is written");
     if (platform === "win32") {
       assert.ok(wrote.every(args => args[args.indexOf("/v") + 1] === "HeycysGallery"), "on the real value name");
       assert.ok(wrote.some(args => args[0] === "add"));
@@ -310,5 +331,5 @@ try {
     assert.equal(await item(), null);
   }
   await guardAndNames();
-  console.log("Checked login startup: Windows registration lifecycle and real hidden WSH launch, macOS plist semantics, persisted disable, errors and source isolation; one item beside the desktop app (its service writes its own, the npm package's leaves an installed desktop app's, the uninstaller's unregister takes its own away). macOS login itself requires a Mac. The names: only GalleryTest... is taken for a test's own (a login item and a LaunchAgent label), the real ones turned away from a data folder or launcher in the system's temporary folder (a registry that is never asked, a warning, no file) and from nowhere else.");
+  console.log("Checked login startup: Windows registration lifecycle and real hidden WSH launch, macOS plist semantics, persisted disable, errors and source isolation; one item beside the desktop app (its service writes its own, the npm package's leaves an installed desktop app's, the uninstaller's unregister takes its own away). macOS login itself requires a Mac. The names: only GalleryTest... is taken for a test's own (a login item and a LaunchAgent label), the real ones turned away from a data folder or launcher in the system's temporary folder and from a home that is not the signed-in account's (a registry that is never asked, a warning, no file), and from nowhere else.");
 } finally { await fs.rm(root, { recursive: true, force: true }); }

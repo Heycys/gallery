@@ -6,6 +6,7 @@ import "../../shared/renamed-storage.mjs";
 // Then what has a long page's text blocks prepared before anything reaches one that waits (later.mjs): its guard on the
 // window's events listens before any module below does.
 import { ownerOf, prepareAll, prepareNear, startLater, waiting as waitingToPrepare } from "./later.mjs";
+import { pressedEarly } from "./early-start.mjs";
 import { OUTER, can, captureLayout, editableAhead, firstByAttribute, firstHost, framedLater, isHost, largeMarkdown, limitText, markFrames, markKinds, matchesSource, newHost, newMention, ownHTML, plainText, prepareBlock, readCorners, splitBlock, textEnd, tidyEmptied, unitElement, unitsOnPage, withLeads } from "./core.mjs";
 import { createBlocks } from "./blocks.mjs";
 import { createBlockPicture } from "./block-picture.mjs";
@@ -73,6 +74,8 @@ import { folderAssetUrl, noteUpload, ownIcon, renameByTitle } from "./folder-doc
 import { createOutline } from "./outline/index.mjs";
 import { createAnnotate } from "./annotate/index.mjs";
 import { watchFocus } from "./focus.mjs";
+import { createResting } from "./resting.mjs";
+import { onceOpened, tellOpened } from "./ahead.mjs";
 import { createChanges as createAgentChanges } from "./changes/index.mjs";
 import { BLOCK_TYPES, HOSTS, PLAIN_TEXT, TYPE_INFO, accepts, blankSaysOf, boxOwner, texOnly, textFilters } from "../components/registry.mjs";
 import { createPages } from "../components/pages.mjs";
@@ -189,7 +192,7 @@ let pressedText = null; // the text block a press of the main button came down i
 let commits = null; // the page's commits (commit.mjs)
 let autosave = null; // when they go (autosave.mjs)
 let conflicts = null; // what the file refused, for the reader to decide (conflicts.mjs)
-let unsaveable = { blank: 0, unplaced: 0, strays: 0 }; // blocks the page cannot save as they are
+let unsaveable = { blank: 0, unplaced: 0, strays: 0, adrift: 0 }; // blocks the page cannot save as they are
 let notice = null; // { text, time }: what a commit just said, to say again if the page reloads by itself
 // Whether a merge (or a manifest given up) was said a moment ago: 已保存 and 已重新连上 say less and do not say over it,
 // a page that takes someone else's write in where it stands (pull/) having no load to say it again.
@@ -217,7 +220,8 @@ const channel = (() => { try { return new BroadcastChannel(`gallery-edit:${docum
 // open, its crash buffers its own, but no editor tab that holds the source read only: text-view/gate.mjs). Its first role the
 // workbench's, on its iframe; then the session's split-role.
 let following = roleGiven() === "follow";
-const hereSaid = (fresh = false) => ({ type: "here", tab: TAB, ...(fresh ? { fresh: true } : {}), ...(following ? { follows: true } : {}) });
+let atRest = false; // kept out of sight by the workbench (./resting.mjs): it holds nothing unsent, and answers as one that follows
+const hereSaid = (fresh = false) => ({ type: "here", tab: TAB, ...(fresh ? { fresh: true } : {}), ...(following || atRest ? { follows: true } : {}) });
 channel?.addEventListener("message", (event) => {
   if (event.data?.type === "who") channel.postMessage(hereSaid());
 });
@@ -563,7 +567,8 @@ function prepareTexts(list, closed = false) {
     for (const block of closed ? MAP.blocks : list.map(({ entry }) => entry)) {
       if (HOSTS[block.kind]?.closed) {
         unitOf ??= unitsOnPage(document);
-        pageOfHost(block.kind).prepare(block, unitOf(block.unit));
+        const baseline = pageOfHost(block.kind).prepare(block, unitOf(block.unit));
+        if (baseline !== undefined) baselines.set(block.id, baseline);
         continue;
       }
       if (!ready.has(block)) continue;
@@ -689,6 +694,7 @@ function enter() {
     pull: pullOn() ? createPull({
       commits: () => commits,
       merged: (host) => history.merged(host),
+      holding: () => viewState?.hold() ?? (() => {}), // a visual block's code shown, on the block put in its place
       rebased: (moved) => {
         history.pulled(moved); // undo steps recorded before go by the units as the pull left them
         blocks?.folds.pulled(); // what is folded stays so, what the write put under a folded heading hidden with it (fold/)
@@ -749,7 +755,8 @@ const keepsOverwrite = (asked) => !asked && [...overwrites.values()].some(({ lan
 
 // A commit was taken in (commit.mjs): a block merged with someone else's words shows the merge;
 // what the file refused is flagged and held back, the rest goes on.
-function committed({ conflicts: held, merged, outdated, forced = [], rekeyed = [] }, receipt) {
+function committed({ conflicts: held, merged, outdated, forced = [], rekeyed = [], asked = false }, receipt) {
+  if (asked) countSoon(); // a text block nothing sends, asked of the file: saved now, or framed and said
   agentChanges?.committed(receipt);
   for (const host of merged) history.merged(host);
   history.rekeyed(rekeyed); // the keys of tables the file gave otherwise, in the steps that recorded them
@@ -1019,6 +1026,14 @@ function markChanged(now = false) {
   checkTimer = setTimeout(checkChanges, wait);
 }
 
+// Counted again though nothing was typed: what a commit's answer says of blocks the page could not save.
+function countSoon() {
+  checkPending = true;
+  clearTimeout(checkTimer);
+  checkDue = performance.now() + CHECK_SOON;
+  checkTimer = setTimeout(checkChanges, CHECK_SOON);
+}
+
 // Also run at once when the page goes away, so the last keystrokes are counted.
 function checkChanges() {
   if (!checkPending || !autosave) return;
@@ -1040,10 +1055,14 @@ function checkChanges() {
   // So is a block holding structure its words cannot (core.mjs strayIn): never written emptied.
   collected.unplaced.forEach((node) => node.setAttribute("data-ge-flag", "check"));
   collected.strays.forEach((node) => node.setAttribute("data-ge-flag", "check"));
+  // And a text block no commit sends that the file, asked, has none of (commit.mjs unsent): what is typed there would be lost.
+  const unsent = commits.unsent(collected);
+  unsent.forEach((node) => node.setAttribute("data-ge-flag", "check"));
   const before = unsaveable;
-  unsaveable = { blank: collected.blank.length, unplaced: collected.unplaced.length, strays: collected.strays.length };
+  unsaveable = { blank: collected.blank.length, unplaced: collected.unplaced.length, strays: collected.strays.length, adrift: unsent.length };
   if (unsaveable.unplaced > before.unplaced) say(t("红框里的新段落所在的位置放不下段落，没有保存：请并入相邻段落，或拖到别处。"), "error");
   else if (unsaveable.strays > (before.strays ?? 0)) say(t("红框里的块混进了文档存不下的结构，没有保存，文件里还是原来的内容：请撤销刚才的操作。"), "error");
+  else if (unsaveable.adrift > before.adrift) say(t("红框里的块和文件对不上了，里面写的没有保存：请复制出来，粘贴成新的段落。"), "error");
   else if (unsaveable.blank > before.blank && !messageKind()) {
     say(collected.blank.map(blankSaysOf).find(Boolean) ?? t("这里还空着：写上内容后才会保存。")); // what its component says
   }
@@ -1269,7 +1288,8 @@ function shiftAllHeadings(way, only = null) {
 // A text block of the page left without its marks (contenteditable and its kind, no data-ge-block or
 // data-ge-new: what the commits' table names no more): hostOf finds no block there, and the browser's
 // own Enter would split it its own way (a division its item's text leaves out, no commit writing
-// it), so Enter there says so and does nothing (typing/ STRAY_SPLIT).
+// it), so Enter there says so and does nothing (typing/ STRAY_SPLIT). What is typed there is a change of the
+// page's all the same (onInput, onCompositionEnd): counted, for the commits to ask the file about the block (commit.mjs adriftIn).
 function unmarkedText(target) {
   const start = target?.nodeType === 1 ? target : target?.parentElement;
   const root = start?.closest?.('[contenteditable="true"]');
@@ -1507,7 +1527,10 @@ function settleMenu() {
 function onInput(event) {
   compositionOver(event);
   const host = editing && hostOf(event);
-  if (!host) return;
+  if (!host) {
+    if (editing && !event.isComposing && unmarkedText(event.target)) markChanged();
+    return;
+  }
   if (event.isComposing) {
     if (slash.host === host) slash.update(); // the "/" menu filters on the pinyin being typed too (its letters)
     if (atMenu.host === host) atMenu.update(); // and so does the "@" menu
@@ -1540,6 +1563,7 @@ function onInput(event) {
 function onCompositionEnd(event) {
   composing = false;
   composedIn = null;
+  if (editing && unmarkedText(event.target)) markChanged();
   endComposition(editing ? hostOf(event) : null, event.data);
 }
 
@@ -1840,8 +1864,56 @@ const sessionState = () => {
   return { editing, pending: state.waiting > 0 || state.syncing, saving: state.syncing, offline: state.offline, conflicts: state.held, unfit: unfitCount(), changed: state.foreign };
 };
 
+// The page put away by the workbench once the reader left it, shown again as it stands (./resting.mjs; docs/workbench.md "Kept
+// pages"). It rests only with nothing of the reader's waiting, on a card, or being written.
+const resting = SOLO ? null : createResting({
+  slug: MAP.slug, token: MAP.token,
+  version: () => autosave?.state.version ?? null,
+  waits() {
+    const state = autosave?.state;
+    return !editing || !state || following || goingAway || composing || Boolean(follow?.claiming()) || state.waiting > 0 || state.syncing || state.drafts > 0 || state.held > 0
+      || state.offline || state.foreign || state.reloading || Boolean(state.pulling) || Boolean(state.stopped) || Boolean(state.unstored) || heldBack() || Boolean(annotate?.writing());
+  },
+  reads() {
+    const kinds = new Set();
+    window.dispatchEvent(new CustomEvent("doc-kinds-read", { detail: kinds }));
+    return [...kinds];
+  },
+  notes: () => annotate?.version() ?? null,
+  // As a page opened again has it (restoreView): no block selected, the caret where what was selected began. A source view of the file,
+  // here or in another window, may edit from now on (text-view/gate.mjs): this page is asked again before it is shown.
+  rests() {
+    blocks?.clear();
+    const selection = getSelection();
+    if (selection.rangeCount && !selection.isCollapsed) selection.collapse(selection.anchorNode, selection.anchorOffset);
+    atRest = true;
+    tellHere();
+  },
+  woken() {
+    released = false;
+    atRest = false;
+    tellHere();
+    caretAgain();
+  },
+});
+// The focus back in the block the caret is in: put away, the frame was inert, which takes it off. At once where the workbench gave the
+// frame the focus; else as it comes to the page by anything but a press (restoreView has it so).
+function caretAgain() {
+  const { anchorNode, anchorOffset } = getSelection();
+  const host = (anchorNode?.nodeType === 1 ? anchorNode : anchorNode?.parentElement)?.closest?.("[contenteditable='true']") ?? null;
+  if (!host || !isHost(host)) return;
+  const back = () => {
+    if (pressing || !host.isConnected || document.activeElement !== document.body) return;
+    host.focus({ preventScroll: true });
+    if (anchorNode.isConnected) getSelection().collapse(anchorNode, anchorOffset);
+  };
+  if (window.frameElement?.ownerDocument.activeElement === window.frameElement) back();
+  else addEventListener("focus", back, { once: true });
+}
+
 // What the workbench can ask of the page (session.mjs).
 const COMMANDS = {
+  ...(resting ? { rest: () => resting.rest(), rested: () => resting.rested(), wake: () => resting.wake() } : {}),
   // A split window's role for this page (split-live, ./split-follow.mjs; docs/workbench.md "Split view, the writer follows the focus"):
   // `follow` (the file's source beside writes, the focus there; this page handed in what waited first, the workbench's prepare-close):
   // no commit of its own from now on, the file shown as each write leaves it; `write` (the focus here, the source following by now):
@@ -2036,10 +2108,10 @@ const COMMANDS = {
   },
 };
 // What the workbench asks of a long page reaches its text blocks only once every one is prepared (later.mjs); but going away
-// (prepare-close: what waits saved, which reads no block that waits), saying where it is (place, outline) and going to a
-// block or a place (reveal-block, show-place: those around it prepared, revealBlock and showPlace).
+// (prepare-close: what waits saved, which reads no block that waits), saying where it is (place, outline), going to a
+// block or a place (reveal-block, show-place: those around it prepared, revealBlock and showPlace) and resting (rest, rested, wake).
 for (const [name, run] of Object.entries(COMMANDS)) {
-  if (!["prepare-close", "place", "outline", "reveal-block", "show-place"].includes(name)) {
+  if (!["prepare-close", "place", "outline", "reveal-block", "show-place", "rest", "rested", "wake"].includes(name)) {
     COMMANDS[name] = (message) => {
       prepareAll();
       return run(message);
@@ -2589,8 +2661,11 @@ async function start() {
     outline = createOutline({ slug: MAP.slug });
     if (outline.shown && !document.hidden) await painted();
   }
+  // A press that came before the page could be edited: the caret where it landed (early-start.mjs), over the place it had.
+  const pressed = pressedEarly();
   enter();
   const restored = view ? restoreView(view) : null;
+  pressed?.();
   if (notice) note(notice);
   if (gate.why === "first") note(t("源码视图也留下了没写进文件的字，先放回这边的修改；那些字还留在这台电脑上，之后再处理。"));
   checkLeft(local, MAP.slug, shownTexts); // words a page it recovered showed that this one does not
@@ -2737,6 +2812,7 @@ function showLost() {
 }
 
 function boot() {
+  tellOpened({ slug: MAP.slug, token: MAP.token });
   connectParts();
   addStyle(STYLE);
   // A pointer over the paragraph being edited causes another hit test at every
@@ -3017,5 +3093,5 @@ function boot() {
   setTimeout(start, 0);
 }
 
-if (document.readyState === "complete") boot();
-else window.addEventListener("load", boot, { once: true });
+if (document.readyState === "complete") onceOpened(boot);
+else window.addEventListener("load", () => onceOpened(boot), { once: true });

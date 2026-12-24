@@ -968,7 +968,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     }) };
     // (On a page of no profile, a Gallery document, a Markdown page's GitHub alert or Obsidian callout comes in as it is: a quote of its type.)
     let told = false;
-    // (An AI answer's cards the converter could not read pasted as code blocks of their text, gallery-card: said when no
+    // (An AI answer's cards the converter could not read pasted as code blocks of their text, html: said when no
     // block was left out, which says more.)
     let failedCards = content.failedCards ?? 0;
     const leftOut = () => {

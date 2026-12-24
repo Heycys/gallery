@@ -224,6 +224,12 @@ export async function main(argv = process.argv.slice(2)) {
         process.exitCode = 1;
         return;
       }
+      // The files' records not read or written (src/server/registry-db.mjs storeError: a newer Gallery's data, a full disk): its words, exit 1.
+      if (error?.name === "GalleryDataError") {
+        console.error(`问题：${error.message}`);
+        process.exitCode = 1;
+        return;
+      }
       if (!(error instanceof UsageError)) throw error;
       console.error(usageFailureText(USAGE[command], error.message, error.synopsis));
       process.exitCode = 2;

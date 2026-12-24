@@ -365,7 +365,7 @@ export async function handoffTwoDrafts(t, { openHome, waitFor, workbenchPost }) 
 
 // ---------- pages that edit otherwise: a plain page's words edited in place (hi-inplace), a data file's cells (the review's high) ----------
 
-const shownSrc = (t) => t.page.evaluate(() => document.querySelector("iframe.report-frame:not([data-pending])")?.src ?? "");
+const shownSrc = (t) => t.page.evaluate(() => document.querySelector("iframe.report-frame:not([data-pending])")?.src.replace("?ahead", "") ?? "");
 
 const CARD_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>页</title></head><body><h2 id="x1">基础版</h2><p id="x2">别的字</p><script>document.body.dataset.ready = "1";</script></body></html>\n`;
 // What the top bar says by the file's name (the session's badge) and where its tools stand (id@x).

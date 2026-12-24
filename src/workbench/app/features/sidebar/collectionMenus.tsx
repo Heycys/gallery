@@ -19,6 +19,9 @@ export function NestedMenu({ entries }: { entries: MenuEntry[] }) {
   return <div ref={ref} className="menu-nested"><MenuList entries={entries} onDone={closePopover} /></div>;
 }
 
+/** 用一篇文档的文件 id 做 act：有 id 的马上做；还没有的（0.5.4，docs/folders.md「Files used」）先按路径登记，菜单里选了才登记 */
+export type WithDoc = (act: (file: string) => void) => void;
+
 /** 合集的统一文件夹开关开着、本地文件夹开着、不在沙盒里：才有合集 */
 export const collectionsShown = () => collectionsStore.get().on && workspaceStore.get().foldersOn && !workspaceStore.get().sandbox;
 
@@ -26,14 +29,14 @@ export const collectionsShown = () => collectionsStore.get().on && workspaceStor
  * 放进合集 collection 的哪一层（设计稿第二版第 15 张：顶层排在最后、挂在顶层某一篇下面、放进顶层的某个子合集，2026-12-13 起子合集代替分组）：
  * 合集是空的时不问，直接放
  */
-function placeEntries(collection: CollectionInfo, file: string, name: string): MenuEntry[] {
+function placeEntries(collection: CollectionInfo, use: WithDoc, name: string): MenuEntry[] {
   const title = collectionTitle(collection);
-  const add = (place: { ref?: string; pos?: 'inside' }) => () => void addToCollection(collection.id, file, place, name);
+  const add = (place: { ref?: string; pos?: 'inside' }) => () => use(file => void addToCollection(collection.id, file, place, name));
   return [
     { kind: 'head', label: t('放在「{0}」的', title) },
     { icon: 'stack', label: t('顶层，排在最后'), onSelect: add({}) },
     ...collection.items.slice(0, 12).map((item): MenuEntry => item.kind === 'coll'
-      ? { icon: 'stack', label: t('子合集「{0}」里', itemName(item)), onSelect: () => void addToCollection(item.id, file, {}, name) }
+      ? { icon: 'stack', label: t('子合集「{0}」里', itemName(item)), onSelect: () => use(file => void addToCollection(item.id, file, {}, name)) }
       : { icon: item.missing ? 'fileMissing' : 'page', label: t('{0} 下面', itemName(item)), onSelect: add({ ref: item.key, pos: 'inside' }) }),
   ];
 }
@@ -43,15 +46,16 @@ function placeEntries(collection: CollectionInfo, file: string, name: string): M
  * 用这篇文档建一个新合集，合集区第一次出现，名字在那一行上直接输入（设计稿第 2、3 张）。还没有合集时子菜单里一句「还没有合集」和「新建合集…」。
  * except：不列的合集（在合集里的「添加到其他合集…」不列它自己）
  */
-export function addToCollectionEntry(file: string, name: string, { except, label = t('添加到合集') }: { except?: string; label?: string } = {}): MenuEntry {
+export function addToCollectionEntry(file: string | WithDoc, name: string, { except, label = t('添加到合集') }: { except?: string; label?: string } = {}): MenuEntry {
+  const use: WithDoc = typeof file === 'string' ? act => act(file) : file;
   const entries = (): MenuEntry[] => {
     const list = collectionsStore.get().list.filter(collection => collection.id !== except);
-    const make: MenuEntry = { icon: 'plus', label: t('新建合集…'), onSelect: () => void newCollection(file).then(id => { if (id) startRename(id, 'coll'); }) };
+    const make: MenuEntry = { icon: 'plus', label: t('新建合集…'), onSelect: () => use(one => void newCollection(one).then(id => { if (id) startRename(id, 'coll'); })) };
     if (!list.length) return [{ kind: 'empty', label: t('还没有合集') }, make];
     return [
       ...list.map((collection): MenuEntry => collection.items.length
-        ? { icon: 'stack', label: collectionTitle(collection), submenu: () => <NestedMenu entries={placeEntries(collection, file, name)} /> }
-        : { icon: 'stack', label: collectionTitle(collection), onSelect: () => void addToCollection(collection.id, file, {}, name) }),
+        ? { icon: 'stack', label: collectionTitle(collection), submenu: () => <NestedMenu entries={placeEntries(collection, use, name)} /> }
+        : { icon: 'stack', label: collectionTitle(collection), onSelect: () => use(one => void addToCollection(collection.id, one, {}, name)) }),
       { kind: 'sep' },
       make,
     ];

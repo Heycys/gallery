@@ -1,5 +1,6 @@
 import { pictureName } from "../components/registry.mjs";
 import { failure, postJson } from "./post.mjs";
+import { visualLookOf } from "../../shared/code-view.mjs";
 import { pageDocument, workspaceStoragePrefix } from "../../shared/workspace-address.mjs";
 import { t } from "../../shared/i18n/index.mjs";
 
@@ -46,6 +47,7 @@ export function createBlockPicture({ map, units, flush, say }) {
         kind,
         index,
         hash,
+        card: visualLookOf(target) === "card", // HTML code shown as its card, which the file does not say
         label: pictureName(kind, target) || nameOf(target),
         theme: root.dataset.docEffectiveTheme === "dark" || (!root.dataset.docEffectiveTheme && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light",
         width: root.clientWidth,

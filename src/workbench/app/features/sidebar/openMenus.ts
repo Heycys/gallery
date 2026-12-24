@@ -16,15 +16,16 @@ import { t } from '../../../../shared/i18n/index.mjs';
  * - 顶栏右上角的 ···（自定义页的、扩展条目的：newTab）不是侧栏的菜单，照旧有：桌面版「在新标签页中打开」（这个窗口的，已经开着就换过去）和「在新窗口中打开」，
  *   浏览器版「在新标签页打开」（浏览器的新标签页，一个完整的工作台）
  */
-export function openElsewhereEntries(target: Pick<TabTarget, 'kind' | 'slug'>, { newTab = false }: { newTab?: boolean } = {}): MenuEntry[] {
+/** use：还没有文件 id 的一篇（0.5.4，SidebarFolder.tsx FolderDocRow）：选了才按路径登记，再用它的条目做（没给时就是 target） */
+export function openElsewhereEntries(target: Pick<TabTarget, 'kind' | 'slug'>, { newTab = false, use = act => act(target) }: { newTab?: boolean; use?: (act: (target: Pick<TabTarget, 'kind' | 'slug'>) => void) => void } = {}): MenuEntry[] {
   const shown = navStore.get().current;
   // 没分屏、要开的就是正显示着的这一个：没有哪一边可开（同一个文件的另一种视图并排是文档视图和源码那几项的事）
   const here = !splitStore.get().other && Boolean(shown) && identityOf(shown!) === identityOf(target as TabTarget);
-  const side: MenuEntry = { icon: 'splitRight', label: toSide() === 'left' ? t('在左侧打开') : t('在右侧打开'), disabled: here, onSelect: () => void openInSide(target) };
-  if (!desktopWindow()) return newTab ? [side, { icon: 'external', label: t('在新标签页打开'), onSelect: () => openInWindow(target) }] : [side];
+  const side: MenuEntry = { icon: 'splitRight', label: toSide() === 'left' ? t('在左侧打开') : t('在右侧打开'), disabled: here, onSelect: () => use(one => void openInSide(one)) };
+  if (!desktopWindow()) return newTab ? [side, { icon: 'external', label: t('在新标签页打开'), onSelect: () => use(one => openInWindow(one)) }] : [side];
   return [
     side,
-    ...(newTab ? [{ icon: 'tabNew', label: t('在新标签页中打开'), onSelect: () => void openInNewTab(target) } satisfies MenuEntry] : []),
-    { icon: 'external', label: t('在新窗口中打开'), onSelect: () => openInWindow(target) },
+    ...(newTab ? [{ icon: 'tabNew', label: t('在新标签页中打开'), onSelect: () => use(one => void openInNewTab(one)) } satisfies MenuEntry] : []),
+    { icon: 'external', label: t('在新窗口中打开'), onSelect: () => use(one => openInWindow(one)) },
   ];
 }

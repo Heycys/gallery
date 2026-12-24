@@ -26,6 +26,7 @@ const openTab = (href) => window.open(href, "_blank", "noopener");
 const SAID = {
   ambiguous: (answer) => t("有 {0} 篇同名的文档，不知道该打开哪一篇。", answer.paths?.length ?? 2),
   missing: () => t("没有找到这个链接指向的文档。"),
+  reading: () => t("文件夹还在读取，稍后再试"),
   outside: () => t("这个链接指向文件夹外面，Gallery 打不开。"),
   unsafe: () => t("这个链接打不开。"),
   loose: () => t("这份文档是单独打开的，打不开它旁边的文件：先添加它所在的文件夹（gallery folder add）。"),

@@ -271,11 +271,11 @@ export const blockImageScenarios = {
     await page.waitForSelector(".section[data-folder] .row", { timeout: 20000 });
     await clickDocOf(t, "sample", title);
     await page.waitForFunction(() => {
-      const frame = document.querySelector("iframe.report-frame");
+      const frame = document.querySelector("iframe.report-frame:not([data-warm])");
       return frame?.contentDocument?.querySelector("[data-doc-ready]") && frame.contentDocument.querySelector("html[data-ge-save]") && frame.contentDocument.querySelector("#pic-figure");
     }, { timeout: 30000 });
     await t.sleep(500);
-    const frame = page.frames().find((each) => each !== page.mainFrame() && each.url().includes("/generated/"));
+    const frame = t.docFrames()[0];
     const box = await (await frame.frameElement()).boundingBox();
     const offset = { x: box.x, y: box.y };
     await openMenu(t, frame, "#pic-figure", offset);

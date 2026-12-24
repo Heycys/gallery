@@ -82,6 +82,9 @@ import { documentKey } from "./workspace-address.mjs";
 //                                  as `version` shown first, the write the other view handed in just now, `written` (the swap begun
 //                                  at `since`), taken in before, what the reader typed meanwhile put in), answered { ok, role }; the
 //                                  editor's page, an editing source or raw page's, the table's
+//                                  rest, rested, wake (../editor/page/resting.mjs; the editor's page): the reader left the page and
+//                                  the workbench keeps it hidden (it holds no connection, draws and sounds nothing); is it still
+//                                  what the file says, { ok, fresh, reason }; shown again
 
 export const PROTOCOL = "gallery/session";
 // The protocol's id before the product's rename (2026-10-26). A workbench and a page of different
@@ -96,6 +99,12 @@ export const OLD_PROTOCOL = "html-report-studio/session";
 /** The ids a message may carry: the new one first. */
 export const PROTOCOLS = [PROTOCOL, OLD_PROTOCOL];
 export const VERSION = 2;
+
+/**
+ * Said by the workbench on the window of a page it loaded before its opening, as the reader's click opens it (its frame's data-ahead at
+ * "open") and again as it is the page shown (data-ahead taken off: its editor starts): no message of the session, which starts only then (docs/workbench.md "Loaded ahead"; src/editor/page/ahead.mjs).
+ */
+export const OPENED = "doc-page-opened";
 
 /**
  * Where a page finds, as it starts, where its reader was ({ x, y, top, unit, self, offset, modals,

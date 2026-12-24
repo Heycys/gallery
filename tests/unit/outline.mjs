@@ -9,6 +9,7 @@ const part = ({ dock, outline, room }) => ({ dock, outline, room });
 // Where the column goes: the rooms at its left and right (to the window's edge).
 const place = ({ left, right }) => ({ left, right });
 import { FOLDS_KEY, carryFolds, foldsOf, keepFolds } from "../../src/editor/page/outline/folds.mjs";
+import { LIST } from "../../src/editor/page/outline/list.mjs";
 import { entriesOf, headingText, texReading, touchesOutline } from "../../src/editor/page/outline/read.mjs";
 import { TICK, currentOf, followTop, glideFrom, keyAction, keysOf, markedRow, nodesOf, pathTo, rowsOf, signatureOf, spyLine, ticksOf, treeOf } from "../../src/editor/page/outline/tree.mjs";
 import { OUTLINE_OPEN_KEY, PREFERENCES_KEY, onOutlineOpen, outlineOpen, preference, setOutlineOpen, setPreference } from "../../src/shared/preferences.mjs";
@@ -24,25 +25,28 @@ import { instrument } from "../../src/editor/source.mjs";
 {
   const at = (width, outline = true) => part(marginLayout({ width, outline }));
   // The page's width at the workbench's windows (Windows' 15px scrollbar counted; the sidebar 270, or 216 at its narrowest).
-  assert.deepEqual(at(1635), { dock: 200, outline: "full", room: 192 }, "1920, sidebar open: the outline in full (its guide 8px in)");
-  assert.deepEqual(at(1155), { dock: 200, outline: "full", room: 192 }, "1440, sidebar open: in full");
-  assert.deepEqual(at(1049), { dock: 200, outline: "full", room: 192 }, "1280, the sidebar at its narrowest: in full");
-  assert.deepEqual(at(995), { dock: 36, outline: "strip", room: 36 }, "1280, sidebar open: its strip (the list keeps its 200px, never narrower)");
-  assert.deepEqual(at(1265), { dock: 200, outline: "full", room: 192 }, "1280, sidebar closed: in full");
-  assert.deepEqual(at(1009), { dock: 200, outline: "full", room: 192 }, "1024, sidebar closed: in full, its rooms under the edge room");
-  assert.deepEqual(at(739), { dock: 36, outline: "strip", room: 36 }, "1024, sidebar open: its strip (the column narrower)");
+  assert.deepEqual(at(1635), { dock: 200, outline: "full", room: 175 }, "1920, sidebar open: the outline in full (its guide's hairline 25px in)");
+  assert.deepEqual(at(1155), { dock: 200, outline: "full", room: 175 }, "1440, sidebar open: in full");
+  assert.deepEqual(at(1049), { dock: 200, outline: "full", room: 175 }, "1280, the sidebar at its narrowest: in full");
+  assert.deepEqual(at(995), { dock: 36, outline: "strip", room: 26 }, "1280, sidebar open: its strip (the list keeps its 200px, never narrower), its longest line 26px from the window's edge");
+  assert.deepEqual(at(1265), { dock: 200, outline: "full", room: 175 }, "1280, sidebar closed: in full");
+  assert.deepEqual(at(1009), { dock: 200, outline: "full", room: 175 }, "1024, sidebar closed: in full, its rooms under the edge room");
+  assert.deepEqual(at(739), { dock: 36, outline: "strip", room: 26 }, "1024, sidebar open: its strip (the column narrower)");
+  // What it takes is counted from what is seen of it: the guide's hairline, where the list has it (outline/list.mjs), and the strip's longest line.
+  assert.equal(MARGIN.line, MARGIN.guide + LIST.guide, "the hairline: the list's inset in its panel, and the hairline's in the list");
+  assert.equal(MARGIN.ticks, 4 + 6 + Math.max(...TICK.widths), "the strip's lines, 4px from the window's edge and 6px inside: the longest");
   // One rule: the column in the middle of what the outline leaves, as far from the window's left edge as from the outline's guide.
   for (const width of [1905, 1635, 1265, 1155, 1085, 1032, 1009, 1008, 995, 885]) {
     const { left, right, room } = marginLayout({ width, outline: true });
     assert.equal(left, right - room, `${width}: the rooms at the column's two sides the same`);
   }
-  assert.deepEqual(place(marginLayout({ width: 1155, outline: true })), { left: 125.5, right: 317.5 }, "1440, sidebar open: 125.5 either side (the column 96 left of the page's middle)");
-  assert.deepEqual(place(marginLayout({ width: 1032, outline: true })), { left: 64, right: 256 }, "the edge room either side");
-  assert.deepEqual(place(marginLayout({ width: 1009, outline: true })), { left: 52.5, right: 244.5 }, "shorter: the rooms under the edge room, still the same, the list as wide");
+  assert.deepEqual(place(marginLayout({ width: 1155, outline: true })), { left: 134, right: 309 }, "1440, sidebar open: 134 either side, at the right to the guide's hairline");
+  assert.deepEqual(place(marginLayout({ width: 1015, outline: true })), { left: 64, right: 239 }, "the edge room either side");
+  assert.deepEqual(place(marginLayout({ width: 1009, outline: true })), { left: 61, right: 236 }, "shorter: the rooms under the edge room, still the same, the list as wide");
   assert.equal(at(1008).outline, "full", "in full from 52 + 712 + 52 + 200 less the guide's 8");
   assert.equal(at(1007).outline, "strip");
-  assert.deepEqual(place(marginLayout({ width: 885, outline: true })), { left: 68.5, right: 104.5 }, "the strip: the column in the middle of what it leaves");
-  assert.deepEqual(place(marginLayout({ width: 739, outline: true })), { left: 64, right: 100 }, "the strip on a narrow page: the edge room either side, the column narrower");
+  assert.deepEqual(place(marginLayout({ width: 885, outline: true })), { left: 73.5, right: 99.5 }, "the strip: the column in the middle of what it leaves");
+  assert.deepEqual(place(marginLayout({ width: 739, outline: true })), { left: 64, right: 90 }, "the strip on a narrow page: the edge room either side, the column narrower");
   assert.deepEqual(marginLayout({ width: 1155, outline: false }), { dock: 0, outline: null, room: 0, side: 64, left: 221.5, right: 221.5, column: 712, cards: 0, cardRoom: 0, floor: 64 }, "off: no room asked, the column centered");
 }
 
@@ -74,10 +78,13 @@ import { instrument } from "../../src/editor/source.mjs";
   assert.equal(notes(962, { was: notes(1000) }).cards, 164, "and 16px under");
   assert.equal(notes(961, { was: notes(1000) }).cards, 0, "not 17px under");
   assert.equal(notes(977, { was: notes(900) }).cards, 0, "folded, they stand again only at 978");
-  // Beside the outline, which they never change: on what it leaves, between the column and its guide.
+  // Beside the outline, which they never change: on what its panel leaves, between the column and the list's edge
+  // (17px short of its hairline: clear of its grip and of a triangle on it), or the strip's (10px short of its lines).
   assert.deepEqual(part(notes(1425, { outline: true })), part(marginLayout({ width: 1425, outline: true })), "the outline's form, width and rooms as they are");
   assert.deepEqual([notes(1425, { outline: true }).cards, notes(1425, { outline: true }).left], [308, 179], "1440, sidebar closed, the list: a card's room left of its guide");
-  assert.equal(notes(1635, { outline: true }).left, (1635 - 192 - column) / 2, "1920, sidebar open, the list: nothing moves");
+  assert.deepEqual([notes(1425, { outline: true }).right, notes(1425, { outline: true }).cardRoom], [200 - 8 + 342, 342 + 17], "its 342 to the list's edge, the page's rule counting it from the hairline");
+  assert.equal(notes(1140, { outline: true, collapsed: true }).cardRoom, 342 + 10, "and beside the strip to its edge");
+  assert.equal(notes(1635, { outline: true }).left, (1635 - 175 - column) / 2, "1920, sidebar open, the list: nothing moves");
   assert.equal(notes(1155, { outline: true }).cards, 0, "1440, sidebar open, the list: markers, the list as it was");
   assert.equal(notes(1155, { outline: true }).outline, "full");
   assert.equal(notes(1170, { outline: true }).cards, 180, "the list and a card of 180 from 978 + 192");
@@ -88,6 +95,7 @@ import { instrument } from "../../src/editor/source.mjs";
   assert.deepEqual([notes(900, { wide: true }).cards, notes(900, { wide: true }).column], [242, 560], "narrower: the column at its 560, the card giving what is short");
   assert.deepEqual([notes(800, { wide: true }).cards, notes(800, { wide: true }).column], [0, 800 - 128], "below 180 they fold, the column as wide as ever");
   assert.equal(marginLayout({ width: 1900, wide: true }).column, 1900 - 128, "no 批注: the column as wide as ever");
+  assert.deepEqual([notes(1900, { wide: true, outline: true }).column, notes(1900, { wide: true, outline: true }).right], [1900 - 64 - 192 - 342, 192 + 342], "beside the list, the card's room to the list's edge");
 }
 
 // The outline's width: the reader's (dragged) within 160 and 360, kept whatever the page's width (the
@@ -99,10 +107,10 @@ import { instrument } from "../../src/editor/source.mjs";
   assert.equal(outlineWidth(999), 360, "never over 360");
   assert.equal(outlineWidth(Number.NaN), 200);
   const wide = (width) => marginLayout({ width, outline: true, full: 300 });
-  assert.deepEqual(part(wide(1155)), { dock: 300, outline: "full", room: 292 }, "300px where it fits");
-  assert.deepEqual(place(wide(1155)), { left: 75.5, right: 367.5 }, "the column in the middle of what it leaves");
-  assert.deepEqual([wide(1108).outline, wide(1108).dock, wide(1108).left], ["full", 300, 52], "as wide down to its own threshold (52 + 712 + 52 + 300 less 8)");
-  assert.deepEqual(part(wide(1107)), { dock: 36, outline: "strip", room: 36 }, "under it the strip, never a narrower list");
+  assert.deepEqual(part(wide(1155)), { dock: 300, outline: "full", room: 275 }, "300px where it fits");
+  assert.deepEqual(place(wide(1155)), { left: 84, right: 359 }, "the column in the middle of what it leaves");
+  assert.deepEqual([wide(1108).outline, wide(1108).dock, wide(1108).left], ["full", 300, 60.5], "as wide down to its own threshold (52 + 712 + 52 + 300 less 8)");
+  assert.deepEqual(part(wide(1107)), { dock: 36, outline: "strip", room: 26 }, "under it the strip, never a narrower list");
   const before = marginLayout({ width: 1155, outline: true });
   const dragged = marginLayout({ width: 1155, outline: true, full: 240 });
   assert.deepEqual([before.left - dragged.left, dragged.left], [20, dragged.right - dragged.room], "40px wider: each room 20px less, still the same");
@@ -115,13 +123,14 @@ import { instrument } from "../../src/editor/source.mjs";
   const strip = marginLayout({ width: 900, outline: true });
   assert.equal(marginLayout({ width: 1000, outline: true, was: full }).outline, "full", "in full kept 8px under 1008");
   assert.equal(marginLayout({ width: 992, outline: true, was: full }).outline, "full", "and 16px under");
-  assert.deepEqual([marginLayout({ width: 992, outline: true, was: full }).dock, place(marginLayout({ width: 992, outline: true, was: full }))], [200, { left: 52, right: 244 }], "the rooms at the handle's, the list as wide, the column narrower by what is short (16px at most)");
+  assert.deepEqual([marginLayout({ width: 992, outline: true, was: full }).dock, place(marginLayout({ width: 992, outline: true, was: full }))], [200, { left: 52.5, right: 227.5 }], "the rooms still the handle's, the list and the column as wide");
+  assert.equal(marginLayout({ width: 992, outline: true, was: full }).column, 712);
   assert.equal(marginLayout({ width: 991, outline: true, was: full }).outline, "strip", "not 17px under");
   assert.equal(marginLayout({ width: 1007, outline: true, was: strip }).outline, "strip", "the strip goes up to the list only at 1008");
   assert.equal(marginLayout({ width: 1000, outline: true, was: { dock: 240, outline: "full" } }).outline, "full", "a layout given as its dock and form alone keeps as well");
   assert.equal(marginLayout({ width: 856, outline: true, wide: true }).outline, "full", "full width: the list beside a column of 560 (52 + 560 + 52 + 200 less 8)");
   assert.equal(marginLayout({ width: 855, outline: true, wide: true }).outline, "strip");
-  assert.deepEqual(place(marginLayout({ width: 1200, outline: true, wide: true })), { left: 64, right: 256 }, "full width: the edge room at both sides of the column, the outline's room beside it");
+  assert.deepEqual(place(marginLayout({ width: 1200, outline: true, wide: true })), { left: 64, right: 239 }, "full width: the edge room at both sides of the column, the outline's room beside it");
   assert.equal(2 * MARGIN.start + MARGIN.column + MARGIN.full - MARGIN.guide, 1008, "the threshold of the default width");
 }
 
@@ -131,7 +140,7 @@ import { instrument } from "../../src/editor/source.mjs";
 {
   const collapsed = (width, more = {}) => marginLayout({ width, outline: true, collapsed: true, ...more });
   for (const width of [1905, 1635, 1155, 1008, 995]) {
-    assert.deepEqual(part(collapsed(width)), { dock: 36, outline: "strip", room: 36 }, `${width}: its strip`);
+    assert.deepEqual(part(collapsed(width)), { dock: 36, outline: "strip", room: 26 }, `${width}: its strip`);
     assert.deepEqual(place(collapsed(width)), place(marginLayout({ width, outline: true, full: 9999 })), `${width}: the column where the strip leaves it`);
   }
   assert.equal(collapsed(1200, { was: marginLayout({ width: 1200, outline: true }) }).outline, "strip", "collapsed while in full: the strip at once");
@@ -224,19 +233,19 @@ import { instrument } from "../../src/editor/source.mjs";
   const none = { margin: false, sheet: null, early: null };
   const shown = run("http://127.0.0.1/generated/a.html", ["b", "a"]);
   assert.equal(shown.margin, true, "the outline on for this report: the room taken before the page shows");
-  assert.match(shown.sheet, /--ge-outline-room: 192px; --ge-side: 64px;/);
+  assert.match(shown.sheet, /--ge-outline-room: 175px; --ge-side: 64px;/);
   assert.equal(JSON.parse(shown.early).given.outline, "full", "the form the head gave, for the editor to keep (with what it was asked)");
   const chosen = run("http://127.0.0.1/generated/a.html", ["a"], { prefs: { outlineWidth: 300 } });
-  assert.match(chosen.sheet, /--ge-outline-room: 292px;/, "the width the reader dragged it to (the same for every report)");
+  assert.match(chosen.sheet, /--ge-outline-room: 275px;/, "the width the reader dragged it to (the same for every report)");
   assert.equal(JSON.parse(chosen.early).asked.outlineWidth, 300);
   const folded = run("http://127.0.0.1/generated/a.html", ["a"], { prefs: { outlineWidth: 300, outlineCollapsed: true } });
-  assert.match(folded.sheet, /--ge-outline-room: 36px;/, "collapsed by the reader: its strip before the page shows, however wide the page");
+  assert.match(folded.sheet, /--ge-outline-room: 26px;/, "collapsed by the reader: its strip before the page shows, however wide the page");
   assert.deepEqual([JSON.parse(folded.early).given.outline, JSON.parse(folded.early).asked.collapsed], ["strip", true], "what it gave and was asked, for the editor to keep");
   assert.equal(JSON.parse(run("http://127.0.0.1/generated/a.html", ["a"], { prefs: { outlineCollapsed: "yes" } }).early).given.outline, "full", "what is no switch: not collapsed");
   const band = run("http://127.0.0.1/generated/a.html", ["a"], { width: 1015, later: 1000 });
-  assert.deepEqual([band.sheet.includes("--ge-outline-room: 36px"), JSON.parse(band.early).given.outline], [true, "strip"], "1015 in the head, 1000 once the scrollbar is in: its strip before the page shows (the column never moves as it opens)");
+  assert.deepEqual([band.sheet.includes("--ge-outline-room: 26px"), JSON.parse(band.early).given.outline], [true, "strip"], "1015 in the head, 1000 once the scrollbar is in: its strip before the page shows (the column never moves as it opens)");
   const taken = run("http://127.0.0.1/generated/a.html", ["a"], { width: 1015, later: 1000, taken: true });
-  assert.ok(taken.sheet.includes("--ge-outline-room: 192px"), "the editor took the room over first: the head leaves it");
+  assert.ok(taken.sheet.includes("--ge-outline-room: 175px"), "the editor took the room over first: the head leaves it");
   assert.deepEqual(run("http://127.0.0.1/generated/a.html", ["b"]), none, "on for another report only: nothing here");
   assert.deepEqual(run("http://127.0.0.1/generated/a.html", [], { prefs: { outline: true, outlineWidth: 300 } }), none, "the old switch for every report on: off all the same");
   assert.deepEqual(run("http://127.0.0.1/generated/a.html", null), none, "never switched: off");
@@ -248,7 +257,7 @@ import { instrument } from "../../src/editor/source.mjs";
   assert.equal(noted.margin, true);
   assert.match(noted.sheet, /--ge-outline-room: 0px; --ge-side: 64px; --ge-card-room: 342px; --ge-floor: 52px;/, "with the outline off");
   assert.deepEqual([JSON.parse(noted.early).asked.notes, JSON.parse(noted.early).given.cards], [true, 308], "what it was asked and gave, for the editor to keep");
-  assert.match(run("http://127.0.0.1/generated/a.html", ["a"], { notes: true, width: 1425 }).sheet, /--ge-outline-room: 192px; --ge-side: 64px; --ge-card-room: 342px;/, "and on");
+  assert.match(run("http://127.0.0.1/generated/a.html", ["a"], { notes: true, width: 1425 }).sheet, /--ge-outline-room: 175px; --ge-side: 64px; --ge-card-room: 359px;/, "and on");
   assert.deepEqual(run("http://127.0.0.1/generated/a.html?solo", null, { notes: true }), none, "never on a page on its own in a frame");
 }
 
@@ -267,7 +276,7 @@ import { instrument } from "../../src/editor/source.mjs";
 // the column (what stands over the text is placed again); the list's width dragged; the page's width
 // moving (the sidebar dragged or sliding), each width laid out at once, the list as wide all along.
 {
-  const head = marginLayout({ width: 1008, outline: true }); // the list in full, the rooms at the handle's
+  const head = marginLayout({ width: 1000, outline: true, was: { outline: "full" } }); // the list in full, kept under the width it needs
   const early = { given: head, asked: { outline: true, outlineWidth: 0 } };
   const attribute = JSON.stringify(early).replace(/"/g, "&quot;");
   const dom = new JSDOM(`<!doctype html><html data-ge-margin><head><style data-ge-margin-room data-ge-margin-early="${attribute}">:root[data-ge-margin] { --ge-outline-room: ${head.room}px; --ge-side: ${head.side}px; --ge-card-room: 0px; --ge-floor: ${head.floor}px; --doc-area-start: ${head.side}px; --doc-area-end: ${head.room + head.side}px; }</style></head><body><main class="doc-page"></main></body></html>`, { url: "http://127.0.0.1/generated/a.html" });
@@ -285,7 +294,7 @@ import { instrument } from "../../src/editor/source.mjs";
     let resized = 0;
     window.addEventListener("resize", () => { resized++; });
     const given = page.setMargin({ outline: true });
-    assert.deepEqual([part(given), given.left, given.side], [{ dock: 200, outline: "full", room: 192 }, 52, 52], "the head's form kept as the editor starts, 8px under 1008: the list as wide, the column where the head put it");
+    assert.deepEqual([part(given), given.left, given.side], [{ dock: 200, outline: "full", room: 175 }, 56.5, 56.5], "the head's form kept as the editor starts, 8px under 1008: the list as wide, the column where the head put it");
     assert.equal(resized, 0, "nothing moved: no resize");
     assert.equal(window.document.querySelector("style[data-ge-margin-room]").hasAttribute("data-ge-margin-early"), false, "the room the editor's from now on");
     // The list's width dragged: the room follows (the column in the middle of what it leaves), within
@@ -295,9 +304,9 @@ import { instrument } from "../../src/editor/source.mjs";
     assert.ok(resized > 0, "wider, the room moved the column: the page hears a resize");
     assert.equal(page.outlineMost(), 360, "at 1200 the list may go to its most");
     page.setMargin({ outlineWidth: 280 });
-    assert.deepEqual([page.margin().dock, page.margin().room, page.margin().left], [280, 272, 108], "dragged to 280: the column in the middle of what it leaves");
+    assert.deepEqual([page.margin().dock, page.margin().room, page.margin().left], [280, 255, 116.5], "dragged to 280: the column in the middle of what it leaves");
     width = 1050;
-    assert.equal(page.outlineMost(), 218, "at 1050 as far as leaves the column its edge room at both sides (1050 + 8 - 712 - 128)");
+    assert.equal(page.outlineMost(), 235, "at 1050 as far as leaves the column its edge room at both sides (1050 + 25 - 712 - 128)");
     width = 1200;
     page.setMargin({ outlineWidth: 0 });
     // The page's width moving (the sidebar dragged or sliding, a window dragged): each width laid out at

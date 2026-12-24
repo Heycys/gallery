@@ -94,6 +94,55 @@ try {
     await reset();
     await assert.rejects(wrapped("unlink", holding(Infinity), () => moveNoReplace(from, to)), { code: "EBUSY" });
     assert.deepEqual([await readOr(from), await exists(to), Number((await fs.stat(from)).nlink)], ["OLD", false, 1], "held: given up, as it was");
+
+    // A name the disk does not say of right after the link (docs/folders.md "Three answers"): not gone, no other file; looked at again.
+    // Never are both names left: the file is under one of them, as its error or its answer says.
+    const EPERM = () => Object.assign(new Error("EPERM: operation not permitted, lstat"), { code: "EPERM" });
+    const unsaidAfterLink = async (target, times, what = moveNoReplace) => {
+      let made = false;
+      let left = times;
+      return wrapped("link", (link) => async (...args) => { await link(...args); made = true; }, () => wrapped("lstat", (lstat) => async (each, ...rest) => {
+        if (made && path.resolve(String(each)) === target && left-- > 0) throw EPERM();
+        return lstat(each, ...rest);
+      }, () => what(from, to).then((done) => ({ done }), (error) => ({ code: error.code }))));
+    };
+    for (const [name, target, times, expected] of [
+      ["the new name once", to, 1, { done: undefined }], ["the old name once", from, 1, { done: undefined }],
+      ["the new name never", to, Infinity, { done: undefined }], ["the old name never", from, Infinity, { code: "UNSAID" }],
+    ]) {
+      await reset();
+      const answer = await unsaidAfterLink(target, times);
+      assert.deepEqual(answer, expected, `${name}: ${JSON.stringify(answer)}`);
+      const moved = !("code" in expected);
+      assert.deepEqual([await readOr(from), await readOr(to)], moved ? [null, "OLD"] : ["OLD", null], `${name}: under one name`);
+      assert.equal(Number((await fs.stat(moved ? to : from)).nlink), 1, name);
+    }
+    // The old name before anything is done: looked at again too; never, nothing done.
+    for (const [times, expected, at] of [[1, { done: undefined }, [null, "OLD"]], [Infinity, { code: "UNSAID" }, ["OLD", null]]]) {
+      await reset();
+      let left = times;
+      const answer = await wrapped("lstat", (lstat) => async (each, ...rest) => { if (path.resolve(String(each)) === from && left-- > 0) throw EPERM(); return lstat(each, ...rest); }, () => moveNoReplace(from, to).then((done) => ({ done }), (error) => ({ code: error.code })));
+      assert.deepEqual([answer, await readOr(from), await readOr(to)], [expected, ...at]);
+    }
+    await fs.rm(from, { force: true });
+    await assert.rejects(moveNoReplace(from, to), { code: "ENOENT" });
+    // Another file at the old name by then, the new name never said: left there, said.
+    await reset();
+    const renewed = await unsaidAfterLink(to, Infinity, async (...names) => {
+      const moving = moveNoReplace(...names);
+      setTimeout(() => replaced(from, "NEW"), 200);
+      return moving;
+    });
+    assert.deepEqual([renewed.done?.left, await readOr(from), await readOr(to)], ["changed", "NEW", "OLD"]);
+    // A folder, and a disk of no hard links: a new name that is never said is not free, nothing done.
+    await reset();
+    const [folderFrom, folderTo] = [path.join(dir, "from"), path.join(dir, "to")];
+    await fs.mkdir(folderFrom);
+    const silent = (target, run) => wrapped("lstat", (lstat) => async (each, ...rest) => { if (path.resolve(String(each)) === target) throw EPERM(); return lstat(each, ...rest); }, run);
+    await assert.rejects(silent(folderTo, () => moveNoReplace(folderFrom, folderTo)), { code: "UNSAID" });
+    await assert.rejects(silent(to, () => wrapped("link", () => async () => { throw Object.assign(new Error("ENOTSUP"), { code: "ENOTSUP" }); }, () => moveNoReplace(from, to))), { code: "UNSAID" });
+    assert.deepEqual([await exists(folderFrom), await exists(folderTo), await readOr(from), await exists(to)], [true, false, "OLD", false]);
+    await fs.rmdir(folderFrom);
   }
 
   // ---------- S3-7, S3-8: a move into another folder across volumes ----------

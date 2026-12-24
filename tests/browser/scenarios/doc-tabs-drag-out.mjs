@@ -16,6 +16,14 @@
 //   at (the pointerup's screenX, screenY); the tab menu's 在新窗口中打开 moves the tab the same way (no point), a file of 全部文件
 //   too (a picture named with %41 in it: the address's # and the handoff's record still agree), and a tab is gone only after the new
 //   page took it.
+// - tabDragOutReady (0.5.4, state/windowHandoff.ts readyNewWindow): the same shell with a readyWindow that records what it is asked, the
+//   window made ready a page this test opens at that address, and openWindow giving it the address as the shell does (onOpenAddress):
+//   along the strip nothing is asked; 32px under it, or out of the window, one with ?waiting=<id> and the sample's #, back in the strip
+//   nothing more (null), Esc the same; the words typed just before in the file while the tab is still held. That page stands with
+//   nothing shown (its top bar and sidebar there, no tab of a document), says so to the shell, and has the sample's page begun behind.
+//   Let go: the same handoff's id, that very page shown (not loaded again) with the words, the element at the window's top and the
+//   caret where they were, ?waiting= gone from the address, the tab gone. another held outside, its page scrolled since: another id, its
+//   page loaded anew at the new place. The tab's menu open: asked; Esc: null.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { MEDIA_DIR } from "../../fixtures/media/index.mjs";
@@ -200,9 +208,10 @@ export async function tabDragOutBlocked(t, helpers) {
 
 // The page told it is the desktop app's window on Windows before its first script runs, with openWindow a stand-in: each call in
 // window.__openWindow ([address, at]), the address then opened as a browser's tab (noopener); window.open counted in
-// window.__windowOpens.
-async function fakeDesktop(t) {
-  await t.page.evaluateOnNewDocument(() => {
+// window.__windowOpens. `ready`: with a readyWindow too, what it was asked in window.__ready, and openWindow opens nothing itself: it
+// answers what window.__deliver (exposed by the test) says of the address.
+async function fakeDesktop(t, { ready = false } = {}) {
+  await t.page.evaluateOnNewDocument((ready) => {
     if (window !== window.top) return;
     window.__openWindow = [];
     window.__windowOpens = 0;
@@ -216,9 +225,151 @@ async function fakeDesktop(t) {
         return true;
       },
     };
+    if (ready) {
+      window.__ready = [];
+      window.galleryDesktop.readyWindow = (address) => window.__ready.push(address);
+      window.galleryDesktop.openWindow = async (address, at) => {
+        window.__openWindow.push([address, at ?? null]);
+        return (await window.__deliver(address)) === true;
+      };
+    }
     const area = Object.assign(new EventTarget(), { visible: true, getTitlebarAreaRect: () => new DOMRect(0, 0, innerWidth - 137, 44) });
     Object.defineProperty(navigator, "windowControlsOverlay", { configurable: true, get: () => area });
-  });
+  }, ready);
+}
+
+export async function tabDragOutReady(t, helpers) {
+  const { paragraph } = helpers;
+  const pages = watchPages(t);
+  let waiting = null;
+  try {
+    await t.page.exposeFunction("__deliver", (address) => waiting.evaluate((address) => { if (!window.__onAddress) return false; window.__onAddress(address); return true; }, address));
+    await fakeDesktop(t, { ready: true });
+    const { frame } = await threeTabs(t, helpers);
+    if (!frame) return;
+    const [A, B, C] = ["another", "sample", "third"].map((slug) => keyOf(t, slug));
+    const asked = () => t.page.evaluate(() => window.__ready.slice());
+    const idOf = (address, name) => new URL(address).searchParams.get(name);
+    // The window the shell makes ready, a main window's page behind the one the tab is dragged in (there before the drag: a page opened
+    // in front meanwhile takes the focus, which gives the drag up), and at() the address asked, until it stands ready and has begun
+    // `slug`'s page.
+    async function windowBehind() {
+      const page = await t.page.browserContext().newPage();
+      await page.setViewport({ width: 1280, height: 900 });
+      await page.evaluateOnNewDocument(() => {
+        if (window !== window.top) return;
+        window.__says = [];
+        window.galleryDesktop = { titleBar: "overlay", platform: "win32", windowKind: "main", setTitleBar() {}, openWindow: async () => true, windowShows: (what) => window.__says.push(what), onOpenAddress: (handler) => { window.__onAddress = handler; return () => {}; } };
+      });
+      page.on("pageerror", (error) => pages.errors.push(String(error.message).split("\n")[0]));
+      await t.page.bringToFront();
+      return page;
+    }
+    async function at(page, address, slug) {
+      await page.goto(address);
+      const src = pagePath(t, slug);
+      const begun = await until(t, () => page.evaluate((src) => {
+        const early = document.querySelector(`iframe[src="${src}"]`);
+        if (!window.__says.includes("nothing") || !early?.contentDocument?.querySelector("main") || early.contentDocument.readyState !== "complete") return false; // (no frames there: drawn once in front)
+        early.contentWindow.__begun = true;
+        return true;
+      }, src), 20000);
+      return { begun, now: await page.evaluate(() => JSON.stringify({ says: window.__says, frames: [...document.querySelectorAll("iframe")].map((frame) => [frame.getAttribute("src"), frame.contentDocument?.readyState]) })) };
+    }
+    const standing = (page) => page.evaluate(() => ({ bar: Boolean(document.querySelector("header.topbar")), sidebar: Boolean(document.querySelector(".sb-inner")), shown: document.querySelectorAll(".report-pane iframe").length, search: location.search.replace(/=.*/, "=") }));
+
+    // Along the strip, under it, back, out, Esc.
+    t.check(await caretIn(frame, paragraph, "直接打开的独立"), "the caret in a paragraph of the sample");
+    await composeAndCommit(t, "tuochu", "拖出");
+    await frame.evaluate(() => window.scrollBy(0, 120));
+    await t.sleep(200);
+    const before = await placeOf(t.page);
+    const own = await tabAt(t.page, B);
+    await t.page.mouse.move(own.x, own.y);
+    await t.page.mouse.down();
+    await t.page.mouse.move(own.x + 40, own.y + 2, { steps: 6 });
+    await t.page.mouse.move(own.x - 40, own.y + 20, { steps: 6 });
+    await t.sleep(250);
+    t.check((await asked()).length === 0, "along the strip: nothing asked of the shell", JSON.stringify(await asked()));
+    await t.page.mouse.move(own.x, own.y + 90, { steps: 6 });
+    t.check(await until(t, async () => (await asked()).length === 1, 3000), "under the strip: a window made ready", JSON.stringify(await asked()));
+    let [address] = await asked();
+    t.check(/\?waiting=[a-z2-7]{20}#/.test(address ?? "") && decodeURIComponent(new URL(address).hash) === `#${t.link()}`, "…at the workbench's address, ?waiting= and the sample's #", JSON.stringify(address));
+    t.check((await t.read()).includes("独立拖出"), "…the words typed just before in the file by then");
+    await t.page.mouse.move(own.x, own.y, { steps: 6 });
+    t.check(await until(t, async () => (await asked()).at(-1) === null, 3000) && (await asked()).length === 2 && (await records(t.page)).length === 0, "back in the strip: not wanted any more, its record gone", JSON.stringify(await asked()));
+    await t.page.mouse.move(own.x, own.y - 60, { steps: 6 });
+    t.check(await until(t, async () => (await asked()).length === 3, 3000), "out over the window's top: wanted again");
+    await t.page.keyboard.press("Escape");
+    t.check(await until(t, async () => (await asked()).length === 4 && (await asked())[3] === null, 3000), "Esc: not wanted", JSON.stringify(await asked()));
+    await t.page.mouse.up();
+    await t.sleep(300);
+    t.check((await tabsOf(t.page)).keys.length === 3 && (await t.page.evaluate(() => window.__openWindow.length)) === 0, "nothing moved");
+
+    // Held outside until the window stands ready, then let go.
+    waiting = await windowBehind();
+    t.check(await dragTo(t, B, { y: -40 }), "the sample dragged above the window");
+    t.check(await until(t, async () => (await asked()).length === 5, 3000), "a window made ready");
+    address = (await asked())[4];
+    let made = await at(waiting, address, "sample");
+    t.check(made.begun, "that window says it stands ready, the sample's page begun behind it", made.now);
+    let stands = await standing(waiting);
+    t.check(stands.bar && stands.sidebar && stands.shown === 0 && stands.search === "?waiting=", "…its workbench there, no document shown", JSON.stringify(stands));
+    t.check(JSON.stringify((await tabsOf(t.page)).keys) === JSON.stringify([A, B, C]), "the tab still in its window");
+    await t.page.mouse.up();
+    t.check(await until(t, async () => JSON.stringify((await tabsOf(t.page)).keys) === JSON.stringify([A, C]), 20000), "let go: the sample moved", JSON.stringify(await tabsOf(t.page)));
+    let [given] = (await t.page.evaluate(() => window.__openWindow)).at(-1) ?? [];
+    t.check(Boolean(given) && idOf(given, "handoff") === idOf(address, "waiting"), "…by the handoff its window was made ready with", JSON.stringify([address, given]));
+    await waiting.bringToFront();
+    let there = await shownFrame(t, waiting, pagePath(t, "sample"));
+    t.check(Boolean(there), "that window shows the sample");
+    if (there) {
+      t.check(await there.evaluate(() => window.__begun === true), "…the very page begun behind it, not loaded again");
+      t.check(await there.evaluate(() => document.querySelector("main")?.textContent.split("独立拖出").length === 2), "…with the words, once");
+      const after = await placeOf(waiting);
+      t.check(after && JSON.stringify(after.top) === JSON.stringify(before.top), "…the same element at the window's top", JSON.stringify({ before, after }));
+      let caret = null;
+      t.check(await until(t, async () => { caret = await caretNow(there); return caret?.unit === before.unit && caret.offset === before.offset; }, 5000), "…the caret in the same block, at the same offset", JSON.stringify({ before, caret }));
+    }
+    t.check((await waiting.evaluate(() => location.search)) === "" && (await records(waiting)).length === 0, "nothing of its waiting in the address, the record gone", await waiting.evaluate(() => location.href));
+    await waiting.close();
+
+    // another held outside, its page scrolled since: what its window began is not what is shown.
+    waiting = await windowBehind();
+    const tab = await tabAt(t.page, A);
+    await t.page.mouse.click(tab.x, tab.y);
+    const source = await shownFrame(t, t.page, pagePath(t, "another"));
+    t.check(Boolean(source) && await dragTo(t, A, { y: -40 }), "another shown, dragged above the window");
+    t.check(await until(t, async () => (await asked()).length === 6, 3000), "a window made ready");
+    address = (await asked())[5];
+    made = await at(waiting, address, "another");
+    t.check(made.begun, "another's page begun behind it", made.now);
+    const place = await source.evaluate(() => { document.body.style.minHeight = "4000px"; window.scrollTo(0, 150); return Math.round(scrollY); });
+    await t.sleep(200);
+    await t.page.mouse.up();
+    t.check(await until(t, async () => JSON.stringify((await tabsOf(t.page)).keys) === JSON.stringify([C]), 20000), "let go: another moved", JSON.stringify(await tabsOf(t.page)));
+    [given] = (await t.page.evaluate(() => window.__openWindow)).at(-1) ?? [];
+    t.check(place > 0 && Boolean(given) && idOf(given, "handoff") !== idOf(address, "waiting"), "scrolled since: another handoff", JSON.stringify([place, address, given]));
+    await waiting.bringToFront();
+    there = await shownFrame(t, waiting, pagePath(t, "another"));
+    t.check(Boolean(there) && await there.evaluate(() => window.__begun !== true), "…another's page loaded anew, never the one begun before");
+    stands = await waiting.evaluate(() => document.querySelectorAll("iframe.report-frame").length);
+    t.check(stands === 1, "…which is gone", String(stands));
+
+    // The tab's menu.
+    await t.page.bringToFront();
+    const last = await tabAt(t.page, C);
+    if (last) {
+      await t.page.mouse.click(last.x, last.y, { button: "right" });
+      t.check(await until(t, async () => (await asked()).length === 7 && (await asked())[6] !== null, 5000), "the tab's menu open: a window made ready", JSON.stringify(await asked()));
+      await t.page.keyboard.press("Escape");
+      t.check(await until(t, async () => (await asked()).length === 8 && (await asked())[7] === null, 3000), "Esc: not wanted", JSON.stringify(await asked()));
+    }
+    t.check(pages.errors.length === 0, "no error on the windows", pages.errors.join(" | "));
+    t.check(t.takeErrors().length === 0, "no page error");
+  } finally {
+    await pages.end();
+  }
 }
 
 export async function tabDragOutDesktopStub(t, helpers) {

@@ -11,6 +11,7 @@ import { inLanguage, t } from "../shared/i18n/index.mjs";
 import { diskFiles } from "../shared/disk-files.mjs";
 import { globalPlaces } from "../shared/gallery-paths.mjs";
 import { serve } from "../shared/http.mjs";
+import { sameFile } from "../shared/same-file.mjs";
 import { FILE_SANDBOX, WEB_SANDBOX } from "../shared/web-links.mjs";
 
 // The trusted page (stage 1e; src/core/security.mjs; docs/render.md
@@ -474,7 +475,7 @@ export function readOwnPage(file, folders) {
     const text = fs.readFileSync(handle, "utf8");
     const now = diskFiles.realpath(file);
     const theirs = now ? fs.statSync(now, { bigint: true, throwIfNoEntry: false }) : null;
-    const same = Boolean(theirs && theirs.dev === ours.dev && theirs.ino === ours.ino);
+    const same = sameFile(ours, theirs);
     return { text, trusted: same && reallyIn(now, folders) };
   } catch {
     return null;

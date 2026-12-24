@@ -98,7 +98,7 @@ export async function shownFrame(t, waitFor, id, face = null, timeout = 15000) {
   let found = null;
   await waitFor(t, async () => {
     found = null;
-    const src = await t.page.evaluate(() => document.querySelector("iframe.report-frame:not([data-pending])")?.src ?? "");
+    const src = await t.page.evaluate(() => document.querySelector("iframe.report-frame:not([data-pending])")?.src.replace("?ahead", "") ?? "");
     if (!src || (face ? !src.endsWith(`?view=${face}`) : src.includes("?view="))) return false;
     if (!src.includes(`/generated/${id}.html`)) return false;
     const frame = t.page.frames().find((each) => !each.isDetached() && each.url() === src);

@@ -1,13 +1,14 @@
-// A page kept in the background of the desktop app's window (C2 `tab-warm`: src/workbench/app/features/report/ReportView.tsx WARM_MOST,
-// keepsWarm; session/sessionStore.ts attachSession's keepPrevious; docs/workbench.md "Kept pages"). A browser told it is the desktop
-// app's window as doc-tabs-identity.mjs tells it, a folder with two Markdown documents and a Gallery document, opened in tabs:
+// Pages kept out of sight as the reader goes from tab to tab (src/workbench/app/features/report/ReportView.tsx keepsPage, keep.ts;
+// session/sessionStore.ts attachSession's keepPrevious; docs/workbench.md "Kept pages"; what may not go wrong with them:
+// kept-pages.mjs). A browser told it is the desktop app's window as doc-tabs-identity.mjs tells it, a folder with three Markdown
+// documents and a Gallery document, opened in tabs:
 // - a Markdown document's tab left for another: its page kept (data-warm: hidden, inert, not shown), the page shown the other one's
-//   alone; its tab again: the same page swapped in (not loaded again), the Gallery document's page not kept;
+//   alone; its tab again: the same page swapped in (not loaded again), the Gallery document's page kept in its turn;
 // - words typed in it and its tab left at once: in the file, no dot on the tab, the page kept all the same;
 // - its file written by another program while it is kept: its tab again shows the other program's paragraph and the reader's words;
-// - a second Markdown document left: kept instead of the first (one page at most);
-// - a tab given another document by a plain click in the sidebar: what it showed before not kept;
-// - a kept page's tab closed by its ×: the page gone.
+// - more documents left: each kept beside the others, one page to a document;
+// - a tab given another document by a plain click in the sidebar: what it showed before is kept too, and a click brings it back;
+// - a kept page's tab closed by its ×: no page more, the one shown as it was.
 import fs from "node:fs/promises";
 import { shownFrame, sourceFolder } from "./source-view.mjs";
 
@@ -43,10 +44,12 @@ const LONG = `# 长文\n\n${Array.from({ length: 40 }, (_, index) => `段落 ${i
 
 const call = (t, name, ...args) => t.page.evaluate(async (name, args) => (await import("/src/workbench/app/state/navigation.ts"))[name](...args), name, args);
 // Every frame of the report area: its address, the mark the scenario put on it, whether kept, loading or shown, inert, visible.
-const framesNow = (t) => t.page.evaluate(() => [...document.querySelectorAll("iframe.report-frame")].map((node) => ({
+// Those of this scenario's folder alone (`own`): the first document the workbench opened by itself is kept too.
+let own = "";
+const framesNow = (t) => t.page.evaluate((own) => [...document.querySelectorAll("iframe.report-frame")].filter((node) => (node.getAttribute("src") ?? "").includes(own)).map((node) => ({
   src: node.getAttribute("src") ?? "", mark: node.dataset.testMark ?? "", warm: node.hasAttribute("data-warm"), pending: node.hasAttribute("data-pending"),
   inert: node.inert, visibility: getComputedStyle(node).visibility,
-})));
+})), own);
 const shownMark = async (t) => (await framesNow(t)).find((frame) => !frame.pending)?.mark ?? null;
 const markShown = (t, mark) => t.page.evaluate((mark) => {
   const frame = document.querySelector("iframe.report-frame:not([data-pending])");
@@ -93,6 +96,7 @@ export async function docTabsWarm(t, { openHome, waitFor, workbenchPost }) {
   await fakeDesktop(t);
   await t.page.setViewport({ width: 1280, height: 800 });
   const made = await sourceFolder(t, { openHome, workbenchPost }, "warm", { "长文.md": LONG, "短文.md": "# 短文\n\n短的一段。\n", "另一篇.md": "# 另一篇\n\n另一篇的一段。\n", "访谈纪要.html": galleryDoc("访谈纪要") });
+  own = made.folder.id;
   const file = `${made.root}/长文.md`;
   const entryOf = (relative) => t.page.evaluate((selector) => document.querySelector(selector)?.dataset.id ?? null, `.section[data-folder="${made.folder.id}"] .row.folder-doc[data-path="${relative}"]`);
   for (const name of ["短文.md", "另一篇.md", "访谈纪要.html"]) await t.page.waitForSelector(`.section[data-folder="${made.folder.id}"] .row.folder-doc[data-path="${name}"]`, { timeout: 10000 });
@@ -120,14 +124,18 @@ export async function docTabsWarm(t, { openHome, waitFor, workbenchPost }) {
   t.check(kept.length === 1 && kept[0].mark === "long" && kept[0].pending && kept[0].inert && kept[0].visibility === "hidden", "长文's page kept: hidden, inert, not shown", JSON.stringify(frames));
   t.check(frames.filter((frame) => !frame.pending).length === 1 && frames.find((frame) => !frame.pending)?.src.includes(`/${interview}.html`), "one page shown: 访谈纪要's", JSON.stringify(frames));
 
-  // 长文's tab again: the same page swapped in at once, not loaded again; 访谈纪要's page not kept (a Gallery document).
+  // 长文's tab again: the same page swapped in at once, not loaded again; 访谈纪要's page kept in its turn (a Gallery document's too).
+  await t.sleep(800);
+  await markShown(t, "interview");
   const began = Date.now();
   t.check(await clickTab(t, long), "长文's tab clicked");
   t.check(await waitFor(t, async () => (await shownMark(t)) === "long", 5000), "长文's own page shown again (the kept one)", JSON.stringify(await framesNow(t)));
   const back = Date.now() - began;
-  await settled(1);
+  await settled(2);
   frames = await framesNow(t);
-  t.check(frames.length === 1 && !frames[0].warm && !frames[0].inert && frames[0].visibility === "visible", "访谈纪要's page not kept; 长文's shown, not inert", JSON.stringify(frames));
+  const back1 = frames.find((frame) => frame.mark === "long");
+  t.check(back1 && !back1.warm && !back1.inert && back1.visibility === "visible", "长文's shown, not inert", JSON.stringify(frames));
+  t.check(frames.length === 2 && frames.some((frame) => frame.mark === "interview" && frame.warm && frame.inert), "访谈纪要's page kept in its turn", JSON.stringify(frames));
   t.check(back < 4000, `back within the time (${back} ms)`);
   t.check(!doc.isDetached() && (await doc.evaluate(() => document.body.textContent.includes("段落 40"))), "the page the scenario held is the one shown");
 
@@ -142,7 +150,7 @@ export async function docTabsWarm(t, { openHome, waitFor, workbenchPost }) {
   await t.sleep(300);
   t.check((await tabOf(t, long))?.dot === "", "no dot on 长文's tab", JSON.stringify(await tabsNow(t)));
   kept = await warmOnes();
-  t.check(kept.length === 1 && kept[0].mark === "long", "长文's page kept after its words were written", JSON.stringify(await framesNow(t)));
+  t.check(kept.length === 1 && kept[0].mark === "long" && (await shownMark(t)) === "interview", "长文's page kept after its words were written, 访谈纪要's own page shown", JSON.stringify(await framesNow(t)));
 
   // Its file written by another program while kept: its tab again shows the paragraph and the reader's words.
   const written = (await fs.readFile(file, "utf8")).replace("段落 40：一些字。", "段落 40：一些字。\n\nAgent 写的一段。");
@@ -155,36 +163,42 @@ export async function docTabsWarm(t, { openHome, waitFor, workbenchPost }) {
   await t.sleep(1000);
   const text = await fs.readFile(file, "utf8");
   t.check(text.includes("Agent 写的一段") && text.includes("热页里打的字") && text.split("热页里打的字").length === 2, "the file has both, the reader's words once", text.slice(-80));
-  await settled(1);
+  await settled(2);
 
-  // 短文 in a new tab (长文 kept), then 访谈纪要's tab (短文 kept instead): one page at most.
+  // 短文 in a new tab (长文 kept), then 访谈纪要's tab (短文 kept beside it).
   t.check(await call(t, "openReport", await entryOf("短文.md"), { intent: "new" }), "短文 in a new tab");
   t.check(Boolean(await shownFrame(t, waitFor, short)), "短文 shown");
   await t.sleep(1200);
   await markShown(t, "short");
   t.check(await clickTab(t, interview), "访谈纪要's tab");
   t.check(Boolean(await shownFrame(t, waitFor, interview)), "访谈纪要 shown");
-  await settled(2);
+  await settled(3);
   kept = await warmOnes();
-  t.check(kept.length === 1 && kept[0].src.includes(`/${short}.html`), "one page kept: 短文's, 长文's gone", JSON.stringify(await framesNow(t)));
+  t.check(kept.length === 2 && [long, short].every((id) => kept.filter((frame) => frame.src.includes(`/${id}.html`)).length === 1), "长文's page and 短文's kept, one each", JSON.stringify(await framesNow(t)));
 
-  // 短文's tab, then 另一篇 (open in no tab) by a plain click in the sidebar, which gives 短文's tab another document: 短文's page not kept.
+  // 短文's tab, then 另一篇 (open in no tab) by a plain click in the sidebar, which gives 短文's tab another document: 短文's page kept though no tab holds it.
   t.check(await clickTab(t, short), "短文's tab");
   t.check(await waitFor(t, async () => (await shownMark(t)) === "short", 5000), "短文's kept page shown", JSON.stringify(await framesNow(t)));
   await made.click("另一篇.md");
   t.check(Boolean(await shownFrame(t, waitFor, another)), "另一篇 shown in 短文's tab");
-  await settled(1);
-  t.check(!(await tabOf(t, short)) && (await warmOnes()).length === 0, "短文's tab gone and its page not kept", JSON.stringify({ tabs: await tabsNow(t), frames: await framesNow(t) }));
+  await settled(4);
+  t.check(!(await tabOf(t, short)) && (await warmOnes()).some((frame) => frame.mark === "short"), "短文 in no tab, its page kept", JSON.stringify({ tabs: await tabsNow(t), frames: await framesNow(t) }));
+  await t.sleep(1200);
+  await made.click("短文.md");
+  t.check(await waitFor(t, async () => (await shownMark(t)) === "short", 5000), "a click in the sidebar: 短文's own page again", JSON.stringify(await framesNow(t)));
+  await made.click("另一篇.md");
+  t.check(Boolean(await shownFrame(t, waitFor, another)), "另一篇 shown again");
 
   // 访谈纪要's tab (另一篇 kept), then 另一篇's tab closed by its ×: the kept page gone.
   await t.sleep(1200);
   t.check(await clickTab(t, interview), "访谈纪要's tab");
   t.check(Boolean(await shownFrame(t, waitFor, interview)), "访谈纪要 shown");
-  await settled(2);
+  await settled(4);
   kept = await warmOnes();
-  t.check(kept.length === 1 && kept[0].src.includes(`/${another}.html`), "另一篇's page kept", JSON.stringify(await framesNow(t)));
+  t.check(kept.length === 3 && kept.some((frame) => frame.src.includes(`/${another}.html`)), "另一篇's page kept", JSON.stringify(await framesNow(t)));
   t.check(await clickTab(t, another, true), "另一篇's × pressed");
-  t.check(await waitFor(t, async () => !(await tabOf(t, another)) && (await warmOnes()).length === 0, 5000), "its tab closed, its page gone", JSON.stringify({ tabs: await tabsNow(t), frames: await framesNow(t) }));
+  t.check(await waitFor(t, async () => !(await tabOf(t, another)), 5000), "its tab closed", JSON.stringify(await tabsNow(t)));
   frames = await framesNow(t);
-  t.check(frames.length === 1 && frames[0].src.includes(`/${interview}.html`), "one page left: 访谈纪要's", JSON.stringify(frames));
+  const shown = frames.filter((frame) => !frame.pending);
+  t.check(shown.length === 1 && shown[0].src.includes(`/${interview}.html`) && frames.length <= 4, "访谈纪要's page shown as it was, no page more", JSON.stringify(frames));
 }

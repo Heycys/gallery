@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 
 // The sidebar's 临时文件 (0.5.2, the user's notes 排查记录 §3.2, §3.3 and 03 §1; src/shared/recent-files.mjs, docs/folders.md "Files
 // opened by themselves"): the list of the files the user opened in no added folder, apart from their records. First the list's file
@@ -11,7 +12,7 @@ import path from "node:path";
 // ten), a file opened put first once, an id no record has dropped, a smaller limit keeping the newest and a larger one bringing nothing
 // back, hidden and shown, a file that does not read made again. Then a server: gallery open's POST workspace/loose with `recent` lists a
 // file first and an Agent's command's (no `recent`) does not; eleven opened list the last ten, the fifth opened again first and still ten;
-// POST workspace/recent-files sets the limit (5: the newest five, nothing forgotten: the records, the tab's file, the shard all there) and
+// POST workspace/recent-files sets the limit (5: the newest five, nothing forgotten: the records, on the disk too, and the tab's file all there) and
 // hides and shows the section (its order and limit as they were), its body checked and its request checked as a save's; a picture's
 // grant listed first; three files of one name three rows; a file gone still listed (its row's `there` false); 从侧边栏移除 off the list.
 
@@ -41,15 +42,17 @@ for (const bad of [0, -1, 51, 2.5, "5", null, undefined, Number.NaN]) assert.equ
   const picture = path.join(temporary, "store-files", "g.png");
   await write(fileA, "<p>a</p>");
   await write(picture, "png");
-  await write(path.join(data, "loose", "files.json"), JSON.stringify({ version: 1, files: {
-    [ids.a]: { relativePath: fileA, state: "present", evidence: { mtimeMs: 100 } },
-    [ids.b]: { relativePath: path.join(temporary, "store-files", "gone.html"), state: "missing", evidence: { mtimeMs: 900 } },
-    [ids.c]: { relativePath: path.join(temporary, "store-files", "trashed.html"), state: "missing", trashed: "x", evidence: { mtimeMs: 800 } },
-  } }));
+  // The FileRegistry's records of the files opened by themselves, as it answers them (records(null)).
+  const records = [
+    { fileId: ids.a, relativePath: fileA, state: "present", evidence: { mtimeMs: 100 } },
+    { fileId: ids.b, relativePath: path.join(temporary, "store-files", "gone.html"), state: "missing", evidence: { mtimeMs: 900 } },
+    { fileId: ids.c, relativePath: path.join(temporary, "store-files", "trashed.html"), state: "missing", trashed: "x", evidence: { mtimeMs: 800 } },
+  ];
+  const loose = () => records;
   await write(path.join(data, "previews.json"), JSON.stringify({ version: 1, previews: [{ id: grant, path: picture, name: "g.png", added: 300 }] }));
 
   // Never written (0.5.1 upgraded): made of what is there, the files there first (the newest first), then those not there; a trashed one never.
-  let now = readRecent({ data });
+  let now = readRecent({ data, loose });
   assert.equal(now.seeded, true, "no file: made of what is there");
   assert.deepEqual(now.recent.map((each) => each.id), [grant, ids.a, ids.b], "there first, the newest first (the grant's time, the file's last change), then the one gone; the trashed one not");
   assert.deepEqual([now.limit, now.hidden], [10, false]);
@@ -57,42 +60,42 @@ for (const bad of [0, -1, 51, 2.5, "5", null, undefined, Number.NaN]) assert.equ
   assert.deepEqual(seedRecent([{ id: "x", at: 1, there: true }, { id: "y", at: 5, there: false }, { id: "z", at: 3, there: true }], 2).map((each) => each.id), ["z", "x"], "cut at the limit: the ones gone first to go");
 
   // Opened: first, once; the file written.
-  await openedRecent(ids.a, { data, at: 1000 });
-  now = readRecent({ data });
+  await openedRecent(ids.a, { data, loose, at: 1000 });
+  now = readRecent({ data, loose });
   assert.equal(now.seeded, false);
   assert.deepEqual(now.recent.map((each) => each.id), [ids.a, grant, ids.b], "a opened: first, not twice");
   assert.equal(now.recent[0].at, 1000);
   const stored = JSON.parse(readFileSync(recentFile(data), "utf8"));
   assert.deepEqual(Object.keys(stored), ["version", "limit", "hidden", "recent"]);
   assert.equal(stored.version, 1);
-  // A record made a moment ago (its shard not read yet) is kept by `keep`; one no record has is dropped at the next change.
-  await openedRecent(ids.d, { data, at: 1100 });
+  // A record made a moment ago (`loose` read before it) is kept by `keep`; one no record has is dropped at the next change.
+  await openedRecent(ids.d, { data, loose, at: 1100 });
   assert.deepEqual(JSON.parse(readFileSync(recentFile(data), "utf8")).recent.map((each) => each.id), [ids.d, ids.a, grant, ids.b], "the id just opened kept though no record is read for it yet");
-  assert.deepEqual(readRecent({ data }).recent.map((each) => each.id), [ids.a, grant, ids.b], "…not listed while no record has it");
-  await openedRecent(grant, { data, at: 1200 });
+  assert.deepEqual(readRecent({ data, loose }).recent.map((each) => each.id), [ids.a, grant, ids.b], "…not listed while no record has it");
+  await openedRecent(grant, { data, loose, at: 1200 });
   assert.deepEqual(JSON.parse(readFileSync(recentFile(data), "utf8")).recent.map((each) => each.id), [grant, ids.a, ids.b], "…and dropped at the next change");
-  await openedRecentAll([ids.b, ids.a], { data, at: 1300 });
-  assert.deepEqual(readRecent({ data }).recent.map((each) => each.id), [ids.b, ids.a, grant], "several opened together: first, in their order");
+  await openedRecentAll([ids.b, ids.a], { data, loose, at: 1300 });
+  assert.deepEqual(readRecent({ data, loose }).recent.map((each) => each.id), [ids.b, ids.a, grant], "several opened together: first, in their order");
 
   // The limit: a smaller one keeps the newest, a larger one brings nothing back; hidden and shown keep the order and the limit.
-  await setRecent({ limit: 2 }, { data });
-  assert.deepEqual(readRecent({ data }).recent.map((each) => each.id), [ids.b, ids.a], "limit 2: the newest two");
-  await setRecent({ limit: 10 }, { data });
-  assert.deepEqual(readRecent({ data }).recent.map((each) => each.id), [ids.b, ids.a], "limit 10 again: the one taken off stays off");
-  await setRecent({ hidden: true }, { data });
-  now = readRecent({ data });
+  await setRecent({ limit: 2 }, { data, loose });
+  assert.deepEqual(readRecent({ data, loose }).recent.map((each) => each.id), [ids.b, ids.a], "limit 2: the newest two");
+  await setRecent({ limit: 10 }, { data, loose });
+  assert.deepEqual(readRecent({ data, loose }).recent.map((each) => each.id), [ids.b, ids.a], "limit 10 again: the one taken off stays off");
+  await setRecent({ hidden: true }, { data, loose });
+  now = readRecent({ data, loose });
   assert.deepEqual([now.hidden, now.limit, now.recent.map((each) => each.id)], [true, 10, [ids.b, ids.a]], "hidden: the list as it was");
-  assert.deepEqual(recentFacts({ data }), { limit: 10, hidden: true, ids: [`fp-${ids.b}`, `fp-${ids.a}`] }, "the outline's: the sidebar's keys");
-  await setRecent({ hidden: false, limit: 7.5 }, { data });
-  now = readRecent({ data });
+  assert.deepEqual(recentFacts({ data, loose }), { limit: 10, hidden: true, ids: [`fp-${ids.b}`, `fp-${ids.a}`] }, "the outline's: the sidebar's keys");
+  await setRecent({ hidden: false, limit: 7.5 }, { data, loose });
+  now = readRecent({ data, loose });
   assert.deepEqual([now.hidden, now.limit], [false, 10], "shown again; a limit that is none not taken");
-  assert.equal(JSON.parse(readFileSync(path.join(data, "loose", "files.json"), "utf8")).files[ids.c].trashed, "x", "the shard never written by the list");
+  assert.throws(() => readRecent({ data }), "the records are always said: none taken for none there would empty the list");
 
   // A file that does not read, or ids twice: made again from what is there, each id once.
   await write(recentFile(data), "{ not json");
-  assert.equal(readRecent({ data }).seeded, true, "a file that does not read: made of what is there");
+  assert.equal(readRecent({ data, loose }).seeded, true, "a file that does not read: made of what is there");
   await write(recentFile(data), JSON.stringify({ version: 1, limit: 3, hidden: false, recent: [{ id: ids.a, at: 2 }, { id: ids.a, at: 1 }, { id: "../x", at: 3 }, { id: grant }] }));
-  now = readRecent({ data });
+  now = readRecent({ data, loose });
   assert.deepEqual([now.limit, now.recent.map((each) => [each.id, each.at])], [3, [[ids.a, 2], [grant, 0]]], "each id once, only ids of the list's shape");
 }
 
@@ -140,8 +143,7 @@ try {
   const set = await post("/__gallery/workspace/recent-files", { limit: 5 });
   assert.deepEqual([set.status, set.body.limit, set.body.hidden], [200, 5, false], JSON.stringify(set.body));
   assert.deepEqual(await listed(), before.slice(0, 5), "limit 5: the five opened last");
-  const shard = JSON.parse(readFileSync(path.join(data, "loose", "files.json"), "utf8")).files;
-  assert.equal(Object.keys(shard).length, 12, "every record kept (eleven and the Agent's)");
+  assert.equal(Object.keys(recordsOnDisk(data)).length, 12, "every record kept (eleven and the Agent's)");
   assert.ok(files.every((file) => existsSync(file)), "every file there");
   // Hidden and shown: the order and the limit as they were.
   assert.equal((await post("/__gallery/workspace/recent-files", { hidden: true })).body.hidden, true);

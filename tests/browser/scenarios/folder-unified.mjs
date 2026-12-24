@@ -239,8 +239,8 @@ export async function folderUnifiedAddCard(t, { waitFor, sideColumnMenu }) {
       [path.join(t.root, "data"), "data", "Gallery 自己存数据"],
       [junction, "data", "Gallery 自己存数据"],
       [path.join(t.root, "assets", "pages"), "assets", "存放全局资产"],
-      [path.join(mine, "子"), "overlap", "互相包含"],
-      [zone, "overlap", "互相包含"],
+      [path.join(mine, "子"), "overlap", "它已经在「我的文档」那一栏里了"],
+      [zone, "overlap", "「我的文档」已经单独添加了。先移除那一栏再添加，历史版本和批注会跟过来"],
       [path.join(t.root, "nowhere-3c"), "missing", "找不到这个文件夹"],
       ["library-3c", "relative", "完整路径"],
     ];

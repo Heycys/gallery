@@ -253,6 +253,16 @@ try {
   const hidden = { ...levels, "": { ...levels[""], folders: [{ name: "别的", path: "别的" }] }, 方案: { ...levels.方案, folders: [] } };
   const again = await folderDocuments(answer, { read: async (id, dir) => hidden[dir] ?? null });
   assert.deepEqual(again.map((each) => each.slug).sort(), ["doc-a", "doc-c", "doc-d", "doc-e"]);
+  // A folder just added: a level whose documents are not all registered yet is asked again; one that stays so is waited for only so long.
+  let looks = 0;
+  let waited = 0;
+  const wait = async (ms) => { waited += ms; };
+  const early = { ...levels[""], documents: [], coverage: { state: "running", direct: "pending" } };
+  const late = await folderDocuments(answer, { wait, read: async (id, dir) => (dir === "" && ++looks < 4 ? early : levels[dir] ?? null) });
+  assert.deepEqual([late.map((each) => each.slug), looks], [found.map((each) => each.slug), 4]);
+  waited = 0;
+  const never = await folderDocuments(answer, { wait, read: async (id, dir) => (levels[dir] ? { ...levels[dir], coverage: { state: "running", direct: "pending" } } : null) });
+  assert.deepEqual([never.map((each) => each.slug), waited <= 1500], [found.map((each) => each.slug), true], "taken as it is then");
 }
 
 console.log("subpages: the rule, the tree's kids and paired, the settings' subpages, a card's list of documents");

@@ -169,6 +169,7 @@ const menuFile = path.join(base, "menu");
 const env = {
   ...process.env,
   GALLERY_DATA_DIR: roots.data, GALLERY_ASSETS_DIR: roots.assets, GALLERY_DEFAULT_WORKSPACE: roots.docs, GALLERY_SYSTEM_TRASH: roots.trash,
+  GALLERY_INSTALLS_HOME: path.join(base, "home"), // ./launch.mjs appEnvironment
   GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_WELCOME: "1", GALLERY_LANGUAGE: "zh",
   GALLERY_DESKTOP_TEST: "1", GALLERY_DESKTOP_TEST_QUIT: quitFile, GALLERY_DESKTOP_TEST_KEYS: keysFile, GALLERY_DESKTOP_TEST_MENU: menuFile, GALLERY_UPDATE_FEED: feed,
 };
@@ -418,7 +419,7 @@ async function titleBar(page) {
   say("the title bar");
   // The sidebar shell is there before the workspace arrives. Wait for the actual page controls (and the wordmark that goes
   // with them) before measuring. Read the two possible wordmark tags and their regions in the very same rendering.
-  const want = { ".topbar": "drag", ".topbar #tbMenu": "no-drag", ".topbar .crumb": "no-drag", ".topbar .tb-right > button": "no-drag", ".sb-head": "drag", ".sb-head .sb-toggle": "no-drag", ".sb-head .sb-new": "no-drag" };
+  const want = { ".topbar": "drag", ".topbar #tbMenu": "no-drag", ".topbar .crumb": "no-drag", ".topbar .tb-right > button": "no-drag", ".sb-head": "drag", ".sb-head .sb-toggle": "no-drag", ".sb-head .sb-new": "no-drag", ".sb-resizer": "no-drag" };
   const button = ".sb-head button.sb-brand";
   const name = ".sb-head span.sb-brand";
   const required = [...Object.keys(want), ".sb-tabs"];
@@ -448,6 +449,13 @@ async function titleBar(page) {
   const wordmark = (regions[button] === "no-drag" && regions[name] === "absent") || (regions[name] === "drag" && regions[button] === "absent");
   check(wordmark && Object.entries(want).every(([selector, value]) => regions[selector] === value), `10. the top bar and the sidebar's head drag the window, their buttons and crumbs do not (${JSON.stringify(regions)})`);
   check(regions[".sb-tabs"] === "no-drag", `10. the sidebar's tabs do not drag it (${regions[".sb-tabs"]})`);
+  // the sidebar's resize grip over the window's whole height, the top bar's included: none of it drags the window
+  const grip = await page.evaluate(() => {
+    const rect = document.querySelector(".sb-resizer").getBoundingClientRect();
+    const strip = getComputedStyle(document.querySelector(".main"), "::after");
+    return { top: rect.top, bottom: rect.bottom, inner: window.innerHeight, strip: strip.getPropertyValue("app-region") || strip.getPropertyValue("-webkit-app-region"), width: parseFloat(strip.width), height: parseFloat(strip.height) };
+  });
+  check(grip.top === 0 && Math.abs(grip.bottom - grip.inner) < 1 && grip.strip === "no-drag" && grip.width === 2 && grip.height >= 43, `10. the sidebar's resize grip from the window's top to its bottom, no-drag, the 2px of the top bar it covers too (${JSON.stringify(grip)})`);
   // a menu over the top bar: the top bar's 更多
   await page.click(".topbar .tb-right > button:last-child").catch(() => {});
   await sleep(400);
@@ -734,8 +742,8 @@ try {
     };
   });
   check(seen.require === "undefined" && seen.process === "undefined", `3. the page sees no require (${seen.require}) and no process (${seen.process})`);
-  check(seen.bridge === "object" && seen.apiVersion === 4 && seen.version === metadata.version && seen.platform === process.platform, `3. window.galleryDesktop is an object: apiVersion ${seen.apiVersion}, version ${seen.version}, platform ${seen.platform}`);
-  check(JSON.stringify(seen.keys) === JSON.stringify(["apiVersion", "arch", "checkUpdates", "closeWindow", "confirmClose", "fileTypes", "installUpdate", "onCommand", "onOpenAddress", "onPrepareClose", "openDefaultApps", "openExternal", "openWindow", "openedFiles", "pathForFile", "platform", "prepareFileDrag", "printPdf", "restartServer", "saveTabs", "setOpenedFiles", "setTitleBar", "skillCommand", "startFileDrag", "takeTabs", "titleBar", "toMainWindow", "version", "windowKind"]), `3. it holds ${seen.keys.join(", ")}`);
+  check(seen.bridge === "object" && seen.apiVersion === 6 && seen.version === metadata.version && seen.platform === process.platform, `3. window.galleryDesktop is an object: apiVersion ${seen.apiVersion}, version ${seen.version}, platform ${seen.platform}`);
+  check(JSON.stringify(seen.keys) === JSON.stringify(["apiVersion", "arch", "checkUpdates", "closeWindow", "confirmClose", "fileTypes", "installUpdate", "onCommand", "onOpenAddress", "onPrepareClose", "openDefaultApps", "openExternal", "openWindow", "openedFiles", "pathForFile", "platform", "prepareFileDrag", "printPdf", "readyWindow", "restartServer", "saveTabs", "setOpenedFiles", "setTitleBar", "skillCommand", "startFileDrag", "takeTabs", "titleBar", "toMainWindow", "version", "windowKind", "windowShows"]), `3. it holds ${seen.keys.join(", ")}`);
   check(seen.titleBar === (process.platform === "linux" ? "native" : "overlay"), `3. its titleBar is "${seen.titleBar}"`);
   check(seen.arch === process.arch, `3. arch ${seen.arch}`);
   check(seen.frozen, "3. the page cannot change it (contextBridge's copy is frozen)");

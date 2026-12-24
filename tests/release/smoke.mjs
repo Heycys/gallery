@@ -145,11 +145,12 @@ try {
   for (let candidate = low; candidate <= high && port === null; candidate++) if (await free(candidate)) port = candidate;
   assert.ok(port, `a free port in ${low}-${high}`);
   // No command reads this user's skills or update cache, or asks npm (what gallery --version says after
-  // the version): the agents' homes and the cache are the test's, the registry's check off but once, below.
+  // the version): the agents' homes and the cache are the test's, the registry's check off but once, below, and nothing installed is
+  // looked for outside them (GALLERY_INSTALLS_HOME: src/cli/skill-record.mjs installsHome).
   const env = {
     ...process.env, GALLERY_LANGUAGE: "zh", GALLERY_NO_AUTOSTART: "1", GALLERY_DEFAULT_WORKSPACE: mine, GALLERY_PORT: String(port), GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_AGENTS: "fake",
     GALLERY_NO_WELCOME: "1", // a page it opens meets no welcome tour (src/shared/welcome.mjs)
-    CLAUDE_CONFIG_DIR: path.join(temp, "agents", "claude"), CODEX_HOME: path.join(temp, "agents", "codex"), GALLERY_CACHE_DIR: path.join(temp, "cache"), GALLERY_NO_UPDATE_CHECK: "1",
+    GALLERY_INSTALLS_HOME: path.join(temp, "agents"), CLAUDE_CONFIG_DIR: path.join(temp, "agents", "claude"), CODEX_HOME: path.join(temp, "agents", "codex"), GALLERY_CACHE_DIR: path.join(temp, "cache"), GALLERY_NO_UPDATE_CHECK: "1",
     GALLERY_DATA_DIR: path.join(temp, "data"), // the folders' registry and what Gallery keeps: the test's, never the user's
     // The user's Gallery assets (~/.gallery: custom blocks, pages, extensions, 写作偏好) and the system's recycle bin the test's too,
     // never the user's.
@@ -609,6 +610,12 @@ try {
     }, "the notes folder's id (gallery list --folder)");
     const shown = await get(`/~${notesId}/generated/${listed[0].doc}.html`);
     assert.ok(shown.status === 200 && shown.body.includes("一段") && shown.body.includes("<strong") && !shown.body.includes("md-costly"), `the server's page of it: ${shown.status} ${shown.body.slice(0, 200)}`);
+    // 搜索文档 in the package's worker (dist/search-worker.mjs, started by the bundled server): words of three characters and more, and one alone.
+    for (const words of ["的字。", "粗"]) await until(async () => {
+      const answer = JSON.parse((await get(`/__gallery/workspace/search?q=${encodeURIComponent(words)}`)).body);
+      return !answer.pending && !answer.named && answer.results.some((result) => result.doc?.folder === notesId && result.count === 1);
+    }, `the search of ${words}`);
+    assert.ok(fs.readdirSync(path.join(env.GALLERY_DATA_DIR, "cache", "search")).some((name) => name.endsWith(".db")), "what the search keeps, in the data folder");
     // Its 批注 (md-notes-cli): one made by the folder's route (as the page makes it), listed by gallery notes at its line of the .md, the
     // file's bytes as they were.
     assert.ok(gallery(["notes", note]).stdout.includes("没有批注"), "gallery notes of a Markdown file: none yet");

@@ -114,7 +114,7 @@ import { mentionTakes } from "../../src/shared/resource-rules.mjs";
   const reads = { note: 0, long: 0 };
   const fake = {
     root: path.join(os.tmpdir(), "gallery-fake-folder"),
-    referable: async () => [{ id: "note" }, { id: "long" }],
+    everyFacts: () => Promise.all(["note", "long"].map((fileId) => fake.documentFacts(fileId))),
     async documentFacts(fileId) {
       reads[fileId] += 1;
       const facts = { slug: fileId, done: done.get(fileId) };

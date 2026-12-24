@@ -4,6 +4,7 @@ import { diskFiles } from "../shared/disk-files.mjs";
 import { escapeAttribute } from "../shared/escape.mjs";
 import { attr, hasClass, walk } from "../shared/html-tree.mjs";
 import { MEDIA_ROUTES, mediaAddress, mediaTypeOf, withStamp } from "../shared/media.mjs";
+import { sameFile } from "../shared/same-file.mjs";
 import { needPlace } from "../core/documents/place.mjs";
 import { parseReport } from "./report-tree.mjs";
 import { PURPOSE, ROUTE_PURPOSES, resolveResource } from "../core/resources.mjs";
@@ -115,7 +116,7 @@ export function readResource(place, ref, purpose = PURPOSE.file) {
     if (!ours.isFile()) return null;
     const now = resolveResource(place, ref, purpose, diskFiles).path;
     const theirs = now ? fs.statSync(now, { bigint: true, throwIfNoEntry: false }) : null;
-    if (!theirs || theirs.dev !== ours.dev || theirs.ino !== ours.ino) return null;
+    if (!sameFile(ours, theirs)) return null;
     return fs.readFileSync(handle);
   } catch {
     return null;

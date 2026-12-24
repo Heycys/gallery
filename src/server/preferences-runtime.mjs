@@ -103,7 +103,6 @@ export function createPreferencesRuntime({ data, token = null, places = null, ch
       }
       const states = createDocumentStates({ data: own });
       const files = createFileRegistry({ data: own, states, logger, rootOf: (key) => (key === folderId ? root : null), replaced: () => false, referenced: () => false });
-      void files.load();
       const documents = createDocumentService({ data: own, states, logger });
       const runtime = createFolderRuntime({
         id: PREFERENCES_PROJECT, root, data: own, registry: files, state, token, emojiLibrary, watch, logger, documents, reviews: false, recordEdits: false,

@@ -129,7 +129,7 @@ const tabIds = (t) => t.page.evaluate(async () => (await import("/src/workbench/
 // One frame left (the page before gone).
 async function settled(t) {
   for (let tries = 0; tries < 40; tries += 1) {
-    if (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame").length <= 1)) return;
+    if (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length <= 1)) return;
     await t.sleep(150);
   }
 }

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { startProductionServer } from "./production.mjs";
-import { EXIT_CRASHED, EXIT_REPLACED, startWorker, supervise } from "./supervisor.mjs";
+import { EXIT_CRASHED, EXIT_REPLACED, packageWhole, startWorker, supervise } from "./supervisor.mjs";
 
 // The release's server process (dist/server.mjs, the bundle of this file: src/cli/release-build.mjs):
 // `node dist/server.mjs --port <n>`, started by a gallery command (src/cli/server-process.mjs),
@@ -20,7 +20,7 @@ const stamp = () => new Date().toISOString();
 
 if (!process.argv.includes("--worker")) {
   const entry = fileURLToPath(import.meta.url);
-  process.exitCode = await supervise({ start: (restarts) => startWorker(entry, ["--port", String(port)], restarts) });
+  process.exitCode = await supervise({ start: (restarts) => startWorker(entry, ["--port", String(port)], restarts), whole: packageWhole(entry) });
 } else {
   // A promise failed with no one waiting for it: said, and the server goes on (one request's or one
   // background task's failure, never the whole service's). An exception thrown out of a callback leaves

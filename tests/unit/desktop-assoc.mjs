@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import YAML from "yaml";
+import { buildLauncher, compilerPath, LAUNCHER } from "../../desktop/scripts/build-launcher.mjs";
 import { FORMATS, PREVIEWS, formatOf } from "../../src/shared/format-rows.mjs";
 import { TYPE_ICONS, TYPE_NAMES, associatedExtensions, fileTypes, macAssociations, progIdOf, readTypes, renderMac, renderTypes, TYPES_FILE } from "../../desktop/scripts/file-types.mjs";
 
@@ -260,8 +261,8 @@ foreach ($e in (ConvertFrom-Json -InputObject $env:GALLERY_UNIT_LOCK)) {
     const writeList = (name, value) => { const file = path.join(scratch, name); fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value)); return file; };
     const DESCRIPTION = { zh: "查看和编辑 Markdown、网页、表格和数据文件", en: "View and edit Markdown, web pages, tables and data files" };
     const capabilities = `${unitKey}\\HeycysGallery\\Capabilities`;
-    /** What AssocAdd leaves under the root for `list` in `language`, the app at `exe`. */
-    const expected = (list, language, exe) => {
+    /** What AssocAdd leaves under the root for `list` in `language`, the app at `exe`; `runs` is what a file's command names (the launcher beside it, once there). */
+    const expected = (list, language, exe, runs = exe) => {
       const tree = { "": {}, Classes: {}, HeycysGallery: {}, RegisteredApplications: { HeycysGallery: ["String", capabilities] } };
       tree["HeycysGallery\\Capabilities"] = { ApplicationName: ["String", "Gallery"], ApplicationDescription: ["String", DESCRIPTION[language]], ApplicationIcon: ["String", `${exe},0`] };
       tree["HeycysGallery\\Capabilities\\FileAssociations"] = Object.fromEntries(list.map((type) => [type.ext, ["String", type.progId]]));
@@ -273,7 +274,7 @@ foreach ($e in (ConvertFrom-Json -InputObject $env:GALLERY_UNIT_LOCK)) {
         tree[`Classes\\${type.progId}\\DefaultIcon`] = { "": ["String", iconOf(type, exe)] };
         tree[`Classes\\${type.progId}\\shell`] = {};
         tree[`Classes\\${type.progId}\\shell\\open`] = {};
-        tree[`Classes\\${type.progId}\\shell\\open\\command`] = { "": ["String", `"${exe}" -- "%1"`] };
+        tree[`Classes\\${type.progId}\\shell\\open\\command`] = { "": ["String", `"${runs}" -- "%1"`] };
         tree[`Classes\\${type.progId}\\Application`] = { ApplicationName: ["String", "Gallery"], ApplicationDescription: ["String", DESCRIPTION[language]], ApplicationIcon: ["String", `${exe},0`], AppUserModelId: ["String", "com.heycys.gallery"] };
       }
       return tree;
@@ -297,6 +298,8 @@ foreach ($e in (ConvertFrom-Json -InputObject $env:GALLERY_UNIT_LOCK)) {
       ["AssocAdd", { GALLERY_EXE: exeA, GALLERY_ASSOC_TYPES: writeList("names.json", types.map((type, at) => (at === 2 ? { ...type, names: { zh: "", en: "x" } } : type))) }, /no name/],
       ["AssocAdd", { GALLERY_EXE: exeA, GALLERY_ASSOC_TYPES: writeList("icon.json", types.map((type, at) => (at === 3 ? { ...type, icon: "..\\..\\x" } : type))) }, /\.htm: not the name of a document icon/],
       ["AssocRemove", {}, /no executable given/],
+      ["AssocCommands", {}, /no executable given/],
+      ["AssocCommands", { GALLERY_EXE: path.join(scratch, "nowhere", "Gallery.exe") }, /not there/],
     ];
     for (const [action, env, said] of refusals) {
       const run = helperRun(action, env);
@@ -519,6 +522,95 @@ foreach ($e in (ConvertFrom-Json -InputObject $env:GALLERY_UNIT_LOCK)) {
     run = add(exeA, path.join(scratch, "no-log.json"));
     assert.equal(run.status, 0, run.said);
     assert.deepEqual(unitTree(), { ...expected(noLog, "en", exeA), "Classes\\.log": {}, "Classes\\.log\\OpenWithProgids": {} }, "and goes with the next update");
+
+    // ---- the launcher (GalleryOpen.exe beside Gallery.exe, docs/desktop.md "The launcher"): what a file's command runs once it is there ----
+    const openerOf = (exe) => path.join(path.dirname(exe), LAUNCHER);
+    const commands = (exe) => helperRun("AssocCommands", { GALLERY_EXE: exe });
+    removeKey(unitKey);
+    // One that does not run on this machine (another program that ends with its own code, a file that is no program) is not registered.
+    for (const [put, said] of [[(to) => fs.copyFileSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "where.exe"), to), /GalleryOpen\.exe does not run here \(exit \d+\): files are opened by the app itself/], [(to) => fs.writeFileSync(to, "not a program"), /GalleryOpen\.exe does not run here: .+: files are opened by the app itself/]]) {
+      put(openerOf(exeA));
+      run = add(exeA);
+      assert.equal(run.status, 0, run.said);
+      assert.match(run.said, said, "it says why");
+      assert.deepEqual(unitTree(), expected(types, "en", exeA), "a launcher that does not run here: the files open with Gallery.exe itself, as before there was one");
+    }
+    fs.rmSync(openerOf(exeA));
+    if (!compilerPath()) console.log("desktop-assoc: the commands of the launcher skipped (no .NET Framework 4 compiler here)");
+    else {
+      const built = path.join(scratch, LAUNCHER);
+      buildLauncher({ out: built, version: "0.0.1" });
+      // An update from a version without it: the commands are the launcher's, and nothing else changed (what the person chose stays).
+      removeKey(unitKey);
+      assert.equal((run = add(exeA)).status, 0, run.said);
+      const theirs = [
+        ["Classes\\HeycysGallery.md", "GalleryUnitMark", "String", "kept"],
+        ["Classes\\.md", "", "String", "HeycysGallery.md"],
+        ["Classes\\Applications\\Gallery.exe\\shell\\open\\command", "", "String", `"${exeA}" "%1"`], // picked by hand in an older version
+      ];
+      seed(theirs);
+      const chosen = (want) => {
+        want["Classes\\HeycysGallery.md"].GalleryUnitMark = ["String", "kept"];
+        want["Classes\\.md"] = { "": ["String", "HeycysGallery.md"] };
+        for (const below of ["", "\\Gallery.exe", "\\Gallery.exe\\shell", "\\Gallery.exe\\shell\\open"]) want[`Classes\\Applications${below}`] = {};
+        want["Classes\\Applications\\Gallery.exe\\shell\\open\\command"] = { "": ["String", `"${exeA}" "%1"`] };
+        return want;
+      };
+      fs.copyFileSync(built, openerOf(exeA));
+      run = add(exeA);
+      assert.equal(run.status, 0, run.said);
+      assert.match(run.said, /en names, run by .*GalleryOpen\.exe$/m);
+      const updated = chosen(expected(types, "en", exeA, openerOf(exeA)));
+      assert.deepEqual(unitTree(), updated, "an update that brings the launcher: every command runs it, the icons and the app's name are Gallery's as before, the person's choice and mark are kept");
+      run = commands(exeA);
+      assert.deepEqual([run.status, unitTree()], [0, updated], "the commands asked for again with the launcher there: nothing to change");
+      assert.match(run.said, /0 of 13 commands set again/);
+      // The launcher gone: the app has the commands set back to itself; another install asking changes nothing.
+      fs.rmSync(openerOf(exeA));
+      run = commands(exeB);
+      assert.deepEqual([run.status, unitTree()], [0, updated], "another install's commands are not this one's to set");
+      run = commands(exeA);
+      assert.equal(run.status, 0, run.said);
+      assert.match(run.said, /13 of 13 commands set again, run by .*\\Gallery\.exe$/m);
+      assert.deepEqual(unitTree(), chosen(expected(types, "en", exeA)), "the launcher gone: the commands run Gallery.exe again, everything else as it was");
+      fs.copyFileSync(built, openerOf(exeA));
+      run = commands(exeA);
+      assert.deepEqual([run.status, unitTree()], [0, updated], "and the launcher back: they run it again");
+      // Two installs, the one that stays registered by its launcher: the uninstall of the other leaves it whole.
+      fs.copyFileSync(built, openerOf(exeB));
+      removeKey(unitKey);
+      assert.equal((run = add(exeB)).status, 0, run.said);
+      seed([[`Classes\\Applications\\${LAUNCHER}\\shell\\open\\command`, "", "String", `"${openerOf(exeB)}" "%1"`]]);
+      const kept = unitTree();
+      run = remove(exeA);
+      assert.deepEqual([run.status, unitTree()], [0, kept], "the other install's launcher is the other install's: nothing of it goes");
+      assert.match(run.said, /13 identifiers of another install that is still there/);
+      assert.match(run.said, /Applications\\GalleryOpen\.exe runs another program/);
+      // A type that cannot be moved from B to A, then A uninstalled: .csv stays B's, by B's launcher, the icon B's app.
+      removeKey(unitKey);
+      assert.equal((run = add(exeB)).status, 0, run.said);
+      lock([["Classes\\HeycysGallery.csv", true]]);
+      assert.equal((run = add(exeA)).status, 1, run.said);
+      unlock();
+      run = remove(exeA);
+      assert.equal(run.status, 0, run.said);
+      assert.deepEqual(unitTree(), { ...emptied(types), ...expected(csv, "en", exeB, openerOf(exeB)) }, "an identifier kept for the other install: its Capabilities name that install's app, not its launcher");
+      // Uninstalled, with the launcher there or already gone: everything goes, an entry made by picking either program by hand too.
+      for (const gone of [false, true]) {
+        removeKey(unitKey);
+        fs.copyFileSync(built, openerOf(exeA));
+        assert.equal((run = add(exeA)).status, 0, run.said);
+        seed(["Gallery.exe", LAUNCHER].map((file) => [`Classes\\Applications\\${file}\\shell\\open\\command`, "", "String", `"${path.join(path.dirname(exeA), file)}" "%1"`]));
+        if (gone) fs.rmSync(openerOf(exeA));
+        run = remove(exeA);
+        assert.equal(run.status, 0, run.said);
+        assert.deepEqual(unitTree(), { ...emptied(types), "Classes\\Applications": {} }, `uninstalled${gone ? ", the launcher gone before" : ""}: nothing of either program is left`);
+      }
+      for (const exe of [exeA, exeB]) fs.rmSync(openerOf(exe), { force: true });
+    }
+    removeKey(unitKey);
+    run = commands(exeA);
+    assert.deepEqual([run.status, unitTree()], [0, null], "nothing registered: AssocCommands registers nothing");
 
     // ---- nothing registered: AssocRemove changes nothing ----
     removeKey(unitKey);

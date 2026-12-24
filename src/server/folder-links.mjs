@@ -109,11 +109,13 @@ export function linkTarget(from, href, { inner = "", root = false } = {}) {
  * ([{ id, path }]): { doc, heading } (doc null: the document itself, [[#标题]]), { ambiguous: [paths] } (several of
  * that name), or { missing: target }. `inner`: a folder of a vault added alone (vaultInner's): a path from the root read
  * from the vault's, one of a path ("/" in it) not found from the document's folder nor so: missing (not by its end).
+ * `near`: by its path alone, from the document's folder, then the root (a folder still being read: one of its name elsewhere may
+ * not be the only one, nor the one meant); { missing } then says no more than that.
  */
-export function wikiTarget(docs, from, inside, { inner = "" } = {}) {
+export function wikiTarget(docs, from, inside, { inner = "", near = false } = {}) {
   const { target, heading } = wikiParts(inside);
   if (!target) return { doc: null, heading };
-  const found = documentNamed(docs, from, target, inner);
+  const found = documentNamed(docs, from, target, inner, near);
   return found.doc ? { doc: found.doc, heading } : found;
 }
 
@@ -140,7 +142,7 @@ const byNameOf = (docs) => {
 
 // The document of `docs` a wikilink's target (its path, no heading, no alias) names, as wikiTarget finds it: { doc },
 // { ambiguous: [paths] } or { missing: target }. `inner`: wikiTarget's (a path from the root read from the vault's).
-function documentNamed(docs, from, target, inner = "") {
+function documentNamed(docs, from, target, inner = "", near = false) {
   const written = target.replaceAll("\\", "/");
   const byPath = byPathOf(docs);
   const named = (candidate, fromRoot = false) => {
@@ -149,7 +151,7 @@ function documentNamed(docs, from, target, inner = "") {
     return byPath.get(lower(worked)) ?? (MARKDOWN.test(worked) ? null : byPath.get(lower(`${worked}.md`)) ?? byPath.get(lower(`${worked}.markdown`))) ?? null;
   };
   const exact = (written.startsWith("/") ? null : named(`${parentOf(from)}/${written}`)) ?? named(written, true);
-  if (exact) return { doc: exact };
+  if (exact || near) return exact ? { doc: exact } : { missing: target };
   // A vault's path from its root that is not this folder's (`inner`): a note of the vault elsewhere, maybe, whose path's end
   // a file here may share ([[pages/x]] beside a/pages/x.md): Gallery never reads it, so it is none here.
   if (inner && written.includes("/")) return { missing: target };
@@ -173,6 +175,13 @@ function documentNamed(docs, from, target, inner = "") {
 // no note only so (GB SPEC 8.2: "Other files need their extension"), so a wikilink of no ending ([[不存在的笔记]]) looks for no file.
 const ENDING = /\.[a-z0-9]{1,10}$/i;
 const endsAsFile = (written) => ENDING.test(baseName(written)) && !MARKDOWN.test(written);
+
+/** The paths wikilink or link target `target` of the document at `from` may be at (wikiTarget's `near`, in its order; posix, from the root). */
+export function nearPaths(from, target, { inner = "" } = {}) {
+  const written = String(target ?? "").replaceAll("\\", "/");
+  const places = [written.startsWith("/") ? null : plain(`${parentOf(from)}/${written}`), inVault(plain(written), inner)];
+  return [...new Set(places.filter(Boolean).flatMap((place) => (MARKDOWN.test(place) ? [place] : [place, `${place}.md`, `${place}.markdown`])))];
+}
 
 /**
  * The file of the folder, no document, a wikilink `inside` (what stands between [[ and ]]) of the document at `from` names

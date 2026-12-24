@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { writeAtomic } from "../shared/files.mjs";
+import { createChangeNotes } from "./change-notes.mjs";
 import { HINT_BYTES, headOf, hinted, verdict } from "../formats/gallery-html/index.mjs";
 import { formatOf } from "../formats/registry.mjs";
 import { FOLDER_READ_LIMIT, GALLERY_READ_LIMIT } from "../shared/folders.mjs";
@@ -115,12 +116,13 @@ export const HINTS_MOST = 500;
  * with each .html Gallery knows (`known(relative)`: the runtime's detection, or the format its record says) as it knows it, and
  * each other one whose first 8 KB declare a Gallery document (headHint) a Gallery document: what a command lists and counts of a
  * folder as its column lists it (5a-D: 我的文档's starter, an Agent's new document, never opened yet, no plain page). A new
- * Map; at most `most` files read.
+ * Map; at most `most` files read, none after `signal` stops it (a count given up: folder-scan.mjs previewFolder).
  */
-export async function hintedFormats(root, docs, { known = () => null, most = HINTS_MOST } = {}) {
+export async function hintedFormats(root, docs, { known = () => null, most = HINTS_MOST, signal = null } = {}) {
   const shown = new Map(docs);
   let read = 0;
   for (const [relative, format] of docs) {
+    if (signal?.aborted) break;
     if (format !== "web-html" && format !== "gallery-html") continue;
     const said = known(relative);
     if (said === "gallery-html" || said === "web-html") {
@@ -140,7 +142,7 @@ export function createHtmlDetection({ cache, logger = console } = {}) {
   const entries = new Map(); // file id -> { format, size, mtimeMs, stale }
   const writes = new Map(); // file id -> the hash ("h:…", a version's source) of the bytes Gallery wrote (never kept on disk)
   let loaded = null;
-  let changes = 0; // how many times what formatOf says changed (version: the tree's index reads the formats again only then)
+  const notes = createChangeNotes(); // the files what formatOf says of changed (version: the tree's index reads their formats again alone)
   let timer = null;
   let saving = Promise.resolve();
   const load = () => (loaded ??= (async () => {
@@ -149,7 +151,7 @@ export function createHtmlDetection({ cache, logger = console } = {}) {
       const stored = JSON.parse(await fs.readFile(file, "utf8"));
       for (const [id, entry] of Object.entries(stored?.files ?? {})) if (FORMATS.has(entry?.format)) entries.set(id, { format: entry.format, size: Number(entry.size) || 0, mtimeMs: Number(entry.mtimeMs) || 0, stale: entry.stale === true });
     } catch {}
-    changes++;
+    notes.all();
   })());
   const save = () => {
     if (!file) return;
@@ -166,10 +168,12 @@ export function createHtmlDetection({ cache, logger = console } = {}) {
   const same = (entry, stat) => Boolean(entry && stat && entry.size === stat.size && Math.abs(entry.mtimeMs - stat.mtimeMs) < 1);
   return {
     ready: load,
-    /** How many times what formatOf says of a file may have changed (② of the file tree's plan: the column's formats read again). */
+    /** Another number once what formatOf says of a file may have changed (② of the file tree's plan: the column's formats read again). */
     get version() {
-      return changes;
+      return notes.version;
     },
+    /** The files it may have changed for since `version` was that (a Set of ids), or null: any. */
+    changedSince: (version) => notes.since(version),
     /** The format file `id` was last detected as (a hint while stale), or null for none known: its name's then. */
     formatOf: (id) => entries.get(id)?.format ?? null,
     /** Whether file `id`'s detection is sure for the file as it is (`stat`: its size and mtimeMs now). */
@@ -188,8 +192,8 @@ export function createHtmlDetection({ cache, logger = console } = {}) {
       const before = entries.get(id);
       const entry = { format, size: stat?.size ?? 0, mtimeMs: stat?.mtimeMs ?? 0, stale: false };
       if (before && before.format === entry.format && same(before, entry) && !before.stale) return;
-      if (before?.format !== entry.format) changes++;
       entries.set(id, entry);
+      if (before?.format !== entry.format) notes.add(id);
       save();
     },
     /**
@@ -228,7 +232,7 @@ export function createHtmlDetection({ cache, logger = console } = {}) {
     forget(id) {
       writes.delete(id);
       if (entries.delete(id)) {
-        changes++;
+        notes.add(id);
         save();
       }
     },

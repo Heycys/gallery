@@ -1,0 +1,163 @@
+# The npm package @heycys/gallery, published by npm's trusted publishing (docs/internals.md, "Publishing"): npm trusts this file in
+# this repository, for its own minutes-long identity token. No npm token is kept anywhere, here or on a maintainer's computer.
+#
+# How it starts: by hand only. "Use workflow from" is the version's tag (v1.2.3), and `digest` is the digest of the package the release
+# gate tried (`node src/cli/release-digest.mjs` prints it for release/npm/).
+#
+# What it does: builds the package from the tag, stops unless it is file for file the one the gate tried, packs it, and hands it to a
+# second machine, which runs nothing of the repository's or of its dependencies' and is the only one that may ask npm for anything.
+# That job waits in the environment `npm` (version tags only, with a reviewer).
+#
+# On npmjs.com the trusted publisher names this repository, npm-publish.yml and the environment npm, with "npm publish" ticked. Renaming this file or the
+# environment breaks publishing until that is changed there too.
+#
+# Every action used here is GitHub's own and is named by the commit it was released at (the comment says which release).
+
+name: Publish to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: "The digest of the package the release gate tried (node src/cli/release-digest.mjs): 64 hexadecimal digits"
+        required: true
+        type: string
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and compare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - name: Check what the run is made from
+        id: check
+        env:
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$GITHUB_REPOSITORY" = Heycys/gallery ] || fail "Only Heycys/gallery publishes the package."
+          [[ $GITHUB_REF =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || fail "Choose a version tag like v1.2.3 in \"Use workflow from\"."
+          version=${BASH_REMATCH[1]}
+          [[ $DIGEST =~ ^[0-9a-f]{64}$ ]] || fail "The digest is not 64 hexadecimal digits in lower case."
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the tag's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install the dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build the package
+        run: npm run release:build
+
+      - name: Compare it with the package the gate tried
+        env:
+          DIGEST: ${{ inputs.digest }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: node src/cli/release-digest.mjs release/npm --expect "$DIGEST" --version "$VERSION"
+
+      - name: Pack it
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir packed
+          npm pack ./release/npm --ignore-scripts --pack-destination packed
+          mv packed/*.tgz packed/gallery.tgz
+          echo "sha256=$(sha256sum packed/gallery.tgz | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the package for the publishing job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gallery-npm-${{ github.sha }}
+          path: packed/gallery.tgz
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Fetch the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gallery-npm-${{ github.sha }}
+          path: packed
+          digest-mismatch: error
+
+      # A run made again after npm took the package finds it there, and says so instead of failing.
+      - name: Publish it
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          file=packed/gallery.tgz
+          [ "$(sha256sum "$file" | cut -d ' ' -f 1)" = "$SHA256" ] || fail "The package fetched is not the one the build made."
+          mine="sha512-$(openssl dgst -sha512 -binary "$file" | base64 -w 0)"
+          # The integrity npm has for this version; nothing when it does not have the version (404). Any other answer stops the run.
+          live() {
+            local code
+            code=$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -o answer.json -w '%{http_code}' "https://registry.npmjs.org/@heycys%2Fgallery/$VERSION") || return 1
+            case $code in
+              200) node -p 'JSON.parse(require("fs").readFileSync("answer.json", "utf8")).dist.integrity' ;;
+              404) ;;
+              *) echo "npm answered $code" >&2; return 1 ;;
+            esac
+          }
+          there=$(live) || fail "Could not ask npm whether $VERSION is there."
+          if [ -z "$there" ]; then
+            npm publish "./$file" --access public --ignore-scripts
+          elif [ "$there" = "$mine" ]; then
+            echo "npm has $VERSION already, this very package."
+          else
+            fail "npm has another package as $VERSION. A version is published once: use a new one."
+          fi
+          for try in $(seq 1 30); do
+            there=$(live) || there=""
+            if [ "$there" = "$mine" ]; then
+              { echo "### @heycys/gallery $VERSION is on npm"; echo; echo "Integrity: \`$mine\`"; } >> "$GITHUB_STEP_SUMMARY"
+              echo "npm serves $VERSION, the package built here."
+              exit 0
+            fi
+            [ -z "$there" ] || fail "npm serves another package as $VERSION than the one built here."
+            sleep "${WAIT_SECONDS:-10}"
+          done
+          fail "npm took $VERSION but does not serve it yet. Look at the package's page before running this job again."

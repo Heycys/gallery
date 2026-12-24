@@ -42,6 +42,8 @@
 .search-error button { flex: none; }
 .search-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .search-list .menu-empty { padding-block: 13px; color: var(--wb-muted); font-size: 13px; }
+/* 几句挨着的（没有读全、只按名字找过、只列出一部分）：一行一句，中间不空开 */
+.search-list .search-cut + .search-cut { padding-top: 0; }
 .search-list .menu-head { color: var(--wb-muted); }
 .search-item + .menu-head { padding-top: 10px; border-top: 1px solid var(--borSec); margin: 6px 10px 2px; padding-inline: 0; }
 .search-bar .search-wait { min-width: 0; max-width: 42%; overflow: hidden; text-overflow: ellipsis; }

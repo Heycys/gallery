@@ -4,12 +4,13 @@ import { fileURLToPath } from "node:url";
 import { cardRegions, convertCard } from "../../../src/shared/visual/cards.mjs";
 import { shownFrame, sourceFolder } from "./source-view.mjs";
 
-// 可视化块 drawn by the kit (0.5.2; docs/render.md "Visual blocks", docs/components/code.md), on every page:
+// 可视化块 drawn by the kit (0.5.2, one look at a time since 0.5.4: scenarios/code-look.mjs; docs/render.md "Visual blocks",
+// docs/components/code.md), on every page:
 // visualLook  a Markdown page of four ```gallery blocks: each drawn in its frame after its code, no panel, no code; two of the same
 //             class names each its own colour; their :root{} and body{} nothing of the page's; position: fixed held in its frame;
 //             in the dark the --doc-* colours and the prefers-color-scheme rule they wrote follow; with 显示远程图片 off a picture
 //             of the web not loaded; a Gallery document's visual block (a root figure.doc-figure framed as a card); the read-only
-//             page (演示视图) the same, its </> showing the code and hiding it again, copy beside it; the offline export of the
+//             page (演示视图) the same, its </> showing the code in the card's place and the card again, copy beside it; the offline export of the
 //             Markdown page opened in a browser: drawn there too, by its kit. With GALLERY_VISUAL_LOOK_SHOTS=<folder> pictures of
 //             the Markdown page light and dark, the Gallery document's, the read-only page's code shown, the export, and the
 //             picture of the web's stand-in with 显示远程图片 off light and dark (and of 卡片对话.md below).
@@ -250,15 +251,14 @@ export async function visualLook(t, { openHome, waitFor, workbenchPost }) {
     const opened = await reader.evaluate((first) => {
       const block = document.querySelector(first);
       const pre = block.querySelector(":scope > pre").getBoundingClientRect();
-      const box = block.querySelector(":scope > .doc-visual").getBoundingClientRect();
-      return { mark: block.hasAttribute("data-doc-visual-source"), pressed: block.querySelector(".doc-code-source").getAttribute("aria-pressed"), pre: Math.round(pre.height), above: pre.bottom <= box.top, code: block.querySelector(":scope > pre").textContent.includes(".stat b") };
+      return { look: block.getAttribute("data-doc-visual-look"), says: block.querySelector(".doc-code-source").getAttribute("aria-label"), pre: Math.round(pre.height), card: Boolean(block.querySelector(":scope > .doc-visual")), code: block.querySelector(":scope > pre").textContent.includes(".stat b") };
     }, first);
-    t.check(opened.mark && opened.pressed === "true" && opened.pre > 100 && opened.above && opened.code, "</>: its code above its drawing", JSON.stringify(opened));
+    t.check(opened.look === "source" && opened.says === "显示可视化卡片" && opened.pre > 100 && !opened.card && opened.code, "</>: its code in its card's place", JSON.stringify(opened));
     await shoot(t, reader, "visual-readonly-source.png");
     await reader.click(`${first} .doc-code-source`);
     await new Promise((resolve) => setTimeout(resolve, 200));
-    const closed = await reader.evaluate((first) => ({ mark: document.querySelector(first).hasAttribute("data-doc-visual-source"), pre: getComputedStyle(document.querySelector(`${first} > pre`)).display }), first);
-    t.check(!closed.mark && closed.pre === "none", "again: its drawing alone", JSON.stringify(closed));
+    const closed = await reader.evaluate((first) => ({ look: document.querySelector(first).getAttribute("data-doc-visual-look"), card: Boolean(document.querySelector(`${first} > .doc-visual > *`)), pre: getComputedStyle(document.querySelector(`${first} > pre`)).display }), first);
+    t.check(closed.look === null && closed.card && closed.pre === "none", "again: its drawing alone", JSON.stringify(closed));
     await reader.goto(new URL(`/~${made.folder.id}/generated/${pictured}.html?present`, t.page.url()).href, { waitUntil: "load" });
     await waitFor(t, () => pictureOf(reader).then((seen) => seen.shown).catch(() => false), 10000);
     const seen = await pictureOf(reader);

@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -21,6 +21,7 @@ import { ownerOnlyFolder } from "../../src/shared/files.mjs";
 import { announcePreviewServer } from "../../src/shared/preview-server.mjs";
 import { createRequestCheck } from "../../src/server/request-check.mjs";
 import { createWorkspaceService } from "../../src/workbench/service.mjs";
+import { SYSTEM_TEMP } from "../sweep-temp.mjs";
 
 // The global things' places (stage 3a; docs/internals.md "Where Gallery keeps
 // what"): the asset folder's (~/.gallery: GALLERY_ASSETS_DIR) and the data folder's (GALLERY_DATA_DIR), whatever root a module
@@ -29,7 +30,8 @@ import { createWorkspaceService } from "../../src/workbench/service.mjs";
 // nothing of an old workspace's places read as the running Gallery's or written; a custom page's own scripts trusted only where its
 // file really is in the asset folder's pages/ (or try/): a junction, a link, a short name, another case all told by its real path.
 
-const base = await fsp.mkdtemp(path.join(os.tmpdir(), "gallery-unified-"));
+// (In the system's temporary folder, whose rights are the user's own as the data folder's are: another folder may give every user its files.)
+const base = removedAtExit(await fsp.mkdtemp(path.join(SYSTEM_TEMP, "gallery-unified-")));
 const ws = path.join(base, "ws");
 const data = path.join(base, "data");
 const assets = path.join(base, "assets");

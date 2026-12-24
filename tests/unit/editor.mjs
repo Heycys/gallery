@@ -741,7 +741,7 @@ assert.equal(applyEdits({ current: SRC, edits: [{ id: 2, parts: [{ keep: true, h
   assert.equal(matchesSource(formula, map.blocks[1].inner), true, "rendered formulas do not count");
   assert.equal(matchesSource(header, map.blocks[2].inner), true, "decorative sort arrows do not count");
   const empty = openPage(`<main>\n  <p id="status"></p>\n</main>\n`);
-  assert.deepEqual(collectEdits(empty.document, empty.baselines), { edits: [], units: [], unplaced: [], blank: [], strays: [], quiet: [] });
+  assert.deepEqual(collectEdits(empty.document, empty.baselines), { edits: [], units: [], unplaced: [], blank: [], strays: [], quiet: [], adrift: [] });
 }
 
 // The page looked up once per collect (firstByAttribute), not once per block: each value finds the

@@ -57,8 +57,9 @@ export default {
   runtime: {
     generated: [".doc-display", "script[data-doc-state]", ".doc-tip"],
     // data-doc-effective-theme: the theme the page shows now (ui.js), "light" or "dark", which a custom page's own colors go by.
+    // data-doc-resting: the workbench keeps the page out of sight (src/editor/page/resting.mjs): nothing in it runs until it is shown again.
     // data-doc-platform: "mac" on an Apple platform (runtime/index.js sets it as the page opens), the text's color and smoothing go by it; a copy of the view lets it go, its reader's machine judges anew.
-    root: { attrs: ["data-doc-ready", "data-doc-drawn", "data-doc-controls", "data-doc-effective-theme", "data-doc-platform"] },
+    root: { attrs: ["data-doc-ready", "data-doc-resting", "data-doc-drawn", "data-doc-controls", "data-doc-effective-theme", "data-doc-platform"] },
     // The reader's theme (ui.js) and the document's look (字体与布局 and 全宽: its doc.json's, put on by
     // the render, src/shared/document-look.mjs; the reader's own 全宽显示 is the same data-doc-width), which
     // a copy of the view keeps, and the reader's own 宽表格 and 宽多维表格 (READER_WIDE); never written in doc.html.

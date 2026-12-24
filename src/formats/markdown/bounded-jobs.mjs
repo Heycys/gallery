@@ -243,7 +243,7 @@ export const JOBS = {
   view: ({ text, options, keep = true, most = null, textOnly = false }) => {
     const view = fullView(text, options, keep !== false);
     const large = largeOf(view, most);
-    if (!large) return textOnly ? { text: view.text } : lightView(view);
+    if (!large) return textOnly ? { text: view.text, title: view.title } : lightView(view);
     texts.delete(textKey(text, syntaxOfOptions(options))); // never a page's: no save of it to keep its parse for
     return { large };
   },

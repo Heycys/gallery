@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { promisify } from "node:util";
 import { keepVersionIn } from "../../src/editor/history.mjs";
 import { brokenSaid, lineColumn as pageLineColumn } from "../../src/editor/page/text-view/json-said.mjs";
@@ -96,7 +97,7 @@ try {
   assert.match(result.stdout, /^OK {3}.*单独\.yml$/m);
   assert.match(result.stderr, /^下一步：fix each error at its line and column \(the JSON's syntax: double quotes, no comma after the last item, no comments\), then run gallery check again$/m);
   assert.ok(!existsSync(home), "read and check of a path: no 我的文档 made");
-  assert.ok(!existsSync(path.join(data, "loose", "files.json")), "read and check open no file by itself");
+  assert.deepEqual(recordsOnDisk(data), {}, "read and check open no file by itself");
 
   // ---------- in a folder of the sidebar: read, check and history by the path, as by the address ----------
   result = await gallery(["folder", "add", folder]);
@@ -197,11 +198,11 @@ try {
   assert.match(result.stdout, new RegExp(`^恢复了 conf/app\\.json 到版本 ${first}（`));
   assert.match(result.stdout, /提示：恢复前的样子存成了版本 [0-9a-f]{8}；要撤回这次恢复：gallery history conf\/app\.json --restore [0-9a-f]{8}/);
   assert.equal(await fs.readFile(path.join(folder, "conf", "app.json"), "utf8"), '{ "a": 0 }\n', "the version written as the file");
-  // A file in no folder: opened by itself first (the loose shard), as a .md's.
+  // A file in no folder: opened by itself first (a record of no folder), as a .md's.
   result = await gallery(["history", path.join(loose, "单独.yml")]);
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /^单独\.yml 还没有存下的版本/);
-  const looseShard = JSON.parse(await fs.readFile(path.join(data, "loose", "files.json"), "utf8")).files;
+  const looseShard = recordsOnDisk(data);
   assert.ok(Object.values(looseShard).some((record) => record.relativePath.endsWith(`${path.sep}单独.yml`) && record.format === "yaml"), "gallery history of a file in no folder: opened by itself");
   // gallery revert names its way back by the path too (a text file keeps no review).
   result = await gallery(["revert", addressOf("笔记.txt")]);

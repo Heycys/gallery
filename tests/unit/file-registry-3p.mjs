@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -20,7 +20,7 @@ import { fileReferences, moveReferences, referencesTo } from "../../src/server/f
 // a file keeping it past MISSING_KEPT (a favorite), and origin.json: written where something is kept of a file, read back to
 // make a shard that does not read again.
 
-const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-registry-3p-"));
+const temporary = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-registry-3p-")));
 const write = async (file, text) => {
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, text);
@@ -270,13 +270,15 @@ try {
     const moved = Date.now() + 3000;
     while ((await t.states.originOf(kept))?.relativePath !== "sub/kept.html" && Date.now() < moved) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal((await t.states.originOf(kept)).relativePath, "sub/kept.html", "origin.json follows a move");
-    // The shard torn and no previous version: its records made again of origin.json, the folder read gives the file its id back.
+    // What 0.5.3 left torn and with no previous version (its files.json of the folder, moved in by the first start of 0.5.4): its records made
+    // again of origin.json, the folder read gives the file its id back.
     await t.reg.close();
     const shard = path.join(t.data, "folders", t.A, "files.json");
+    for (const name of await fs.readdir(t.data)) if (name.startsWith("files.db")) await fs.rm(path.join(t.data, name));
+    await fs.rm(shard, { recursive: true, force: true });
     await fs.writeFile(shard, "{ torn");
-    await fs.rm(`${shard}.prev`, { force: true });
     const reread = createFileRegistry({ data: t.data, rootOf: (folder) => t.roots[folder] ?? null, states: t.states, logger: quiet });
-    assert.equal(reread.get(kept)?.state, "missing", "made again of its origin.json: missing at its path");
+    assert.deepEqual([reread.get(kept)?.relativePath, reread.get(kept)?.state], ["sub/kept.html", "present"], "made again of its origin.json: at its path, its file there");
     const list = new Map([["sub/kept.html", "gallery-html"], ["bare.md", "markdown"]]);
     await reread.reconcile(t.A, list, { full: true, statOf: (relative) => evidenceAt(t.at(t.A, relative)), readOf: async (relative) => contentEvidence(await fs.readFile(t.at(t.A, relative)), relative) });
     assert.equal(reread.at(t.A, "sub/kept.html")?.fileId, kept, "the folder read: its file id back (its history with it)");

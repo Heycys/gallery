@@ -3,7 +3,8 @@ import { ALIGN_TOGGLES } from "../align.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { textRows } from "../read-rows.mjs";
 
-// 标题 1–4 in Gallery, 1–6 in Markdown. Levels four and deeper use the body size.
+// 标题 1–4 in Gallery, 1–6 in Markdown. Levels four and deeper use the body size. A block's handle offers 1–4 on both
+// (`handle`; the user's 2026-12-22: md里面的手柄选项卡里面，去掉H5H6按钮): 5 and 6 come of "/", "##### " and the format bar.
 // A section's title is whatever heading it holds: no heading
 // makes a section by itself.
 //
@@ -62,12 +63,12 @@ export default {
       label: t("标题 4"), icon: headingIcon(4), hint: "####", markdown: [{ match: /^(####|＃＃＃＃)[ \u00a0\u3000]$/ }], words: "标题4 四级标题 biaoti4 siji bt4 bt heading4 h4",
     },
     heading5: {
-      turn: 6.1, menu: ["basic", 6.1],
+      turn: 6.1, menu: ["basic", 6.1], handle: false,
       tag: "h5", kind: "heading", leaf: "heading5", text: true, empty: true, emptyToText: true, placeholder: t("标题 5"), untitled: true, clipboard: writtenAs(5), levels: { up: "heading4", down: "heading6" },
       label: t("标题 5"), icon: headingIcon(5), hint: "#####", markdown: [{ match: /^(#####|＃＃＃＃＃)[ \u00a0\u3000]$/ }], words: "标题5 五级标题 biaoti5 wuji bt5 bt heading5 h5",
     },
     heading6: {
-      turn: 6.2, menu: ["basic", 6.2],
+      turn: 6.2, menu: ["basic", 6.2], handle: false,
       tag: "h6", kind: "heading", leaf: "heading6", text: true, empty: true, emptyToText: true, placeholder: t("标题 6"), untitled: true, clipboard: writtenAs(6), levels: { up: "heading5", down: "paragraph", boldDown: true },
       label: t("标题 6"), icon: headingIcon(6), hint: "######", markdown: [{ match: /^(######|＃＃＃＃＃＃)[ \u00a0\u3000]$/ }], words: "标题6 六级标题 biaoti6 liuji bt6 bt heading6 h6",
     },

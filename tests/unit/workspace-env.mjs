@@ -43,6 +43,10 @@ if (!process.env.GALLERY_DATA_DIR) {
     } catch {}
   });
 }
+// What is installed on this machine (src/cli/skill-record.mjs installsHome: the desktop app, npm's gallery and npm itself, the
+// Gallery skills in the agents' homes) is looked for in a home of the test's alone: no gallery --version, update, skill or doctor a
+// test runs finds the user's.
+process.env.GALLERY_INSTALLS_HOME ||= path.join(process.env.GALLERY_DATA_DIR, "installs");
 // 我的文档 (the default folder, src/server/default-folder.mjs) is a folder of the same temporary data folder's.
 process.env.GALLERY_DEFAULT_WORKSPACE ||= path.join(process.env.GALLERY_DATA_DIR, "default-folder");
 // The user's Gallery assets (src/shared/gallery-paths.mjs assetsDirectory: ~/.gallery) are a folder of the same temporary

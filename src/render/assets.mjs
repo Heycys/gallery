@@ -25,6 +25,8 @@ import { parseReport, readsSelectApart, tagsStartAt } from "./report-tree.mjs";
 //           stylesheets an index lists, joined)
 //   vendor  a vendor file: { path: its public path, source: where it is under node_modules }
 //   api     the global it defines: a report whose script names it uses it
+//   uses    a pattern of the markup a report uses it for, beside what its components say (the converter of an AI answer's
+//           cards: a code block of one language alone)
 //   always  every report loads it
 //   added   every report with a main[data-doc-id] loads it (the reader's display settings,
 //           ui.js, which keep their choices under that id: the page edited hides their button),
@@ -49,10 +51,18 @@ export const katexFontsSourceDirectory = path.join(katexDistDirectory, "fonts");
 /** KaTeX's mhchem alone (\ce, \pu), for the page editor on a page served without math.js, which bundles it. */
 export const mhchemSourcePath = path.join(katexDistDirectory, "contrib", "mhchem.min.js");
 
+// Gallery's dictionary left out of a kit file whose words the kit says in English itself (visual-cards.js, what a card does not
+// show: visual.js droppedInEnglish): it is far larger than the file. The Chinese, its values filled in as i18n/index.mjs does.
+const withoutDictionary = { name: "without-dictionary", setup(build) {
+  build.onResolve({ filter: /\/i18n\/index\.mjs$/ }, () => ({ path: "words", namespace: "no-dictionary" }));
+  build.onLoad({ filter: /.*/, namespace: "no-dictionary" }, () => ({ contents: "export const t = (words, ...values) => words.replace(/\\{(\\d+)\\}/g, (whole, at) => (at < values.length ? String(values[at]) : whole));" }));
+} };
+
 export const ASSETS = [
   { id: "styles", file: "report.css", build: { styles: "styles/index.css" }, always: true },
   { id: "katex-styles", vendor: { path: "/vendor/katex/katex.min.css", source: path.join(katexDistDirectory, "katex.min.css") } },
   { id: "runtime", file: "runtime.js", build: { bundle: "runtime/index.js", options: () => ({ minify: false, define: { __COMPONENT_RUNTIME__: JSON.stringify(componentRuntime()), __COMPONENT_FLOWS__: JSON.stringify(componentFlows()), __COMPONENT_BLOCK_FLOWS__: JSON.stringify(componentBlockFlows()) } }) }, api: "DocKit", always: true },
+  { id: "visual-cards", file: "visual-cards.js", build: { bundle: "visual-cards.js", options: { minify: true, plugins: [withoutDictionary] } }, api: "DocVisualCards", uses: /\bdata-language\s*=\s*["']?gallery-card\b/i },
   { id: "code", file: "code.js", build: { bundle: "code.js", options: { minify: true, legalComments: "inline" }, grammars: true }, api: "DocCode", after: ["runtime"] },
   { id: "state", file: "state.js", build: { read: "state.js" }, api: "DocState", always: true },
   { id: "sheets", file: "sheets.js", build: { read: "sheets.js" }, api: "DocSheets", after: ["runtime", "state"] },
@@ -258,8 +268,8 @@ function markupOf(tree, text) {
  * The ids of the optional assets a report uses, its shared tags taken out: a component's when one of
  * its `uses` patterns matches the report's text outside comments and code samples (markupOf) or the
  * page has one (its `match`: a block the parser puts in a code sample, which a browser shows, too),
- * an asset's when the code its scripts run names its global (codeOf), and those an asset kept loads
- * after. Broad on purpose: a false match only keeps an asset, a missed one breaks the page.
+ * an asset's when its own `uses` matches that text or the code its scripts run names its global (codeOf), and those an
+ * asset kept loads after. Broad on purpose: a false match only keeps an asset, a missed one breaks the page.
  */
 // The last few answers of the default question, by the text asked of (a commit asks it of one text several times: its finish, its
 // check, its map; a large document's parse is seconds: the recheck's mid 4).
@@ -288,6 +298,7 @@ function usedAssetsOf(html, assets, components, byCode) {
   };
   // The components it uses (shared/components/index.mjs usedComponents, the rule the page editor asks of what comes onto a page).
   for (const component of usedComponents(markup, (each) => instancesOf(tree, each).length > 0, components)) component.assets.forEach(keep);
+  for (const asset of assets) if (asset.uses?.test(markup)) keep(asset.id);
   // The globals the document's own code names: none on the trusted page (`code` false), where no script of its runs.
   if (byCode) for (const asset of assets) if (asset.api && new RegExp(`\\b${asset.api}\\b`).test(code)) keep(asset.id);
   return used;

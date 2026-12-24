@@ -1,7 +1,7 @@
 import { escapeText } from "../../../shared/escape.mjs";
 import { FOLD_ARROW } from "../../../shared/code-folds.mjs";
 import { FOLDED_LINES, LINE_START, NOTITLE, NOWRAP, lineStart, validFolded } from "../../../shared/code-lines.mjs";
-import { VIEW_ATTRIBUTES, codeFileOf, codeFoldedNow, codeHeightNow, codeLinesNow, codeViewOf, codeWrapsNow, fitCodeView, setCodeView } from "../../../shared/code-view.mjs";
+import { VIEW_ATTRIBUTES, VIEW_VISUAL, codeFileOf, codeFoldedNow, codeHeightNow, codeLinesNow, codeViewOf, codeWrapsNow, fitCodeView, setCodeView, setVisualLook, wholeCodeHeight } from "../../../shared/code-view.mjs";
 import { keyWords, shortHash } from "../../../shared/view-keys.mjs";
 import { ZWSP } from "../../../shared/inline-spacing.mjs";
 import { CODE_ICON, svg } from "../icons.mjs";
@@ -9,7 +9,6 @@ import { CODE } from "../kit.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { titleRefusal } from "../../../shared/code-fence.mjs";
 import { VISUAL_LANGUAGE, visualLanguage } from "../../../shared/code-languages.mjs";
-import { isVisualSource } from "../../../shared/visual/safe.mjs";
 import { pageProfile } from "../../page/profile.mjs";
 import { fenced, labeled } from "../read-rows.mjs";
 
@@ -56,6 +55,16 @@ const CODE_CAPS = () => ["empty", "plain"];
 function readCode(unit, { plain }) {
   const code = unit.querySelector("pre code") ?? unit.querySelector("pre");
   return { title: plain(unit.querySelector(":scope > .doc-code-title")), language: unit.getAttribute(LANGUAGE) ?? "", lines: (code?.textContent ?? "").replace(/\n$/, "").split("\n") };
+}
+
+// How alike two codes are: the characters they start with and end with alike.
+function alike(one, other) {
+  const most = Math.min(one.length, other.length);
+  let start = 0;
+  while (start < most && one[start] === other[start]) start++;
+  let end = 0;
+  while (end < most - start && one[one.length - 1 - end] === other[other.length - 1 - end]) end++;
+  return start + end;
 }
 
 /** How much of a code block of no title its key of reading state reads (its first characters, hashed). */
@@ -105,9 +114,24 @@ export default {
       if (kit && element.querySelector(":scope > .doc-code-fold")) {
         kit.decorate(element);
         kit.fold(element);
+        if (fit.visual) kit.visual?.(element);
       }
     },
     attributes: VIEW_ATTRIBUTES,
+    // The look it shows (可视化块: its card or its code, the reader's), for the block someone else's write puts in its place
+    // (view-state.mjs hold): of those put in of its language, the one whose code starts and ends most as its did. A visual block's
+    // code shown is of this opening alone, never kept in the browser (codeViewOf), so the block put in would show its card.
+    carry: {
+      take(element) {
+        const look = element.getAttribute(VIEW_VISUAL);
+        return look === null ? null : { look, language: element.getAttribute(LANGUAGE), text: codeTextOf(element) };
+      },
+      fits: (taken, element) => (element.getAttribute(LANGUAGE) === taken.language ? alike(taken.text, codeTextOf(element)) : -1),
+      give(element, taken) {
+        setVisualLook(element, taken.look, { editing: true });
+        globalThis.DocCode?.visual?.(element);
+      },
+    },
   }],
   readOnly: [
     { rank: 10, at: "pre[data-ge-code], pre[data-ge-open], .doc-code-fold, .doc-code-range, .doc-code-tools", says: null }, // its code opens on a click; its header's buttons work, its range of lines is the kit's (code.js)
@@ -122,15 +146,16 @@ export default {
       resizable: ".doc-code:is([data-ge-unit], [data-ge-new])", // its bottom edge, also while it is new: the reader's height (resize/)
       removedEmpty: "anywhere", // from its title or its code
       colors: ["background"],
-      // 下载为图片 (the block menu's, registry.mjs pictured) for a 可视化块 alone: its picture (named 可视化块, its page object's nameOf).
-      picture: { of: (element) => isVisualBlock(element) },
+      // 下载为图片 (the block menu's, registry.mjs pictured) for one showing the card its code draws alone (named 可视化块, its page
+      // object's nameOf).
+      picture: { of: (element) => cardShown(element) },
       // Its frame's height, past which the code scrolls, its folding to its header and its long lines scrolled, and (below) its
       // folded lines: as its file writes them (an Agent's), where it starts. The page never changes them (the reader's are
       // reading state: src/shared/code-view.mjs); a block made or pasted carries none.
       sizes: { [CODE_HEIGHT]: { min: 40, max: 4000, px: true, height: true } },
       // Its height dragged is the reader's (0.5.2: reading state, page/view-state.mjs), on every page (a Markdown document's too):
       // resize/ draws it over its file's, no undo step and nothing saved. hidden: folded to its header, no edge to drag.
-      readerHeight: { now: (element) => codeHeightNow(element) || null, set: (element, value) => setCodeView(element, { height: value ?? "" }), hidden: codeFoldedNow },
+      readerHeight: { now: (element) => codeHeightNow(element) || null, set: (element, value) => setCodeView(element, { height: value ?? "" }), whole: wholeCodeHeight, hidden: (element) => codeFoldedNow(element) || cardShown(element) },
       toggles: [FOLDED, NOWRAP, NOTITLE],
       attributes: {
         [LANGUAGE]: validLanguage, // its language, picked in the header's menu
@@ -156,7 +181,7 @@ export default {
   components: ["doc-code"],
   placeholders: { title: t("请输入代码块名称") }, // what an empty title says while edited
   hosts: {
-    code: { name: t("代码块"), caps: CODE_CAPS, opensBefore: false, textFilters: false, closed: true, keepsSpaces: true, inner: (element) => escapeText(codeText(element)) }, // Enter stays inside its code, including at the start
+    code: { name: t("代码块"), caps: CODE_CAPS, opensBefore: false, textFilters: false, closed: true, keepsSpaces: true, inner: (element) => escapeText(codeText(element)), baseline: codeBaseline }, // Enter stays inside its code, including at the start
     // One line; empty, the kit shows 代码块. On a Markdown page its words are its fence's title="…": what that cannot hold is refused
     // (`refuses`, read by the paste into a field of plain text, page/clipboard/index.mjs; typing it, page.mjs).
     codeTitle: { name: t("代码块标题"), caps: CODE_CAPS, parts: [["code", "title"]], refuses: (words) => titleRefused(words) },
@@ -218,9 +243,9 @@ export default {
     },
     // 可视化块 (0.5.2, md-visual-blocks §4.3): a code block of the language gallery, made by the "/" menu and 在下方新建 as an
     // empty block standing for an empty one (fresh: no text carried in), right after 代码块 among 高级区块. No type of its own in the
-    // file or the save: its page.mjs `make` makes a code block (data-ge-type="code") of data-language="gallery", its source shown
-    // (VIEW_VISUAL) and the caret in its code; a Markdown page writes it ```gallery. The kit draws what its code says
-    // (src/render/kit/visual.js); `isVisualBlock` below tells one.
+    // file or the save: its page.mjs `make` makes a code block (data-ge-type="code") of data-language="gallery", its code shown
+    // (VIEW_VISUAL) and the caret in it; a Markdown page writes it ```gallery. The kit draws what its code says
+    // (src/render/kit/visual.js); `cardShown` below tells one showing its card.
     visual: {
       menu: ["advanced", 17.5], fresh: 3.5,
       tag: "div", className: "doc-code", kind: "code", inside: "code",
@@ -235,17 +260,14 @@ export default {
 // The language of a 可视化块 (0.5.2): its data-language, any case (a Markdown fence's word as written): src/shared/code-languages.mjs.
 export { VISUAL_LANGUAGE };
 
-/** Whether a code block's language is a 可视化块's (whatever its code says). */
+/** Whether a code block's language is a 可视化块's (gallery, gallery-card; whatever its code says): its card is what it shows of itself. */
 export const visualLanguageOf = (block) => visualLanguage(block?.getAttribute?.(LANGUAGE) ?? "");
 
 /**
- * Whether a block is a 可视化块: a code block (div.doc-code) of the language gallery whose code is one to draw (empty, or its first
- * character but white space "<": src/shared/visual/safe.mjs isVisualSource, which the kit reads too; anything else, say another
- * tool's YAML in a ```gallery fence, stays code), its code
- * read however the page holds it (codeTextOf: opened for editing, drawn by the kit, or as served). The kit's DocCode.isVisual says the
- * same of a block whose code is not open.
+ * Whether a code block shows the card its code draws (a 可视化块, or HTML the reader switched to its card): the kit's frame is in it
+ * exactly then (src/render/kit/visual.js). Shown so, its code and title are out of sight and it is met as a picture is.
  */
-export const isVisualBlock = (block) => Boolean(block?.matches?.(".doc-code")) && visualLanguageOf(block) && isVisualSource(codeTextOf(block));
+export const cardShown = (block) => Boolean(block?.matches?.(".doc-code") && block.querySelector(":scope > .doc-visual"));
 
 // ---------- the text model ----------
 // A code block's text block is plain text with its line breaks. While edited it ends with one

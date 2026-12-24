@@ -6,7 +6,9 @@ import path from "node:path";
 import { fileLink, fullAddress, hashAddress, projectHash, splitDocumentHash } from "../../src/shared/page-address.mjs";
 import { expandFolderLink, folderPageIndex, pageId, pageLink, projectLink, shortFolderLink, shortPageId } from "../../src/shared/page-links.mjs";
 import { createFileRegistry } from "../../src/server/file-registry.mjs";
+import { openRegistryStoreSync } from "../../src/server/registry-store.mjs";
 import { createFolderIndex } from "../../src/server/folder-index.mjs";
+import { chipKey } from "../../src/render/page-chips.mjs";
 
 // A local folder's document's addresses (5a-L, docs/workbench.md "A document's addresses"): its link in a workbench's address
 // (#~fp-<folder id>/<its file's name's words>-<page id>[/<block id>]), read against a list of such links; the link its file writes
@@ -121,11 +123,14 @@ try {
   assert.equal(cold.pageAddresses([FOLDER]).resolve(ambiguous), `~${FOLDER}/${one}`, "an unregistered folder does not take the id");
   await cold.close();
 
-  // An unreadable registry shard must not break another folder or claim its id is unique.
+  // A folder whose records cannot be read must not break another folder or claim its id is unique.
   const unreadable = "fp-" + "b".repeat(26);
-  const broken = path.join(data, "folders", unreadable.slice(3), "files.json");
-  await fs.mkdir(broken, { recursive: true });
-  const retry = createFileRegistry({ data, rootOf: () => assert.fail("no folder scan"), logger: { warn() {} } });
+  let broken = true;
+  const open = (options) => {
+    const store = openRegistryStoreSync(options);
+    return Object.create(store, { read: { value: (shard) => (broken && shard === unreadable.slice(3) ? assert.fail("a disk that does not read") : store.read(shard)) } });
+  };
+  const retry = createFileRegistry({ data, rootOf: () => assert.fail("no folder scan"), logger: { warn() {} }, open });
   const partialIndex = retry.pageAddresses([FOLDER, unreadable]);
   assert.equal(partialIndex.conflicts, null);
   assert.equal(partialIndex.resolve(ambiguous), null);
@@ -134,8 +139,8 @@ try {
   assert.equal(fullAddress("", { slug: one, block: "b" }, isolated), `/#~${FOLDER}/${one}/b`);
   assert.equal(hashAddress("一-" + ambiguous, isolated), null);
   assert.deepEqual(hashAddress(`~${FOLDER}/${one}/b`, isolated), { slug: one, block: "b" });
-  await fs.rmdir(broken);
-  assert.equal(retry.pageAddresses([FOLDER, unreadable]).resolve(ambiguous), `~${FOLDER}/${one}`, "short links recover after the shard is readable");
+  broken = false;
+  assert.equal(retry.pageAddresses([FOLDER, unreadable]).resolve(ambiguous), `~${FOLDER}/${one}`, "short links recover once the records read");
   await retry.close();
   const docs = [
     { id: "f-a", path: "a.html", format: "gallery-html" },
@@ -146,14 +151,15 @@ try {
   await write("f-a", page("起点", `<p>这里有 <a class="doc-link-mention" href="b.html"><span class="doc-link-mention-icon"></span>文件里的词</a> 和后面</p><p>普通的段落</p>`));
   await write("f-b", page("目标页", "<p>目标的正文</p>"));
   const store = { list: () => docs, fileOf: (docId) => path.join(root, docs.find((doc) => doc.id === docId)?.path ?? "none"), write: (file, text) => fs.writeFile(file, text) };
-  // The runtime's drawing (folder-runtime.mjs): each page block the title of the document it names, as the file says it now.
+  // What the runtime says each page block names (folder-runtime.mjs): the title of the document, as the file says it now.
   let drawn = 0;
-  const draw = async (text) => {
+  const targets = async (links, doc) => {
     drawn += 1;
+    assert.equal(doc.id, "f-a");
     const title = /<h1 class="doc-title">([^<]*)</.exec(await fs.readFile(path.join(root, "b.html"), "utf8"))[1];
-    return text.replace(/(<a class="doc-link-mention"[^>]*><span[^>]*><\/span>)[^<]*/, `$1${title}`);
+    return Object.fromEntries(links.map(({ href, target }) => [chipKey(href, target), { title }]));
   };
-  const index = createFolderIndex({ store, file: path.join(root, "index.json"), options: (doc) => ({ doc: doc.id }), draw, logger: { warn() {} } });
+  const index = createFolderIndex({ store, file: path.join(root, "index.db"), options: (doc) => ({ doc: doc.id }), targets, logger: { warn() {} } });
   const found = async (words) => {
     for (let tries = 0; tries < 100; tries += 1) {
       const answer = await index.search(words, { wait: 200 });

@@ -122,6 +122,9 @@ export const forgetMeasures = table => cellMeasures.delete(table);
  * holds a formula (whose cells are measured every time), else "".
  */
 export function fontsChange(table, faces) {
+  // Every font of the page ready, and none was ever asked for (a page in the system's fonts, with no formula): what was
+  // measured stands. (Each table was measured again right after the first frame, ~90 ms on 300 KB of Markdown.)
+  if (!faces && ![...(globalThis.document?.fonts ?? [])].some(face => face.status !== 'unloaded')) return '';
   const families = measuredFamilies.get(table);
   if (!faces || !families) return 'words';
   const names = faces.map(face => familyName(String(face.family ?? '')));
@@ -914,9 +917,45 @@ export function queueLayout(table, {observed = false} = {}) {
       observedOnly.delete(table);
       if (table.isConnected) list.push({table, observed});
     }
-    refreshLayouts(list);
+    refreshLayouts(forThisFrame(list));
   });
 }
+
+// A long page's first layout (0.5.4): of the tables laid out for the first time in the frame the page shows in, those that
+// begin more than FAR windows below the window's top are put off to when the page is idle (idleLayout), where they are many
+// cells together (PUT_OFF_CELLS): on 300 KB of Markdown (1,800 cells) measuring them all held that frame ~130 ms. Every one
+// above and on the screens the reader may see next is laid out in the frame, so that nothing on them moves after it, wherever
+// the page stands (its top, or the place the reader left it at); a scroll that comes while some wait (the page put back where
+// the reader was, a link followed) has those above and near where it came to laid out before its frame is drawn. The page is
+// not said drawn (data-doc-drawn: DocKit.hold) before the last is laid out; a print has them all laid out first.
+const FAR = 2;
+const PUT_OFF_CELLS = 600;
+const PUT_OFF_SLICE = 500; // cells an idle slice lays out while tables put off wait: ~30 ms, the editor's start waiting no longer
+const begun = new WeakSet(); // tables whose first layout came, in a frame or put off
+let release = null; // lets the page be said drawn, while tables put off wait
+/** Whether `table` waits for its first layout, put off to when the page is idle: nothing else needs to ask for one meanwhile. */
+export const putOff = table => release !== null && idleLayouts.has(table);
+const cellsIn = table => table.rows.length * (table.rows[0]?.cells.length || 1);
+function forThisFrame(list) {
+  const first = list.filter(({table}) => !begun.has(table));
+  for (const {table} of first) begun.add(table);
+  const cells = tables => tables.reduce((sum, {table}) => sum + cellsIn(table), 0);
+  if (cells(first) <= PUT_OFF_CELLS) return list;
+  const far = first.filter(({table}) => isFar(table));
+  if (cells(far) <= PUT_OFF_CELLS) return list;
+  release ??= globalThis.DocKit?.hold?.(far[0].table) ?? (() => {});
+  for (const {table} of far) idleLayout(table);
+  const put = new Set(far);
+  return list.filter(each => !put.has(each));
+}
+const isFar = table => table.getBoundingClientRect().top > FAR * (globalThis.innerHeight || Infinity);
+const layOutWaiting = (which) => {
+  if (!release) return;
+  const now = [...idleLayouts].filter(table => table.isConnected && which(table));
+  if (now.length > 0) refreshLayouts(now.map(table => ({table, observed: false})));
+};
+globalThis.addEventListener?.('scroll', () => layOutWaiting(table => !isFar(table)), {passive: true});
+globalThis.addEventListener?.('beforeprint', () => layOutWaiting(() => true));
 
 // The tables of one frame (`list`: { table, observed } each) laid out, each as refreshLayout lays it out, but those
 // whose room no other table's layout can change (inBatch) together: what they read of the page's layout read for all
@@ -1026,13 +1065,18 @@ export function idleLayout(table) {
     idleQueued = false;
     let cells = 0;
     for (const table of idleLayouts) {
-      if (cells >= IDLE_CELLS) break;
+      if (cells >= (release ? PUT_OFF_SLICE : IDLE_CELLS)) break;
       idleLayouts.delete(table);
       if (!table.isConnected) continue;
-      cells += table.rows.length * (table.rows[0]?.cells.length || 1);
+      cells += cellsIn(table);
       queueLayout(table);
     }
-    if (idleLayouts.size === 0) return;
+    if (idleLayouts.size === 0) {
+      const drawn = release;
+      release = null;
+      if (drawn) requestAnimationFrame(drawn); // after the frame the last are laid out in
+      return;
+    }
     idleQueued = true;
     later(run);
   };
@@ -1047,7 +1091,7 @@ export function applyColumnWidths(table, {layout = true} = {}) {
     const observer = new ResizeObserver(entries => {
       const left = leftAt.get(table);
       const changed = entries.some(({target, contentRect}) => !(Math.abs(contentRect.width - (left?.get(target) ?? NaN)) < SUBPIXEL));
-      if (changed && !held(table)) queueLayout(table, {observed: true});
+      if (changed && !held(table) && !putOff(table)) queueLayout(table, {observed: true});
     });
     const wrapper = wrapperOf(table);
     const parent = wrapper ? wrapper.parentElement : table.parentElement;
@@ -1055,7 +1099,7 @@ export function applyColumnWidths(table, {layout = true} = {}) {
     watched.forEach(element => observer.observe(element));
     observedOf.set(table, watched);
     layoutObservers.set(table, observer);
-    if (wrapper) drawScrollbars(wrapper, table);
+    if (wrapper) drawScrollbars(wrapper, table, {waits: () => putOff(table)});
   }
   if (layout) queueLayout(table);
 }

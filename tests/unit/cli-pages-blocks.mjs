@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away as the process ends: a server stopped a moment ago may still hold files.db)
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -134,7 +134,7 @@ const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
 // components/ and pages/), the data folder its .gallery/, 我的文档 a folder of its own, and the commands' root the internal
 // workspace (never made). The settings, the outline and what the page service keeps read of layoutOf(home) and
 // globalPlaces().workbench; the test's own process given the same places (its workbench service's trash), put back at the end.
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-pages-blocks-"));
+const root = removedAtExit(fs.mkdtempSync(path.join(os.tmpdir(), "gallery-pages-blocks-")));
 const workspace = path.join(root, "home");
 const data = path.join(workspace, ".gallery");
 const documents = path.join(root, "documents");
@@ -628,7 +628,6 @@ try {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
 console.log("Checked gallery page and block for an Agent the user asks: the usage of block and page kept by subcommand (gallery help block / page a line for each subcommand, gallery help block pack and gallery block pack --help that one in full, an unknown subcommand a mistake that lists them, every option still said by the subcommand that takes it and every line of the old usage still there, a command with no sections printed whole, the synopses a mistake is said with); page list (--json one object, a page in the trash not listed), set (the title and the icon in page.json, the rest as it was, page.html untouched, a title or icon refused), move (--after, --first, the head in the outline file, there already, refused), card (--set held to the block's types, --move, --size, --remove, several at once, the cards it meets pushed down, a size the block gives the nearest, a card that cannot be resized, a card with no id, every mistake writing nothing) and reset-cards (the default cards put back, those turned off said, and those the user turned off in 设置 › 组件列表 by a block's master switch or its pack's: block list on a line of its own, show saying write none, page add refusing and reset-cards skipping them, nothing written, all as it was with the switch on again), with no server and through a running one; block list --json, pack list --json, pack on and off (one of Gallery's own installed first), menu on and off (a custom block, a block of pages alone, a built-in block, one that stays) and net on and off (the websites printed first, a block that reaches none refused), each as the component list's switches write settings.json.");

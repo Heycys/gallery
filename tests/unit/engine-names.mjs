@@ -239,7 +239,7 @@ const ENGINE_NAMES = {
   "src/editor/page/at-menu/index.mjs": 1, // no component: inline code and a link, in which no "@" opens (a picture in the text, which leaves no room for its hint: typed-field.mjs)
   "src/editor/page/block-info.mjs": 1,
   "src/editor/page/block-menu/colors.mjs": 2,
-  "src/editor/page/block-menu/index.mjs": 17, // 1 of them the page's profile asked for columns (page/profile.mjs allows("columns"))
+  "src/editor/page/block-menu/index.mjs": 15, // 1 of them the page's profile asked for columns (page/profile.mjs allows("columns"))
   "src/editor/page/board/hint.mjs": 1, // no component: an ARIA role, note
   "src/editor/page/board/index.mjs": 2, // no component: the grid's cell and step beside its rect, words that only read like a table's cell and a flowchart's step (the card's instance, a custom block's, is read through components/instances.mjs: the host's own mark, never a selector of the board's)
   "src/editor/page/board/settings.mjs": 2, // no component: an ARIA role, dialog, and the form's own controls (input, select, button)
@@ -309,6 +309,7 @@ const ENGINE_NAMES = {
   "src/editor/page/outline/index.mjs": 4,
   "src/editor/page/outline/list.mjs": 5,
   "src/editor/page/outline/read.mjs": 7,
+  "src/editor/page/outline/top.mjs": 2, // no component: a menu row's icon and its note (why 展开目录 shows nothing)
   "src/editor/page/outline/tree.mjs": 6,
   "src/editor/page/overlay-layer.mjs": 2,
   "src/editor/page/own.mjs": 2, // small text's end part, of the default block, and the inline mark `code`
@@ -323,6 +324,7 @@ const ENGINE_NAMES = {
   "src/server/folder-drop.mjs": 2, // no component: a dropped thing's kind ("file", beside "dir"; tree-drop, the files of the system dropped into the sidebar)
   "src/server/folder-batch.mjs": 1, // no component: the kind of a batch's item (LOOSE, "file": a file no document is, beside "doc" and "dir"; batch-core, loose-files), as folder-entries.mjs says one
   "src/server/folder-batch-across.mjs": 2, // no component: the kind of a batch's item ("file", as folder-batch.mjs says it; batch-across) and "step", why a request of no step it knows is refused
+  "src/server/search-worker.mjs": 2, // no component: what the search knows of a document (the keys `file` and `title` of its entry; lf-index)
   "src/server/folder-meta.mjs": 1, // no component: meta.json's field "icon" (a document's icon kept beside its file, stage P2c)
   "src/server/folder-sheets.mjs": 3, // no component: an Excel workbook's cells served (X2): a window's cell refused (its reason "cell"), and a workbook's entry keeping its file and its sheets (the keys `file`, `sheets`)
   "src/server/folder-runtime.mjs": 28, // ④ of the 0.5.2 file tree: a level's row of a file no document is (FILE_ROW, its kind "file", beside "dir" and "doc": selection.mjs's keys), no component; (052-md-links: a Markdown page's upload of kind "file" or "embed", cardUpload, and the purpose its link is checked for: an upload's kinds, no component, three more) tree-drop: a dropped thing's kind ("file", beside "dir": the drop route's answer and a lone file's missing upload), no component; X2: an Excel workbook's page config (its `file` and `icon`, as a data file's page config has them); W5: 换图's upload in a plain page's live preview (webUpload's live path) and its write (webEditLive's one picture's address: the attribute operation's kind "image"); 3e: a reference read as a file: URL (readReference's kind "file") and the icon route's `tab` (the workbench's tab icon), no component; 3d: gallery set's route (folder/set) saying the fields it wrote (icon); no component: an upload's kinds (icon, image, file, embed) and meta.json's fields (and 2a's look of a Gallery document), which only read like blocks' names (stage P2c); a folder's icon refused (its reason "icon", 2026-12-06); an old Gallery document's line on top (data-folder-legacy, 2b); a plain page's picture uploaded and its address checked (webUpload: the upload's kind "image", its address's, MF-11); a plain page's paragraph written from its live preview (W4b: put.mjs's operation "paragraph", its shape checked and its conflict's key, no block)
@@ -354,6 +356,7 @@ const ENGINE_NAMES = {
   "src/editor/page/pull/apply.mjs": 2, // no component: the kit's tags the page served asks for (data-doc-kit, data-doc-vendor: kitMissing, whose page side is kit.mjs's since 5a-Y), the render's marks of a file to load, which only read like a kit's class; the server's map (script#doc-edit-map, the one of the answer's nonce)
   "src/editor/page/kit.mjs": 3, // no component (5a-Y): the kit's tags on the page (data-doc-kit, data-doc-vendor: what it holds, where a new one goes after them), the render's marks of a file to load, which only read like a kit's class; the editor's own layer (data-doc-dev), where nothing is a block of the document's
   "src/editor/page/resize/index.mjs": 33, // the three ways a block is dragged, a real difference of algorithm, left here on purpose; `resizable` and `sizes` say which blocks
+  "src/editor/page/resting.mjs": 3, // the frames of a chart, the one kind a page kept out of sight may hold (its kit's own: nothing in them runs unasked), and its videos and sounds stopped, by their tags whatever block holds them
   "src/editor/page/select-all/index.mjs": 6,
   "src/editor/page/selection/delete.mjs": 2,
   "src/editor/page/selection/marquee.mjs": 2,
@@ -405,6 +408,8 @@ const ENGINE_NAMES = {
   "src/server/web-pick-frame.mjs": 18, // no component: 选取 in a plain page's frame (W5), the kinds it tells an author's elements by (an <img>, a <video>, an <a>, an <h1>–<h6>, a <ul>, a <table>, a <pre>, a <blockquote>…: WEB_ELEMENT_KINDS's), a script of the author's page, never Gallery's blocks
   "src/server/chart-sandbox.mjs": 1, // no component: the chart frame's files, by their assets' ids (d3, chart-frame)
   "src/server/trusted-page.mjs": 3, // no component: the trusted page's own (stage 1e): the note that a document's handlers run nowhere (.doc-scripts-note), the chart frames' config (#doc-chart-frames); an embed block of the web (doc-embed: webFramed, whether the page's policy lets frames of the web in)
+  "src/server/folder-news.mjs": 3, // no component: "file", what a name of a level of the disk is (beside "directory", "symlink" and "other")
+  "src/server/page-rest.mjs": 1, // no component: "file", why a page kept has changed (a file its text names was written)
   "src/server/page-pipeline.mjs": 1, // no component: a presented page's display button hidden (.doc-display), moved here from routes.mjs with the page's pipeline
   "src/server/extensions.mjs": 1, // HTTP MIME types for extension files, not document blocks
   "src/server/extension-install.mjs": 1, // "installed" is the package installation result, not the installed block host

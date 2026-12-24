@@ -17,9 +17,10 @@ import { addByCommand } from "./folder-sidebar.mjs";
 //     a long words' result in a narrow column); D43's in the view's last rows above the scrollbar and the foot; ↓ to the next
 //     cell: the card follows (another's, or none);
 //     Esc: it goes; a double click on a short cell: its card, held (its words selectable), Esc;
-//   - a range: its address inside its bottom-right corner (.sv-range), the one the cell bar said (D4:F10, the hidden rows 8 and 9
-//     skipped by the numbers), over the range's own cells and never the cell the keys are at (F10: left of it), no card; a range
-//     down to the view's bottom: its chip inside the cells' view, never on the scrollbar or the foot;
+//   - a range: its address straight under its last cell (.sv-range), the one the cell bar said (D4:F10, the hidden rows 8 and 9
+//     skipped by the numbers), on none of the cells chosen however it was chosen (down to its end, up from it), no card; a range
+//     down to the view's bottom, and one past it: its chip right of the last cell, inside the cells' view, never on the scrollbar
+//     or the foot; to the view's own corner: inside the range's corner, off the cell the keys are at;
 //   - 表格设置 in the top bar (the CSV's tool): its card with 固定行 › and 固定列 ›; 固定行 › 不固定: no frozen row, kept as the page
 //     loads again (Gallery's data folder, never the file); 固定列 › 到「C」为止: three; the file's own given back by its row; a
 //     short window: 固定行's gray rows and its note 窗口太矮… in sight at the card's bottom (固定列's “1 column” in English: tests/unit/i18n.mjs);
@@ -211,9 +212,11 @@ const rangeOf = (frame) => frame.evaluate(() => {
   return { text: chip.textContent, left: box.left, top: box.top, right: box.right, bottom: box.bottom, selLeft: Math.min(...sel.map((one) => one.left)), selTop: Math.min(...sel.map((one) => one.top)),
     selRight: Math.max(...sel.map((one) => one.right)), selBottom: Math.max(...sel.map((one) => one.bottom)), cursor: cursor && { left: cursor.left, top: cursor.top, right: cursor.right, bottom: cursor.bottom }, railTop, foot };
 }).catch(() => null);
-// Whether the chip stands inside the range (its part in view) and off the cell the keys are at.
-const chipInside = (range) => Boolean(range && range.left >= range.selLeft - 0.5 && range.right <= range.selRight + 0.5 && range.top >= range.selTop - 0.5 && range.bottom <= range.selBottom + 0.5 &&
-  !(range.cursor && range.left < range.cursor.right - 0.5 && range.right > range.cursor.left + 0.5 && range.top < range.cursor.bottom - 0.5 && range.bottom > range.cursor.top + 0.5));
+// Whether the chip stands straight under the range's last cell, on no cell of the range; or, where there is no room, right of it.
+const chipUnder = (range) => Boolean(range && Math.abs(range.right - range.selRight) <= 1 && range.top >= range.selBottom && range.top - range.selBottom <= 6);
+const chipBeside = (range) => Boolean(range && range.left >= range.selRight && range.left - range.selRight <= 6 && range.top >= range.selTop - 0.5 && range.bottom <= range.selBottom + 0.5);
+const chipOffKeys = (range) => Boolean(range && !(range.cursor && range.left < range.cursor.right - 0.5 && range.right > range.cursor.left + 0.5 && range.top < range.cursor.bottom - 0.5 && range.bottom > range.cursor.top + 0.5));
+const inView = (range) => Boolean(range && (range.foot === null || range.bottom <= range.foot) && (range.railTop === null || range.bottom <= range.railTop));
 
 async function shot(t, name, { schemes = ["light", "dark"], clip = null } = {}) {
   if (!SHOTS) return;
@@ -401,16 +404,21 @@ export async function folderSheetLook(t, helpers) {
   // A range: D4:F10 (places 3:3 to 7:5, the hidden rows 8 and 9 skipped by its numbers).
   await press(t, frame, "3:3");
   await press(t, frame, "7:5", { shift: true });
-  t.check(await waitFor(t, async () => (await rangeOf(frame))?.text === "D4:F10", 3000), "a range: its address at its corner", JSON.stringify(await rangeOf(frame)));
+  t.check(await waitFor(t, async () => (await rangeOf(frame))?.text === "D4:F10", 3000), "a range: its address", JSON.stringify(await rangeOf(frame)));
   const range = await rangeOf(frame);
-  t.check(chipInside(range) && range.selBottom - range.bottom <= 6, "inside the range's bottom-right corner, off the cell the keys are at: no cell's words outside it covered", JSON.stringify(range));
-  t.check(Boolean(range?.cursor && range.right <= range.cursor.left + 0.5 && range.bottom > range.cursor.top && range.cursor.right - range.right <= 70), "F10 the keys' cell at the corner: the chip just left of it, in the last row", JSON.stringify(range));
+  t.check(chipUnder(range), "straight under its last cell, F10: on none of the cells chosen", JSON.stringify(range));
   t.check((await cardOf(frame)) === null, "no card for a range");
   await shot(t, "xlsx-range");
+  await press(t, frame, "7:5");
+  await press(t, frame, "3:3", { shift: true });
+  t.check(await waitFor(t, async () => (await rangeOf(frame))?.text === "D4:F10" && chipUnder(await rangeOf(frame)), 3000), "chosen from its end up: under F10 all the same", JSON.stringify(await rangeOf(frame)));
+  await press(t, frame, "3:3");
+  await press(t, frame, "3:4", { shift: true });
+  t.check(await waitFor(t, async () => (await rangeOf(frame))?.text === "D4:E4" && chipUnder(await rangeOf(frame)), 3000), "two cells of a row: under the second", JSON.stringify(await rangeOf(frame)));
   await press(t, frame, "3:1");
   await pause(300);
-  t.check((await rangeOf(frame)) === null, "one cell again: no address at a corner");
-  // A range to the last row whole in the view (the chip had no room under it: it sat on the foot), then past the view's bottom.
+  t.check((await rangeOf(frame)) === null, "one cell again: no address");
+  // A range to the last row whole in the view (no room under it: the chip sat on the foot once), then past the view's bottom.
   const lastRow = await frame.evaluate(() => {
     const scroll = document.querySelector(".sv-scroll");
     const bottom = scroll.getBoundingClientRect().top + scroll.clientTop + scroll.clientHeight;
@@ -422,7 +430,7 @@ export async function folderSheetLook(t, helpers) {
   if (lastRow) await press(t, frame, lastRow, { shift: true });
   t.check(await waitFor(t, async () => Boolean((await rangeOf(frame))?.text), 3000), "a range to the view's last whole row", lastRow);
   const low = await rangeOf(frame);
-  t.check(chipInside(low) && (low.foot === null || low.bottom <= low.foot) && (low.railTop === null || low.bottom <= low.railTop), "its chip inside it, above the foot and the scrollbar", JSON.stringify(low));
+  t.check((chipUnder(low) || chipBeside(low)) && inView(low), "its chip under its last cell, or right of it where there is no room, above the foot and the scrollbar", JSON.stringify(low));
   await shot(t, "xlsx-range-bottom");
   await press(t, frame, "3:3");
   await frame.evaluate(() => { document.querySelector(".sv-scroll").scrollTop = 26 * 30; });
@@ -432,8 +440,22 @@ export async function folderSheetLook(t, helpers) {
   await frame.evaluate(() => { document.querySelector(".sv-scroll").scrollTop = 0; });
   await pause(500);
   const past = await rangeOf(frame);
-  t.check(past?.text === "D4:F38" && chipInside(past), "a range past the view's bottom: its chip inside the part in view", JSON.stringify(past));
-  t.check(Boolean(past && (past.foot === null || past.bottom <= past.foot) && (past.railTop === null || past.bottom <= past.railTop)), "above the foot and the scrollbar", JSON.stringify(past));
+  t.check(past?.text === "D4:F38" && chipBeside(past), "a range past the view's bottom: its chip right of the part in view", JSON.stringify(past));
+  t.check(inView(past), "above the foot and the scrollbar", JSON.stringify(past));
+  // To the last cell whole in the view's own corner: no room under nor beside.
+  const corner = await frame.evaluate(() => {
+    const scroll = document.querySelector(".sv-scroll");
+    const box = scroll.getBoundingClientRect();
+    const right = box.left + scroll.clientLeft + scroll.clientWidth, bottom = box.top + scroll.clientTop + scroll.clientHeight;
+    const cells = [...document.querySelectorAll(".sv-cell[data-at]")].map((node) => ({ at: node.dataset.at, box: node.getBoundingClientRect() })).filter((one) => one.box.right <= right && one.box.bottom <= bottom - 1);
+    cells.sort((one, two) => two.box.bottom - one.box.bottom || two.box.right - one.box.right);
+    return cells[0]?.at ?? null;
+  });
+  await press(t, frame, "3:3");
+  if (corner) await press(t, frame, corner, { shift: true });
+  await pause(300);
+  const cornered = await rangeOf(frame);
+  t.check(Boolean(cornered && cornered.right <= cornered.selRight && cornered.bottom <= cornered.selBottom) && inView(cornered) && chipOffKeys(cornered), "to the view's own corner: its chip inside the range's corner, off the cell the keys are at", JSON.stringify({ corner, cornered }));
   await press(t, frame, "3:1");
   await pause(300);
 

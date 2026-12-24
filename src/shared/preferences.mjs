@@ -25,6 +25,9 @@ import { documentKey } from "./workspace-address.mjs";
 //   formatBarOrder, formatBarOrderMarkdown  the buttons of the bar over selected words as the reader dragged them
 //                 (editor/page/format-bar/order.mjs: the bar's ids, then |, then those of its 更多), a Gallery document's and a
 //                 Markdown page's (their buttons are not the same), one for every document; "" (the default) the bar's own order
+//   blockTypeOrder, blockTypeOrderMarkdown  the icons of the types a block can be turned into (the block menu's, the format
+//                 bar's 转换为) as the reader dragged them (editor/page/type-order.mjs: their types by commas), a Gallery document's
+//                 and a Markdown page's, one for every document; "" (the default) the types' own order
 //   rememberNewBlocks  自动记忆新建偏好 (设置 › 组件列表 › 内置块, 0.5.2's notes 6.3): on (the default), the reader's own picks
 //                 become the four below (editor/page/new-blocks.mjs): a callout's 类型 picked, any callout's; a highlight block's
 //                 color or icon changed while it is new and has no words yet. Off, nothing the reader does on a page changes them,
@@ -49,7 +52,7 @@ import { KEYS, OLD_KEYS } from "./renamed-storage.mjs";
 
 const KEY = KEYS.preferences;
 /** The preferences, each with its default (a switch's false but 显示变更's, a width's 0). */
-export const PREFERENCES = { trashLimitMB: 100, editFrame: false, quietNotices: false, showChanges: true, showChangesAdded: true, showChangesRemoved: true, historyChanges: true, outlineWidth: 0, outlineCollapsed: false, imageBackdrop: "checker", formatBarOrder: "", formatBarOrderMarkdown: "", rememberNewBlocks: true, newCallout: "", newHighlightColor: "", newHighlightIcon: "💡", newCodeTitle: true };
+export const PREFERENCES = { trashLimitMB: 100, editFrame: false, quietNotices: false, showChanges: true, showChangesAdded: true, showChangesRemoved: true, historyChanges: true, outlineWidth: 0, outlineCollapsed: false, imageBackdrop: "checker", formatBarOrder: "", formatBarOrderMarkdown: "", blockTypeOrder: "", blockTypeOrderMarkdown: "", rememberNewBlocks: true, newCallout: "", newHighlightColor: "", newHighlightIcon: "💡", newCodeTitle: true };
 
 /** The key they are kept under (the page's head reads the outline's width and whether it is collapsed before it shows: editor/page/margin.mjs). */
 export const PREFERENCES_KEY = KEY;

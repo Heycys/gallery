@@ -11,11 +11,11 @@ import { promisify } from "node:util";
 // through the runtime, its routes and the commands, never as a folder with nothing in it.
 //   1. scanFolder's `gaps` and coverageOf: one past the limit ("budget"), a folder it may not read ("denied", where the rights can be
 //      set), a root not there ("offline"); coverageOf by a folder (the gaps at or below it, or above it); previewFolder's `coverage`.
-//   2. the plan's minimal case (排查记录 §1.1): A of 19,997 empty folders and A/first.md, Z/last.md: every folder read, both found;
-//      one folder more in A, past the limit: ③ (the discovery: the root, then A and Z in turn, each breadth first) Z read all the same,
-//      Z/last.md found, the folder not read one of A's ("budget"); the runtime's column says it (`coverage` of the root and of A, A's row
-//      `partial`, the folder not read a row of A's level `unknown`), quick open and the search say `partial`; one folder fewer and 刷新:
-//      complete. The commands: gallery folder list --json and gallery list --folder (--json: `coverage`, `totalExact`; the text names it).
+//   2. a folder of more than 20,000 folders, the most a read went through until 0.5.4 (A of 20,500 empty ones and A/first.md, Z/last.md):
+//      every one read, by a scan, the runtime and the commands (gallery folder list --json, gallery list --folder: exact), nothing said.
+//      Folders without end (a runtime's `budget`, and one 103 levels deep, past DEEPEST): what was not read is told in the answers
+//      (`coverage` of the root and of A, "budget"; A's row `partial`), quick open and the search say `partial`, the commands name them in
+//      words with no number of a limit; one opened is read.
 //   3. a subfolder it may not read (win32): the column says it, the registry keeps its documents (not given up), the folder row above
 //      it `partial`; read again once it may: complete, the same ids. A root it may not read: its column says so (not empty).
 //   4. a first read that fails (③: the `read` knob throwing for every level): `ready` resolves all the same, the column is pending no
@@ -25,9 +25,10 @@ import { promisify } from "node:util";
 //   Old fields stay as they were (folders, documents, pending; results, pending, cut; cut of 全部文件).
 
 const { createFolderRuntime } = await import("../../src/server/folder-runtime.mjs");
-const { SCAN_FOLDERS, coverageOf, previewFolder, readLevel, scanFolder } = await import("../../src/server/folder-scan.mjs");
+const { DEEPEST, coverageOf, previewFolder, readLevel, scanFolder } = await import("../../src/server/folder-scan.mjs");
 const { newFolderId } = await import("../../src/core/ids.mjs");
 const { projectRoot } = await import("../../src/shared/paths.mjs");
+const { gapsSaid, previewSaid } = await import("../../src/cli/folder.mjs");
 const DATA = process.env.GALLERY_DATA_DIR;
 const quiet = { warn() {}, info() {}, error() {} };
 const put = async (root, files) => {
@@ -97,77 +98,76 @@ try {
     }
   }
 
-  // ---------- 2. the plan's minimal case: A of 19,997 or 19,998 empty folders, Z/last.md past the limit ----------
+  // ---------- 2. more than 20,000 folders: every one read; folders without end: what was not read said ----------
   {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-coverage-az-"));
     temps.push(root);
     await put(root, { "A/first.md": "# first\n", "Z/last.md": "# last\n" });
     const started = Date.now();
-    const width = String(SCAN_FOLDERS).length;
-    const names = Array.from({ length: SCAN_FOLDERS - 3 }, (_, at) => `d${String(at).padStart(width, "0")}`);
+    const names = Array.from({ length: 20_500 }, (_, at) => `d${String(at).padStart(5, "0")}`);
     for (let at = 0; at < names.length; at += 500) await Promise.all(names.slice(at, at + 500).map((name) => fs.mkdir(path.join(root, "A", name))));
     const making = Date.now() - started;
-    const under = await scanFolder(root, { settings });
-    assert.deepEqual([under.complete, [...under.docs.keys()].sort()], [true, ["A/first.md", "Z/last.md"]], `${SCAN_FOLDERS - 3} folders in A: every folder read, both found`);
-    await fs.mkdir(path.join(root, "A", "one-more"));
-    const over = await scanFolder(root, { settings });
-    assert.equal(over.cut, true, "one folder more: past the limit");
-    assert.equal(over.gaps.length, 1, JSON.stringify(over.gaps.slice(0, 3)));
-    assert.equal(over.gaps[0].reason, "budget");
-    // ③: Z read in the first round (A and Z in turn), whatever A holds; the folder not read one of A's (the last of its level).
-    assert.deepEqual([over.gaps[0].path.startsWith("A/"), over.docs.has("Z/last.md"), over.docs.has("A/first.md")], [true, true, true], `Z read, one of A's folders not: ${over.gaps[0].path}`);
-    if (process.platform !== "linux") assert.equal(over.gaps[0].path, "A/one-more", "the last of A's level as the system lists it (by name)");
-    const missing = over.gaps[0].path;
+    const whole = await scanFolder(root, { settings });
+    assert.deepEqual([whole.complete, whole.cut, whole.dirs.length, [...whole.docs.keys()].sort()], [true, false, names.length + 2, ["A/first.md", "Z/last.md"]], "a scan: every folder read, both found");
 
-    // The runtime: its column says what it did not read, 全部文件 still lists it, the search and quick open say `partial`.
     const at = await openFolder({ root });
     closers.push(at);
-    let level = await tree(at);
-    assert.deepEqual(level.coverage, { state: "partial", cut: true, count: 1, reasons: { budget: 1 }, gaps: [{ path: missing, reason: "budget" }] }, "the column's coverage");
+    const level = await tree(at);
+    assert.deepEqual(level.coverage, { state: "complete" }, "the column: nothing to say");
     assert.ok(Array.isArray(level.folders) && Array.isArray(level.documents) && !("pending" in level), "the old fields as they were");
-    assert.deepEqual(level.folders.map((folder) => folder.name), ["A", "Z"], "A and Z listed (③: Z/last.md found)");
-    assert.deepEqual([level.folders[0].partial, level.folders[1].partial], [true, undefined], "A has a folder not read below it: partial; Z read whole");
-    const inA = await tree(at, "A");
-    assert.deepEqual(inA.coverage, { state: "partial", cut: true, count: 1, reasons: { budget: 1 }, gaps: [{ path: missing, reason: "budget" }] }, "A's own level says it");
-    assert.deepEqual(inA.folders.filter((folder) => folder.unknown).map((folder) => folder.path), [missing], "the folder not read a row of A's level, unknown (③)");
-    assert.equal(inA.folders.find((folder) => folder.unknown).count, undefined, "an unknown row has no count");
-    assert.deepEqual(at.runtime.coverage("Z"), { state: "complete" });
+    assert.deepEqual(level.folders.map((folder) => [folder.name, folder.partial]), [["A", undefined], ["Z", undefined]], "A and Z, both whole");
+    assert.deepEqual((await tree(at, "A")).coverage, { state: "complete" });
     const entries = (await at.get("/__gallery/folder/entries?dir=")).body;
     assert.equal(entries.more, undefined, "a level read whole: no `more`");
-    const found = await at.runtime.search("first");
-    assert.deepEqual([found.partial, found.scanning, typeof found.pending], [true, undefined, "number"], "the search: partial, scanning no more");
-    const named = await at.runtime.names("first");
-    assert.deepEqual([named.partial, named.pending, named.cut], [true, false, false], "quick open: partial, its old fields as they were");
+    assert.deepEqual([(await at.runtime.search("first")).partial, (await at.runtime.names("last")).partial, (await at.runtime.names("last")).results.length], [undefined, undefined, 1], "the search and quick open: not partial");
 
-    // The commands (their own data folder): gallery folder list and gallery list --folder say it, in JSON and in words.
+    // The commands (their own data folder): exact.
     const data = path.join(root, "..", `${path.basename(root)}-data`);
     temps.push(data);
     const env = { ...process.env, GALLERY_DATA_DIR: data, GALLERY_DEFAULT_WORKSPACE: path.join(data, "ws"), GALLERY_ASSETS_DIR: path.join(data, "assets"), GALLERY_NO_BROWSER: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_PACKS: "1", GALLERY_LANGUAGE: "zh" };
     const gallery = async (...args) => (await promisify(execFile)(process.execPath, [path.join(projectRoot, "src", "cli", "bin.mjs"), ...args], { env, cwd: root, maxBuffer: 1 << 24 })).stdout;
     const added = await gallery("folder", "add", root);
-    assert.match(added.split("\n")[0], /1 个文件夹没有读（文件夹太多，超过了 20000 个）：.*这些没有数进去/, `the add's preview says it: ${added}`);
+    assert.match(added, /添加了本地文件夹/, added);
     const id = /（(fp-[a-z2-7]{26})）/.exec(added)[1];
     const listed = JSON.parse(await gallery("folder", "list", "--json")).folders.find((folder) => folder.id === id);
-    assert.deepEqual([listed.documents, listed.cut, listed.coverage.state, listed.coverage.gaps], [2, true, "partial", [{ path: missing, reason: "budget" }]], "folder list --json: coverage, cut as before");
-    assert.match(await gallery("folder", "list"), new RegExp(`没读到：1 个文件夹没有读（文件夹太多，超过了 20000 个）：${missing}`), "folder list's words");
+    assert.deepEqual([listed.documents, listed.cut, listed.coverage], [2, undefined, { state: "complete" }], "folder list --json");
+    assert.ok(!(await gallery("folder", "list")).includes("没读到"), "folder list's words: nothing missing");
     const json = JSON.parse(await gallery("list", "--folder", id, "--json")).folders[0];
-    assert.deepEqual([json.total, json.totalExact, json.coverage.state, json.coverage.count, json.documents.length], [2, false, "partial", 1, 2], "gallery list --json: total of what was read, not exact");
-    const words = await gallery("list", "--folder", id);
-    assert.match(words, new RegExp(`没读到：1 个文件夹没有读（文件夹太多，超过了 20000 个）：${missing}（这些文件夹里的文件没有列出；知道路径的照样能用：gallery read <路径>）`), words);
-
-    // One folder fewer, read again (刷新): complete, Z/last.md listed, the workbench told.
-    await fs.rmdir(path.join(root, "A", "one-more"));
-    await at.runtime.refresh();
-    level = await tree(at);
-    assert.deepEqual(level.coverage, { state: "complete" }, "read again: complete");
-    assert.ok(level.folders.some((folder) => folder.name === "Z"), "Z listed");
-    assert.equal(level.folders.find((folder) => folder.name === "A").partial, undefined, "A read whole: not partial");
-    assert.equal((await at.runtime.names("first")).partial, undefined, "quick open: not partial");
-    const after = JSON.parse(await gallery("list", "--folder", id, "--json")).folders[0];
-    assert.deepEqual([after.total, after.totalExact, after.coverage], [2, true, { state: "complete" }], "gallery list --json: exact");
+    assert.deepEqual([json.total, json.totalExact, json.coverage], [2, true, { state: "complete" }], "gallery list --json: exact");
     console.log(`folder-coverage: ${names.length} folders made in ${making} ms`);
     await at.close();
     closers.splice(closers.indexOf(at), 1);
+
+    // Folders without end: as many as the runtime's budget read.
+    const some = path.join(DATA, "coverage-endless");
+    await put(some, { "A/first.md": "# first\n", "Z/last.md": "# last\n", ...Object.fromEntries(Array.from({ length: 6 }, (_, each) => [`A/d${each}/x.md`, "# x\n"])) });
+    const few = await openFolder({ root: some, budget: 8 }); // the root, A, Z and five of A's
+    closers.push(few);
+    const missing = { path: "A/d5", reason: "budget" };
+    const says = { state: "partial", cut: true, count: 1, reasons: { budget: 1 }, gaps: [missing] };
+    const first = await tree(few);
+    assert.deepEqual([first.coverage, first.folders.map((folder) => [folder.name, folder.partial])], [says, [["A", true], ["Z", undefined]]], "the first level's answer");
+    const inA = await tree(few, "A");
+    assert.deepEqual([inA.coverage, inA.folders.map((folder) => folder.path).includes("A/d5")], [says, true], "A's own says it, the folder not read a row like any other (0.5.4)");
+    assert.deepEqual(few.runtime.coverage("Z"), { state: "complete" });
+    const found = await few.runtime.search("first");
+    assert.deepEqual([found.partial, found.scanning, typeof found.pending], [true, undefined, "number"], "the search: partial, scanning no more");
+    const named = await few.runtime.names("first");
+    assert.deepEqual([named.partial, named.pending, named.cut], [true, false, false], "quick open: partial, its old fields as they were");
+    assert.deepEqual((await tree(few, "A/d5")).documents.map((doc) => doc.name), ["x.md"], "opened: read");
+    // …and one past DEEPEST levels, by a scan as well (the disk's own, whatever its path's length: win32's long paths).
+    const deep = path.join(DATA, "coverage-deep");
+    const down = Array.from({ length: DEEPEST + 3 }, () => "a");
+    await fs.mkdir(path.join(deep, ...down), { recursive: true });
+    await fs.writeFile(path.join(deep, ...down.slice(0, DEEPEST), "in.md"), "# in\n");
+    await fs.writeFile(path.join(deep, ...down, "out.md"), "# out\n");
+    const scan = await scanFolder(deep, { settings });
+    const past = down.slice(0, DEEPEST + 1).join("/");
+    assert.deepEqual([[...scan.docs.keys()], scan.gaps, scan.cut], [[`${down.slice(0, DEEPEST).join("/")}/in.md`], [{ path: past, reason: "budget" }], true], "read DEEPEST levels down, the next one said");
+    assert.match(gapsSaid(coverageOf(scan.gaps)), /^1 个文件夹没有读（文件夹套得太深，或者太多）：/, "the commands' words");
+    assert.match(previewSaid(await previewFolder(deep, settings, { heads: true, most: 60_000 })), /1 个文件夹没有读（文件夹套得太深，或者太多）：.*这些没有数进去/, "gallery folder add's");
+    await few.close();
+    closers.splice(closers.indexOf(few), 1);
   }
 
   // ---------- 3. a folder it may not read: said, its documents kept; a root it may not read: not empty ----------

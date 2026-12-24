@@ -6,6 +6,7 @@ import { serveFound } from "../shared/http.mjs";
 import { WHOLE_MOST, answerFile } from "./file-answer.mjs";
 import { slugPattern } from "../shared/places.mjs";
 import { pageFiles } from "../shared/pages.mjs";
+import { sameFile } from "../shared/same-file.mjs";
 import { needResolver } from "../core/documents/place.mjs";
 import { PURPOSE, ROUTE_PURPOSES, resolveResource, resourcesIn, servingHeaders } from "../core/resources.mjs";
 
@@ -44,7 +45,7 @@ export async function openStamped(file, still) {
     if (still) {
       const now = await still();
       const [ours, theirs] = await Promise.all([handle.stat({ bigint: true }).catch(() => null), now ? fs.stat(now, { bigint: true }).catch(() => null) : null]);
-      if (!ours || !theirs || ours.dev !== theirs.dev || ours.ino !== theirs.ino) throw new Error("not the file");
+      if (!sameFile(ours, theirs)) throw new Error("not the file");
     }
     return { handle, before };
   } catch {

@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { REGISTRY_VERSION, shardOf } from "../core/documents/registry.mjs";
 import { statePaths } from "../core/documents/state.mjs";
 import { newFileId } from "../core/ids.mjs";
 import { writeAtomic } from "../shared/files.mjs";
@@ -16,6 +15,7 @@ import { serviceLocation } from "../shared/service-location.mjs";
 import { withLock } from "../shared/file-lock.mjs";
 import { SHADOW_IDS_FILE } from "./document-states.mjs";
 import { MADE_FILE } from "./folder-store.mjs";
+import { openRegistryStoreSync } from "./registry-store.mjs";
 
 // The one-time move of what Gallery kept of the local folders before stage 1b (local folders were never released, so a developer's machine alone has such data, and no migration tool is offered
 // for it): run as a server starts, and by a command that reads the local folders, before either reads them; done once, its
@@ -31,9 +31,9 @@ import { MADE_FILE } from "./folder-store.mjs";
 // look and CSV dialect by its doc id, the folders' icons), order.json (doc ids), search.json, ids/<doc id>.json, state/
 // (history, receipts, changes, rewrites, dropped-annotations by doc id; snapshots), trash/<entry>/entry.json (doc ids),
 // assets/, content.json, tmp/; the sidebar's outline columns { id: "fp-<6 hex>", folder }.
-// After: folders.json version 2 (each folder a random id), folders/<folder id>/ holding files.json (the FileRegistry's shard:
-// each document a random file id, its path, format, state, created as it was born, trashed and placeholder as they were),
-// settings.json, meta.json (the folders' icons alone), made.json, order.json and trash entries by file ids, assets/,
+// After: folders.json version 2 (each folder a random id), its documents records of the FileRegistry's store (./registry-store.mjs:
+// each a random file id, its path, format, state, created as it was born, trashed and placeholder as they were),
+// folders/<folder id>/ holding settings.json, meta.json (the folders' icons alone), made.json, order.json and trash entries by file ids, assets/,
 // content.json; each document's state under documents/<file id>/ (history, receipts, changes, rewrites,
 // dropped-annotations, ids/versions.json, meta.json); the outline columns by the new project ids. The search index and the
 // open pages' snapshots are not carried (a cache, and merge bases of pages that load again). What could not be put where it
@@ -271,32 +271,38 @@ async function moveFolder(data, moving, { logger, saveRecord, recordDirectory })
     if (await exists(path.join(state, SETTINGS_FILE))) await fs.rm(path.join(state, "project.json"), { force: true });
     else await fs.rename(path.join(state, "project.json"), path.join(state, SETTINGS_FILE));
   }
-  // docs.json -> the FileRegistry's shard (files.json) and made.json; each doc id its file id (given in the record first).
+  // docs.json -> the folder's records in the FileRegistry's store, and made.json; each doc id its file id (given in the record first).
   const docsFile = path.join(state, "docs.json");
   const docs = await readJson(docsFile);
   if (docs) {
-    const shardFile = path.join(data, ...shardOf(moving.to).split("/"));
-    const shard = (await readJson(shardFile)) ?? { version: REGISTRY_VERSION, files: {} };
-    // A document whose path the shard knows already (a record the new layout made meanwhile: data come back) keeps that id.
-    const byPath = new Map(Object.entries(shard.files ?? {}).map(([fileId, raw]) => [raw?.relativePath, fileId]));
-    for (const [docId, raw] of Object.entries(docs.docs ?? {})) {
-      if (!OLD_DOC.test(docId) || moving.docs[docId]) continue;
-      moving.docs[docId] = (typeof raw?.path === "string" && byPath.get(raw.path)) || newFileId();
+    const store = openRegistryStoreSync({ data, logger });
+    try {
+      const known = store.read(moving.to);
+      // A document whose path has a record already (one the new layout made meanwhile: data come back) keeps that id.
+      const byPath = new Map([...known].map(([fileId, raw]) => [raw.relativePath, fileId]));
+      for (const [docId, raw] of Object.entries(docs.docs ?? {})) {
+        if (!OLD_DOC.test(docId) || moving.docs[docId]) continue;
+        moving.docs[docId] = (typeof raw?.path === "string" && byPath.get(raw.path)) || newFileId();
+      }
+      await saveRecord();
+      const put = new Map();
+      for (const [docId, raw] of Object.entries(docs.docs ?? {})) {
+        const fileId = moving.docs[docId];
+        if (!fileId || typeof raw?.path !== "string" || !raw.path || known.has(fileId) || put.has(fileId)) continue;
+        put.set(fileId, {
+          relativePath: raw.path, format: typeof raw.format === "string" ? raw.format : "markdown",
+          evidence: { size: null, mtimeMs: null, ino: null, dev: null, sha256: null, nativeId: null },
+          state: raw.gone === true ? "missing" : "present", nativeId: null,
+          created: typeof raw.born === "string" ? raw.born : new Date(0).toISOString(), revision: randomBytes(6).toString("hex"),
+          ...(typeof raw.placeholder === "string" && raw.placeholder ? { placeholder: raw.placeholder } : {}),
+          ...(raw.gone === true && typeof raw.trashed === "string" ? { trashed: raw.trashed } : {}),
+        });
+      }
+      const { written } = await store.write({ put: [...put].map(([id, record]) => ({ id, shard: moving.to, record })) });
+      if (!written) throw new Error("another process wrote the files' records meanwhile"); // (done again at the next start)
+    } finally {
+      await store.close();
     }
-    await saveRecord();
-    for (const [docId, raw] of Object.entries(docs.docs ?? {})) {
-      const fileId = moving.docs[docId];
-      if (!fileId || typeof raw?.path !== "string" || !raw.path || shard.files[fileId]) continue;
-      shard.files[fileId] = {
-        relativePath: raw.path, format: typeof raw.format === "string" ? raw.format : "markdown",
-        evidence: { size: null, mtimeMs: null, ino: null, dev: null, sha256: null, nativeId: null },
-        state: raw.gone === true ? "missing" : "present", nativeId: null,
-        created: typeof raw.born === "string" ? raw.born : new Date(0).toISOString(), revision: randomBytes(6).toString("hex"),
-        ...(typeof raw.placeholder === "string" && raw.placeholder ? { placeholder: raw.placeholder } : {}),
-        ...(raw.gone === true && typeof raw.trashed === "string" ? { trashed: raw.trashed } : {}),
-      };
-    }
-    await writeJson(shardFile, shard);
     if (Array.isArray(docs.dirs) && docs.dirs.length && !(await exists(path.join(state, MADE_FILE)))) await writeJson(path.join(state, MADE_FILE), { version: 1, dirs: docs.dirs });
   }
   const fileOf = (docId) => moving.docs[docId] ?? null;

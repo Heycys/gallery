@@ -44,6 +44,12 @@ win:
       to: doc-icons
       filter:
         - "*.ico"
+  # What the system runs to open a file with Gallery (desktop/launcher/, docs/desktop.md "The launcher"), beside Gallery.exe: there, and
+  # not in resources/, electron-builder signs it with the app's certificate when there is one (WinPackager.signApp: the .exe files of
+  # the app's own folder, signExts, below).
+  extraFiles:
+    - from: stage/launcher/GalleryOpen.exe
+      to: GalleryOpen.exe
   # The Node the installer carries is the OpenJS Foundation's, signed by it: not signed again (nor changed) with Gallery's own certificate.
   signExts:
     - "!node.exe"

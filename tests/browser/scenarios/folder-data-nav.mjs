@@ -93,7 +93,7 @@ const reload = async (t, frame) => {
   await new Promise((resolve) => setTimeout(resolve, 400));
   await frame.evaluate(() => { window.__gone = true; window.__galleryEditReload(); });
   for (let tries = 0; tries < 80; tries++) {
-    for (const found of t.page.frames().filter((each) => each.url().includes("/generated/") && !each.isDetached())) {
+    for (const found of t.docFrames()) {
       const ready = await found.evaluate(() => !window.__gone && document.documentElement.hasAttribute("data-doc-ready") && Boolean(document.querySelector('.dv-row[data-place="2"]:not(.wait)'))).catch(() => false);
       // On a reload the replacement iframe can announce ready while its predecessor
       // is still in front. Do not send the mouse press meant for it to the old table.
@@ -332,7 +332,7 @@ export async function folderDataFreeze(t, helpers) {
   await frame.evaluate(() => { window.__gone = true; window.__galleryEditReload(); });
   const again = await (async () => {
     for (let tries = 0; tries < 60; tries++) {
-      const found = t.page.frames().find((each) => each.url().includes("/generated/") && !each.isDetached());
+      const found = t.docFrames()[0];
       const ready = found && (await found.evaluate(() => document.documentElement.hasAttribute("data-doc-ready") && document.querySelectorAll(".dv-head-row > .dv-th.dv-frozen").length === 2).catch(() => false));
       if (ready) return found;
       await new Promise((resolve) => setTimeout(resolve, 150));

@@ -4,7 +4,9 @@
 // Agent's next edit usually follows within it), or at once when the edit service wrote it (a commit,
 // a hand-in). Each change asks again, and so does the end of the wait it was given. A change that
 // comes while an earlier one is looked at is looked at in its own time: the earlier look, done with
-// what it read, leaves it be (it neither tells nor puts the newer look off). A file held is looked at
+// what it read, leaves it be (it neither tells nor puts the newer look off). Each change puts the look off,
+// but never past the moment its run may be told (below): changes closer together than `delay` were
+// never looked at while they went on, and their pages told nothing until they stopped. A file held is looked at
 // again every RECHECK at least, so a change no event said (a watcher that missed one) is found soon.
 // A run of changes that goes on, each within the moment of the one before (a script writing a log, an Agent writing as it
 // goes, a patch applied in steps: until C3 its pages saw none of it until it stopped, 10 s and more), is told MOST after
@@ -43,6 +45,13 @@ export function createAnnouncer({ settled, tell, delay = 120, recheck = RECHECK,
   const spent = new Map(); // slug -> { cost, ended } of its last telling (ms)
   const telling = new Map(); // slug -> how many of its tellings are on their way
   const early = new Map(); // slug -> the text told early, until the run is told once quiet (or anything else is told)
+  // How long until slug's run may be told while it goes on (ms, 0 or less: now): MOST from its start, STRETCH times the last
+  // telling's cost from that one's end (a telling on its way: looked at again once it may have ended, never told beside it).
+  const due = (slug) => {
+    const last = spent.get(slug);
+    const after = stretch * (last?.cost ?? 0);
+    return telling.get(slug) ? Math.max(after, delay) : Math.max(most - (now() - runs.get(slug)), after - (now() - (last?.ended ?? -Infinity)));
+  };
   const look = (slug, after) => {
     clearTimeout(timers.get(slug));
     const timer = setTimeout(async () => {
@@ -55,11 +64,7 @@ export function createAnnouncer({ settled, tell, delay = 120, recheck = RECHECK,
       let soon = false;
       if (state.wait > 0) {
         if (!runs.has(slug)) runs.set(slug, now());
-        // MOST from the run's start, STRETCH times the last telling's cost from its end (a telling on its way: looked at again
-        // once it may have ended, never told beside it).
-        const last = spent.get(slug);
-        const after = stretch * (last?.cost ?? 0);
-        const left = telling.get(slug) ? Math.max(after, delay) : Math.max(most - (now() - runs.get(slug)), after - (now() - (last?.ended ?? -Infinity)));
+        const left = due(slug);
         if (left > 0) return look(slug, Math.min(state.wait, left));
         if (early.get(slug) === state.source) return look(slug, state.wait);
         soon = true;
@@ -87,7 +92,7 @@ export function createAnnouncer({ settled, tell, delay = 120, recheck = RECHECK,
   };
   return (slug, after = delay) => {
     if (!runs.has(slug)) runs.set(slug, now());
-    look(slug, after);
+    look(slug, Math.min(after, Math.max(0, due(slug))));
   };
 }
 

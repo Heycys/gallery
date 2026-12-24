@@ -6,7 +6,7 @@ import { release, skillDirectory } from "../shared/paths.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
 import { commandArguments, UsageError } from "./arguments.mjs";
 import { AGENTS } from "./skill-record.mjs";
-import { kindOf, rememberSkillFolders, rename, writeSkill } from "./skill-write.mjs";
+import { kindOf, moveFolder, movedFolder, rememberSkillFolders, sizeOf, writeSkill } from "./skill-write.mjs";
 import { skillListFile } from "./updates.mjs";
 
 // gallery skill install [--agent claude|codex] [--project] [--dir <path>] (./usage.mjs): the Gallery
@@ -17,7 +17,8 @@ import { skillListFile } from "./updates.mjs";
 // Claude Code's), or --agent's; --project: <cwd>/.claude/skills/gallery or <cwd>/.codex/skills/gallery
 // (each agent whose folder is in <cwd>, else Claude Code's); --dir: that folder itself. What a target
 // holds decides what is done (kindOf): nothing → the skill copied in; a Gallery skill (SKILL.md named
-// gallery, no tools) → replaced, swapped in by renames (nothing when it holds the same files); an
+// gallery, no tools) → replaced, swapped in by renames (nothing when it holds the same files; one with
+// files of the user's own in it moved whole into old-skills/ as well: ./skill-write.mjs writeSkill); an
 // older Gallery's skill, the whole tools (SKILL.md named gallery or html-report-studio, package.json
 // and src/ or reports/) → the folder moved whole, its documents (reports/) and exports with it, into Gallery's data folder
 // (old-skills/old-skill-<date>/), never deleted, its documents left to gallery migrate (5a: no workspace to copy them into);
@@ -42,7 +43,7 @@ const isFolder = (target) => statSync(target, { throwIfNoEntry: false })?.isDire
 export function targetsOf({ agent = null, project = false, dir = null, cwd = process.cwd(), env = process.env } = {}) {
   if (dir) return [{ agent: null, target: path.resolve(cwd, dir), skills: null }];
   const keys = agent ? [agent] : Object.keys(AGENTS);
-  const homeOf = (key) => (project ? path.join(path.resolve(cwd), AGENTS[key].project) : path.resolve(AGENTS[key].home(env)));
+  const homeOf = (key) => (project ? path.join(path.resolve(cwd), AGENTS[key].project) : path.resolve(AGENTS[key].home(env) ?? path.join(os.homedir(), AGENTS[key].project)));
   const present = keys.filter((key) => isFolder(homeOf(key)));
   return (agent || present.length ? (agent ? keys : present) : ["claude"]).map((key) => {
     const skills = path.join(homeOf(key), "skills");
@@ -78,56 +79,7 @@ function serversOf(folder) {
   });
 }
 
-/** Every file of a folder (symbolic links as themselves), and their bytes. */
-async function sizeOf(folder) {
-  let files = 0;
-  let bytes = 0;
-  const walk = async (directory) => {
-    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-      const full = path.join(directory, entry.name);
-      if (entry.isDirectory()) await walk(full);
-      else {
-        files++;
-        bytes += (await fs.lstat(full)).size;
-      }
-    }
-  };
-  await walk(folder).catch(() => {});
-  return { files, bytes };
-}
-
 const megabytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-
-/** The folder an old skill moves to: <data folder>/old-skills/old-skill-<YYYY-MM-DD>, -2, -3… when that is taken. */
-function movedFolder(now = new Date()) {
-  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  // 5a: into Gallery's data folder (old-skills/), no workspace's .gallery/ (none is made: gallery.mjs).
-  const base = path.join(dataDirectory(), "old-skills", `old-skill-${day}`);
-  for (let n = 1; ; n++) {
-    const candidate = n === 1 ? base : `${base}-${n}`;
-    if (!existsSync(candidate)) return candidate;
-  }
-}
-
-/**
- * An older skill moved to `destination`: renamed on the same volume; across volumes copied whole,
- * checked (as many files, as many bytes), then removed. Resolves to null, or why it could not be moved.
- */
-async function moveFolder(folder, destination) {
-  await fs.mkdir(path.dirname(destination), { recursive: true });
-  try {
-    await rename(folder, destination);
-    return null;
-  } catch (error) {
-    if (error.code !== "EXDEV") return `${error.code ?? error.message}`;
-  }
-  const before = await sizeOf(folder);
-  await fs.cp(folder, destination, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false });
-  const after = await sizeOf(destination);
-  if (after.files !== before.files || after.bytes !== before.bytes) return `the copy holds ${after.files} files, ${after.bytes} bytes, of ${before.files}, ${before.bytes}: the old folder was left as it was`;
-  await fs.rm(folder, { recursive: true, force: true });
-  return null;
-}
 
 export async function run(argv, { version }) {
   const { positional, options, values } = commandArguments({ options: ["--project"], values: ["--agent", "--dir"], argv });
@@ -162,7 +114,7 @@ export async function run(argv, { version }) {
   for (const folder of old) {
     const { bytes } = await sizeOf(folder);
     const modules = await sizeOf(path.join(folder, "node_modules"));
-    const destination = movedFolder();
+    const destination = movedFolder(dataDirectory());
     const failed = await moveFolder(folder, destination);
     if (failed) {
       console.error(`Could not move ${folder} to ${destination} (${failed}): move the folder out of the skills folder yourself (it is never needed in it again), then run gallery skill install again.`);
@@ -185,7 +137,8 @@ export async function run(argv, { version }) {
     let changed = false;
     for (const { agent: key, target } of plans) {
       const kind = kindOf(target).kind; // the old skill there moved out: absent now
-      const done = await writeSkill(source, target, kind);
+      let old = null;
+      const done = await writeSkill(source, target, kind, { data: dataDirectory(), moved: (to) => { old = to; } });
       const whose = key ? ` for ${AGENTS[key].name}` : "";
       if (done.kept) {
         console.log(`Kept the newer Gallery skill ${done.kept}${whose}: ${target}. This CLI is ${version}. Use Gallery ${done.kept} or newer.`);
@@ -193,6 +146,7 @@ export async function run(argv, { version }) {
       }
       if (done === "same") console.log(`The Gallery skill ${version}${whose} is installed already, unchanged: ${target}`);
       else console.log(`${done === "updated" ? "Updated" : "Installed"} the Gallery skill ${version}${whose}: ${target}`);
+      if (old) console.log(`  The folder there held files that are not Gallery's: it is kept whole, ${old}.`);
       changed ||= done !== "same";
     }
     // Every folder written (or found holding this skill already) on the list in the user's data folder, which gallery

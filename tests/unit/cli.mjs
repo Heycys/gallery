@@ -4,6 +4,7 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import http from "node:http";
 import net from "node:net";
 import { promisify } from "node:util";
@@ -66,7 +67,7 @@ const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
 // Every command leaves the server and the browser alone (GALLERY_NO_PREVIEW, GALLERY_NO_BROWSER), but where `env` asks otherwise.
 // None reads this user's skills or cache, or asks a registry (what --version says after the version): the
 // agents' homes and the cache are the test's, the registry's check off but where the test turns it on.
-const quiet = { CLAUDE_CONFIG_DIR: path.join(root, "agents", "claude"), CODEX_HOME: path.join(root, "agents", "codex"), GALLERY_CACHE_DIR: path.join(root, "cache"), GALLERY_NO_UPDATE_CHECK: "1" };
+const quiet = { GALLERY_INSTALLS_HOME: path.join(root, "agents"), CLAUDE_CONFIG_DIR: path.join(root, "agents", "claude"), CODEX_HOME: path.join(root, "agents", "codex"), GALLERY_CACHE_DIR: path.join(root, "cache"), GALLERY_NO_UPDATE_CHECK: "1" };
 const gallery = async (args, workspace = reports, env = {}) => {
   try {
     const { stdout, stderr } = await run(process.execPath, [bin, ...args], { cwd: root, timeout: 120000, env: { ...process.env, ...quiet, GALLERY_DEFAULT_WORKSPACE: workspace ?? reports, GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", ...env } });
@@ -145,9 +146,10 @@ try {
   // --version's notes load Node's modules and four small ones of their own (the fourth says which Gallery this is: the desktop app's words), none reaching the workspace's.
   const importsOf = async (file) => [...(await fs.readFile(file, "utf8")).matchAll(/^import .* from "([^"]+)";$/gm)].map((match) => match[1]).filter((spec) => !spec.startsWith("node:"));
   assert.deepEqual(await importsOf(path.join(projectRoot, "src", "cli", "updates.mjs")), ["../shared/distribution.mjs", "../shared/user-directory.mjs", "../shared/versions.mjs", "./skill-record.mjs"], "updates.mjs imports nothing heavy");
-  for (const file of ["src/shared/distribution.mjs", "src/shared/user-directory.mjs", "src/shared/versions.mjs", "src/cli/skill-record.mjs", "src/shared/files.mjs"]) assert.deepEqual(await importsOf(path.join(projectRoot, file)), [], `${file} imports nothing but node's`);
+  for (const file of ["src/shared/distribution.mjs", "src/shared/user-directory.mjs", "src/shared/versions.mjs", "src/cli/skill-record.mjs", "src/shared/there.mjs"]) assert.deepEqual(await importsOf(path.join(projectRoot, file)), [], `${file} imports nothing but node's`);
+  assert.deepEqual(await importsOf(path.join(projectRoot, "src", "shared", "files.mjs")), ["./there.mjs"], "files.mjs imports nothing heavy");
   // The writer of a skill, which --version loads only when it has one to write (or a folder to strike off its list): as light.
-  assert.deepEqual(await importsOf(path.join(projectRoot, "src", "cli", "skill-write.mjs")), ["../shared/files.mjs", "../shared/versions.mjs", "./skill-record.mjs"], "skill-write.mjs imports nothing heavy");
+  assert.deepEqual(await importsOf(path.join(projectRoot, "src", "cli", "skill-write.mjs")), ["../shared/files.mjs", "../shared/user-directory.mjs", "../shared/versions.mjs", "./skill-record.mjs"], "skill-write.mjs imports nothing heavy");
   assert.equal(packagedSkill(versionOf()), null, "a source checkout carries no packaged skill: --version writes none from it");
   // The dispatcher run itself runs the command line, as src/cli/bin.mjs has it run; imported, it runs nothing.
   const dispatcher = await run(process.execPath, [path.join(projectRoot, "src", "cli", "gallery.mjs"), "--version"], { cwd: root, env: { ...process.env, ...quiet } });
@@ -277,7 +279,7 @@ try {
     // the global one) the test's, none unless the test writes them.
     const npmrc = path.join(base, "npmrc");
     const on = {
-      CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, GALLERY_CACHE_DIR: cache, GALLERY_REGISTRY: registry, GALLERY_NO_UPDATE_CHECK: "", CI: "", NO_UPDATE_NOTIFIER: "",
+      GALLERY_INSTALLS_HOME: base, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, GALLERY_CACHE_DIR: cache, GALLERY_REGISTRY: registry, GALLERY_NO_UPDATE_CHECK: "", CI: "", NO_UPDATE_NOTIFIER: "",
       npm_config_userconfig: npmrc, npm_config_globalconfig: path.join(base, "global-npmrc"),
     };
     const machine = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|proxy/i.test(key)));
@@ -626,7 +628,7 @@ try {
     assert.equal((await galleryOn(["notes", file, "--json"])).code, 0);
     const fileId = await (async () => {
       for (const folder of await fs.readdir(path.join(data, "folders"))) {
-        const known = JSON.parse(await fs.readFile(path.join(data, "folders", folder, "files.json"), "utf8").catch(() => "{}")).files ?? {};
+        const known = recordsOnDisk(data, folder);
         const found = Object.entries(known).find(([, record]) => record.relativePath === "natural.html");
         if (found) return found[0];
       }

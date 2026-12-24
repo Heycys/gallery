@@ -362,7 +362,7 @@ try {
     // A document's own file, and the page of another format: nothing of it.
     await runtime.noticed(["plan.md", "memos/doc.html"]);
     await new Promise((resolve) => setTimeout(resolve, 600));
-    assert.deepEqual([reader.assets().length, other.assets()], [1, []], "a document's file no file of a page's; the Markdown page told nothing");
+    assert.deepEqual([reader.assets().length, other.assets()], [1, [`asset new memos/assets/shot.svg=${stamp}`]], "a document's file no file of a page's; the Markdown page told the picture by its own reference (0.5.4: a picture cropped in the picture view), once");
     // A page that connects after: told what was told.
     const later = lines(docId);
     await until(() => later.assets().length > 0, "a page that connects told");

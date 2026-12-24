@@ -1,5 +1,6 @@
 import fsp from "node:fs/promises";
 import { stampOfStat } from "../render/media-ref.mjs";
+import { sameFile } from "../shared/same-file.mjs";
 
 // One answer of a file's bytes, for every route that sends a file as it is (docs/folders.md "Previews", "Sending a file's bytes"):
 // the media routes (./media-route.mjs serveStamped: a document's pictures, files, embeds; a custom page's assets; a page icon), a
@@ -79,7 +80,7 @@ async function stillThere(handle, still) {
   const now = await Promise.resolve().then(still).catch(() => null);
   if (!now) return false;
   const [ours, theirs] = await Promise.all([handle.stat({ bigint: true }).catch(() => null), fsp.stat(now, { bigint: true }).catch(() => null)]);
-  return Boolean(ours && theirs) && ours.dev === theirs.dev && ours.ino === theirs.ino;
+  return sameFile(ours, theirs);
 }
 
 // What the file `handle` holds now, whole: { body } (its size looked at, read, looked at again, once the same, or the last of three

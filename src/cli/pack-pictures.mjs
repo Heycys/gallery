@@ -47,8 +47,9 @@ const dayOf = (time) => {
 };
 
 // What draws every picture besides its block: the kit (its styles and scripts, the board's among them), and
-// how a picture is made. Paths in the checkout.
+// how a picture is made. Paths in the checkout. APART: the PDF reader's, a page of its own that no block is drawn in.
 const SHARED = ["src/render/kit", "src/cli/block-picture.mjs", "src/cli/pack-pictures.mjs", "src/cli/pack-pictures-english.mjs"];
+const APART = "pdf-frame/";
 
 const hashOf = (entries) => {
   const hash = createHash("sha256");
@@ -64,7 +65,7 @@ const hashOf = (entries) => {
 export function madeFrom(blocks = shippedBlocks(packsDirectory)) {
   const shared = SHARED.flatMap((name) => {
     const at = path.join(projectRoot, ...name.split("/"));
-    return fs.statSync(at).isDirectory() ? filesIn(at).map((file) => [`${name}/${file}`, fs.readFileSync(path.join(at, ...file.split("/")))]) : [[name, fs.readFileSync(at)]];
+    return fs.statSync(at).isDirectory() ? filesIn(at).filter((file) => !file.startsWith(APART)).map((file) => [`${name}/${file}`, fs.readFileSync(path.join(at, ...file.split("/")))]) : [[name, fs.readFileSync(at)]];
   });
   const own = (block) => filesIn(block.folder).filter((file) => !isPicture(file.split("/").at(-1)) && file !== "writing.md").map((file) => [file, fs.readFileSync(path.join(block.folder, ...file.split("/")))]);
   return { shared: hashOf(shared), blocks: Object.fromEntries(blocks.map((block) => [block.id, hashOf(own(block))])) };

@@ -1,6 +1,6 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
-import { BUFFER, END, HEAD, LEVEL_PAGE, WINDOW_FROM, allIn, buildRows, columnWindow, createTreeModel, drawn, gapNotes, heldIn, kidsDirOf, levelKey, levelOrder, mergeLevelPage, pagesWanted, pickFact, rowCount, rowTops, shownLevels } from "../../src/shared/tree-rows.mjs";
+import { ANCHORS_MOST, BUFFER, END, HEAD, LEVEL_PAGE, WINDOW_FROM, allIn, anchorsFrom, buildRows, columnWindow, createTreeModel, gapNotes, heldIn, kidsDirOf, docRef, levelKey, levelOrder, mergeLevelPage, namelessPages, refKey, pagesWanted, pickFact, rowCount, rowTops, shownLevels, waitsAt } from "../../src/shared/tree-rows.mjs";
 import { withoutCovered } from "../../src/shared/selection.mjs";
 
 // The rows of a local folder's column as one flat list (src/shared/tree-rows.mjs, the file tree's step ④, 0.5.2;
@@ -48,7 +48,6 @@ assert.ok(byKey("dir:a").item === levels[""].folders[0] && byKey("doc:p1").item 
 assert.ok(byKey("db:p1:blk").id === "p1" && byKey("db:p1:blk").db === "blk" && byKey("db:p1:blk").item === undefined);
 // The levels it reads: its root and the one under each expanded row (a folder's, a page's folder of subpages), top to bottom.
 assert.deepEqual(shownLevels(rows), [{ dir: "", dim: false }, { dir: "a", dim: false }, { dir: "a/deep", dim: false }, { dir: "plan", dim: false }]);
-assert.ok(rows.every(drawn), "every row of a column read through drawn");
 // Subpages off in the folder's settings: no page, no chevron, its folder of them listed as a folder (the server no longer pairs it).
 rows = buildRows({ view: "documents", column: C, levels: { "": { ...levels[""], subpages: false } }, expanded: open("plan") });
 assert.ok(!rows.find((row) => row.key === "doc:p1").page && rows.find((row) => row.key === "doc:p1").kids === undefined);
@@ -57,28 +56,34 @@ rows = buildRows({ view: "documents", column: C, levels: { "": { folders: [], do
 assert.deepEqual(rows.map((row) => row.expandable), [true, false]);
 assert.equal(rows[1].kids, "q", "an empty folder of subpages is still what the page stands for (data-kids)");
 
-// Notes: a level being read, one that failed; at the first level the column's empty note, the first read still going, what it did not reach.
+// Notes: a level being read, one that failed; at the first level the column's empty note, what the read did not reach. A level being read is said once it
+// has kept the reader waiting (`late`, 0.5.4), and only while it has no row to show.
 rows = buildRows({ view: "documents", column: C, levels: {}, expanded: {} });
-assert.deepEqual(keys(rows), ["note:loading:"], "nothing read yet: one note");
+assert.deepEqual(keys(rows), [], "nothing read yet: nothing said at once");
+assert.deepEqual(keys(buildRows({ view: "documents", column: C, levels: {}, expanded: {}, late: (at) => at === "" })), ["note:loading:"], "after a while: one note");
+assert.deepEqual(keys(buildRows({ view: "all", column: C, levels: {}, expanded: {}, late: () => true })), ["note:loading:"], "全部文件 the same");
 rows = buildRows({ view: "documents", column: C, levels: { "": { folders: [dir("a")], documents: [] }, a: "loading" }, expanded: open("a") });
-assert.deepEqual(keys(rows), ["dir:a", "note:loading:a"], "a level expanded and not read: a note under it");
-assert.equal(rows[1].pick, false, "a level being read: nothing to choose");
-assert.deepEqual(keys(rows.filter(drawn)), ["dir:a"], "the column says nothing of a level being read under its first (as each level drew itself)");
+assert.deepEqual(keys(rows), ["dir:a"], "a level expanded and not read: nothing said at once");
 assert.deepEqual(shownLevels(rows), [{ dir: "", dim: false }, { dir: "a", dim: false }], "a level expanded and not read yet: one to read");
-assert.deepEqual(keys(buildRows({ view: "documents", column: C, levels: {}, expanded: {} }).filter(drawn)), ["note:loading:"], "its first level being read: drawn");
+const slow = buildRows({ view: "documents", column: C, levels: { "": { folders: [dir("a")], documents: [] }, a: { folders: [], documents: [], pending: true, coverage: { state: "running", direct: "pending" } } }, expanded: open("a"), late: (at) => at === "a" });
+assert.deepEqual([keys(slow), slow[1].depth, slow[1].pick], [["dir:a", "note:loading:a"], 1, false], "answered before it was read, no row: said after a while at its depth, nothing to choose");
+rows = buildRows({ view: "documents", column: C, levels: { "": { folders: [dir("a")], documents: [] }, a: { folders: [dir("a/b")], documents: [], pending: true, coverage: { state: "running", direct: "pending" } } }, expanded: open("a"), late: () => true });
+assert.deepEqual(keys(rows), ["dir:a", "dir:a/b"], "rows to show (the registry's): nothing said of the rest");
+assert.deepEqual([waitsAt(undefined, true), waitsAt("loading", false), waitsAt({ error: "x" }, true), waitsAt({ folders: [], documents: [], pending: true }, true), waitsAt({ folders: [], documents: [], pending: true }, false), waitsAt({ folders: [dir("a")], documents: [], pending: true }, true)], [true, true, false, true, false, false], "which levels keep a reader waiting");
 rows = buildRows({ view: "documents", column: C, levels: { "": { folders: [dir("a")], documents: [] }, a: { error: "EACCES" } }, expanded: open("a") });
 assert.deepEqual(keys(rows), ["dir:a", "note:error:a"]);
-assert.ok(rows[1].error === "EACCES" && rows[1].depth === 1 && drawn(rows[1]), "a level that failed: why, drawn at its depth");
+assert.ok(rows[1].error === "EACCES" && rows[1].depth === 1, "a level that failed: why, at its depth");
 rows = buildRows({ view: "documents", column: C, levels: { "": { folders: [], documents: [] } } });
 assert.deepEqual(keys(rows), ["note:empty:"]);
 rows = buildRows({ view: "documents", column: C, levels: { "": { folders: [], documents: [], pending: true } } });
-assert.deepEqual(keys(rows), ["note:pending:"], "still reading the first time: not the empty note");
+assert.deepEqual(keys(rows), [], "still reading the first time: not the empty note");
 const coverage = { state: "partial", reasons: { budget: 2, denied: 1, changed: 1, io: 2 }, gaps: [{ path: "Z", reason: "budget" }] };
 rows = buildRows({ view: "documents", column: C, levels: { "": { folders: [dir("a")], documents: [], coverage }, a: { folders: [], documents: [], coverage } }, expanded: open("a") });
-assert.deepEqual(keys(rows), ["dir:a", "note:gaps-budget:", "note:gaps-denied:", "note:gaps-other:"], "gaps said at the first level alone, one line for each kind (FolderGaps)");
+assert.deepEqual(keys(rows), ["dir:a", "note:gaps-denied:", "note:gaps-other:"], "gaps said at the first level alone, one line for each kind (FolderGaps); a folder too deep, or one of too many, none (0.5.4: it is read as it is opened)");
 assert.ok(rows.slice(1).every((row) => row.coverage === coverage), "each line carries what the read did not reach, its words' facts");
 assert.deepEqual(gapNotes({ state: "partial", reasons: { denied: 1 }, gaps: [{ path: "", reason: "denied" }] }), ["gaps-root"]);
 assert.deepEqual(gapNotes({ state: "partial", reasons: { cancelled: 3 } }), ["gaps-other"]);
+assert.deepEqual(gapNotes({ state: "partial", cut: true, reasons: { budget: 40 }, gaps: [{ path: "Z", reason: "budget" }] }), []);
 
 // On their way to the bin (trashingAt): the row and what it holds not drawn.
 rows = buildRows({ view: "documents", column: C, levels, expanded: open("a", "a/deep"), hidden: (path) => path === "a" || path.startsWith("a/") || path === "one.md" });
@@ -406,9 +411,68 @@ assert.deepEqual(win.units.filter((unit) => unit.slot !== undefined).map((unit) 
 assert.equal(win.units.filter((unit) => unit.slot === undefined).at(-1).index, holeAt - 1, "the last row read before the hole");
 win = columnWindow({ rows: bigRows, tops, pitch, top: 2000 * pitch, height: 21 * pitch });
 assert.ok(win.units.every((unit) => unit.index === holeAt) && win.units[0].slot === 2000 - 1 - WINDOW_FROM - BUFFER, "deep in a hole: its rows in view");
-// A note's own height (measured), a row not drawn none.
-const withNote = [{ key: "note:pending:", kind: "note", note: "pending", depth: 0 }, ...longRows.slice(1, 400), { key: "note:loading:big/x", kind: "note", note: "loading", depth: 1 }];
-tops = rowTops(withNote, pitch, new Map([["note:pending:", 44]]));
-assert.deepEqual([tops[1], tops[2], tops[withNote.length] - tops[withNote.length - 1]], [44, 44 + pitch, 0]);
+// A note's own height (measured), a row's for one not measured yet.
+const withNote = [{ key: "note:gaps-denied:", kind: "note", note: "gaps-denied", depth: 0 }, ...longRows.slice(1, 400), { key: "note:loading:big/x", kind: "note", note: "loading", depth: 1 }];
+tops = rowTops(withNote, pitch, new Map([["note:gaps-denied:", 44]]));
+assert.deepEqual([tops[1], tops[2], tops[withNote.length] - tops[withNote.length - 1]], [44, 44 + pitch, pitch]);
+
+// ---- the rows that hold a column's place (0.5.4: the row on top may be an empty folder, gone when its level settles) ----
+{
+  const many = Array.from({ length: 1000 }, (_, at) => ({ key: `dir:d${at}`, kind: "dir", parent: "", path: `d${at}`, pick: true, depth: 0 }));
+  const at = rowTops(many, pitch);
+  const held = anchorsFrom({ rows: many, tops: at, top: 500 * pitch + 10, height: 10 * pitch });
+  assert.deepEqual([held[0], held[1].key, held[1].delta], [{ key: "dir:d500", parent: "", pick: true, delta: 10 }, "dir:d501", 10 - pitch], "from the top down, each with where it stands");
+  assert.deepEqual(held.slice(0, 11).map((each) => each.key), Array.from({ length: 11 }, (_, index) => `dir:d${500 + index}`), "what is in view first");
+  assert.deepEqual(held.slice(11, 15).map((each) => each.key), ["dir:d511", "dir:d499", "dir:d512", "dir:d498"], "then the nearest below and above, in turn");
+  assert.equal(held.length, ANCHORS_MOST);
+  // Every other one gone, the one on top among them: the first left stands where it stood.
+  const left = createTreeModel(many.filter((_, index) => index % 2));
+  const first = held.find((each) => left.indexOf(each.key) >= 0);
+  assert.deepEqual([first.key, rowTops(left.rows, pitch)[left.indexOf(first.key)] + first.delta], ["dir:d501", 250 * pitch + 10 - pitch], "the scroll that keeps it there");
+  // Everything in view gone: the nearest one left.
+  const far = createTreeModel(many.filter((_, index) => index < 480 || index > 520));
+  assert.equal(held.find((each) => far.indexOf(each.key) >= 0).key, "dir:d521");
+  assert.deepEqual(anchorsFrom({ rows: many, tops: at, top: 0, height: 300 }), [], "at the column's top: nothing to hold");
+  assert.equal(anchorsFrom({ rows: many, tops: at, top: 1000 * pitch + 50, height: 300 })[0].key, "dir:d999", "scrolled past the column: its last row");
+  // Rows not read are no row to hold on to: the next one read.
+  const holes = [many[0], { key: "hole:0", kind: "hole", parent: "", span: 400, start: 1, depth: 0 }, many[401], many[402]];
+  assert.deepEqual(anchorsFrom({ rows: holes, tops: rowTops(holes, pitch), top: 100 * pitch, height: 300 }).map((each) => each.key), ["dir:d401", "dir:d0", "dir:d402"]);
+}
+
+// ---- a document listed by its name, before the server has registered it (0.5.4) ----
+{
+  const light = (path, extra = {}) => ({ name: path.slice(path.lastIndexOf("/") + 1), path, format: "markdown", ...extra });
+  const before = { "": { folders: [dir("a")], documents: [light("one.md"), light("plan.md", { kids: { dir: "plan", count: 0, folders: 1 } }), doc("z", "z.md")], pending: true } };
+  const named = buildRows({ view: "documents", column: C, levels: before, expanded: open("plan"), databases: { doc: "undefined", keys: ["#1"] } });
+  assert.deepEqual(keys(named), ["dir:a", "file:one.md", "file:plan.md", "doc:z"], "its key its path, in its place");
+  assert.deepEqual(named.slice(1, 3).map((row) => [row.kind, row.scope, row.pick, row.id, row.format, row.expandable, row.page]), [["doc", "folder", true, undefined, "markdown", false, true], ["doc", "folder", true, undefined, "markdown", true, true]], "a document's row like any other, dragged and dropped on too");
+  assert.equal(pickFact(named[1]).kind, "doc", "chosen as a document, by its path");
+  assert.deepEqual(levelOrder(before[""]).docs, ["file:one.md", "file:plan.md", "z"], "in its level's order by its row's key");
+  assert.deepEqual([refKey("file:one.md"), refKey("z"), docRef({ path: "one.md" }), docRef({ id: "z", path: "z.md" })], ["file:one.md", "doc:z", "file:one.md", "z"]);
+  // One dragged, and dropped beside: told by its row's key.
+  const column = createTreeModel(named);
+  assert.deepEqual(column.resolveDrop("file:one.md", 0.9, { key: "doc:z", path: "z.md", dir: false }), { dir: "", pos: "after", ref: "file:one.md", spot: "file:one.md", level: 0 });
+  assert.deepEqual(column.resolveDrop("doc:z", 0.1, { key: "file:one.md", path: "one.md", dir: false }), { dir: "", pos: "before", ref: "z", spot: "doc:z", level: 0 });
+  assert.equal(column.resolveDrop("file:one.md", 0.1, { key: "file:one.md", path: "one.md", dir: false }), null, "never beside itself");
+  assert.deepEqual(column.resolveDrop("file:one.md", 0.5, { key: "doc:z", path: "z.md", dir: false }), { dir: "one", pos: "inside", spot: "file:one.md", level: 0, under: "file:one.md" }, "a page with no id yet takes a subpage");
+  // 全部文件: a file the column lists with no id is its row there too; a file it does not list as ever.
+  const entries = { "": { cut: 0, folders: [], files: [{ name: "a.json", path: "a.json", doc: { name: "a.json", path: "a.json", format: "json", light: true } }, { name: "x.bin", path: "x.bin" }] } };
+  const whole = buildRows({ view: "all", column: C, levels: entries, expanded: open() });
+  assert.deepEqual(whole.map((row) => [row.key, row.kind, row.scope, row.id]), [["file:a.json", "doc", "folder", undefined], ["file:x.bin", "file", "entry", undefined]]);
+  assert.deepEqual(whole.map((row) => pickFact(row).kind), ["doc", "file"]);
+  const after = createTreeModel(buildRows({ view: "documents", column: C, levels: { "": { folders: [dir("a")], documents: [doc("o", "one.md"), doc("p", "plan.md", "markdown", { kids: { dir: "plan", count: 2 } }), doc("z", "z.md")] } } }));
+  assert.deepEqual(after.rows.map((row) => row.key), ["dir:a", "doc:o", "doc:p", "doc:z"], "registered: the same rows in the same places");
+  assert.deepEqual([after.keyNow("file:one.md"), after.indexOf("file:one.md"), after.row("file:one.md").id, after.pickIndex("file:one.md"), after.next("file:one.md", 1), after.step("file:plan.md", 1)], ["doc:o", 1, "o", 1, "doc:p", { key: "doc:z" }], "found by the key it had");
+  assert.deepEqual(after.range("file:one.md", "doc:z"), ["doc:o", "doc:p", "doc:z"], "a range from it");
+  assert.equal(after.indexOf("file:gone.md"), -1);
+  const page = { version: "v1", total: 3, start: 0, rows: [{ key: "dir:a", kind: "dir", name: "a", path: "a" }, { key: "file:one.md", kind: "doc", name: "one.md", path: "one.md", format: "markdown" }, { key: "file:x.foo", kind: "file", name: "x.foo", path: "x.foo" }], pending: true, unsettled: true };
+  const read = mergeLevelPage("documents", undefined, page, 1);
+  // Pages read before their documents were registered and out of view since: read again as they come into view (the version never moved).
+  const slots = Array.from({ length: LEVEL_PAGE * 3 }, (_, at) => (at < LEVEL_PAGE * 2 ? { kind: "doc", item: light(`n${at}.md`) } : undefined));
+  slots[0] = { kind: "doc", item: doc("n", "n0.md") };
+  assert.deepEqual(namelessPages({ version: "v", total: slots.length, rows: slots, loaded: LEVEL_PAGE * 2, seq: 1 }), [0, LEVEL_PAGE], "a page with one of them left, never one not read");
+  assert.deepEqual([namelessPages(undefined), namelessPages({ version: "v", total: 1, rows: [slots[0]], loaded: 1, seq: 1 })], [[], []]);
+  assert.deepEqual([read.level.documents.length, read.level.files.length, read.docs, read.level.unsettled], [1, 1, [], true], "an answer's: a document's row, nothing to learn of it yet; the level's word that empty folders wait there");
+}
 
 console.log("tree-rows: the column's rows, their order and facts, Shift's range, ↑ ↓, where a drop lands, a level's order, pages, the window: ok");

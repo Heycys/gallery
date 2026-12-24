@@ -3,12 +3,14 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { writeAtomic } from "../shared/files.mjs";
+import { userDirectory } from "../shared/user-directory.mjs";
 import { compareVersions } from "../shared/versions.mjs";
 import { folderKey, recordedVersion, skillListOf, skillNameOf } from "./skill-record.mjs";
 
-// How a Gallery skill is written into a folder, and the list of the folders written: the one
+// How a Gallery skill is written into a folder (and what it takes the place of kept, where that is not
+// Gallery's alone: old-skills/ in the data folder), and the list of the folders written: the one
 // implementation that gallery skill install (./skill.mjs) and gallery --version (./updates.mjs, which
-// brings a skill older than itself up to its version) both use. Node's modules and three small ones:
+// brings a skill older than itself up to its version) both use. Node's modules and four small ones:
 // --version loads it only when it has a skill to write or a folder to strike off its list.
 
 /**
@@ -64,6 +66,8 @@ async function contentsOf(folder) {
   await walk(folder);
   return files.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
+/** What the system leaves in any folder: no file of the user's. */
+const SYSTEM_FILE = /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i;
 const sameFiles = (a, b) => a.length === b.length && a.every(([name, bytes], index) => name === b[index][0] && bytes.equals(b[index][1]));
 
 /**
@@ -79,6 +83,54 @@ async function ownerWritable(folder) {
   for (const name of await fs.readdir(folder)) await ownerWritable(path.join(folder, name));
 }
 
+/** Every file of a folder (symbolic links as themselves), and their bytes. */
+export async function sizeOf(folder) {
+  let files = 0;
+  let bytes = 0;
+  const walk = async (directory) => {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else {
+        files++;
+        bytes += (await fs.lstat(full)).size;
+      }
+    }
+  };
+  await walk(folder).catch(() => {});
+  return { files, bytes };
+}
+
+/** The folder an old skill moves to: <data folder>/old-skills/old-skill-<YYYY-MM-DD>, -2, -3… when that is taken. */
+export function movedFolder(data, now = new Date()) {
+  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const base = path.join(data, "old-skills", `old-skill-${day}`);
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? base : `${base}-${n}`;
+    if (!existsSync(candidate)) return candidate;
+  }
+}
+
+/**
+ * An older skill moved to `destination`: renamed on the same volume; across volumes copied whole,
+ * checked (as many files, as many bytes), then removed. Resolves to null, or why it could not be moved.
+ */
+export async function moveFolder(folder, destination) {
+  await fs.mkdir(path.dirname(destination), { recursive: true });
+  try {
+    await rename(folder, destination);
+    return null;
+  } catch (error) {
+    if (error.code !== "EXDEV") return `${error.code ?? error.message}`;
+  }
+  const before = await sizeOf(folder);
+  await fs.cp(folder, destination, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+  const after = await sizeOf(destination);
+  if (after.files !== before.files || after.bytes !== before.bytes) return `the copy holds ${after.files} files, ${after.bytes} bytes, of ${before.files}, ${before.bytes}: the old folder was left as it was`;
+  await fs.rm(folder, { recursive: true, force: true });
+  return null;
+}
+
 /** A folder removed whole, quietly (made writable first where its modes would keep its files: ownerWritable). */
 async function removeFolder(folder) {
   if (process.platform !== "win32") await ownerWritable(folder).catch(() => {});
@@ -91,9 +143,12 @@ async function removeFolder(folder) {
  * target holds the old skill or the new one, never a part of either. The old one is removed only once
  * the new one is in, and put back when the new one cannot be; on any failure the copy is taken away
  * and the error thrown (the old skill in place). `retries`: how often a refused rename is tried again
- * (rename). Resolves to "new", "updated", "same" or { kept: version } for a newer installation.
+ * (rename). An old skill with a file the new one has not (no Gallery skill has lost a file yet: it is the
+ * user's own) is not removed but moved whole into `data` (Gallery's data folder: movedFolder), and
+ * `moved` told where; where it cannot be, the write fails as any other.
+ * Resolves to "new", "updated", "same" or { kept: version } for a newer installation.
  */
-export async function writeSkill(source, target, kind, { retries = 10 } = {}) {
+export async function writeSkill(source, target, kind, { retries = 10, data = userDirectory("data"), moved = () => {} } = {}) {
   // Compare the files we actually copy, not a cached scan or the version of the running server.
   const versionAt = async folder => recordedVersion(await fs.readFile(path.join(folder, "SKILL.md"), "utf8"));
   const incoming = await versionAt(source);
@@ -101,10 +156,14 @@ export async function writeSkill(source, target, kind, { retries = 10 } = {}) {
     const installed = await versionAt(folder);
     return installed && (!incoming || compareVersions(installed, incoming) > 0) ? installed : null;
   };
+  let own = false; // the old skill holds a file that the new one has not
   if (kind === "thin") {
     const kept = await newer(target);
     if (kept) return { kept };
-    if (sameFiles(await contentsOf(source), await contentsOf(target))) return "same";
+    const [given, there] = [await contentsOf(source), await contentsOf(target)];
+    if (sameFiles(given, there)) return "same";
+    const names = new Set(given.map(([name]) => name));
+    own = there.some(([name]) => !names.has(name) && !SYSTEM_FILE.test(name));
   }
   const parent = path.dirname(target);
   await fs.mkdir(parent, { recursive: true });
@@ -133,10 +192,22 @@ export async function writeSkill(source, target, kind, { retries = 10 } = {}) {
       await rename(old, target, retries).catch(() => {});
       throw error;
     }
+    if (own) {
+      const destination = movedFolder(data);
+      const failed = await moveFolder(old, destination).catch((error) => error.message);
+      if (failed) {
+        await rename(target, fresh, retries);
+        await rename(old, target, retries);
+        throw new Error(`the files beside the skill could not be kept in ${destination}: ${failed}`);
+      }
+      moved(destination);
+      return "updated";
+    }
   } catch (error) {
     await removeFolder(fresh);
-    // Put back or not, a skill stands in the target (another writer's, at the same moment): the old one beside it goes.
-    if (existsSync(old) && existsSync(path.join(target, "SKILL.md"))) await removeFolder(old);
+    // Put back or not, a skill stands in the target (another writer's, at the same moment): the old one beside it goes, unless
+    // it holds the user's own files.
+    if (!own && existsSync(old) && existsSync(path.join(target, "SKILL.md"))) await removeFolder(old);
     throw error;
   }
   await removeFolder(old);

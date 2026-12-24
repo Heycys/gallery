@@ -92,6 +92,7 @@ async function sourceOpen(t, { openHome, waitFor, workbenchPost }, name, text = 
   t.check(Boolean(source), "the source view shows");
   if (!source) return null;
   t.check(await waitFor(t, async () => (await gateOf(source)) === "edit", 8000), "the document view closed: its gate edit", String(await gateOf(source)));
+  t.check((await t.page.$$(`iframe.report-frame[data-warm][src*="${id}"]`)).length === 0, "the document view not kept beside it");
   const bytes = () => fs.readFile(file, "utf8");
   return { ...made, file, id, ids, before, source, bytes, inFile: async (words) => (await bytes()).includes(words) };
 }

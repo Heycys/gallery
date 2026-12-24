@@ -9,10 +9,11 @@ import { MEDIA_DIR } from "../../fixtures/media/index.mjs";
 // browser told it is the desktop app's window (as fileViewShell does, so that its tabs show). imageViewer: a folder of pictures
 // (tests/fixtures/media and ones the page's canvas draws), 全部文件 on:
 // - a picture wider than the pane opened from its row fills the area under the top bar, fitted (24px around it, never past 1∶1),
-//   the top bar's ··· `PNG · W × H · size` at its foot and the percentage in its tools; 1 shows it 1∶1 (a pixel of it to a pixel of the screen), 0 fitted again;
+//   the top bar's ··· `PNG · W × H · size` at its foot, no tools in the top bar (the user's 2026-12-22), the percentage in the bar at
+//   the bottom; 1 shows it 1∶1 (a pixel of it to a pixel of the screen), 0 fitted again;
 //   the wheel zooms about the pointer (the pixel under it the same after), a double-click goes fitted ↔ 1∶1 about the point clicked,
-//   a drag moves it and never past its edges; −, +, the percentage's menu (适应窗口, 原始大小, 放大, 缩小);
-// - the backdrop: the checkerboard first, white and black picked (the stage's colour), kept across a reload (the preference);
+//   a drag moves it and never past its edges; the + and − keys (no such buttons), the percentage's menu (适应窗口, 原始大小, 放大, 缩小);
+// - the backdrop (one button, a menu of three): the checkerboard first, white and black picked (the stage's colour), kept across a reload (the preference);
 // - ←/→ through the level's pictures in its order (a text file passed over), `2 / 5`, ‹ and › greyed at the ends, the same tab
 //   and no step of history added;
 // - copied: a PNG on the clipboard of the picture's size (an SVG at its own size; a GIF its first frame, said);
@@ -20,10 +21,10 @@ import { MEDIA_DIR } from "../../fixtures/media/index.mjs";
 // - an Agent writing the same picture again at the same size: the new one drawn, the zoom and the place kept; ten writes 200ms
 //   apart: never an older one drawn after a newer, the last one drawn at the end; a version cut just after its header (written half,
 //   no pixel data yet: Chrome draws a PNG cut inside its data as far as it goes, and says nothing):
-//   the last one kept, 新版本读不出来，仍显示上一版 standing on the workbench's toast at the bottom (not in the head row), the next whole
+//   the last one kept, 新版本读不出来，仍显示上一版 standing on the workbench's toast over the bar, the next whole
 //   one drawn and the toast gone; a version of no picture (a page's HTML) the same;
 //   at another size: fitted again;
-// - full screen: the pane's file view over the window, the button 退出全屏, the menu shows over it;
+// - full screen (F): the pane's file view over the window, the picture and the bar alone, 退出全屏 at the bar's end, the menu shows over it;
 // - what goes wrong: past 8192 × 8192 (its head), a PNG that does not decode (its header whole, no data), a .png of a page, the
 //   file deleted while open: each said, the view gone.
 // GALLERY_TEST_SHOTS=<folder>: pictures (light and dark, 1280×800, 2x) of the picture fitted, zoomed and moved, the three
@@ -101,8 +102,7 @@ export async function imageViewer(t, { openHome, waitFor, workbenchPost }) {
     await t.page.click(row(relative));
     return waitFor(t, () => t.page.evaluate((relative) => decodeURIComponent(location.hash).endsWith(`?file=${relative}`), relative), 8000);
   };
-  // The view as the page draws it: the stage's box, the picture's box on the screen, its natural size, its tools (in the top bar; in
-  // full screen the view's own row: .file-view-tools either way).
+  // The view as the page draws it: the stage's box, the picture's box on the screen, its natural size, its bar's words.
   const state = () => t.page.evaluate(() => {
     const stage = document.querySelector(".report-pane .image-view");
     const img = stage?.querySelector(".image-view-img");
@@ -117,8 +117,8 @@ export async function imageViewer(t, { openHome, waitFor, workbenchPost }) {
       fitted: stage.hasAttribute("data-fitted"),
       backdrop: stage.dataset.backdrop,
       color: getComputedStyle(stage).backgroundColor,
-      percent: document.querySelector(".file-view-tools .image-view-percent")?.textContent ?? null,
-      at: document.querySelector(".file-view-tools .image-view-at")?.textContent ?? null,
+      percent: document.querySelector(".image-bar .image-bar-percent")?.textContent ?? null,
+      at: document.querySelector(".image-bar .image-bar-count")?.textContent ?? null,
       // 新版本读不出来: the workbench's toast, standing (components/Toast.tsx standToast); never a line in the top bar or the view
       stale: document.querySelector(".toast.show[data-standing]")?.textContent ?? null,
       staleError: document.querySelector(".toast.show[data-standing]")?.classList.contains("error") ?? null,
@@ -206,19 +206,21 @@ export async function imageViewer(t, { openHome, waitFor, workbenchPost }) {
   await t.sleep(300);
   view = await state();
   t.check(view.fitted, "a double-click again: fitted", JSON.stringify(view));
-  // −, +, the percentage's menu.
-  const press = (label) => t.page.evaluate((label) => document.querySelector(`.file-view-tools button[aria-label="${label}"]`)?.click(), label);
+  // + and − (the keys: the bar has no such buttons), the percentage's menu.
+  const press = (label) => t.page.evaluate((label) => document.querySelector(`.image-bar button[aria-label="${label}"]`)?.click(), label);
+  const tools = await t.page.evaluate(() => ({ top: document.querySelectorAll(".topbar .file-view-tools > *").length, bar: [...document.querySelectorAll(".image-bar > :not(.image-bar-rule)")].map((node) => node.getAttribute("aria-label") ?? node.textContent) }));
+  t.check(tools.top === 0 && JSON.stringify(tools.bar) === JSON.stringify(["上一张", "3 / 5", "下一张", "缩放比例", "裁剪", "旋转", "背景", "复制图片"]), "no tools in the top bar; at the bottom ‹ 3 / 5 ›, the percentage, 裁剪, 旋转, 背景, 复制图片", JSON.stringify(tools));
   const fittedWidth = view.img.width;
-  await press("放大");
+  await t.page.keyboard.press("+");
   await t.sleep(250);
   view = await state();
   t.check(near(view.img.width, fittedWidth * 1.25, 1.5), "+ zooms in by a quarter", JSON.stringify({ fittedWidth, now: view.img.width }));
-  await press("缩小");
-  await press("缩小");
+  await t.page.keyboard.press("-");
+  await t.page.keyboard.press("-");
   await t.sleep(250);
   view = await state();
   t.check(near(view.img.width, fittedWidth / 1.25, 1.5), "− out", JSON.stringify({ fittedWidth, now: view.img.width }));
-  await t.page.click(".file-view-tools .image-view-percent");
+  await t.page.click(".image-bar .image-bar-percent");
   await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
   const zoomItems = await t.page.evaluate(() => [...document.querySelectorAll(".menu .menu-item")].map((node) => `${node.querySelector(".mi-label")?.textContent}:${node.querySelector(".mi-kbd")?.textContent ?? ""}`));
   t.check(JSON.stringify(zoomItems) === JSON.stringify(["适应窗口:0", "原始大小:1", "放大:+", "缩小:−"]), "the percentage: 适应窗口, 原始大小, 放大, 缩小 with their keys", JSON.stringify(zoomItems));
@@ -227,14 +229,14 @@ export async function imageViewer(t, { openHome, waitFor, workbenchPost }) {
   view = await state();
   t.check(near(view.img.width, one(2400)), "原始大小: 1∶1", JSON.stringify(view.img));
   t.check(await waitFor(t, () => t.page.evaluate(() => !document.querySelector(".menu")), 4000), "…the menu closed");
-  await t.page.click(".file-view-tools .image-view-percent");
+  await t.page.click(".image-bar .image-bar-percent");
   await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
   await t.page.evaluate(() => [...document.querySelectorAll(".menu .menu-item")].find((node) => node.querySelector(".mi-label")?.textContent === "适应窗口")?.click());
   await t.sleep(250);
   t.check((await state()).fitted, "适应窗口: fitted");
   // Its tools: no border, no background at rest.
-  const flat = await t.page.evaluate(() => [...document.querySelectorAll(".topbar .file-view-tools button")].filter((button) => button !== document.activeElement && ( parseFloat(getComputedStyle(button).borderTopWidth) > 0 || getComputedStyle(button).boxShadow !== "none" || (button.getAttribute("aria-pressed") !== "true" && getComputedStyle(button).backgroundColor !== "rgba(0, 0, 0, 0)"))).map((button) => button.getAttribute("aria-label")));
-  t.check(flat.length === 0, "the tools: no border, no background at rest (but the backdrop picked and the one the focus is on)", JSON.stringify(flat));
+  const flat = await t.page.evaluate(() => [...document.querySelectorAll(".image-bar button")].filter((button) => button !== document.activeElement && ( parseFloat(getComputedStyle(button).borderTopWidth) > 0 || getComputedStyle(button).boxShadow !== "none" || (button.getAttribute("aria-pressed") !== "true" && getComputedStyle(button).backgroundColor !== "rgba(0, 0, 0, 0)"))).map((button) => button.getAttribute("aria-label")));
+  t.check(flat.length === 0, "the bar's buttons: no border, no background at rest (but the one the focus is on)", JSON.stringify(flat));
 
   // ---------- the backdrop ----------
   t.check(await openRow("pics/01-alpha.png"), "01-alpha.png (clear corners) opened");
@@ -242,14 +244,26 @@ export async function imageViewer(t, { openHome, waitFor, workbenchPost }) {
   view = await state();
   t.check(near(view.img.width, one(96), 0.5) && view.percent === "100%", "a picture smaller than the pane: at its size, never enlarged", JSON.stringify(view.img));
   await shoot("backdrop-checker");
-  const pick = async (label) => { await press(label); await t.sleep(150); return state(); };
+  const backdrops = async () => {
+    await press("背景");
+    await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
+    return t.page.evaluate(() => [...document.querySelectorAll(".menu .menu-item")].map((node) => `${node.querySelector(".mi-label")?.textContent}:${Boolean(node.querySelector(".mi-check"))}`));
+  };
+  const pick = async (label) => {
+    await backdrops();
+    await t.page.evaluate((label) => [...document.querySelectorAll(".menu .menu-item")].find((node) => node.querySelector(".mi-label")?.textContent === label)?.click(), label);
+    await waitFor(t, () => t.page.evaluate(() => !document.querySelector(".menu")), 4000);
+    await t.sleep(150);
+    return state();
+  };
   view = await pick("白色");
   t.check(view.backdrop === "white" && view.color === "rgb(255, 255, 255)", "白色: a white stage", JSON.stringify(view));
   await shoot("backdrop-white");
   view = await pick("黑色");
   t.check(view.backdrop === "black" && view.color === "rgb(0, 0, 0)", "黑色: a black one", JSON.stringify(view));
-  const pressed = await t.page.evaluate(() => [...document.querySelectorAll(".image-view-backdrop")].map((node) => `${node.dataset.backdrop}:${node.getAttribute("aria-pressed")}`));
-  t.check(JSON.stringify(pressed) === JSON.stringify(["checker:false", "white:false", "black:true"]), "…the one picked pressed", JSON.stringify(pressed));
+  const listed = await backdrops();
+  t.check(JSON.stringify(listed) === JSON.stringify(["棋盘格:false", "白色:false", "黑色:true"]), "…the menu's three, the one picked ticked", JSON.stringify(listed));
+  await closeMenus(t);
   await shoot("backdrop-black");
   await t.page.reload({ waitUntil: "load" });
   t.check(await ready("pics/01-alpha.png"), "the page loaded again: the picture again");
@@ -272,7 +286,7 @@ export async function imageViewer(t, { openHome, waitFor, workbenchPost }) {
   });
   const tabsBefore = await tabsNow();
   t.check((await state()).at === "1 / 5", "1 / 5: the level's five pictures, its text file passed over", (await state()).at);
-  const disabled = () => t.page.evaluate(() => [...document.querySelectorAll(".image-view-through button")].map((node) => node.disabled));
+  const disabled = () => t.page.evaluate(() => [...document.querySelectorAll('.image-bar :is([data-bar="prev"], [data-bar="next"])')].map((node) => node.disabled));
   t.check(JSON.stringify(await disabled()) === JSON.stringify([true, false]), "‹ greyed on the first");
   await t.page.keyboard.press("ArrowLeft");
   await t.sleep(300);
@@ -338,14 +352,15 @@ export async function imageViewer(t, { openHome, waitFor, workbenchPost }) {
   t.check(clip.width === 2400 && clip.height === 1600 && !clip.toast.includes("第一帧"), "…of a PNG: the whole of it", JSON.stringify(clip));
 
   // ---------- full screen ----------
-  await press("全屏");
-  const fullNow = () => t.page.evaluate(() => ({ full: Boolean(document.fullscreenElement), marked: Boolean(document.querySelector("[data-image-full] .image-view")), box: document.querySelector("[data-image-full] .file-view")?.getBoundingClientRect().toJSON() ?? null, label: document.querySelector('.file-view-tools button[aria-label="退出全屏"]') ? "退出全屏" : "全屏" }));
-  t.check(await waitFor(t, async () => (await fullNow()).marked, 5000), "全屏: the window full screen, the file view over it");
+  await t.page.focus(".report-pane .image-view");
+  await t.page.keyboard.press("f");
+  const fullNow = () => t.page.evaluate(() => ({ full: Boolean(document.fullscreenElement), marked: Boolean(document.querySelector("[data-image-full] .image-view")), box: document.querySelector("[data-image-full] .file-view")?.getBoundingClientRect().toJSON() ?? null, last: document.querySelector(".image-bar > :last-child")?.getAttribute("aria-label") ?? null, parts: [...(document.querySelector("[data-image-full] .file-view")?.querySelectorAll(":scope > *, .file-view-body > *, .image-view-space > *") ?? [])].map((node) => node.className.split(" ")[0]) }));
+  t.check(await waitFor(t, async () => (await fullNow()).marked, 5000), "F: the window full screen, the file view over it");
   const full = await fullNow();
-  t.check(full.full && full.box && near(full.box.width, 1280, 1) && near(full.box.top, 0, 1) && full.label === "退出全屏", "…filling it, its button 退出全屏", JSON.stringify(full));
+  t.check(full.full && full.box && near(full.box.width, 1280, 1) && near(full.box.top, 0, 1) && full.last === "退出全屏" && JSON.stringify(full.parts) === JSON.stringify(["file-view-body", "image-view-space", "image-view", "image-bar-place"]), "…filling it, the picture and the bar alone, 退出全屏 at the bar's end", JSON.stringify(full));
   view = await state();
   t.check(view.fitted && view.box.width > 1200, "…the picture fitted to it", JSON.stringify(view.box));
-  await t.page.click(".file-view-tools .image-view-percent");
+  await t.page.click(".image-bar .image-bar-percent");
   t.check(await waitFor(t, () => t.page.evaluate(() => { const menu = document.querySelector(".menu"); if (!menu) return false; const at = menu.getBoundingClientRect(); return document.elementFromPoint(at.left + at.width / 2, at.top + 10)?.closest(".menu") === menu; }), 4000), "…a menu shows over it");
   await t.page.keyboard.press("Escape");
   await shoot("full");
@@ -353,7 +368,7 @@ export async function imageViewer(t, { openHome, waitFor, workbenchPost }) {
   await t.page.keyboard.press("ArrowLeft");
   t.check(await ready("pics/02-photo.jpg"), "← in full screen: 02-photo.jpg");
   const stillFull = await fullNow();
-  t.check(stillFull.marked && stillFull.full && stillFull.label === "退出全屏", "…still full screen (the next picture's view takes it)", JSON.stringify(stillFull));
+  t.check(stillFull.marked && stillFull.full && stillFull.last === "退出全屏", "…still full screen (the next picture's view takes it)", JSON.stringify(stillFull));
   await press("退出全屏");
   t.check(await waitFor(t, async () => !(await fullNow()).marked && !(await fullNow()).full, 5000), "退出全屏: back in the pane");
 
@@ -421,7 +436,8 @@ export async function imageViewer(t, { openHome, waitFor, workbenchPost }) {
     const box = node?.getBoundingClientRect();
     return box ? { bottom: Math.round(innerHeight - box.bottom), middle: Math.round(box.left + box.width / 2 - innerWidth / 2) } : null;
   });
-  t.check(view.staleError === true && stood?.bottom === 24 && Math.abs(stood.middle) <= 2 && !view.staleHead, "…said on the toast at the bottom in the middle (its red dot), nothing in the top bar or the view", JSON.stringify({ view, stood }));
+  const barTop = await t.page.evaluate(() => Math.round(innerHeight - document.querySelector(".image-bar").getBoundingClientRect().top));
+  t.check(view.staleError === true && stood?.bottom === barTop + 8 && Math.abs(stood.middle) <= 2 && !view.staleHead, "…said on the toast in the middle (its red dot), 8px over the bar, nothing in the top bar or the view", JSON.stringify({ view, stood, barTop }));
   await shoot("stale");
   await fs.writeFile(path.join(root, "live", "shot.png"), whole);
   t.check(await waitFor(t, async () => (await reds()).at(-1) === 150 && !(await state()).stale, 8000), "the next whole one: drawn, the line gone", JSON.stringify(await reds()));

@@ -1,7 +1,7 @@
 import type { IconName } from '../../components/icons';
 import type { MenuEntry } from '../../components/Menu';
 import { convertFolderDoc, type ConvertFormat } from '../../workspace/commands';
-import { NestedMenu } from './collectionMenus';
+import { NestedMenu, type WithDoc } from './collectionMenus';
 import { conversionTargets } from '../../../../shared/conversions.mjs';
 import { t } from '../../../../shared/i18n/index.mjs';
 
@@ -26,12 +26,13 @@ const TARGETS: Record<ConvertFormat, { icon: IconName; label: () => string; tip:
 export const convertTargets = (format: string | undefined): ConvertFormat[] => (format ? (conversionTargets(format) as ConvertFormat[]).filter(to => to in TARGETS) : []);
 
 /** 文件夹 id 里的文档 doc（format 格式，name 是它的文件名）的「转换为 ›」；没有能转成的格式时 null */
-export function convertEntry(id: string, doc: string, format: string | undefined, name: string, label = t('转换为@file')): MenuEntry | null {
+export function convertEntry(id: string, doc: string | WithDoc, format: string | undefined, name: string, label = t('转换为@file')): MenuEntry | null {
   const targets = convertTargets(format);
   if (!targets.length) return null;
+  const use: WithDoc = typeof doc === 'string' ? act => act(doc) : doc;
   return {
     icon: 'swap',
     label,
-    submenu: () => <NestedMenu entries={targets.map((to): MenuEntry => ({ icon: TARGETS[to].icon, label: TARGETS[to].label(), tip: TARGETS[to].tip(), onSelect: () => void convertFolderDoc(id, doc, to, name) }))} />,
+    submenu: () => <NestedMenu entries={targets.map((to): MenuEntry => ({ icon: TARGETS[to].icon, label: TARGETS[to].label(), tip: TARGETS[to].tip(), onSelect: () => use(one => void convertFolderDoc(id, one, to, name)) }))} />,
   };
 }

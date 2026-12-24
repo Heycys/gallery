@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { Icon } from '../../components/Icon';
-import type { IconName } from '../../components/icons';
-import { openMenu, usePopoverOwner } from '../../components/Popover';
 import { useStore } from '../../lib/store';
 import { cls } from '../../lib/util';
 import type { PaneId } from '../../state/split';
@@ -12,9 +10,8 @@ import { folderPathOf, revealFolderPath } from '../../workspace/commands';
 import { sizeSaid } from '../../../../shared/media.mjs';
 import { t } from '../../../../shared/i18n/index.mjs';
 import { FileInfo } from '../report/FileInfo';
-import { splitName } from '../sidebar/SidebarFolder';
 import { openWithSystem } from './actions';
-import { dropFileHead, fileBarStore, fileMenuEntries, noteFileHead, type ViewerFacts } from './FileBar';
+import { dropFileHead, fileBarStore, noteFileHead, type ViewerFacts } from './FileBar';
 import { FileFacts } from './FileFacts';
 import { previewOfName, type PreviewRow } from './kinds';
 import { ImageView } from './ImageView';
@@ -31,7 +28,7 @@ import './preview.css';
  * - facts（useFileFacts.ts：读、听它那一层的变化、灰着的层定时问、过期的回答不盖新的），把它和它的戳交给视图；
  * - 顶栏（用户 2026-12-16：单标签、多标签都只有一行顶栏，不在下面再放一行头）：顶栏是 FileBar.tsx 的 FileTopbar（面包屑或标签条、视图的工具、···），
  *   这里只把这一栏的文件、facts、视图说的（页数、时长、视频的尺寸：tell）记进 fileBarStore（顶栏照它那一栏的读），视图拿到它那一栏的顶栏的工具槽（tools；
- *   分屏时每栏一条顶栏，用户 2026-12-18 第 88 条，两栏的工具各在各的顶栏上）。看图全屏时顶栏被盖住：视图自己铺满窗口的那一层上面多一行（FileHead：种类图标、文件名、工具、···），工具挪到那里；
+ *   分屏时每栏一条顶栏，用户 2026-12-18 第 88 条，两栏的工具各在各的顶栏上）。看图的工具不在顶栏上：在图底部的一条 bar 上（PictureBar.tsx，用户 2026-12-22）；
  * - 出错页（一种说法、一组按钮，也写大小、时间、位置）：missing 不在原处了（开着两个以上标签时「关闭标签页」）；large 超过上限（服务器从文件头读的像素、或字节，
  *   不解码）；broken 读不出来（开头的字节不是这一种，或视图解不出来）；codec 编码放不了、reader 阅读器没起来、password 有密码（音视频、PDF 的视图说的）；后几种和 large 给「用默认程序打开」
  *   「在文件夹中显示」。视图说的出错跟着那一版：文件换了一版（戳变了）就再让视图试一次。
@@ -40,8 +37,8 @@ import './preview.css';
 
 /**
  * 一个视图收到的：文件夹 id、相对路径、名字、它那一行、facts（带 preview）、看不看得见；fail 说它处理不了（壳换成出错页），refresh 再读一次 facts；
- * tools 是放它的工具的地方（它那一栏的顶栏右边的槽，全屏时是视图自己那一行；折叠时藏着的那一栏的顶栏不显示，槽在也看不见）；tell 把它读出来的元信息（页数、时长、视频的尺寸）告诉顶栏的「···」；
- * onFull 说它进出全屏（看图：全屏时壳在视图上面画自己的一行，工具挪过去）
+ * tools 是放它的工具的地方（它那一栏的顶栏右边的槽；折叠时藏着的那一栏的顶栏不显示，槽在也看不见）；tell 把它读出来的元信息（页数、时长、视频的尺寸）告诉顶栏的「···」；
+ * pane 是哪一栏（看图底部的 bar 让提示条站高一点，只管自己这一栏）
  */
 export interface ViewerProps {
   id: string;
@@ -55,7 +52,7 @@ export interface ViewerProps {
   refresh: () => Promise<api.EntryFacts | null>;
   tools: HTMLElement | null;
   tell: (facts: ViewerFacts) => void;
-  onFull?: (on: boolean) => void;
+  pane: PaneId;
 }
 /**
  * 视图说的出错：broken 读不出来、codec 编码放不了、reader 阅读器没起来、password 有密码（PDF：读者在密码卡片上点了取消）；action 是视图另给的一个按钮
@@ -93,11 +90,8 @@ const NOTHING_TOLD: ViewerFacts = {};
 
 function PreviewView({ slug, id, rel, name, row, active, pane }: { slug: string; id: string; rel: string; name: string; row: PreviewRow; active: boolean; pane: PaneId }) {
   const { state, refresh } = useFileFacts(id, rel, active);
-  // 工具放哪：放它那一栏的顶栏的槽（FileBar.tsx；每栏一条顶栏），全屏时放视图自己那一行（own）
-  const slot = useStore(fileBarStore, bar => bar.slots[pane] ?? null);
-  const [own, setOwn] = useState<HTMLElement | null>(null);
-  // 看图全屏着（视图说的；视图换成出错页时就不算了）
-  const [full, setFull] = useState(false);
+  // 工具放在它那一栏的顶栏的槽里（FileBar.tsx；每栏一条顶栏）
+  const tools = useStore(fileBarStore, bar => bar.slots[pane] ?? null);
   // 视图读出来的元信息（页数、时长、视频的尺寸）：换了一版的文件，视图会再说一次
   const [told, setTold] = useState<ViewerFacts>(NOTHING_TOLD);
   const tell = useCallback((facts: ViewerFacts) => setTold(was => ({ ...was, ...facts })), []);
@@ -125,41 +119,14 @@ function PreviewView({ slug, id, rel, name, row, active, pane }: { slug: string;
     : said && said.stamp === stamp ? said.trouble
     : null;
   const Viewer = VIEWERS[row.viewer] ?? FilePlaceholder;
-  const viewing = state.status !== 'loading' && !trouble && Boolean(facts && preview);
-  const fullNow = full && viewing;
-  const tools = fullNow ? own : slot;
   const fail = (raised: ViewerTrouble) => setSaid({ trouble: raised, stamp: stampRef.current });
   return (
     <div className="file-view" data-file={rel} data-kind={row.id} data-state={state.status} data-trouble={trouble?.kind}>
-      {fullNow && <FileHead slug={slug} name={name} icon={row.icon as IconName} setTools={setOwn} pane={pane} />}
       <div className="file-view-body">
         {state.status === 'loading' ? <div className="file-view-wait" />
           : trouble ? <FileTrouble id={id} rel={rel} slug={slug} row={row} facts={facts} trouble={trouble} onAgain={() => setSaid(null)} />
-          : facts && preview ? <Viewer id={id} rel={rel} name={name} row={row} facts={facts} preview={preview} active={active} fail={fail} refresh={refresh} tools={tools} tell={tell} onFull={setFull} /> : null}
+          : facts && preview ? <Viewer id={id} rel={rel} name={name} row={row} facts={facts} preview={preview} active={active} fail={fail} refresh={refresh} tools={tools} tell={tell} pane={pane} /> : null}
       </div>
-    </div>
-  );
-}
-
-/**
- * 看图全屏时视图上面的一行（全屏时铺满窗口，顶栏被盖住）：种类图标、文件名（扩展名淡一点）、视图的工具（setTools：视图挪过来）、···（和顶栏的一份：FileBar.tsx fileMenuEntries）。
- * 平时没有这一行：顶栏就是它
- */
-function FileHead({ slug, name, icon, setTools, pane }: { slug: string; name: string; icon: IconName; setTools: (node: HTMLElement | null) => void; pane: PaneId }) {
-  const [stem, ext] = splitName(name);
-  const ownerKey = `file-view:more:${slug}`;
-  const menuOpen = usePopoverOwner(ownerKey);
-  const onMore = (event: MouseEvent<HTMLButtonElement>) => openMenu(event.currentTarget, fileMenuEntries(slug, pane), { placement: 'bottom-end', ownerKey });
-  return (
-    <div className="file-view-head">
-      <span className="file-view-icon"><Icon name={icon} /></span>
-      <span className="file-view-title">
-        <span className="file-view-name" data-tip-cut="">{stem}{ext && <span className="file-view-ext">{ext}</span>}</span>
-      </span>
-      <span className="file-view-tools" ref={setTools} />
-      <button type="button" className={cls('icon-btn', menuOpen && 'menu-open')} data-tip={t('更多操作')} aria-label={t('操作')} aria-haspopup="menu" aria-expanded={menuOpen} onClick={onMore}>
-        <Icon name="moreLg" />
-      </button>
     </div>
   );
 }

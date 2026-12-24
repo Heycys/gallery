@@ -5,6 +5,7 @@ import fsp from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { PassThrough } from "node:stream";
 
 // Astra's server security review of 2026-12-12 (docs/folders.md "One
@@ -413,7 +414,7 @@ try {
   }
   assert.equal(service.routes.runtimeCount, runtimesBefore, "no runtime made for a request of another Host");
   assert.equal(JSON.stringify(readFolders()), registryBefore, "nothing registered");
-  assert.equal(existsSync(path.join(data, "loose", "files.json")), false, "no file opened by itself");
+  assert.deepEqual(recordsOnDisk(data), {}, "no file opened by itself");
   assert.equal((await raw(`${origin}/~${added.id}/__gallery/folder/tree?dir=`)).status, 200, "this computer's Host: answered");
   assert.equal(service.routes.runtimeCount, runtimesBefore + 1, "its runtime made then");
 
@@ -454,7 +455,7 @@ try {
     assert.deepEqual([answer.status, answer.body.reason], [409, reason], `${file}: ${JSON.stringify(answer.body)}`);
     assert.equal((await mountFile(file, { server: null })).refused, reason, `the commands' mount of ${file}`);
   }
-  assert.equal(existsSync(path.join(data, "loose", "files.json")), false, "none of them registered");
+  assert.deepEqual(recordsOnDisk(data), {}, "none of them registered");
 
   // ---------- 1: a plain page opened by itself: itself and its assets/ alone ----------
   const lone = path.join(temporary, "lone");

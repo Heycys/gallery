@@ -14,7 +14,7 @@ import { bindPane, paneShowing, panesShown, paneState, waitForPane } from '../se
 import { leaveBeside, paneBeside } from '../state/splitNav';
 import { openSection, setExpandedKey, treeStore } from '../state/tree';
 import * as api from './api';
-import { acrossAfterLines, acrossUndoSaid, askLinks, askMixed, missedBesidesPages, propsLeftSaid } from './askLinks';
+import { acrossAfterLines, acrossUndoSaid, askLinks, askMixed, linksUnseenSaid, missedBesidesPages, notWholeSaid, propsLeftSaid, unreadSaid, whileReading } from './askLinks';
 import * as M from './meta';
 import { columnShown, draftParts, firstPage, followFavorites, learnFolderDocs, pageOf, pageTitle, refreshWorkspace, updateMeta, workspaceStore } from './store';
 import { folderKey, foldersStore, followFolderKeys, hideTrashing, loadFresh, loadLevel, reloadEntries, reorderLevel, revealFolderDoc, setFolderIcon, settleTrashing, showTrashing } from '../state/folders';
@@ -714,16 +714,16 @@ export async function revealFolder(target: { page?: string; preference?: string;
 }
 
 /**
- * 添加文件夹…（FolderForm.tsx 看过预览之后）：登记路径指的文件夹（POST folder-add：登记表和它的状态在 Gallery 的数据目录里，文件夹里什么都不放），
- * 它的栏放在 after 那一栏的下一个位置；已经添加过的只定位过去。读完列表，那一栏打开、滚到看得见。服务器拒绝的返回原因（卡片里说），成功返回 null。
+ * 添加文件夹…（FolderForm.tsx 按了「添加」）：登记路径指的文件夹（POST folder-add：登记表和它的状态在 Gallery 的数据目录里，文件夹里什么都不放），
+ * 它的栏放在 after 那一栏的下一个位置；已经添加过的只定位过去。读完列表，那一栏打开、滚到看得见。服务器拒绝的返回它的话和原因（卡片里说），成功返回 null。
  * added：登记好了、重新读列表之前（addLooseFolder 在这时把地址换过去）
  */
-export async function addLocalFolder(path: string, after: string | null, added?: (made: { id: string }) => void): Promise<string | null> {
+export async function addLocalFolder(path: string, after: string | null, added?: (made: { id: string }) => void): Promise<{ message: string; reason?: string } | null> {
   let made: { id: string; column: string; existing: boolean };
   try {
     made = await api.addFolder(path, after);
   } catch (error) {
-    return (error as Error).message || t('操作失败');
+    return { message: (error as Error).message || t('操作失败'), reason: (error as { reason?: string }).reason };
   }
   added?.(made);
   await refreshWorkspace();
@@ -882,7 +882,7 @@ export async function addLooseFolder(root: string) {
   await leaveBeside(shown => shown.kind === 'document' && loose.some(id => shown.slug.startsWith(`~${id}/`)));
   const into: { id?: string; moved?: string | null } = {};
   const failed = await addLocalFolder(root, null, from ? made => { into.id = made.id; into.moved = moveAddress(from, made.id); } : undefined);
-  if (failed) { toast(failed, { tone: 'error', duration: 5000 }); return; }
+  if (failed) { toast(failed.message, { tone: 'error', duration: 5000 }); return; }
   const to = into.id;
   if (!open || !to) return;
   const file = open.slice(open.indexOf('/') + 1);
@@ -1000,7 +1000,7 @@ export async function renameFolderEntry(id: string, target: { doc?: string; dir?
   let pages = 0; // 问的时候说过的网页（askLinks.ts：Gallery 不改它们，一并更新以后它们在 missed 里，不算没更新成）
   let folder: 'with' | 'without' | undefined; // 子页面的文件夹里混着别的文件时读者的回答（askMixed，docs/folders.md「Subpages」）
   try {
-    answer = await api.folderRename(id, target, typed);
+    answer = await whileReading(api.folderRename(id, target, typed));
     if (answer.ask === 'mixed') {
       const chosen = await askMixed(answer);
       if (!chosen) return;
@@ -1021,8 +1021,8 @@ export async function renameFolderEntry(id: string, target: { doc?: string; dir?
   if (answer.folder && typeof answer.folder === 'object') followFolderRename(id, answer.folder.from, answer.folder.to);
   reloadLevels(id);
   // Obsidian 库里属性的链接留着没改的（ob-relink，askLinks.ts）：提示下面一句，点名是哪几篇
-  const props = propsLeftSaid(answer.propsLeft);
-  const detail = props ? { detail: props, duration: 9000 } : null;
+  const below = [propsLeftSaid(answer.propsLeft), linksUnseenSaid(answer)].filter(Boolean).join(t('；'));
+  const detail = below ? { detail: below, duration: 9000 } : null;
   if (missedBesidesPages(answer.missed, pages)) toast(t('已改名；{0} 篇文档里的链接没有更新成：{1}', answer.missed!.length, answer.missed!.join(t('、'))), detail ?? { duration: 6000 });
   else if (answer.updated) toast(t('已改名，更新了 {0} 篇文档里的链接', answer.updated), detail ?? { routine: true });
   else if (detail) toast(t('已改名'), detail);
@@ -1103,7 +1103,7 @@ export async function moveFolderEntry(id: string, target: { doc?: string; dir?: 
   let pages = 0; // 问的时候说过的网页（askLinks.ts）
   let folder: 'with' | 'without' | undefined;
   try {
-    answer = await api.folderMove(id, target, to, { place, under });
+    answer = await whileReading(api.folderMove(id, target, to, { place, under }));
     if (answer.ask === 'mixed') {
       const chosen = await askMixed(answer, 'move');
       if (!chosen) return;
@@ -1133,7 +1133,7 @@ export async function moveFolderEntry(id: string, target: { doc?: string; dir?: 
   const said = page !== null
     ? (missed ? t('已成为「{0}」的子页面；{1} 篇文档里的链接没能更新', page, missed) : t('已成为「{0}」的子页面', page))
     : missed ? t('已移至 {0}；{1} 篇文档里的链接没能更新', folderWord(id, to), missed) : t('已移至 {0}', folderWord(id, to));
-  const props = propsLeftSaid(answer.propsLeft); // 属性里的链接留着没改的（ob-relink）
+  const props = [propsLeftSaid(answer.propsLeft), linksUnseenSaid(answer)].filter(Boolean).join(t('；')); // 属性里的链接留着没改的（ob-relink），文件夹还在读
   toast(said, { action: t('撤销'), duration: props ? 9000 : 5000, ...(props ? { detail: props } : {}), onAction: () => void undoFolderMove(id, undo, target) });
 }
 
@@ -1159,7 +1159,7 @@ export async function moveFolderEntryAcross(from: string, target: { doc?: string
   let folder: 'with' | 'without' | undefined; // 子页面的文件夹里混着别的文件时读者的回答（askMixed）
   let links: 'update' | 'keep' | undefined; // 别的文档里的链接要不要一并更新（没问过是 undefined）
   try {
-    answer = await api.folderMoveAcross(from, target, to, into);
+    answer = await whileReading(api.folderMoveAcross(from, target, to, into));
     if (answer.ask === 'mixed') {
       const chosen = await askMixed(answer, 'move');
       if (!chosen) return;
@@ -1196,7 +1196,7 @@ export async function moveFolderEntryAcross(from: string, target: { doc?: string
     : null;
   const copiedSaid = answer.copied?.length ? t('一起复制了 {0} 个附件到新位置旁边的 assets/', answer.copied.length) : null;
   const after = [...acrossAfterLines(answer, links), acrossUndoSaid(links)].filter((line): line is string => Boolean(line)); // 转成 Markdown 链接的 [[ ]]、改不了的几类、怎么改回来（问过一并更新才说）
-  const detail = [keptSaid, copiedSaid, ...after].filter(Boolean).join(t('；'));
+  const detail = [keptSaid, copiedSaid, ...after, linksUnseenSaid(answer)].filter(Boolean).join(t('；'));
   toast(said, { duration: keptSaid || after.length > 2 ? 9000 : after.length ? 7000 : 5000, ...(detail ? { detail } : {}), ...(keptSaid ? { tone: 'error' as const } : {}) });
 }
 
@@ -1278,7 +1278,7 @@ export async function trashFolderEntry(id: string, target: { doc?: string; dir?:
   let answer: api.FolderTrashed;
   let folder: 'with' | 'without' | undefined; // 子页面的文件夹里混着别的文件时读者的回答（askMixed，「只删这一页」「一起移到回收站」）
   try {
-    answer = await api.folderTrash(id, target);
+    answer = await whileReading(api.folderTrash(id, target));
     if ('ask' in answer && answer.ask === 'mixed') {
       const chosen = await askMixed(answer, 'trash');
       if (!chosen) { back(); return; }
@@ -1356,6 +1356,11 @@ function referencesSaid(references: api.FolderReferences | undefined) {
   if (references.favorites) parts.push(t('它在收藏里'));
   // 合集里的引用（3b）：文件进了回收站，合集里那一行显示缺失，从回收站还原后自动接上
   for (const collection of references.collections ?? []) parts.push(t('合集「{0}」里有 {1} 个引用显示缺失', collection.title || t('未命名合集'), collection.count));
+  // 没看全：有篇数的说可能不全；一篇都没数到、文件夹还在读时说可能还有（读完了、有的读不到时不说：每次删除都会冒出来）
+  const unread = references.links ? notWholeSaid(references) : references.reading ? t('文件夹还在读取，可能还有文档链接到它') : null;
+  if (unread) parts.push(unread);
+  const inside = unreadSaid(references);
+  if (inside) parts.push(inside);
   return parts.length ? parts.join(t('；')) : undefined;
 }
 
@@ -1642,7 +1647,7 @@ export async function removeFolderColumn(id: string) {
     removed = await api.removeFolder(id);
   } catch (error) { fail(error); return; }
   await refreshWorkspace();
-  toast(t('已从侧边栏移除「{0}」，文件夹里的文件都没动', name), { action: t('撤销'), onAction: () => void addLocalFolder(removed.root, removed.after).then(problem => { if (problem) toast(problem); }) });
+  toast(t('已从侧边栏移除「{0}」，文件夹里的文件都没动', name), { action: t('撤销'), onAction: () => void addLocalFolder(removed.root, removed.after).then(problem => { if (problem) toast(problem.message); }) });
 }
 
 /* 批量的命令（workspace/batch.ts）用的几样，照单项的说法和做法 */

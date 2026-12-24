@@ -1,5 +1,5 @@
 import { colorLook } from "../../components/colors.mjs";
-import { COLORS_BY, COLOR_DEFAULTS, COLOR_FAMILIES, KIND_ICONS, LOOKS_HELD, boxRole, pictured, takesBelow, uncolored } from "../../components/registry.mjs";
+import { COLORS_BY, COLOR_DEFAULTS, COLOR_FAMILIES, KIND_ICONS, LOOKS_HELD, OFF_HANDLE, boxRole, pictured, takesBelow, uncolored } from "../../components/registry.mjs";
 import { COUNTS, columnsIcon } from "../../components/columns/index.mjs";
 import { LINK_ICON } from "../../components/icons.mjs";
 import { heldIn } from "../core.mjs";
@@ -20,8 +20,9 @@ import { t } from "../../../shared/i18n/index.mjs";
 // menu.mjs, with no search field), opened by a click on a block's handle (or
 // the right button) or on a section's bar (handle/). For one block: the types it can be turned
 // into as icons side by side, five to a line (小字 the corner of 文本's), at the top (type-grid.mjs; its own
-// marked), or its name as the title when it turns into nothing; then its component's own rows (its page module's `menuItems`, a card's and a table's size among them),
-// "在下方新建一块" (insert/, as Enter at its end would), "分区与分栏 ›" right above deleting (one row
+// marked; in the order the reader drags them into: type-order.mjs), or its name as the title when it turns into nothing; then its component's own rows (its page module's `menuItems`, a card's and a table's size among them),
+// "在下方新建一块" (insert/, as Enter at its end would; it and the grid without 标题 5 and 标题 6, which the user's 2026-12-22
+// took off a handle: registry.mjs OFF_HANDLE), "分区与分栏 ›" right above deleting (one row
 // for both, the user's: 在下方新建分区 among chapters, 组成新分区, 解散分区 on a section and 解散所在分区
 // on a block in one, components/section/page.mjs; then 分两栏, 分三栏, 分四栏, the block in the first column and empty ones beside it;
 // in a column, 在右侧新增一栏; components/columns/page.mjs; last, 选中外层, the block around
@@ -147,6 +148,21 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
     return outer?.closest("main") ? [{ label: t("选中外层"), icon: ICONS.outer, run: () => selection.select(outer) }] : [];
   };
 
+  // The types a block is turned into (`turn`, { current, types }) as the grid at the menu's top, its line below it; none when
+  // the handle offers no other type than its own. `pick(type)` turns it. A block of a type the handle never offers (标题 5)
+  // has the others there and none marked.
+  const gridRows = (turn, pick) => {
+    const types = turn ? offHandle(turn.types) : [];
+    if (!types.some((type) => type !== turn.current)) return [];
+    const cells = () => [...grid.querySelectorAll(".ge-type")];
+    const grid = typeGrid(types, turn.current, (type) => {
+      menu.close();
+      if (type !== turn.current) pick(type);
+    }, { columns: COLUMNS, reordered: () => menu.regrid(cells()) });
+    return [{ node: grid, cells: cells(), columns: COLUMNS }, { separator: true }];
+  };
+  const offHandle = (types) => types.filter((type) => !OFF_HANDLE.has(type));
+
   /**
    * The menu of `target`, by `rect` (the handle), or `side` of it ("right": a section's bar); a
    * tab's below it. onClose: when the menu closes.
@@ -167,14 +183,7 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
       // The types they can all be turned into (offered when
       // every one of them can be turned, their type marked only when they share it), as the grid of
       // one block's menu; a pick turns them all, one undo step, what they are now selected.
-      const turn = offeredTurn(turnIntoAll(group));
-      if (turn && turn.types.some((type) => type !== turn.current)) {
-        const grid = typeGrid(turn.types, turn.current, (type) => {
-          menu.close();
-          if (type !== turn.current) convertAll(group, type);
-        }, { columns: COLUMNS });
-        items.push({ node: grid, cells: [...grid.querySelectorAll(".ge-type")], columns: COLUMNS }, { separator: true });
-      }
+      items.push(...gridRows(offeredTurn(turnIntoAll(group)), (type) => convertAll(group, type)));
       const colors = lookRows(group);
       items.push(...colors, ...(colors.length > 0 ? [{ separator: true }] : []));
       // Blocks next to each other in the page or a Sheet panel become a section; a selection with gaps does not.
@@ -190,14 +199,8 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
       return;
     }
     const turn = offeredTurn(turnInto(target));
-    const items = turn && turn.types.length > 1 ? [] : [{ title: nameOf(target), icon: pageOfUnit(target)?.iconOf?.(target) }];
-    if (turn && turn.types.length > 1) {
-      const grid = typeGrid(turn.types, turn.current, (type) => {
-        menu.close();
-        if (type !== turn.current) convert(target, type);
-      }, { columns: COLUMNS });
-      items.push({ node: grid, cells: [...grid.querySelectorAll(".ge-type")], columns: COLUMNS }, { separator: true });
-    }
+    const items = gridRows(turn && turn.types.length > 1 ? turn : null, (type) => convert(target, type));
+    if (items.length === 0) items.push({ title: nameOf(target), icon: pageOfUnit(target)?.iconOf?.(target) });
     // A highlight block's icon (添加图标 / 更换图标: components/icon/page.mjs rowBeside) beside its color; a
     // component's row heading these (its page module's `menuLead`: a table's 宽表格), right above 对齐.
     const icon = rowBeside(target);
@@ -213,7 +216,7 @@ export function createBlockMenu({ info, menu, selection, remove, takenWith = (un
     // goes below the block (editor.mjs insertBelow); where the block's box takes none, the row makes
     // a paragraph there.
     if (addable(target)) {
-      const types = belowTypes(target);
+      const types = offHandle(belowTypes(target));
       const choose = (type) => {
         menu.close();
         if (!menuRow(type)) return; // a package's row, its package gone while the menu stood

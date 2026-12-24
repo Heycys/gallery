@@ -49,7 +49,9 @@ const served = async (win) => {
 
 /**
  * commits(): the page's (commit.mjs); merged(host): someone else's words went into that block (history.mjs
- * merged); after({ hosts }): the page took a write in (the Agent's changes read again, the state told); win:
+ * merged); after({ hosts }): the page took a write in (the Agent's changes read again, the state told);
+ * holding(): asked before the page takes a write in, returns what is called once it has (view-state.mjs
+ * hold: the looks of the reader's of this opening go to the blocks put in place of the page's); win:
  * the page's window; read(win): the text of the page as it is served now (a test's own).
  * Returns pull({ accept(version), ready(), store() }): resolves with { outcome, version?, reason?, journal? },
  * outcome one of "applied" (all of it shown), "partial" (shown but for blocks the reader holds: `held`),
@@ -59,7 +61,7 @@ const served = async (win) => {
  * no id yet: after its commit, which gives it one), "structure" (no plan: shown anew), "bail" (the page
  * left holding something to commit: shown anew from the crash buffer).
  */
-export function createPull({ commits, merged, after, rebased = () => {}, win = globalThis.window, read = served }) {
+export function createPull({ commits, merged, after, rebased = () => {}, holding = () => () => {}, win = globalThis.window, read = served }) {
   let pulls = 0; // writes taken in
   let bailed = 0; // safety nets caught (none, ever: the fuzz looks)
   let last = null; // the last outcome, and why
@@ -164,6 +166,7 @@ export function createPull({ commits, merged, after, rebased = () => {}, win = g
     // Words the reader gave up for the file's (用文件里的): shown as the file has them, changed or not.
     for (const id of list.givenUpTexts?.() ?? []) if (plan.blocks.has(id) && !held.includes(id) && !shown.some((change) => change.id === id)) shown.push({ id, theirs: plan.blocks.get(id) });
     store(); // the crash buffer as the page is: what a bail starts the next page from
+    const give = holding(); // the looks of this opening, for the blocks the write puts in place of the page's
     const place = placeIn(win);
     const anchor = elementOf(win.document, place.top);
     let result;
@@ -181,6 +184,7 @@ export function createPull({ commits, merged, after, rebased = () => {}, win = g
       return { outcome: "bail", reason: String(error?.message ?? error) };
     }
     try {
+      give(); // (before the window's place is put back: a block's look may be taller or shorter)
       // The element that stood at the window's top stands there still (Chrome's scroll anchoring mostly did it).
       if (anchor?.isConnected && Number.isFinite(place.top?.at)) {
         const moved = Math.round(anchor.getBoundingClientRect().top) - place.top.at;

@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away as the process ends: the registries of the commands and runtimes made here hold files.db open until then)
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -22,7 +22,7 @@ import { projectRoot } from "../../src/shared/paths.mjs";
 // it); gallery new with no path; 添加文件夹…'s preview, which reads no file's content
 // but the .gitignore files'; 选择文件夹's hook.
 
-const base = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-default-folder-"));
+const base = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-default-folder-")));
 // (Put back at the end: kit:check runs every unit file in one process.)
 const kept = Object.fromEntries(["GALLERY_DEFAULT_WORKSPACE", "GALLERY_DATA_DIR", "GALLERY_ASSETS_DIR", "GALLERY_FOLDER_PICKER"].map((name) => [name, process.env[name]]));
 const write = async (file, text) => {
@@ -115,8 +115,8 @@ try {
   assert.equal(await reasonOf(path.join(base, "wrap-assets")), "assets", "a folder holding the asset folder");
   assert.notEqual(await reasonOf(assets, { assets: null }), "assets", "no asset folder given: the asset folder is nothing of Gallery's");
   assert.deepEqual(await refusal(notes), { reason: "added", root: added.root, id: added.id }, "the registered folder itself: added, with its id");
-  assert.deepEqual(await refusal(path.join(notes, "inner")), { reason: "overlap", root: added.root }, "a folder in a registered one");
-  assert.deepEqual(await refusal(zone), { reason: "overlap", root: added.root }, "a folder holding a registered one");
+  assert.deepEqual(await refusal(path.join(notes, "inner")), { reason: "overlap", other: "around", root: added.root }, "a folder in a registered one");
+  assert.deepEqual(await refusal(zone), { reason: "overlap", other: "inside", count: 1, root: added.root }, "a folder holding a registered one");
   assert.deepEqual(await refusal(oldWorkspace), { reason: "legacy", root: oldWorkspace }, "an old workspace: an Agent migrates it");
   assert.equal(await reasonOf(path.join(base, "plain")), null, "a plain folder: added");
   assert.equal(await reasonOf("notes"), "relative");
@@ -365,5 +365,4 @@ try {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
-  await fs.rm(base, { recursive: true, force: true }).catch(() => {});
 }

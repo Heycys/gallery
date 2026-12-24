@@ -1,5 +1,6 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -17,6 +18,9 @@ import { removedAtExit } from "./workspace-env.mjs";
 // desktop app's main process (desktop/main/updates.cjs: GitHub through Electron's net.fetch, the shell's version, a kept answer in
 // <userData>/update-check.json, the IPC handler the preload's checkUpdates invokes). The two copies of releaseOutcome, installerName,
 // releasesUrl and compareVersions are held to each other here (the main process is CommonJS in app.asar, the package is bundled).
+// When the API says 403 or 429 both ask the releases' page instead (askPage: the redirect of releases/latest, a HEAD of the
+// installer), held to each other the same way; netHop, the app's way of reading that redirect, against a stand-in of Electron's
+// net.request.
 // No test asks npm or GitHub: a server of the test's own stands in for both (GALLERY_UPDATE_FEED).
 
 const require = createRequire(import.meta.url);
@@ -37,6 +41,11 @@ for (const env of [{}, { GALLERY_UPDATE_FEED: "http://127.0.0.1:9/" }, { GALLERY
   assert.equal(desktop.releasesUrl(env), cli.releasesUrl(env), `releasesUrl ${JSON.stringify(env)}`);
 }
 assert.equal(desktop.RELEASES_PAGE, cli.RELEASES_PAGE);
+for (const env of [{}, { GALLERY_UPDATE_FEED: "http://127.0.0.1:9/" }, { GALLERY_UPDATE_FEED: "http://127.0.0.1:9" }]) {
+  assert.equal(desktop.releasesPage(env), server.releasesPage(env), `releasesPage ${JSON.stringify(env)}`);
+}
+assert.equal(server.releasesPage({}), cli.RELEASES_PAGE);
+assert.equal(server.releasesPage({ GALLERY_UPDATE_FEED: "http://127.0.0.1:9" }), "http://127.0.0.1:9/Heycys/gallery/releases", "the test feed stands in for the releases' page too");
 assert.equal(desktop.UPDATES_VERSION, server.UPDATES_VERSION);
 assert.equal(desktop.GITHUB_TIMEOUT, server.GITHUB_TIMEOUT);
 // How long the background keeps an answer: a day, an hour for what is not settled yet, noInstaller among them (a release is published
@@ -44,6 +53,8 @@ assert.equal(desktop.GITHUB_TIMEOUT, server.GITHUB_TIMEOUT);
 for (const state of ["newer", "latest", "noInstaller", "offline", "refused", "off"]) {
   assert.equal(desktop.keptFor(state), server.keptFor(state), `keptFor ${state}: the two copies agree`);
   assert.equal(server.keptFor(state), ["noInstaller", "offline", "refused"].includes(state) ? cli.RETRY : cli.FRESH, `keptFor ${state}`);
+  assert.equal(desktop.keptFor(state, "page"), server.keptFor(state, "page"), `keptFor ${state} by the page: the two copies agree`);
+  assert.equal(server.keptFor(state, "page"), cli.RETRY, `keptFor ${state} by the releases' page: an hour, for the in-app update's turn`);
 }
 assert.equal(cli.RETRY, 60 * 60 * 1000, "an hour");
 
@@ -75,10 +86,18 @@ for (const outcome of [server.releaseOutcome, desktop.releaseOutcome]) {
 
 // ---------- GitHub asked: each answer ----------
 
-const feed = { status: 200, body: releaseOf("v0.5.1", ["Gallery-Setup-0.5.1-x64.exe"]), hang: false, asked: 0 };
+// page, asset: what the releases' page (releases/latest) and the installer's address answer instead of the API's status, when set.
+const feed = { status: 200, body: releaseOf("v0.5.1", ["Gallery-Setup-0.5.1-x64.exe"]), hang: false, asked: 0, seen: [], page: null, asset: null };
 const stand = http.createServer((request, response) => {
   feed.asked++;
+  feed.seen.push(`${request.method} ${request.url}`);
   if (feed.hang) return; // never answers: the timeout's
+  if (feed.page && request.url === "/Heycys/gallery/releases/latest") return feed.page(response);
+  if (feed.asset && request.url.startsWith("/Heycys/gallery/releases/download/")) return feed.asset(response);
+  if (request.url === "/file-host") {
+    response.writeHead(200, { "Content-Length": "150000000" });
+    return response.end();
+  }
   response.writeHead(feed.status, { "Content-Type": "application/json" });
   response.end(typeof feed.body === "string" ? feed.body : JSON.stringify(feed.body));
 });
@@ -111,6 +130,125 @@ try {
   await both("no answer in time", "offline", { timeout: 300 });
   feed.hang = false;
   await both("no server there", "offline", { env: { GALLERY_UPDATE_FEED: "http://127.0.0.1:9/" } });
+
+  // ---------- 403 or 429: the releases' page instead ----------
+  const pages = `${env.GALLERY_UPDATE_FEED}Heycys/gallery/releases`;
+  const to = (location) => (response) => { response.writeHead(302, { Location: location }); response.end(); };
+  const says = (code) => (response) => { response.writeHead(code); response.end(); };
+  const silent = () => {};
+  const tagged = (tag) => to(`${pages}/tag/${tag}`);
+  const limited = async (label, expected, { status = 403, page = tagged("v0.5.1"), asset = to("/file-host"), ...more } = {}) => {
+    Object.assign(feed, { status, page, asset });
+    feed.seen = [];
+    const got = await both(label, expected, more);
+    return got;
+  };
+  const setup = "Gallery-Setup-0.5.1-x64.exe";
+  for (const status of [403, 429]) {
+    const got = await limited(`${status}, then the page: newer`, "newer", { status });
+    assert.deepEqual(got, { state: "newer", latest: "0.5.1", page: `${pages}/tag/v0.5.1`, installer: setup, download: `${pages}/download/v0.5.1/${setup}`, size: 150_000_000, via: "page" }, `${status}: the answer, the size from the file host, the links the feed's own`);
+  }
+  const once = ["GET /repos/Heycys/gallery/releases/latest", "HEAD /Heycys/gallery/releases/latest", `HEAD /Heycys/gallery/releases/download/v0.5.1/${setup}`, "HEAD /file-host"];
+  assert.deepEqual(feed.seen, [...once, ...once], "each side: the API once, the redirect read and not followed, a HEAD of the installer, its redirect followed");
+  await limited("a relative redirect", "newer", { page: to("/Heycys/gallery/releases/tag/v0.5.1") });
+  let got = await limited("the page: no installer yet", "noInstaller", { asset: says(404) });
+  assert.deepEqual([got.latest, got.installer, got.download, got.size, got.via], ["0.5.1", setup, null, null, "page"]);
+  got = await limited("the page: a platform Gallery has none for", "noInstaller", { platform: "linux" });
+  assert.deepEqual([got.installer, got.via, feed.seen.filter((line) => line.includes("/download/"))], [null, "page", []], "nothing to look for");
+  for (const [label, tag] of [["the same version", "v0.5.0"], ["an older one", "v0.4.3"]]) {
+    got = await limited(`the page: ${label}`, "latest", { page: tagged(tag) });
+    assert.deepEqual([got.latest, got.installer, got.download, got.via, feed.seen.filter((line) => line.includes("/download/"))], [tag.slice(1), null, null, "page", []], `${label}: no installer asked for`);
+  }
+  got = await limited("a release without a size", "newer", { asset: says(200) });
+  assert.equal(got.size, null);
+  const refused = { state: "refused", latest: null, page: null, installer: null, download: null, size: null };
+  for (const [label, how] of [
+    ["the redirect to github.com while the feed stands in for it", { page: to("https://github.com/Heycys/gallery/releases/tag/v9.0.0") }],
+    ["the redirect to another repository", { page: to("/someone/other/releases/tag/v9.0.0") }],
+    ["the redirect to the releases' list (no release)", { page: to(pages) }],
+    ["a tag that is no version", { page: tagged("nightly") }],
+    ["a tag without its v", { page: tagged("9.0.0") }],
+    ["more after the version", { page: tagged("v9.0.0/assets") }],
+    ["no redirect", { page: says(200) }],
+    ["no page there", { page: says(404) }],
+    ["a second refusal (403)", { page: says(403) }],
+    ["a second refusal (429)", { page: says(429) }],
+    ["the installer's address refused", { asset: says(429) }],
+    ["the installer's address failing", { asset: says(500) }],
+  ]) {
+    assert.deepEqual(await limited(label, "refused", how), refused, `${label}: refused, as before`);
+  }
+  for (const [label, how] of [["the page not answering", { page: silent }], ["the installer's HEAD not answering", { asset: silent }]]) {
+    const started = Date.now();
+    await limited(label, "refused", { ...how, timeout: 2000 });
+    assert.ok(Date.now() - started < 20_000, `${label}: both ways bounded by one time limit (timeout and a half)`);
+  }
+  // Asked on 403 and 429 alone.
+  for (const status of [200, 404, 500]) {
+    Object.assign(feed, { status, page: tagged("v9.0.0") });
+    feed.seen = [];
+    await server.askGitHub(facts);
+    await desktop.askGitHub(facts);
+    assert.deepEqual(feed.seen, Array(2).fill("GET /repos/Heycys/gallery/releases/latest"), `${status}: the releases' page not asked`);
+  }
+  Object.assign(feed, { status: 200, page: null, asset: null });
+
+  // With no feed the page is github.com's, and only its own release address is believed (nothing is asked: stand-ins).
+  const real = "https://github.com/Heycys/gallery/releases";
+  for (const [location, version] of [
+    [`${real}/tag/v9.0.0`, "9.0.0"],
+    ["/Heycys/gallery/releases/tag/v9.0.0", "9.0.0"],
+    ["http://github.com/Heycys/gallery/releases/tag/v9.0.0", null],
+    ["https://github.com.example.com/Heycys/gallery/releases/tag/v9.0.0", null],
+    [Object.assign(new URL(`${real}/tag/v9.0.0`), { username: "someone" }).href, null],
+    ["https://github.com:444/Heycys/gallery/releases/tag/v9.0.0", null],
+    ["https://github.com/heycys/gallery/releases/tag/v9.0.0", null],
+    ["https://github.com/Other/gallery/releases/tag/v9.0.0", null],
+    [`${real}/tag/v9.0.0?x=1`, null],
+    [`${real}/tag/v9.0.0#x`, null],
+    [`${real}/tag/v9.0`, null],
+    [`${env.GALLERY_UPDATE_FEED}Heycys/gallery/releases/tag/v9.0.0`, null],
+    ["http://[", null],
+    [null, null],
+  ]) {
+    for (const [side, askGitHub] of [["server", server.askGitHub], ["desktop", desktop.askGitHub]]) {
+      const hops = [];
+      const heads = [];
+      const outcome = await askGitHub({ version: "0.5.0", platform: "win32", arch: "x64", env: {},
+        fetchImpl: async (url, init) => { if (init.method === "HEAD") heads.push(url); return new Response(null, { status: url.startsWith("https://api.github.com/") ? 403 : 200 }); },
+        hop: async (url) => { hops.push(url); return { status: 302, location }; } });
+      assert.deepEqual(hops, [`${real}/latest`], `${side}: the page asked`);
+      assert.deepEqual([outcome.state, outcome.latest], version ? ["newer", version] : ["refused", null], `${side}: a redirect to ${location}`);
+      assert.deepEqual(heads, version ? [`${real}/download/v${version}/Gallery-Setup-${version}-x64.exe`] : [], `${side}: the installer looked for on github.com`);
+    }
+  }
+
+  // netHop: the app reads that redirect with Electron's net.request (net.fetch throws on "manual"): a stand-in of it.
+  const made = [];
+  const electron = (script) => ({
+    request: (options) => {
+      const request = Object.assign(new EventEmitter(), { headers: {}, options });
+      request.setHeader = (name, value) => { request.headers[name] = value; };
+      request.abort = () => { request.aborted = true; request.emit("abort"); };
+      request.end = () => queueMicrotask(() => script(request));
+      made.push(request);
+      return request;
+    },
+  });
+  const hopped = (script, signal = AbortSignal.timeout(20_000)) => desktop.netHop(electron(script))("https://github.com/x", { signal, headers: { "User-Agent": "Gallery" } });
+  assert.deepEqual(await hopped((request) => {
+    request.emit("redirect", 302, "HEAD", "https://github.com/y", {});
+    request.emit("error", new Error("Redirect was cancelled")); // what Electron says of one that is not followed
+  }), { status: 302, location: "https://github.com/y" }, "netHop: the redirect");
+  assert.deepEqual([made[0].options, made[0].headers], [{ url: "https://github.com/x", method: "HEAD", redirect: "manual" }, { "User-Agent": "Gallery" }]);
+  const body = new EventEmitter();
+  assert.deepEqual(await hopped((request) => request.emit("response", Object.assign(body, { statusCode: 200 }))), { status: 200, location: null }, "netHop: no redirect");
+  await assert.rejects(hopped((request) => request.emit("error", new Error("net::ERR_PROXY_CONNECTION_FAILED"))), /ERR_PROXY/, "netHop: no answer");
+  await assert.rejects(hopped(() => {}, AbortSignal.timeout(50)), /aborted|timeout/i, "netHop: the time limit");
+  assert.equal(made.at(-1).aborted, true, "netHop: the request given up");
+  const before = made.length;
+  await assert.rejects(hopped(() => {}, AbortSignal.abort()), /abort/i);
+  assert.equal(made.length, before, "netHop: no request once the time is up");
 
   // ---------- the desktop app's checker: the kept answer, now, off ----------
   feed.status = 200;
@@ -164,6 +302,28 @@ try {
   await fs.writeFile(file, "not json");
   assert.equal((await checker.check()).state, "newer", "a kept file that does not read: asked again");
 
+  // An answer by the releases' page is kept an hour, not a day: then the API is asked again, for the in-app update's turn.
+  await fs.rm(file, { force: true });
+  Object.assign(feed, { status: 403, page: tagged("v0.5.1"), asset: to("/file-host"), body: releaseOf("v0.5.1", [setup]) });
+  const apiAsked = () => feed.seen.filter((line) => line.startsWith("GET /repos/")).length;
+  feed.seen = [];
+  answer = await checker.check();
+  assert.deepEqual([answer.state, answer.via], ["newer", "page"]);
+  assert.equal(Object.keys(answer).at(-1), "via", "the window's answer has one field more");
+  assert.deepEqual(Object.keys(answer), Object.keys(await server.updatesOf({ distribution: "desktop", version: "0.5.0", platform: "win32", arch: "x64", env, now: true })), "as the server's, in its order");
+  feed.seen = [];
+  now += 30 * 60 * 1000;
+  assert.deepEqual([(await checker.check()).via, apiAsked()], ["page", 0], "half an hour later the background keeps it");
+  feed.status = 200;
+  feed.page = null;
+  now += 31 * 60 * 1000;
+  answer = await checker.check();
+  assert.deepEqual([answer.state, "via" in answer, apiAsked()], ["newer", false, 1], "an hour after, the API again: its answer, without via");
+  assert.equal(answer.download, gh(setup));
+  now += 61 * 60 * 1000;
+  await checker.check();
+  assert.equal(apiAsked(), 1, "the API's answer is kept a day, as before");
+
   // ---------- the IPC handler D1's main process wires ----------
   const handlers = new Map();
   const ipcMain = { handle: (channel, handler) => handlers.set(channel, handler) };
@@ -199,6 +359,31 @@ try {
   assert.equal((await handler(trusted, {})).state, "latest");
   assert.deepEqual(prepared, ["0.5.1"], "no preparation when current");
   feed.body = releaseOf("v0.5.1", ["Gallery-Setup-0.5.1-x64.exe"]);
+
+  // A net with request (Electron's): the page read with it; a page answer starts no preparation (the installer needs the API).
+  const appNet = {
+    fetch: net.fetch,
+    request: (options) => electron(async (request) => {
+      const response = await fetch(options.url, { method: options.method, redirect: "manual" });
+      request.emit("redirect", response.status, options.method, response.headers.get("location"), {});
+      request.emit("error", new Error("Redirect was cancelled"));
+    }).request(options),
+  };
+  const windows = new Map();
+  const started = [];
+  desktop.registerUpdates({ ipcMain: { handle: (channel, each) => windows.set(channel, each) }, app: { getVersion: () => "0.5.0", getPath: () => path.join(temporary, "page-userData") },
+    net: appNet, env, platform: "win32", arch: "x64", prepare: (latest) => started.push(latest), trusted: () => true });
+  Object.assign(feed, { status: 403, page: tagged("v0.5.1"), asset: to("/file-host") });
+  const hopsMade = made.length;
+  answer = await windows.get(desktop.UPDATES_CHANNEL)(trusted, {});
+  assert.deepEqual([answer.state, answer.via, answer.latest, made.length - hopsMade], ["newer", "page", "0.5.1", 1], "the app's net.request read the redirect");
+  assert.deepEqual(started, [], "no preparation from an answer by the releases' page");
+  Object.assign(feed, { status: 200, page: null, asset: null });
+  await windows.get(desktop.UPDATES_CHANNEL)(trusted, { now: true });
+  assert.deepEqual(started, [], "an explicit check never starts one");
+  await fs.rm(path.join(temporary, "page-userData"), { recursive: true, force: true });
+  await windows.get(desktop.UPDATES_CHANNEL)(trusted, {});
+  assert.deepEqual(started, ["0.5.1"], "the API's answer prepares it");
 
   // ---------- the server's answer (GET /__gallery/updates) ----------
   const cache = path.join(temporary, "cache");
@@ -295,6 +480,19 @@ try {
   feed.body = releaseOf("v0.5.1", ["Gallery-Setup-0.5.1-x64.exe"]);
   assert.equal((await server.updatesOf({ ...base, distribution: "desktop", env, at: 6_000_000 + 30 * 60 * 1000 })).state, "noInstaller", "the server's background keeps noInstaller half an hour");
   assert.equal((await server.updatesOf({ ...base, distribution: "desktop", env, at: 6_000_000 + 61 * 60 * 1000 })).state, "newer", "and asks again after an hour");
+  // By the releases' page the server keeps an answer an hour, and asks no more often than that.
+  server.forgetGitHub();
+  Object.assign(feed, { status: 403, page: tagged("v0.5.0"), asset: to("/file-host") });
+  feed.seen = [];
+  const limitedAt = (minutes, options = {}) => server.updatesOf({ ...base, distribution: "desktop", env, at: 7_000_000 + minutes * 60 * 1000, ...options });
+  desk = await limitedAt(0);
+  assert.deepEqual([desk.state, desk.latest, desk.via, desk.version], ["latest", "0.5.0", "page", "0.5.0"]);
+  assert.deepEqual([(await limitedAt(30)).via, apiAsked()], ["page", 1], "half an hour later: the kept one");
+  feed.status = 200;
+  feed.page = null;
+  feed.body = releaseOf("v0.5.1", [setup]);
+  desk = await limitedAt(61);
+  assert.deepEqual([desk.state, "via" in desk, apiAsked()], ["newer", false, 2], "an hour after, the API's turn again");
   // The distribution answered as: the server's own, or GALLERY_TEST_DISTRIBUTION's (the tests').
   assert.equal(server.servedDistribution({ GALLERY_TEST_DISTRIBUTION: "npm" }), "npm");
   assert.equal(server.servedDistribution({ GALLERY_TEST_DISTRIBUTION: "nonsense" }), server.servedDistribution({}));
@@ -303,4 +501,4 @@ try {
   await new Promise((resolve) => stand.close(resolve));
 }
 
-console.log("desktop updates: the server's and the desktop app's check agree; every answer of GitHub and npm; the kept answer; the IPC handler");
+console.log("desktop updates: the server's and the desktop app's check agree; every answer of GitHub and npm; the releases' page after a 403 or 429; netHop; the kept answer; the IPC handler");

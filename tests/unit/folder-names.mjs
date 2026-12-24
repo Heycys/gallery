@@ -253,6 +253,17 @@ try {
     await names.close();
   }
 
+  // Folders without end (a disk that makes them up): entered a hundred deep, no further, and said ("deep").
+  {
+    let asked = 0;
+    const walk = createNameWalk({ root: "/nowhere", readLevel: async () => { asked++; return { entries: [{ name: "a", kind: "directory" }, { name: "n.txt", kind: "other" }], more: false }; } });
+    walk.start();
+    await walk.settled(5000);
+    const { state, reasons, files } = walk.progress();
+    assert.deepEqual([asked, state, reasons, files], [101, "partial", ["deep"], 101]);
+    walk.close();
+  }
+
   // ---------- 4d. levels read at once (WALK_PARALLEL): never past `most` together, a level larger than its half read again by itself ----------
   {
     const disk = { "": [["big", "directory"], ["small", "directory"], ...Array.from({ length: 40 }, (_, index) => [`d${index}`, "directory"])] };

@@ -39,6 +39,8 @@ export interface UpdateResult {
   size: number | null;
   /** 更新说明（那一版的发布页） */
   page: string | null;
+  /** GitHub 的接口不让查、改从发布页查到的：没有安装包的校验值，应用内装不了，只能手动下载 */
+  via?: 'page';
 }
 
 /** 预加载给的桌面接口（desktop/preload.cjs，D1）：只用里面有的函数，没有就照浏览器的做法（计划 1.2：工作台可能比外壳新） */

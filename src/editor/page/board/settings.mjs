@@ -102,6 +102,10 @@ const DOCUMENTS_MOST = 500;
 const LEVELS_MOST = 120;
 const shownName = (name) => String(name ?? "").replace(/\.(?:html?|md|markdown)$/i, "");
 
+// How long a level still being registered is waited for: a look every PENDING_STEP ms, PENDING_WAIT in all for the list (the form opens after it).
+const PENDING_STEP = 150;
+const PENDING_WAIT = 1500;
+
 // A level of folder `id`'s column as GET /~<id>/__gallery/folder/tree?dir= answers it, or null.
 const readLevel = (id, dir) => fetch(`${projectBase(id)}/__gallery/folder/tree?dir=${encodeURIComponent(dir)}`).then((reply) => (reply.ok ? reply.json() : null)).catch(() => null);
 
@@ -112,16 +116,18 @@ const readLevel = (id, dir) => fetch(`${projectBase(id)}/__gallery/folder/tree?d
  * first: [{ slug: its file id, title: its name, folder: the folder's name, dir: the folder it is in there, "" at the top }], at most
  * DOCUMENTS_MOST, LEVELS_MOST levels read in all. Each level read once: its folders' (in their order), then the folder of each
  * page's subpages (its row's `kids`, docs/folders.md "Subpages": the folder of a pair is among the level's folders too, marked
- * `paired`, and read once all the same), so that a subpage is listed once and none is left out. A folder that is not there, or a
- * level that does not read, gives none.
+ * `paired`, and read once all the same), so that a subpage is listed once and none is left out. A level whose documents are not all
+ * registered yet (`coverage.direct` "pending": a folder just added) is asked again every PENDING_STEP ms, PENDING_WAIT ms for the whole
+ * list at most (`wait`: the tests' own), and then taken as it is. A folder that is not there, or a level that does not read, gives none.
  */
-export async function folderDocuments(answer, { read = readLevel } = {}) {
+export async function folderDocuments(answer, { read = readLevel, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   const list = answer.folders.list ?? {};
   const columns = (answer.outline?.groups ?? []).map((group) => group?.folder).filter((id) => typeof id === "string" && Object.hasOwn(list, id));
   const ids = [...new Set([...columns, ...Object.keys(list)])];
   const mine = answer.folders.unified?.default?.id ?? null;
   const found = [];
   let levels = 0;
+  let waited = 0;
   for (const id of ids) {
     const facts = { ...list[id], ...(id === mine ? { name: t("我的文档") } : {}) };
     if (facts.there === false) continue;
@@ -135,10 +141,15 @@ export async function folderDocuments(answer, { read = readLevel } = {}) {
     while (queue.length && levels < LEVELS_MOST && found.length < DOCUMENTS_MOST) {
       const dir = queue.shift();
       levels++;
-      const level = await read(id, dir);
+      let level = await read(id, dir);
+      while (level?.ok && level.coverage?.direct === "pending" && waited < PENDING_WAIT) {
+        waited += PENDING_STEP;
+        await wait(PENDING_STEP);
+        level = (await read(id, dir)) ?? level;
+      }
       if (!level?.ok) continue;
       for (const doc of level.documents ?? []) {
-        if (READ_FORMATS.has(doc.format) && found.length < DOCUMENTS_MOST) found.push({ slug: doc.id, title: shownName(doc.name) || doc.id, folder: facts.name || id, dir });
+        if (doc.id && READ_FORMATS.has(doc.format) && found.length < DOCUMENTS_MOST) found.push({ slug: doc.id, title: shownName(doc.name) || doc.id, folder: facts.name || id, dir });
       }
       for (const folder of level.folders ?? []) later(folder.path);
       for (const doc of level.documents ?? []) later(doc.kids?.dir);

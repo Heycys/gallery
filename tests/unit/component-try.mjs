@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away as the process ends: a server stopped a moment ago may still hold files.db)
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -6,6 +6,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { keyOf, pairsOf } from "../../src/cli/component.mjs";
@@ -77,7 +78,7 @@ const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
 // The commands below run in a Gallery of the test's own (no workspace named, --workspace retired): the documents Gallery
 // documents of one folder (one .html each, by their paths), the blocks in the asset folder (the workspace's place, as
 // tests/unit/component-command.mjs puts them), the pictures under qa/ of the data folder.
-const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "gallery-component-try-")));
+const root = removedAtExit(fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "gallery-component-try-"))));
 const previousData = process.env.GALLERY_DATA_DIR;
 const previousAssets = process.env.GALLERY_ASSETS_DIR;
 process.env.GALLERY_DATA_DIR = path.join(root, "data");
@@ -719,10 +720,7 @@ try {
     const fileIdOf = (slug) => {
       const shards = path.join(process.env.GALLERY_DATA_DIR, "folders");
       for (const shard of fs.readdirSync(shards)) {
-        const record = path.join(shards, shard, "files.json");
-        if (!fs.existsSync(record)) continue; // a folder with no file taken in yet (my documents)
-        const { files } = JSON.parse(fs.readFileSync(record, "utf8"));
-        const found = Object.entries(files).find(([, record]) => record.relativePath === `${slug}.html`);
+        const found = Object.entries(recordsOnDisk(process.env.GALLERY_DATA_DIR, shard)).find(([, record]) => record.relativePath === `${slug}.html`);
         if (found) return found[0];
       }
       throw new Error(`no record of ${slug}.html among the folders' files`);
@@ -733,7 +731,7 @@ try {
     const unopened = (slug, ...names) => unopenedSaid([{ folder: path.dirname(picture(slug)), files: [picture(slug), ...names.map((name) => picture(slug, name))] }]);
     // No scratch copy left, nor what the edit state keeps of one: a folder of gallery-try- in the system's temporary folder
     // (the copy of the file, assets/ beside it) and what the server kept of it in the data folder (a folder of loose/ and
-    // of archive/; loose/files.json, its record of the files, is none), those there were before the first trial not counted.
+    // of archive/; loose/files.json, the folder that keeps an older Gallery out, is none), those there were before the first trial not counted.
     const leftovers = () => [...fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("gallery-try-")), ...["loose", "archive"].flatMap((name) => (fs.existsSync(path.join(process.env.GALLERY_DATA_DIR, name)) ? fs.readdirSync(path.join(process.env.GALLERY_DATA_DIR, name), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => `${name}/${entry.name}`) : []))];
     const leftBefore = new Set(leftovers());
     const copiesLeft = () => leftovers().filter((each) => !leftBefore.has(each));
@@ -1100,7 +1098,6 @@ try {
     if (before === undefined) delete process.env[name];
     else process.env[name] = before;
   }
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
 console.log(`Checked gallery block try: its command line (the gestures, --then, --steps) and its mistakes said with its usage, a steps file read, the instance it names (one in a slot too), a drag's last move onto its target, what tells two files apart and the lines themselves, two pages' words told apart, the scratch copy made and taken away, when the server has told its pages of a write and taken a package as the disk holds it, the wait for it, what a page says, why an instance shows what it holds, read-only, and what a trial says, cut off or not${findBrowser() ? "; and in a browser, on a scratch copy, doc.html never written and no copy left: a board's drag undone and read back, and kept with --keep, a scorecard's press and key, each one line of its data part, the press right after its package was copied in, check --documents of the scorecard's instances in three documents, a list that refuses a drop writing nothing, a press nothing answers, a selector that finds nothing, a drag onto itself, a habit's words typed through an input method then Enter, words with no Enter writing nothing, an option chosen, one it has not and what is no select, words in its text part, steps of them all in one page, a habit whose write no fresh page reads back, one that writes as the page comes to edit, a step that writes twice and words that write as the field loses the focus, undone write by write, a line shown and never written, a mistake at a later step with --keep, a counter in a slot, a counter's pointerdown, a key on what takes no focus, a covered press, a Ctrl+Z the component keeps, an undo it writes over, a component that draws nothing and throws, one that throws as it mounts, a script that does not parse, a package mended while the trial waits, and with --keep someone else's write during the drag and the server gone after it" : " (no browser: the gestures not made)"}.`);

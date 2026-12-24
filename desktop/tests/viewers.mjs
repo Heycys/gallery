@@ -385,7 +385,7 @@ try {
     // the preload's, which opens files, is never asked (the editor took the drop).
     // The document of the tab shown (a tab left behind keeps its frame): the frame that is on top where its middle is.
     await workbench.evaluate(() => {
-      window.__shownFrame = () => [...document.querySelectorAll("iframe.report-frame")].find((frame) => { const box = frame.getBoundingClientRect(); return box.width > 0 && document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height / 2, 120)) === frame; }) ?? null;
+      window.__shownFrame = () => [...document.querySelectorAll("iframe.report-frame:not([data-warm])")].find((frame) => { const box = frame.getBoundingClientRect(); return box.width > 0 && document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height / 2, 120)) === frame; }) ?? null;
     });
     const dropOnDocument = async (number, kind, source, marker, picture, inserted) => {
       check(await openFromMenu(source), `${number}. a ${kind} was opened`);
@@ -400,7 +400,7 @@ try {
         const paragraph = frame?.contentDocument?.querySelector("main p, body p")?.getBoundingClientRect();
         return box && paragraph ? { x: Math.round(box.left + paragraph.left + Math.min(paragraph.width / 2, 200)), y: Math.round(box.top + paragraph.top + paragraph.height * 0.75) } : null;
       });
-      const under = text && await workbench.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.matches("iframe.report-frame") ?? false, text);
+      const under = text && await workbench.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.matches("iframe.report-frame:not([data-warm])") ?? false, text);
       check(Boolean(text && under), `${number}. the document's frame is there to drop on (${JSON.stringify(text)})`);
       if (!text || !under) return;
       const mark = logText().length;

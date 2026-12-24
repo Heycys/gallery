@@ -82,7 +82,7 @@ import { t } from "../../shared/i18n/index.mjs";
 //               (annotate/); entersAfter: that Enter alone (a Sheet area); resizable: the elements of
 //               it whose edges resize (a selector: resize/ knows how each is dragged, and takes one of
 //               this kind that matches); readerHeight: its height dragged the reader's (reading state:
-//               { now, set, hidden }, a code block's), not a size of its file's; features: the profile's features (src/shared/profiles.mjs) its
+//               { now, set, hidden, whole }, a code block's), not a size of its file's; features: the profile's features (src/shared/profiles.mjs) its
 //               alignment (`align`) and its sizes (`sizes`) are asked by, where they are its own and not every
 //               block's (a table's frame: tableAlign, tableSize); copy:
 //               "itself", copied as itself (as a card is) although no card; clipboard: how an element of
@@ -267,7 +267,10 @@ import { t } from "../../shared/i18n/index.mjs";
 //               empty block that stands for an empty one; menu: [group, place], its place in the "/"
 //               menu (group "basic" or "advanced"), which the block menu's 在下方新建 shows too; corner: the
 //               type in whose cell of a type grid it sits, as a gray corner, when the grid has both
-//               (type-grid.mjs); preload: true, it needs something on the page as soon as a type grid
+//               (type-grid.mjs); placedAs: the type whose place it takes in the reader's order of those icons, the two never on
+//               one page (page/type-order.mjs: a vault's 提示块, where every other page's is); handle: false, a block's handle never
+//               offers it, neither in the grid of its menu nor in 在下方新建 (page/block-menu/: 标题 5, 标题 6), what else makes
+//               one ("/", its Markdown, the format bar) as ever; preload: true, it needs something on the page as soon as a type grid
 //               offers it, and before a block with text is turned into it, which its page object's
 //               `preload` brings; onSplit(whole, tail): what the part split off a container of the type
 //               keeps of the whole (core.mjs newTail); follows(block, from): what a block of the type split off another
@@ -300,10 +303,13 @@ import { t } from "../../shared/i18n/index.mjs";
 //   reading     its blocks whose reading state the page keeps in this browser (page/view-state.mjs, 0.5.2: a
 //               code block's folds, wrapping and height, a disclosure's open, a callout's fold), a list of
 //               { match, says(element), file(element), own(element), apply(element, state), note?(element),
-//               attributes?, toggles? }: match a selector; says what its key is made of where it has no
+//               attributes?, toggles?, carry? }: match a selector; says what its key is made of where it has no
 //               block id; file what its file says of each part; own the reader's where it is not the
 //               file's, or null; apply what is kept drawn; note its file's state marked as it first
-//               shows; attributes those a change of it is seen by; toggles seen by its toggle event
+//               shows; attributes those a change of it is seen by; toggles seen by its toggle event;
+//               carry what of the reader's look, of this opening alone, a block someone else's write
+//               puts in place of one takes ({ take(element) (or null), fits(taken, element) (how well
+//               one put in takes its place, -1 never), give(element, taken) })
 //   entry       a chip in the text that opens something of it (a link to a detail card): { at, removed },
 //               at a selector, removed what the page says when Backspace or Delete beside it took it
 //               away whole (typing/code-edges.mjs), edged as inline code is
@@ -423,8 +429,8 @@ import { t } from "../../shared/i18n/index.mjs";
 // What the rest of the editor asks of a component that does something of its own where every block
 // does something: click(event), as `press`; key(event), a key on what is its own, asked of the
 // component of what it came down on before any text block is looked for, true when it was its own
-// (a tab's F2); undoHere(node), whether Ctrl+Z with the focus on a node of it is the page's (a tab,
-// where no text block hears it); field, a text field of it that is no text block of the page's
+// (a tab's F2); undoHere(node), whether Ctrl+Z with the focus on a node of it is the page's (a tab, a button of a
+// code block's bar, where no text block hears it); field, a text field of it that is no text block of the page's
 // being edited (a tab's name), before which the block tools stand back; typed(host) and afterText(host),
 // what was typed in a text block of it and what a step of its text undone or redone asks of it;
 // type(host, text), text put in a text block of it that takes it as it is (`textFilters`: pasted, a
@@ -637,6 +643,9 @@ for (const [type, spec] of Object.entries(BLOCK_TYPES)) {
 /** The types a text block can be turned into, in menu order. */
 export const TURN_INTO = inOrder((spec) => spec.turn);
 
+/** The types a block's handle never offers (`handle: false`): page/block-menu/. */
+export const OFF_HANDLE = new Set(Object.entries(BLOCK_TYPES).filter(([, spec]) => spec.handle === false).map(([type]) => type));
+
 /** The types made as an empty block standing for an empty one: no text is carried into them. */
 export const FRESH = inOrder((spec) => spec.fresh);
 
@@ -753,7 +762,7 @@ export const ownerOf = (element) => oneBlockOf(element) ?? HOST_COMPONENT[elemen
 export const ENTRIES = COMPONENTS.map((component) => component.entry).filter(Boolean);
 
 // The blocks whose reading state the page keeps in this browser (0.5.2, page/view-state.mjs; docs/editor.md "Reading state"): each
-// component's `reading`, { match, says, file, own, apply, note?, attributes?, toggles? } (a code block's folds, wrapping and height,
+// component's `reading`, { match, says, file, own, apply, note?, attributes?, toggles?, carry? } (a code block's folds, wrapping and height,
 // a disclosure's open, an Obsidian callout's fold).
 export const READING = COMPONENTS.flatMap((component) => component.reading ?? []);
 
@@ -1008,7 +1017,7 @@ export const ENTERS_AFTER = new Set([...BESIDE, ...flagged("entersAfter")]);
 /** The unit kinds whose edges resize (`resizable`: resize/). */
 export const RESIZABLE = flagged("resizable");
 
-/** The unit kinds whose height dragged is the reader's, not a size of the file's (`readerHeight`: { now, set, hidden }; resize/). */
+/** The unit kinds whose height dragged is the reader's, not a size of the file's (`readerHeight`: { now, set, hidden, whole: the height that shows all of it }; resize/). */
 export const READER_HEIGHTS = Object.fromEntries(Object.entries(UNITS).filter(([, unit]) => unit.readerHeight).map(([kind, unit]) => [kind, unit.readerHeight]));
 
 /** The elements those edges may belong to: their `resizable` selectors, as one. */

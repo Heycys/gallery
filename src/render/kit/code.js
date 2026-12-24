@@ -2,10 +2,11 @@ import { createHighlighterCoreSync, createCssVariablesTheme } from 'shiki/core';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 import { FOLD_ARROW } from '../../shared/code-folds.mjs';
 import { LINE_START, lineStart } from '../../shared/code-lines.mjs';
-import { VIEW_FOLD, VIEW_LINES, VIEW_WRAP, codeFoldedNow, codeLinesNow, codeTitled, codeWrapsNow, setCodeView } from '../../shared/code-view.mjs';
+import { FOLDED, VIEW_FOLD, VIEW_LINES, VIEW_WRAP, codeFoldedNow, codeLinesNow, codeTitled, codeWrapsNow, setCodeView } from '../../shared/code-view.mjs';
 import { ZWSP } from '../../shared/inline-spacing.mjs';
 import { LANGUAGES, languageId, visualLanguage } from '../../shared/code-languages.mjs';
 import { NAMES_CODE, autoLanguage as languageLooked, grammarOf as grammarName, grammarsFor, optionsLanguage } from '../../shared/code-grammars.mjs';
+import { watchBar } from './code-bar.js';
 import { foldRegions, foldedLines, foldedValue, hiddenLines } from './code-folds.js';
 import { validateDiff } from './diff-options.js';
 import { createVisuals } from './visual.js';
@@ -136,7 +137,7 @@ function DiffStats(target, {additions = 0, deletions = 0} = {}) {
 // ---------- code blocks ----------
 // A code block (div.doc-code): its title (.doc-code-title), then its code (a pre), on a soft
 // panel. The kit draws the header around the title: a fold arrow before it, and after
-// it a toolbar shown while the pointer is over the block (its language, copy, wrap). The arrow and the
+// it a toolbar shown while the pointer is over the block (its language, wrap, copy). The arrow and the
 // wrap button switch the block's classes (doc-code--folded; doc-code--nowrap, its long lines
 // scrolled, which wrap unless it has it); the preview editor does that itself, as an edit, and its
 // language label opens a menu of languages there (src/editor/components/code/page.mjs). A line that
@@ -153,7 +154,6 @@ function DiffStats(target, {additions = 0, deletions = 0} = {}) {
 // they change (the editor draws the header again as the reader types). A block numbered from 1 by
 // default shows none: its numbers are its own.
 
-const FOLDED = 'doc-code--folded';
 const NOWRAP = 'doc-code--nowrap';
 const FOLDED_LINES = 'data-folded-lines';
 const NAMES = Object.fromEntries(LANGUAGES.map(({id, name}) => [id, name]));
@@ -204,12 +204,11 @@ function grammarsUsed(root) {
   }
   return grammarsFor(languages);
 }
-/** What a language is called in the header (plain text, a visual block, a ChatGPT card kept as it came in the page's language: words.js). */
+/** What a language is called in the header (plain text in the page's language: words.js; a visual block's, whose code is HTML, HTML). */
 function languageName(language) {
   const id = languageId(language);
   if (!id || id === 'text') return say('plain-text');
-  if (visualLanguage(id)) return say('visual-block');
-  if (id === 'gallery-card') return say('gallery-card');
+  if (visualLanguage(id)) return NAMES.html;
   return NAMES[id] ?? id.toUpperCase();
 }
 // A code block's code as text: what copying takes (no line numbers, nothing of the editor's).
@@ -222,7 +221,7 @@ function codeText(block) {
 }
 
 // The page's visual blocks (可视化块, 0.5.2: visual.js): drawn as the kit mounts them and as a block is drawn again.
-const visuals = createVisuals({codeText});
+const visuals = createVisuals({codeText, languageOf});
 
 // Text copied the old way, where the page has no clipboard to write to (navigator.clipboard is there only
 // on a secure page): a hidden field holding it, selected and copied, then gone; the focus back where it was.
@@ -258,9 +257,9 @@ function button(className, label, icon) {
 
 /**
  * The header around a code block's (or a diff's) title: the fold arrow before it, the toolbar after
- * it (the language, or a diff's counts; the wrap button for a code block; the copy button), made once
- * and brought up to date (the language follows data-language). The editor calls it for the blocks it
- * makes.
+ * it (the language, or a diff's counts; the wrap button for a code block; the copy button last, a visual block's switch
+ * before it, so that the two stand where they are whichever look the block has: visual.js), made once and brought up to
+ * date (the language follows data-language). The editor calls it for the blocks it makes.
  */
 function decorate(block) {
   const title = titleOf(block);
@@ -320,7 +319,7 @@ function decorate(block) {
         copy.setAttribute('aria-label', say('copy-code'));
       }, 1500);
     });
-    bar.append(label, line, copy);
+    bar.append(label, line);
     if (!diff) {
       const wrap = button('doc-code-wrap', '', ICONS.wrap);
       wrap.addEventListener('click', () => {
@@ -329,7 +328,9 @@ function decorate(block) {
         decorate(block);
       });
       bar.append(wrap);
+      watchBar(block); // over its code, it keeps clear of the scrollbar (code-bar.js)
     }
+    bar.append(copy);
     tools.append(bar);
     (title ?? fold).after(tools);
   }
@@ -349,9 +350,6 @@ function decorate(block) {
       wrap.setAttribute('aria-label', says);
       wrap.setAttribute('aria-pressed', String(wraps));
     }
-    // A visual block's </> says what it does now; a block of another language now draws nothing (visual.js).
-    if (block.querySelector(':scope > .doc-visual') && !visualLanguage(block.dataset.language)) visuals.forget(block);
-    else visuals.button(block);
   }
   return block;
 }
@@ -476,7 +474,7 @@ function color(code) {
 }
 function colorAll() {
   for (const code of [...waiting]) color(code);
-  visuals.drawAll(); // and every visual block still waiting for its drawing (visual.js)
+  visuals.drawAll(); // and every card still waiting for its drawing (visual.js)
 }
 globalThis.addEventListener?.('beforeprint', colorAll);
 
@@ -525,20 +523,22 @@ function foldLines(block) {
 // changes, their lines folded again (fold) when their folded lines do; its language menu lists the
 // languages, and its open code folds as the kit's (src/editor/components/code/page.mjs).
 // A visual block (visual.js) is drawn with them; the editor draws one again with the code it has (visual(block, text)) as it is
-// typed in, and gives the page's way to its pictures of a path (visualImages).
+// typed in, switches its look (look) and gives the page's way to its pictures of a path (visualImages).
 globalThis.DocCode = Object.freeze({
   drawLines, decorate, fold:foldLines, languageOf, autoLanguage, languageName, languages:LANGUAGES,
   draw(block) {
     highlight(block);
     visuals.draw(block);
   },
-  // A visual block drawn now from its code (`source`, else its pre's): { dropped, limited }, or null for a block that is none (what it drew taken away).
+  // A block as its code (`source`, else its pre's) says now: its card drawn, or its code with the switch to its card: { look, dropped, limited }; null for code that draws nothing.
   visual:(block, source) => visuals.draw(block, source),
-  // Whether a block is a visual block (its code: `source`, else its pre's).
-  isVisual:(block, source) => visuals.isVisual(block, source),
+  // Its other look, or the one named ("card", "source"), where it stands: the look it has now, or null for code that draws nothing.
+  look:(block, look, source) => visuals.show(block, look, source),
+  // The looks of a page's blocks put on a copy of it: called with both as the copy is made, what it returns once the copy is cleaned (ui.js).
+  copyLooks:visuals.copyLooks,
   // The page's way to a visual block's picture of a path: resolve(src) its address, or null (its alt); null for the kit's own.
   visualImages:(resolve) => visuals.images(resolve),
-  // Every code block the page drew in plain text colored now (colorLater), every visual block drawn.
+  // Every code block the page drew in plain text colored now (colorLater), every card drawn.
   colorAll,
   // The grammars a page's code is colored with (grammarsUsed): what the reader's export of the view carries.
   grammarsUsed,

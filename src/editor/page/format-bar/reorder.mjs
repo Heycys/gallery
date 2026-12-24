@@ -1,7 +1,7 @@
 import { BAR_PLACES, moved } from "./order.mjs";
-import { cancelOnEscape, endsGesture, gestureLock } from "../gesture.mjs";
-import { hideTooltip } from "../tooltip.mjs";
-import { addStyle, element, still } from "../ui.mjs";
+import { gestureLock } from "../gesture.mjs";
+import { EASE, LIFTED, NEAR, PLACE, SLIDE, createGlide, createLift, settle } from "../lift.mjs";
+import { addStyle, element } from "../ui.mjs";
 
 // Dragging the format bar's buttons into another place (docs/editor.md "The format bar's order"; the user's 2026-12-16: 按住按钮
 // 然后拖动排序…能采用挤压移动的那动画效果更好，支持把更多的拖出来，或外面的拖进更多选项卡里面). A button of the bar or a row of its 更多,
@@ -19,31 +19,25 @@ import { addStyle, element, still } from "../ui.mjs";
 // the page hidden give it up and each slides back. A press with no move is a click as before; the click a drag ends with
 // does nothing.
 // Where the reader asks for reduced motion nothing slides: the places change at once, the ghost still follows the pointer.
+// The press that becomes a drag, the slide, the ghost's settling and its look are lift.mjs's, the icons of the types'
+// (type-grid.mjs) too; what is here is where a button lands: the bar, 更多 and its list.
 
-const DRAG_PAST = 4; // px the pointer moves pressed before a button is lifted (a Sheet's tab's, a database's view tab's)
 const MORE_DELAY = 150; // held over 更多 this long, its list opens (resting on it opens it as long)
-/** ms each place slides in (a 选项卡 block's tabs, the workbench's tabs: transform .18s), and how: the card's change of rows too (bar.mjs). */
-export const SLIDE = 180;
-export const EASE = "cubic-bezier(.2, 0, 0, 1)";
-const NEAR = 16; // px round the bar within which the ghost still is over it
 const CELL = { width: 32, height: 28, gap: 4 }; // a place of the bar (bar.mjs .ge-tool, .ge-format-row)
 const ROW = 28; // a row of 更多 (bar.mjs .ge-more-item)
 
 const STYLE = `
   ${gestureLock("data-ge-bar-drag", { cursor: "grabbing", select: true, holder: ".ge-format" })}
-  /* The copy that follows the pointer: lifted on a card's fill and shadow, a button's shape over the bar, a row's over 更多. */
-  .ge-format-ghost { position: absolute; left: 0; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 28px; border-radius: var(--ge-r-ctl); background: var(--ge-bg); box-shadow: var(--ge-shadow-card); color: var(--ge-ico); white-space: nowrap; pointer-events: none; will-change: transform; }
+  /* The copy that follows the pointer (lift.mjs LIFTED): a button's shape over the bar, a row's over 更多. */
+  .ge-format-ghost { position: absolute; z-index: 3; display: flex; align-items: center; gap: 8px; height: 28px; white-space: nowrap; }
   .ge-format-ghost[data-shape="tile"] { width: 32px; justify-content: center; padding: 6px; }
   .ge-format-ghost[data-shape="tile"] > span:not(.ge-ink-sample) { display: none; }
   .ge-format-ghost[data-shape="row"] { min-width: 120px; padding: 0 14px 0 7px; border-radius: var(--ge-r-row); color: var(--ge-tx); }
-  /* Too far from the bar and its list to land: let go there, it goes back. */
-  .ge-format-ghost { transition: opacity .12s ease-out; }
-  .ge-format-ghost[data-away] { opacity: .45; }
   .ge-format-ghost svg { display: block; width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; color: var(--ge-ico); }
   .ge-format-ghost svg .ge-heavy { stroke-width: 1.7; }
   /* Where it would land: an empty place, faintly filled. */
-  .ge-format :is(.ge-tool, .ge-more-item)[data-ge-place] { background: var(--ge-hover-row); }
-  .ge-format :is(.ge-tool, .ge-more-item)[data-ge-place] > * { visibility: hidden; }
+  .ge-format :is(.ge-tool, .ge-more-item)[${PLACE}] { background: var(--ge-hover-row); }
+  .ge-format :is(.ge-tool, .ge-more-item)[${PLACE}] > * { visibility: hidden; }
   /* 更多 while what is dragged would go into it, its list not open yet. */
   .ge-format .ge-tool[data-ge-into] { background: var(--ge-hover); }
 `;
@@ -62,40 +56,9 @@ const STYLE = `
  */
 export function createReorder(host) {
   addStyle(STYLE);
-  let press = null; // { id, part, node, x, y, pointer }
   let drag = null; // { id, origin, target, zone, ghost, offset: the pointer from the icon's middle, timer, pushed }
-  let swallow = false; // the click a drag ends with
-
-  host.root.addEventListener("click", (event) => {
-    if (!swallow) return;
-    swallow = false;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, true);
-  cancelOnEscape({ active: () => Boolean(drag), cancel: () => end(false) });
-  endsGesture({ active: () => Boolean(drag), cancel: () => end(false), owns: (event) => event.target === host.root });
-
-  function onMove(event) {
-    if (!press || event.pointerId !== press.pointer) return;
-    if (drag) return follow(event.clientX, event.clientY);
-    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= DRAG_PAST) return;
-    lift(event);
-  }
-  function onUp(event) {
-    if (!press || event.pointerId !== press.pointer) return;
-    const dragged = Boolean(drag);
-    if (dragged) {
-      swallow = true;
-      setTimeout(() => { swallow = false; }, 0); // a click it ends with comes before this
-      end(true);
-    }
-    letGo();
-  }
-  function letGo() {
-    press = null;
-    removeEventListener("pointermove", onMove, true);
-    removeEventListener("pointerup", onUp, true);
-  }
+  let settling = null; // a ghost settling into its place: what puts it there at once
+  const lifts = createLift({ attribute: "data-ge-bar-drag", lift, follow, end });
 
   // The icon's middle in a node: a button's middle, a row's icon at its start (7px in, 20px wide).
   const iconOf = (node) => {
@@ -103,26 +66,21 @@ export function createReorder(host) {
     return node.classList.contains("ge-more-item") ? { x: rect.left + 17, y: rect.top + rect.height / 2 } : { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   };
 
-  // The press becomes a drag: the pointer held by the bar, the ghost where the button stands, its place empty.
-  function lift(event) {
-    const { id, part, node } = press;
+  // The press becomes a drag: the ghost where the button stands, its place empty.
+  function lift({ id, part, node }, point) {
     host.lifting();
-    hideTooltip();
     const icon = iconOf(node);
     const origin = host.shown();
     // The ghost held where the button was pressed (not where the pointer has gone since): the point grabbed stays under the pointer.
     const home = { part, at: origin[part].indexOf(id) };
-    drag = { id, origin, home, target: home, zone: part === "more" ? "rows" : "bar", refused: false, offset: { x: press.x - icon.x, y: press.y - icon.y }, timer: 0, ghost: ghostOf(node) };
-    try { host.root.setPointerCapture(event.pointerId); } catch {}
-    document.documentElement.setAttribute("data-ge-bar-drag", "");
+    drag = { id, origin, home, target: home, zone: part === "more" ? "rows" : "bar", refused: false, offset: { x: point.x - icon.x, y: point.y - icon.y }, timer: 0, ghost: ghostOf(node) };
     host.root.append(drag.ghost);
     slide(() => host.lay(drag.origin, { id, part }));
-    follow(event.clientX, event.clientY);
   }
 
   // The ghost: the button's icon (the "A" of the colors as it shows now) and its name, a button's shape or a row's.
   function ghostOf(node) {
-    const ghost = element("div", { class: "ge-format-ghost", "aria-hidden": "true", "data-shape": "tile" });
+    const ghost = element("div", { class: `${LIFTED} ge-format-ghost`, "aria-hidden": "true", "data-shape": "tile" });
     const icon = node.querySelector(":scope > svg, :scope > .ge-ink-sample");
     if (icon) ghost.append(icon.cloneNode(true));
     // Blue while what it stands for is on, as the button shows it (bar.mjs draws it: the button's look is the bar's).
@@ -208,116 +166,68 @@ export function createReorder(host) {
 
   // Let go (`keep`) or given up: the order kept, or the one before; the ghost settles into its place, each slides there.
   function end(keep) {
-    if (!drag) return;
     const { id, origin, target, ghost, timer, point, refused } = drag;
     clearTimeout(timer);
     drag = null;
-    document.documentElement.removeAttribute("data-ge-bar-drag");
     host.moreTile().removeAttribute("data-ge-into");
     const order = keep ? moved(origin, id, target) : origin;
     const part = order.bar.includes(id) ? "bar" : "more";
     slide(() => host.lay(order, { id, part }));
-    const place = host.nodes().find((node) => node.hasAttribute("data-ge-place"));
-    let over = false;
-    const finish = () => {
-      if (over) return;
-      over = true;
-      settling = null;
-      ghost.remove();
-      host.done(keep ? order : null, point, { dragged: id, refused: keep && refused });
-    };
-    settling = finish;
+    const place = host.nodes().find((node) => node.hasAttribute(PLACE));
     const root = host.root.getBoundingClientRect();
     // Into 更多 with its list closed: the ghost goes into 更多's button, smaller and fading; else into its place, the place's shape.
     const closed = part === "more" && !host.listOpen();
-    if (still() || (!closed && !place?.getClientRects().length)) return finish();
-    let frames;
+    let frames = null;
     if (closed) {
       const more = host.moreTile().getBoundingClientRect();
       frames = [{ transform: ghost.style.transform, opacity: 1 }, { transform: `translate(${Math.round(more.left - root.left)}px, ${Math.round(more.top - root.top)}px) scale(.6)`, opacity: 0 }];
-    } else {
+    } else if (place?.getClientRects().length) {
       const rect = place.getBoundingClientRect();
       ghost.dataset.shape = part === "more" ? "row" : "tile";
       if (part === "more") ghost.style.minWidth = `${rect.width}px`;
       frames = [{ transform: ghost.style.transform }, { transform: `translate(${Math.round(rect.left - root.left)}px, ${Math.round(rect.top - root.top)}px)` }];
     }
-    const animation = ghost.animate?.(frames, { duration: SLIDE, easing: EASE, fill: "forwards" });
-    if (!animation) return finish();
-    animation.onfinish = finish;
-    setTimeout(finish, SLIDE + 200); // a page hidden meanwhile runs no animation
+    settling = settle(ghost, frames, () => {
+      settling = null;
+      host.done(keep ? order : null, point, { dragged: id, refused: keep && refused });
+    });
   }
-  let settling = null; // a ghost settling into its place: what puts it there at once
 
-  // `change` lays the bar out again; each button and row slides from where it stood to where it is now (from where its
-  // other self stood, one gone over from the bar to 更多 or back: from 更多's button into the bar, a row fading in).
-  function slide(change) {
-    // 更多 too: it moves as the bar gains a row or loses one; and what stands below 更多's rows (its line, its last words), which
-    // a row come into the list or gone moves (the user's 2026-12-18 拖拽可自定义位置 stands there while a button is dragged).
-    const tail = () => (host.tail?.() ?? []).filter((node) => node.isConnected && node.getClientRects().length > 0);
-    const nodes = [...host.nodes(), host.moreTile(), ...tail()];
-    const first = new Map(nodes.map((node) => [node, node.getBoundingClientRect()]));
-    const firstOf = new Map(nodes.map((node) => [node.dataset.tool, node]));
-    change();
-    if (still()) return;
-    const now = [...host.nodes(), host.moreTile(), ...tail()];
-    for (const node of now) {
-      node.style.transition = "none";
-      node.style.transform = "";
-      node.style.opacity = "";
-    }
-    const more = host.moreTile().getBoundingClientRect();
-    const moves = [];
-    for (const node of now) {
-      if (node.hasAttribute("data-ge-place") || !node.getClientRects().length) continue;
-      const last = node.getBoundingClientRect();
-      const was = first.get(node);
-      if (was) {
-        const [dx, dy] = [was.left - last.left, was.top - last.top];
-        if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) moves.push([node, `translate(${dx}px, ${dy}px)`, null]);
-        continue;
+  // What the bar shows: its buttons and rows in place, 更多 too (it moves as the bar gains a row or loses one), and what stands
+  // below 更多's rows (its line, its last words), which a row come into the list or gone moves (the user's 2026-12-18
+  // 拖拽可自定义位置 stands there while a button is dragged).
+  const tail = () => (host.tail?.() ?? []).filter((node) => node.isConnected && node.getClientRects().length > 0);
+  // `change` lays the bar out again; each button and row slides from where it stood to where it is now, one gone over from the
+  // bar to 更多 or back from where its other self stood: from 更多's button into the bar, a row fading in.
+  const slide = createGlide({
+    nodes: () => [...host.nodes(), host.moreTile(), ...tail()],
+    others({ before, now, first }) {
+      const more = host.moreTile().getBoundingClientRect();
+      const firstOf = new Map(before.map((node) => [node.dataset.tool, node]));
+      const moves = [];
+      for (const node of now) {
+        if (first.has(node) || !node.dataset.tool || node.hasAttribute(PLACE) || !node.getClientRects().length) continue; // (below 更多's rows, not there before: where it is at once)
+        const other = firstOf.get(node.dataset.tool);
+        if (!other || other.hasAttribute(PLACE)) continue;
+        const last = node.getBoundingClientRect();
+        if (node.classList.contains("ge-tool")) moves.push([node, `translate(${more.left - last.left}px, ${more.top - last.top}px) scale(.6)`, "0"]); // out of 更多
+        else moves.push([node, "translateY(-6px)", "0"]); // a row come from the bar
       }
-      if (!node.dataset.tool) continue; // below 更多's rows, not there before: where it is at once
-      const other = firstOf.get(node.dataset.tool);
-      if (!other || other.hasAttribute("data-ge-place")) continue;
-      if (node.classList.contains("ge-tool")) moves.push([node, `translate(${more.left - last.left}px, ${more.top - last.top}px) scale(.6)`, "0"]); // out of 更多
-      else moves.push([node, "translateY(-6px)", "0"]); // a row come from the bar
-    }
-    // The buttons that went from the bar into 更多 (pushed, or dragged out of a full bar's neighbour): into 更多's button.
-    for (const node of nodes) {
-      if (now.includes(node) || !node.classList.contains("ge-tool") || !first.get(node)) continue;
-      const counterpart = now.find((each) => each.dataset.tool === node.dataset.tool);
-      if (!counterpart || counterpart.hasAttribute("data-ge-place")) continue;
-      flyInto(node, first.get(node), more);
-    }
-    if (moves.length === 0) return;
-    for (const [node, from, opacity] of moves) {
-      node.style.transform = from;
-      if (opacity !== null) node.style.opacity = opacity;
-    }
-    void host.root.offsetWidth;
-    for (const [node, , opacity] of moves) {
-      node.style.transition = `transform ${SLIDE}ms ${EASE}${opacity !== null ? `, opacity ${SLIDE}ms ${EASE}` : ""}`;
-      node.style.transform = "";
-      if (opacity !== null) node.style.opacity = "";
-    }
-    const run = ++slides;
-    setTimeout(() => {
-      if (run !== slides) return;
-      for (const node of [...host.nodes(), host.moreTile(), ...(host.tail?.() ?? [])]) {
-        node.style.removeProperty("transition");
-        node.style.removeProperty("transform");
-        node.style.removeProperty("opacity");
-        if (node.getAttribute("style") === "") node.removeAttribute("style");
+      // The buttons that went from the bar into 更多 (pushed, or dragged out of a full bar's neighbour): into 更多's button.
+      for (const node of before) {
+        if (now.includes(node) || !node.classList.contains("ge-tool")) continue;
+        const counterpart = now.find((each) => each.dataset.tool === node.dataset.tool);
+        if (counterpart && !counterpart.hasAttribute(PLACE)) flyInto(node, first.get(node), more);
       }
-    }, SLIDE + 40);
-  }
-  let slides = 0;
+      return moves;
+    },
+  });
 
   // A button gone from the bar into 更多: a picture of it where it stood goes into 更多's button, smaller and fading.
   function flyInto(node, from, more) {
     const root = host.root.getBoundingClientRect();
     const copy = node.cloneNode(true);
-    copy.removeAttribute("data-ge-place");
+    copy.removeAttribute(PLACE);
     copy.setAttribute("aria-hidden", "true");
     copy.inert = true;
     copy.style.cssText = `position: absolute; left: 0; top: 0; z-index: 2; margin: 0; pointer-events: none; transform: translate(${from.left - root.left}px, ${from.top - root.top}px)`;
@@ -333,17 +243,11 @@ export function createReorder(host) {
     press(event, item) {
       if (event.button !== 0 || drag) return;
       settling?.();
-      letGo();
-      press = { ...item, x: event.clientX, y: event.clientY, pointer: event.pointerId };
-      addEventListener("pointermove", onMove, true);
-      addEventListener("pointerup", onUp, true);
+      lifts.press(event, item, host.root);
     },
     get active() { return Boolean(drag); },
     slide,
     /** Give a drag up at once (the bar hidden). */
-    cancel() {
-      if (drag) end(false);
-      letGo();
-    },
+    cancel: lifts.cancel,
   };
 }

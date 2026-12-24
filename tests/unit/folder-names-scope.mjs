@@ -45,6 +45,7 @@ try {
     await fs.mkdir(B, { recursive: true });
     const names = Array.from({ length: 6001 }, (_, index) => `file${String(index).padStart(5, "0")}.py`);
     for (let from = 0; from < names.length; from += 250) await Promise.all(names.slice(from, from + 250).map((name) => fs.writeFile(path.join(B, name), "x = 1\n")));
+    await at.runtime.noticed(["B"]); // (its watcher's news: 0.5.4, the names are the folder's own reads')
     for (const name of ["file00008.py", "file06000.py"]) {
       const started = performance.now();
       const answer = await asked(at, name, { all: true });

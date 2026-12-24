@@ -245,7 +245,7 @@ export function createDocumentApi({ token, files, library, runtimeOf, data, list
     }
     // 临时文件: the files opened by themselves its list names (a preview grant's picture or PDF is no document), present.
     if (asked === null) {
-      for (const { id } of readRecent({ data }).recent) {
+      for (const { id } of readRecent({ data, loose: () => files.records(null) }).recent) {
         const record = /^[a-z2-7]{26}$/.test(id) ? files.get(id) : null;
         if (record && record.folderId === null && present(record)) items.push({ project: folderProjectId(id), fileId: id, path: path.basename(record.relativePath), format: record.format ?? null, folderId: null });
       }

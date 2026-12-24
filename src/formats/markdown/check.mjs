@@ -4,9 +4,9 @@ import { frontMatterOf } from "./properties.mjs";
 import { MARKDOWN_DEEPEST } from "./deep.mjs";
 import { delimiterCan } from "./escape.mjs";
 import { hashText } from "./parse.mjs";
-import { languageId } from "../../shared/code-languages.mjs";
+import { CARD_LANGUAGE, languageId, visualLanguage } from "../../shared/code-languages.mjs";
 import { unescapeText } from "../../shared/escape.mjs";
-import { cardRegions } from "../../shared/visual/cards.mjs";
+import { cardRegions, convertCard } from "../../shared/visual/cards.mjs";
 import { visualReport } from "../../shared/visual/report.mjs";
 import { isVisualSource, VISUAL_LIMITS } from "../../shared/visual/safe.mjs";
 
@@ -22,8 +22,9 @@ import { isVisualSource, VISUAL_LIMITS } from "../../shared/visual/safe.mjs";
 // <strong>); a file of two kinds of line ending; a visual block (0.5.2: a ```gallery fence whose text is empty or starts with
 // "<", drawn by the page: docs/render.md "A visual block's sanitizer") that holds what the page does not show or is past the
 // page's bounds, by the same function the page draws with (src/shared/visual/report.mjs visualReport, never a rule of its
-// own here), a ```gallery-card fence (an AI answer's card nothing converted: the page shows its source) and a card's tags
-// written bare in the text (src/shared/visual/cards.mjs cardRegions: neither Gallery nor GitHub draws them). The
+// own here), a ```gallery-card fence (an AI answer's card kept as it was written: a visual block too where the converter reads
+// it, src/shared/visual/cards.mjs convertCard, as the page draws it) drawn without some of it or that the converter cannot read,
+// and a card's tags written bare in the text (cardRegions: neither Gallery nor GitHub draws them). The
 // links and pictures it names are listed (references) for the caller to look for on the disk (the CLI:
 // src/cli/markdown-check.mjs): this module reads no other file. Pure.
 // A finding: { level ("fail": the file is wrong; "fix": almost surely a mistake; "note": worth knowing), start, end
@@ -58,7 +59,9 @@ function codeOf(held) {
  * alone, one in a quote or a list, one past the sanitizer's bounds), shown ("source": its source as
  * it is, "preview": a safe preview, "limit": the grey line of a block past the bounds; such a block's), todo (a to-do list, or an item of one), language (a
  * code block's, as the kit names it: `languageId` of its data-language, "gallery" for a ```GALLERY too), visual (a ```gallery fence whose text is
- * empty or starts with "<", which the page draws: a 可视化块), source (its text, for a code block of language gallery), name (as a reader calls it:
+ * empty or starts with "<", or a ```gallery-card one the converter reads, which the page draws: a 可视化块), drawn (what the page draws
+ * of it, null for none), lost (what of a ```gallery-card one's card is not in that: phrases), unread (why the converter cannot read
+ * one's text, or null), name (as a reader calls it:
  * 文本, 标题 2, 列表项, 引用, 提示块, 提示块（note）, Obsidian 标注（tip）, 脚注的定义, HTML 块, HTML 块（只读）, 可视化块…) }.
  */
 export function unitTags(text) {
@@ -79,10 +82,13 @@ export function unitTags(text) {
     const alert = classes.includes("doc-callout") ? attribute(attributes, "data-callout") : null;
     const callout = attribute(attributes, "data-md-callout");
     // A code block of language gallery: a visual block when its text is empty or starts with "<" (what the kit draws,
-    // src/shared/visual/safe.mjs isVisualSource), else the plain code block it stays (another tool's use of the word).
+    // src/shared/visual/safe.mjs isVisualSource), else the plain code block it stays (another tool's use of the word); one of
+    // gallery-card, when the converter reads it.
     const language = classes.includes("doc-code") ? languageId(attribute(attributes, "data-language") ?? "") : null;
-    const source = language === "gallery" ? codeOf(held) : null;
-    const visual = source !== null && isVisualSource(source);
+    const source = visualLanguage(language) ? codeOf(held) : null;
+    const card = source !== null && language === CARD_LANGUAGE ? convertCard(source) : null;
+    const drawn = card ? card.html ?? null : source !== null && isVisualSource(source) ? source : null;
+    const visual = drawn !== null;
     const name = raw ? `${RAW_NAMES[kind] ?? kind}${readOnly ? "（只读）" : ""}`
       : /^h[1-6]$/.test(tag) ? `标题 ${tag[1]}`
         : visual ? "可视化块"
@@ -90,7 +96,7 @@ export function unitTags(text) {
             : callout !== null ? `Obsidian 标注（${callout}）`
               : attribute(attributes, "data-md-footnote") !== null ? "脚注的定义"
                 : own ?? (tag === "ul" && todo ? "待办列表" : tag === "li" && todo ? "待办项" : NAMES[tag] ?? tag);
-    units.set(id, { tag, classes, kind, raw, readOnly, shown: raw ? (held.startsWith("<pre") ? "source" : held.startsWith('<div class="doc-md-limit"') ? "limit" : "preview") : null, todo: todo && (tag === "ul" || tag === "li"), language, visual, source, name });
+    units.set(id, { tag, classes, kind, raw, readOnly, shown: raw ? (held.startsWith("<pre") ? "source" : held.startsWith('<div class="doc-md-limit"') ? "limit" : "preview") : null, todo: todo && (tag === "ul" || tag === "li"), language, visual, drawn, lost: card?.dropped ?? [], unread: card?.failed ?? null, name });
   });
   return units;
 }
@@ -224,21 +230,24 @@ export function markdownFindings(parsed, view) {
 
   // The visual blocks (a ```gallery fence the kit draws), by the page's own sanitizer: what it leaves out (the Agent wrote it and
   // sees none of it gone), a block it draws not at all (past its bounds: the page shows the source and a grey line); and an AI
-  // answer's card as it was pasted before the paste turned it into one: a ```gallery-card fence (the page shows its source) and the
-  // card's tags in the text itself (neither Gallery nor GitHub draws them).
+  // answer's card: a ```gallery-card fence whose card is drawn without some of it (a button's action, a field, an expression's
+  // result), one the converter cannot read (the page shows its code), and the card's tags in the text itself (neither Gallery nor
+  // GitHub draws them). A card is the reader's own paste more often than the Agent's writing: a note, never a fix.
   for (const unit of view.units ?? []) {
     const tag = tags.get(unit.id);
     if (tag?.visual) {
-      const { dropped, limited } = visualReport(tag.source);
+      const { dropped: cleaned, limited } = visualReport(tag.drawn);
+      const dropped = [...new Set([...tag.lost, ...cleaned])];
       if (limited) add("fix", unit.start, unit.end, `可视化块太大（${LIMITED_WHY[limited]}），Gallery 只显示它的源码，不画出来：拆成几块，或者删掉多余的部分`);
+      else if (dropped.length && tag.language === CARD_LANGUAGE) add("note", unit.start, unit.end, `这张卡片里有 Gallery 画不出来的东西：${dropped.join("、")}。其余的照样画成卡片：要画全，把围栏改成 \`\`\`gallery，里面写 HTML；是用户粘进来的就不用改`);
       else if (dropped.length) add("fix", unit.start, unit.end, `可视化块里有 Gallery 不显示的东西：${dropped.join("、")}。页面上画的时候会去掉它们：删掉，或者换成能显示的写法（HTML、CSS、SVG，不写脚本、事件属性、CSS 的 url()、position: fixed）`);
-    } else if (tag?.language === "gallery-card") {
-      add("note", unit.start, unit.end, "这是没转换的 ChatGPT 卡片：Gallery 只显示它的源码；用户在 Gallery 里打开这一块的「…」，选「转换为可视化块」就能画出来（它是用户粘进来的，不用改）");
+    } else if (tag?.unread) {
+      add("note", unit.start, unit.end, `这一块里有 Gallery 认不出的写法（${tag.unread}），页面上显示成代码：要画成卡片，改成 \`\`\`gallery 围栏，里面写 HTML；是用户粘进来的就不用改`);
     }
   }
   if (md.includes("<card")) {
     for (const region of cardRegions(md)) {
-      if (region.kind === "card") add("note", region.start, region.end, "这是 ChatGPT 卡片的写法（<card>…</card>），Gallery 和 GitHub 都画不出来：要画出来，写成 ```gallery 围栏里的 HTML（一次写完整个围栏）；是用户粘进来的就不用改");
+      if (region.kind === "card") add("note", region.start, region.end, "这几行是 AI 回答里卡片的写法（<card>…</card>），Gallery 和 GitHub 都画不出来：要画出来，写成 ```gallery 围栏里的 HTML（一次写完整个围栏）；是用户粘进来的就不用改");
     }
   }
 

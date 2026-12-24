@@ -625,20 +625,29 @@ version then), when the file is not there, or the file kept changing (an Agent w
 command line.`,
 
   update: `Usage: gallery update [--check | --sync-skills] [--npm] [--json]
-Check for and apply a stable Gallery release. With a desktop app, open its update panel.
-With a global npm installation alone, update that package and its installed user skills.
-  --check        Ask the release source now without installing or opening anything.
-  --npm          Target this global npm installation explicitly, even beside the app.
+Bring the Gallery of this computer to one version, the newest stable release: the desktop app (its update panel
+opens, and the user confirms there), the global npm package, and the user's Gallery skills. With both the app
+and the npm package, npm's goes to the app's new version, or to the version the app has when there is no newer
+one, or none could be asked about. What is not installed is not added, and nothing goes to an older version. One part
+that fails does not hold back the others: its line says why, and the command to run by hand.
+  --check        Ask the release source now, and say what is older, without installing or opening anything.
+  --npm          The global npm package alone, even beside the app.
   --sync-skills  Only refresh installed user skills from this package, offline.
-  --json         Print one result including the target, versions and next action.
-Project skills and newer skills are never replaced. Restart the Agent session to read changed skills.`,
+  --json         Print one result: the target, versions and next action, "npm" for the npm package beside the
+                 app, "behind" while the two still differ, and "skills".
+The skills are those in Claude Code's and Codex's homes, in the skills folders of the other tools in the user's home
+(~/.factory/skills, ~/.agents/skills, ...) and where gallery skill install wrote one. A project's skill, one in a git work
+tree (a home folder kept in git too), a link and a newer one are left as they are; the older of them are named with the
+command that updates each. A skill's folder that held files of the user's own is kept whole in Gallery's data folder, old-skills/, and named. Restart the Agent session to read changed skills.
+Exits 0 when all of it was done or there was nothing to do, 1 when a part failed or could not be checked.`,
   doctor: `Usage: gallery doctor [--json]
 Is this machine ready for Gallery: one line each, and the one thing to do first. Run it when a command is
 not found or prints 需要处理：…, and do what its last line says.
 Looks at: Node (22.13 or newer); this Gallery, and whether npm has a newer one (read from the small cache
 gallery --version keeps, never waited for: a stale cache starts the background check, and the next run
-knows); the Gallery skills installed where gallery skill install writes them (Claude Code's and Codex's
-homes, and this folder's .claude/ and .codex/), older or newer than this gallery; whether Gallery's data folder
+knows); the desktop app and the npm package when both are installed at two versions; the Gallery skills installed where
+gallery skill install writes them (Claude Code's and Codex's homes, and this folder's .claude/ and .codex/) and in the
+other tools' skills folders of the user's home, older or newer than this gallery; whether Gallery's data folder
 can be written; 我的文档 (the default folder: there, not made yet, removed from the sidebar by the user, not in it for another
 reason (never registered at this path, or refused at the first start), or a workspace of Gallery 0.4
 to migrate); the variable of Gallery 0.4 that named a workspace, when it is set (no command reads it since 0.5.0); a Chrome or
@@ -648,7 +657,7 @@ Each line starts 好 (nothing to do), 问题 (something to do) or 提示 (worth 
 line is 下一步：, the one thing to do first, by this order: Node, the data folder, 我的文档, the skill, a newer Gallery
 (ask the user first: it changes their machine), the browser; when nothing is a 问题 it says 一切正常。
 It changes nothing (it writes a file into the data folder to know that it can, and takes it away).
---json: one object { "ok": whether nothing is a problem, "version", "data", "checks": [{ "id": "node", "gallery", "skill",
+--json: one object { "ok": whether nothing is a problem, "version", "data", "checks": [{ "id": "node", "gallery", "copies", "skill",
 "data", "documents", "workspace-variable" or "browser"; "status": "ok", "problem" or "note"; "text"; and its own fields }],
 "next": the one thing to do, or null }. Fields are only ever added.
 The other commands say 需要处理：… (运行 gallery doctor) as their last line when a skill installed is older
@@ -667,7 +676,8 @@ The local folders of the sidebar (添加本地文件夹…: a folder of the user
 and the files Gallery shows, edited in Gallery where they are). Only when the user asks.
 add registers the folder at <path> (relative to here, or whole) as the sidebar's 添加本地文件夹… does, after saying
 what its card's preview says: how many Markdown files in how many folders, how many a .gitignore passed over,
-whether it looks like an Obsidian vault. Refused as the card refuses: a disk's root, the user's home folder,
+whether it looks like an Obsidian vault (a folder not counted within a second is added with none of this said).
+Refused as the card refuses: a disk's root, the user's home folder,
 Gallery's data folder, a workspace of Gallery 0.4 (gallery migrate it first), a folder inside an added one or
 holding one (one file would be two folders' to write), nothing there. Nothing is written in the folder: the registry
 and what Gallery keeps of it (ids, history, icons) are in Gallery's data folder (GALLERY_DATA_DIR, else
@@ -814,7 +824,8 @@ with it: SKILL.md, references/, sdk/) where the Agent reads skills:
 for each of them whose folder is there (neither: Claude Code's), or the one --agent names. --project
 writes it into this folder's .claude/skills/gallery (.codex/skills/gallery for Codex) instead, for
 this project alone; --dir <path> writes it into <path> itself, the skill's own folder, for any other agent.
-A Gallery skill there is replaced (nothing done when it holds the same files). An older Gallery's
+A Gallery skill there is replaced (nothing done when it holds the same files; a folder that held files of your own is kept whole in
+Gallery's data folder, old-skills/, and named). An older Gallery's
 skill (the whole tools: package.json and src/, or reports/, its SKILL.md named gallery or
 html-report-studio), there or anywhere in that skills folder, is moved whole into
 Gallery's data folder, old-skills/old-skill-<date>/ (never deleted), its documents with it (an old layout:
@@ -896,7 +907,7 @@ Gallery: documents written as HTML, edited in the browser, exported as one offli
   gallery status [--json]                            what the browser has open and selected, and what is unsaved
   gallery history <file> [--json] [--restore <version>]  a document's earlier versions; restore one
   gallery revert <file>                              take back the Agent's changes since the user last confirmed
-  gallery update [--check] [--npm] [--json]          check or update Gallery and installed user skills
+  gallery update [--check] [--npm] [--json]          update the app, the npm package and installed user skills
   gallery doctor [--json]                            check Node, Gallery, the skill, 我的文档 and the browser
   gallery emoji add <name> <image> | list            your own emoji (自定义表情)
   gallery icon-theme list | import <vsix> | use <theme> | off  file icons of the sidebar and tabs (文件图标)
@@ -919,7 +930,8 @@ Gallery: documents written as HTML, edited in the browser, exported as one offli
 
 ${FILES}
 gallery --version prints the version first, then a line for each installed Gallery skill older than this
-gallery (技能：…) and one when its release cache knows a newer Gallery (新版本：…).
+gallery (技能：…) and one when its release cache knows a newer Gallery, or when the desktop app and the npm
+package are installed at two versions (新版本：…).
 Use gallery update --check to ask now. Background checks never hold up this command.
 GALLERY_NO_UPDATE_CHECK=1 (or CI, NO_UPDATE_NOTIFIER) turns that check off. No other command says them.
 Edit in desktop Chrome, Edge or Safari on macOS. gallery check's pictures need Chrome or Edge. Node 22.13 or newer.`;

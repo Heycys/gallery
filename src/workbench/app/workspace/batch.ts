@@ -9,7 +9,7 @@ import { resumePicking, selectionStore, setTrashPicked, stopPicking, type PickKi
 import { leaveBeside } from '../state/splitNav';
 import { tabsStore } from '../state/tabs';
 import * as api from './api';
-import { acrossAfterLines, acrossUndoSaid, askLinks, askMixed, missedBesidesPages, propsLeftSaid } from './askLinks';
+import { acrossAfterLines, acrossUndoSaid, askLinks, askMixed, linksUnseenSaid, missedBesidesPages, notWholeSaid, propsLeftSaid, unreadSaid, whileReading } from './askLinks';
 import { copyText, folderPathOf, folderWord, followFolderRename, noBinSaid, pageWord, reloadLevels } from './commands';
 import { learnFolderDocs, refreshWorkspace, workspaceStore } from './store';
 import type { FolderEntryDoc } from './types';
@@ -40,7 +40,7 @@ export interface BatchPlace {
    * 不再发那一层整层的新顺序，分页读着的大文件夹也一样）。here 是做完以后真在那一层里的 key（做成了的、本来就在那里的），只挪它们；
    * 没有这一项（「移动到…」、落在文件夹那一行上）照服务器的顺序
    */
-  order?: (here: ReadonlySet<string>) => api.OrderBody | null;
+  order?: (here: ReadonlySet<string>) => api.OrderMove | null;
 }
 
 /** 进度（选择条上显示，SidebarPicks.tsx）：发出以后 600 ms 还没回答才有 */
@@ -74,9 +74,9 @@ export function pickedSet(): BatchSet | null {
   return picks.length ? { column: state.column, picks, picked: true } : null;
 }
 
-/** 侧栏一行自己（单项菜单的「移动到…」「移到回收站」走同一条批量路由，项数为 1：计划 D15） */
+/** 侧栏一行自己（单项菜单的「移动到…」「移到回收站」走同一条批量路由，项数为 1：计划 D15）；还没有文件 id 的文档（没给 doc）按路径 */
 export const onePick = (column: string, kind: PickKind, path: string, doc?: string, kids?: string): BatchSet => ({
-  column, picks: [{ item: kind === 'doc' ? { doc: doc! } : kind === 'dir' ? { dir: path } : { file: path }, kind, path, name: nameOf(path), ...(kids ? { kids } : {}) }],
+  column, picks: [{ item: kind === 'doc' && doc ? { doc } : kind === 'dir' ? { dir: path } : { file: path }, kind, path, name: nameOf(path), ...(kids ? { kids } : {}) }],
 });
 
 /** 复制选中的几项在电脑上的完整路径，一行一个（批量菜单的「复制路径」：交给 Agent 正好用） */
@@ -250,7 +250,7 @@ async function trashRun(set: BatchSet, confirm: boolean) {
   const early = confirm ? [] : set.picks.map(pick => pick.path);
   const earlyMark = hideTrashing(set.column, early);
   let plan: api.BatchPlan;
-  try { plan = await api.folderBatchPlan(set.column, 'trash', set.picks.map(pick => pick.item)); } catch (error) { showTrashing(set.column, early, earlyMark); fail(error); return; }
+  try { plan = await whileReading(api.folderBatchPlan(set.column, 'trash', set.picks.map(pick => pick.item))); } catch (error) { showTrashing(set.column, early, earlyMark); fail(error); return; }
   const own = plan.items.filter(item => !item.covered);
   const live = own.filter(item => item.verdict === 'ok');
   const refused = own.filter(item => item.verdict !== 'ok');
@@ -260,6 +260,10 @@ async function trashRun(set: BatchSet, confirm: boolean) {
     const { impact } = plan;
     const items: string[] = [];
     if (impact.links.count) items.push(t('{0} 篇别的文档链接到它们：{1}', impact.links.count, impact.links.count > impact.links.names.length ? t('{0} 等', impact.links.names.join(t('、'))) : impact.links.names.join(t('、'))));
+    const unread = impact.links.count ? notWholeSaid(impact.links) : impact.links.reading ? t('文件夹还在读取，可能还有文档链接到它们') : null;
+    if (unread) items.push(unread);
+    const inside = unreadSaid(impact.links);
+    if (inside) items.push(inside);
     if (impact.favorites) items.push(t('{0} 项在收藏里：删掉以后那里显示为找不到', impact.favorites));
     for (const collection of impact.collections ?? []) items.push(t('{0} 项在合集「{1}」里：删掉以后那里显示为找不到', collection.count, collection.title || t('未命名合集')));
     const open = openIn(set);
@@ -392,6 +396,8 @@ async function afterTrash(set: BatchSet, plan: api.BatchPlan, ran: api.BatchRan,
 function impactSaid(impact: api.BatchImpact) {
   const parts: string[] = [];
   if (impact.links.count) parts.push(t('有 {0} 篇文档链接到它们（{1}），这些链接会失效', impact.links.count, impact.links.count > impact.links.names.length ? t('{0} 等', impact.links.names.join(t('、'))) : impact.links.names.join(t('、'))));
+  const unread = unreadSaid(impact.links);
+  if (unread) parts.push(unread);
   if (impact.favorites) parts.push(t('{0} 项在收藏里', impact.favorites));
   for (const collection of impact.collections ?? []) parts.push(t('合集「{0}」里有 {1} 个引用显示缺失', collection.title || t('未命名合集'), collection.count));
   return parts.length ? parts.join(t('；')) : null;
@@ -407,7 +413,7 @@ export function movePicks(set: BatchSet, to: BatchPlace) {
 async function moveRun(set: BatchSet, to: string, order?: BatchPlace['order']) {
   const column = set.column;
   let plan: api.BatchPlan;
-  try { plan = await api.folderBatchPlan(column, 'move', set.picks.map(pick => pick.item), to); } catch (error) { fail(error); return; }
+  try { plan = await whileReading(api.folderBatchPlan(column, 'move', set.picks.map(pick => pick.item), to)); } catch (error) { fail(error); return; }
   const where = folderWord(column, to);
   // 移进一页的同名文件夹（「移动到…」里那一行是那一页，S3）：提示说成了那一页的子页面，和那一行悬停的说法一样（sub-tree 的检查）
   const page = pageWord(column, to);
@@ -449,7 +455,7 @@ async function moveRun(set: BatchSet, to: string, order?: BatchPlace['order']) {
   if (ran.ask) return;
   if (set.picked) stopPicking();
   const { done, left, refused } = sorted(ran.results, plan);
-  if (order) await placeDropped(column, to, order, ran.results);
+  if (order) await placeDropped(column, to, order, ran.results, plan);
   followMoves(column, done);
   revealFolderDoc(column, to);
   reloadLevels(column);
@@ -458,7 +464,9 @@ async function moveRun(set: BatchSet, to: string, order?: BatchPlace['order']) {
   const name = (key: string) => items.get(key)?.name ?? '';
   const undo = ran.undo ? () => void undoBatch(column, plan.batch, 'move', items) : null;
   const missed = missedBesidesPages(ran.missed, pages);
-  const props = propsLeftSaid(ran.propsLeft); // 属性里的链接留着没改的（ob-relink，askLinks.ts）
+  // 属性里的链接留着没改的（ob-relink，askLinks.ts）；没读到的（「A folder never read」：预检时先读过了，这里说还差的；文件夹是不是还在读，按这一次移动答的）
+  const unseen = linksUnseenSaid({ ...plan.impact.links, reading: ran.reading });
+  const props = [propsLeftSaid(ran.propsLeft), unseen].filter(Boolean).join(t('；'));
   if (!left.length) {
     const one = done.length === 1 ? name(done[0].key) : null;
     const said = page !== null
@@ -508,9 +516,13 @@ function followMoves(column: string, moved: { key: string; from?: string; to?: s
  * 拖着整批落在两行之间（batch-drag）：移完以后把那一层的顺序写好（folder/order，和单项拖动的 place 一样存在 Gallery 的数据目录，不动文件），在读回那一层之前，
  * 免得它先按名字画出来再跳。排进去的只有做成了的和本来就在那里的（随文件夹一起的不另算）；撤销时服务器连顺序一起退回（移动前的快照）。写不进顺序不说：文件已经移好了
  */
-async function placeDropped(column: string, dir: string, order: NonNullable<BatchPlace['order']>, results: api.BatchResult[]) {
+async function placeDropped(column: string, dir: string, order: NonNullable<BatchPlace['order']>, results: api.BatchResult[], plan: { items: api.BatchPlanItem[] }) {
   const here = new Set(results.filter(result => !result.covered && (result.state === 'done' || (result.state === 'skipped' && result.reason === 'noop'))).map(result => result.key));
-  const body = here.size ? order(here) : null;
+  // 选的时候还没有文件 id 的文档（key 是 file:<原来的路径>）：移动时登记了，那一层里它是 doc:<文件 id>（预检的 was）
+  const known = new Map(plan.items.flatMap((item): [string, string][] => (item.was && here.has(item.key) ? [[item.was, item.key]] : [])));
+  for (const was of known.keys()) here.add(was);
+  const asked = here.size ? order(here) : null;
+  const body = asked && { ...asked, move: asked.move.map(key => known.get(key) ?? key) };
   if (body) await api.folderOrderMove(column, dir, body).catch(() => {});
 }
 
@@ -551,7 +563,7 @@ async function acrossRun(set: BatchSet, to: BatchPlace) {
   const from = set.column;
   const where = placeSaid(to);
   let plan: api.BatchAcrossPlan;
-  try { plan = await api.folderBatchAcrossPlan(from, set.picks.map(pick => pick.item), to.column, to.dir); } catch (error) { fail(error); return; }
+  try { plan = await whileReading(api.folderBatchAcrossPlan(from, set.picks.map(pick => pick.item), to.column, to.dir)); } catch (error) { fail(error); return; }
   const live = plan.items.filter(item => !item.covered && item.verdict === 'ok');
   if (!live.length) { await nothingToDo(plan, t('这几项都没法移动'), null); return; }
   const many = live.length > 1;
@@ -601,10 +613,12 @@ async function acrossRun(set: BatchSet, to: BatchPlace) {
   // 一并更新时没能更新的文档（正被改、读不了、太大……）；服务器的 missed 里也有网页的名字，网页在「改不了的几类」里另说，不重复数（missedBesidesPages）
   const missed = missedBesidesPages(ran.missed, links === 'update' ? ran.left?.pages ?? 0 : 0);
   const after = acrossAfterLines(ran, links, many);
+  const unseen = linksUnseenSaid({ ...plan.impact.links, reading: ran.reading });
   const notes = [
     ...ran.results.filter(result => result.state === 'done' && result.kept).map(result => t('{0}：{1}', name(result.key), result.kept === 'changed' ? t('原来的文件在移动期间被改过，留在了原处，两边各有一份') : t('原来的没能全部删掉，剩下的留在原处'))),
     ...(copied ? [t('一起复制了 {0} 个附件到新位置旁边的 assets/', copied)] : []),
     ...(refused.length ? [t('{0} 项不能移动，没有动', refused.length)] : []),
+    ...(unseen ? [unseen] : []),
     ...(ran.unasked ? [t('有 {0} 处链接没问过就断开了：{1}', ran.unasked.count, ran.unasked.more ? t('{0} 等', ran.unasked.names.join(t('、'))) : ran.unasked.names.join(t('、')))] : []),
     ...after,
   ];

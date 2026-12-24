@@ -1,3 +1,4 @@
+import { OPENED } from "../shared/session.mjs";
 import { scriptJson } from "../shared/escape.mjs";
 import { ATTRIBUTE } from "../shared/components/installed.mjs";
 import { OPEN_EVENT } from "../shared/workspace-query.mjs";
@@ -9,6 +10,20 @@ import { dataAgain, netAnswer } from "./app-routes.mjs";
 // workspaces' runtime, when stage 5a-G took it away.
 
 const eventsRoute = "/__gallery/events";
+
+/**
+ * What ?ahead answers for a document whose page cannot be made as no opening of it (an .html whose record does not say yet what it is:
+ * its opening writes that, folder-runtime.mjs detectOpened): nothing, which goes on to the document's own page once the frame is opened
+ * (src/editor/page/ahead.mjs: its mark data-ahead, "open" from the click on; src/shared/session.mjs OPENED). Its main says it is not drawn yet (the workbench's drawn, ReportView.tsx).
+ */
+export const notAheadPage = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body><main class="doc-page"></main><script>
+  (() => {
+    const go = () => { const url = new URL(location.href); url.searchParams.delete("ahead"); location.replace(url); };
+    if (window.frameElement?.getAttribute("data-ahead") === "") addEventListener("${OPENED}", go, { once: true });
+    else go();
+  })();
+</script></body></html>`;
 
 // The script removes its own element after starting, so the page's
 // "导出当前视图副本" control (view copy) never copies it into an exported file. Messages are
@@ -47,11 +62,15 @@ const eventsRoute = "/__gallery/events";
 // (doc-catalog-changed, its ids null for any: components/installed/page.mjs and served.mjs). A page the editor runs on is told instead (an event with the
 // version): it saves by itself and reloads once nothing waits. A page that does not edit reloads as
 // the editor says (__galleryEditReload: in a workbench, a new page is swapped in once drawn), or itself.
-export const liveReloadScript = (slug, version, stamp, files = {}) => `<script data-doc-dev>
+// "again" is told as it connects to a page the workbench kept out of sight whose rest the server does not know any more, or that moved
+// meanwhile (./page-rest.mjs): it shows again, as for a write. What its page blocks show (`chips`: folder-runtime.mjs chipsWord) stays in
+// window.__galleryChips for that rest.
+export const liveReloadScript = (slug, version, stamp, files = {}, { chips = "" } = {}) => `<script data-doc-dev>
     (() => {
       document.currentScript.remove();
       ${netAnswer}
       const assets = window.__galleryAssets = { stamps: ${scriptJson(files)}, moved: {} };
+      window.__galleryChips = ${scriptJson(chips)};
       const solo = new URLSearchParams(location.search).has("solo");
       let catalog = "${stamp}";
       const holds = (ids) => document.querySelector(ids === undefined ? "[${ATTRIBUTE}]" : ids.split(",").map((id) => '[${ATTRIBUTE}="' + id + '"]').join());
@@ -77,7 +96,7 @@ export const liveReloadScript = (slug, version, stamp, files = {}) => `<script d
           if (Object.keys(moved).length) window.dispatchEvent(new CustomEvent("doc-files-written", { detail: { files: moved } }));
           return;
         }
-        if (kind !== "report" && kind !== "assets" && kind !== "components") return;
+        if (kind !== "report" && kind !== "assets" && kind !== "components" && kind !== "again") return;
         if (kind === "components") {
           if (document.readyState === "loading") return void document.addEventListener("DOMContentLoaded", () => receive(event), { once: true });
           if (solo || next === catalog) return;
@@ -85,23 +104,29 @@ export const liveReloadScript = (slug, version, stamp, files = {}) => `<script d
           if (!holds(ids)) return void window.dispatchEvent(new CustomEvent("doc-catalog-changed", { detail: { ids: ids === undefined ? null : ids.split(",").filter(Boolean) } }));
         }
         if (window.__galleryEditBusy) {
-          window.dispatchEvent(new CustomEvent({ report: "doc-source-changed", assets: "doc-assets-changed", components: "doc-components-changed" }[kind], { detail: { version: next ?? null, ...(kind === "report" && ids === "other" ? { other: true } : {}), ...(kind === "report" && ((ids === "other" && more === "early") || ids === "early") ? { early: true } : {}), ...(kind === "report" && ids === "source" ? { source: true } : {}) } }));
+          window.dispatchEvent(new CustomEvent({ report: "doc-source-changed", assets: "doc-assets-changed", components: "doc-components-changed", again: "doc-components-changed" }[kind], { detail: { version: next ?? null, ...(kind === "report" && ids === "other" ? { other: true } : {}), ...(kind === "report" && ((ids === "other" && more === "early") || ids === "early") ? { early: true } : {}), ...(kind === "report" && ids === "source" ? { source: true } : {}) } }));
           return;
         }
         if (kind === "report" && next === "${version}") return;
         if (window.__galleryEditReload) return window.__galleryEditReload(); // in a workbench: swapped in, no reload seen
         location.reload();
       };
-      const follow = (active) => {
+      // rest: a page kept out of sight shown again names its rest until a connection of it stood (one made again after that is any other's).
+      const follow = (active, rest = null) => {
         if (!active) { events?.close(); events = null; return; }
         if (events) return;
-        events = new EventSource("${eventsRoute}?slug=${slug}" + (connected ? "&resume=1" : ""));
+        events = new EventSource("${eventsRoute}?slug=${slug}" + (connected ? "&resume=1" : "") + (rest ? "&rest=" + rest : ""));
         connected = true;
         ${dataAgain}
         events.onmessage = receive;
+        if (rest) {
+          let stood = false;
+          events.addEventListener("open", () => { stood = true; });
+          events.addEventListener("error", () => { if (stood && events) { follow(false); follow(true); events.onerror(); } }); // (lost, as one made again by the browser is)
+        }
       };
       // Mounted hidden editors keep drafts, but must not consume an HTTP connection each.
-      window.addEventListener("doc-live-active", event => follow(event.detail !== false));
+      window.addEventListener("doc-live-active", event => follow(event.detail !== false, event.detail?.rest));
       follow(window.frameElement?.dataset.liveActive !== "false");
       window.addEventListener("pagehide", () => follow(false), { once: true });
     })();

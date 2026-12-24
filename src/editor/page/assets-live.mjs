@@ -27,8 +27,15 @@
 // addresses of the folder's files (a picture it shows anew, a bookmark's cover, a cell's picture) name the
 // stamp the page heard last (stampedUrl). In an editing page (editor.mjs) and in 演示视图 (present-links.mjs); a
 // page loaded anew is served the new stamps.
+// A Markdown document's pictures (0.5.4: one cropped in the picture view beside it) are at its folder's picture route with the
+// reference as its file writes it (shared/media.mjs folderPictureUrl: ./x.png, /pics/x.png, an Obsidian embed's name alone), and no
+// stamp until a file is heard of. Which file each finds is the server's to say (src/server/markdown-picture.mjs), so one is matched by its
+// path to those heard of as written (pictured): its own reference's file; else, one read from the folder's root (or a vault's), the file
+// whose way from the document ends it, and an embed one of its name. One that may show any of several names the stamps of all of them, so
+// that it is asked for anew when either is written. A pass and the watcher match by the same files, every one heard of, never by those of
+// that pass alone: matched differently, two pictures of one name in two folders swapped each other's stamps without end.
 
-import { withStamp } from "../../shared/media.mjs";
+import { FOLDER_FILE_ROUTE, withStamp } from "../../shared/media.mjs";
 import { PROJECT_ID } from "../../shared/project-id.mjs";
 
 const ROUTES = "asset|file|embed";
@@ -36,6 +43,7 @@ const ROUTES = "asset|file|embed";
 const NAME = "assets/[A-Za-z0-9][A-Za-z0-9._-]{0,80}";
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const MARK = "/__gallery/edit/";
+const mayHold = (value) => Boolean(value) && (value.includes(MARK) || value.includes(FOLDER_FILE_ROUTE));
 
 /** `url` (where the page shows `file`, assets/<name>, of its folder) with the stamp the page heard last of it, if any. */
 export function stampedUrl(url, file, win = globalThis.window) {
@@ -72,6 +80,8 @@ const addressesOf = (slug) => new RegExp(`((?:[a-z][a-z0-9+.-]*://[^/\\s"'(),]+)
 // The relative rule's addresses (a folder's document, 2a: shared/media.mjs mediaUrl's query shape, ?src=<the reference>, its
 // stamp &v=): the same groups, the file the reference as the query holds it (read by fileOfQuery).
 const queriesOf = (slug) => new RegExp(`((?:[a-z][a-z0-9+.-]*://[^/\\s"'(),]+)?(?:/~${PROJECT_ID})?${MARK}(${ROUTES})/${escape(slug)}\\?src=([^&#\\s"'()]+))(?:&v=([0-9a-f]*))?(?![\\w.\\-/?=&%])`, "g");
+// A Markdown document's pictures: the same groups again, the route the folder's picture route (always a picture's).
+const picturesOf = (slug) => new RegExp(`((?:[a-z][a-z0-9+.-]*://[^/\\s"'(),]+)?(?:/~${PROJECT_ID})?(${FOLDER_FILE_ROUTE})${escape(slug)}\\?src=([^&#\\s"]+)(?:&wiki=1)?)(?:&v=([0-9a-f]*))?(?![\\w.\\-/?=&%])`, "g");
 const fileOfQuery = (written) => {
   try {
     return decodeURIComponent(written);
@@ -79,11 +89,58 @@ const fileOfQuery = (written) => {
     return null;
   }
 };
-// Each address of the folder's files `value` holds: { whole, address, route, file, stamp, query } (both shapes).
-const addressesIn = (value, slug) => [
-  ...[...value.matchAll(addressesOf(slug))].map(([whole, address, route, file, stamp]) => ({ whole, address, route, file, stamp, query: false })),
-  ...[...value.matchAll(queriesOf(slug))].map(([whole, address, route, written, stamp]) => ({ whole, address, route, file: fileOfQuery(written), stamp, query: true })),
-];
+// A reference's parts, its query and fragment, its escapes, its case, "." and "x/.." taken out ("../pics/a%20b.png": "..", "pics", "a b.png").
+const partsOf = (reference) => {
+  let text = String(reference).replace(/[?#].*$/s, "");
+  try {
+    text = decodeURIComponent(text);
+  } catch {}
+  const parts = [];
+  for (const part of text.toLowerCase().split(/[\\/]+/)) {
+    if (!part || part === ".") continue;
+    if (part === ".." && parts.length && parts.at(-1) !== "..") parts.pop();
+    else parts.push(part);
+  }
+  return parts;
+};
+const endsWith = (parts, tail) => tail.length <= parts.length && tail.every((part, at) => part === parts[parts.length - tail.length + at]);
+// The files of `stamps` (named by their references from the document) by their last name, as pictured looks for them.
+function pictureIndex(stamps) {
+  const index = new Map();
+  for (const file of Object.keys(stamps).sort()) {
+    const parts = partsOf(file);
+    const name = parts.at(-1);
+    if (!name || name === "..") continue;
+    if (!index.has(name)) index.set(name, []);
+    index.get(name).push({ file, path: parts.join("/"), tail: parts.slice(parts.lastIndexOf("..") + 1) });
+  }
+  return index;
+}
+// The files of `index` a picture's address written `written` (`wiki`: an embed of Obsidian's) may show: the one it writes from the document's
+// folder; else those its path, read from the folder's root, ends with, and an embed's those that end with it (the attachments folder, the one of its name).
+function pictured(written, wiki, index) {
+  const reference = fileOfQuery(written) ?? "";
+  const wanted = partsOf(reference);
+  const named = index.get(wanted.at(-1)) ?? [];
+  if (!/^[\\/]/.test(reference)) {
+    const own = named.filter((each) => each.path === wanted.join("/"));
+    if (own.length || wanted[0] === "..") return own.map((each) => each.file);
+  }
+  return named.filter(({ tail }) => endsWith(wanted, tail) || (wiki && endsWith(tail, wanted))).map((each) => each.file);
+}
+// Each shape of an address of document `slug`'s files, with the files of `stamps` one of it may show (one but for a Markdown document's
+// picture), and the stamp those have now: what a pass and the watcher both go by.
+function readerOf(slug, stamps) {
+  const index = pictureIndex(stamps);
+  return {
+    shapes: [
+      [addressesOf(slug), (written) => [written]],
+      [queriesOf(slug), (written) => [fileOfQuery(written)]],
+      [picturesOf(slug), (written, address) => pictured(written, address.endsWith("&wiki=1"), index)],
+    ],
+    stampOf: (files) => files.map((file) => (file && Object.hasOwn(stamps, file) && typeof stamps[file] === "string" ? stamps[file] : "")).join(""),
+  };
+}
 
 // A picture's address loaded and decoded where the page will show it: true once it is, false when it does not load.
 const loadPicture = (win) => (url) => new Promise((resolve) => {
@@ -96,24 +153,25 @@ const loadPicture = (win) => (url) => new Promise((resolve) => {
 /**
  * Swap, in document `doc`, every address of the files `files` names ({ "assets/<name>": stamp }) of the document
  * `slug`'s folder that names another stamp, or none, for the one given. A picture's (the asset route's) once
- * `load(url)` resolves true for it, every other at once. Resolves with how many addresses it swapped.
+ * `load(url)` resolves true for it, every other at once. `heard`: the stamps of every file heard of, `files` among them
+ * (which file a Markdown document's picture shows is told by all of them). Resolves with how many addresses it swapped.
  */
-export async function swapFiles(doc, files, { slug, load = loadPicture(doc.defaultView) } = {}) {
-  const named = (file) => Object.hasOwn(files, file) && typeof files[file] === "string" && files[file] !== "";
+export async function swapFiles(doc, files, { slug, heard = files, load = loadPicture(doc.defaultView) } = {}) {
+  const named = (file) => Boolean(file) && Object.hasOwn(files, file) && typeof files[file] === "string" && files[file] !== "";
   if (!slug || !Object.keys(files).some(named)) return 0;
-  const patterns = [[addressesOf(slug), false], [queriesOf(slug), true]];
+  const { shapes, stampOf } = readerOf(slug, heard);
   const base = doc.baseURI;
   const swaps = [];
   eachPlace(doc, (node, name) => {
     const value = read(node, name);
-    if (!value || !value.includes(MARK)) return;
+    if (!mayHold(value)) return;
     let picture = false;
     const urls = [];
-    const next = patterns.reduce((text, [pattern, query]) => text.replace(pattern, (whole, address, route, written, stamp) => {
-      const file = query ? fileOfQuery(written) : written;
-      if (!named(file) || stamp === files[file]) return whole; // another file, or the bytes it names are the file's now
-      const shown = `${address}${query ? "&" : "?"}v=${files[file]}`;
-      if (route === "asset") {
+    const next = shapes.reduce((text, [pattern, filesOf]) => text.replace(pattern, (whole, address, route, written, stamp) => {
+      const shows = filesOf(written, address);
+      if (!shows.some(named) || stamp === stampOf(shows)) return whole; // another file, or the bytes it names are the file's now
+      const shown = withStamp(address, stampOf(shows));
+      if (route === "asset" || route === FOLDER_FILE_ROUTE) {
         picture = true;
         urls.push(new URL(shown, base).href);
       }
@@ -146,7 +204,11 @@ export async function swapFiles(doc, files, { slug, load = loadPicture(doc.defau
 export function followFiles({ slug, win = globalThis.window } = {}) {
   if (!win?.document || !slug) return;
   const doc = win.document;
-  const heard = () => win.__galleryAssets ?? {};
+  // The files heard of as written since the page was served, each by the stamp heard last.
+  const heard = () => {
+    const { stamps = {}, moved = {} } = win.__galleryAssets ?? {};
+    return Object.fromEntries(Object.keys(moved).filter((file) => typeof stamps[file] === "string" && stamps[file]).map((file) => [file, stamps[file]]));
+  };
   const root = doc.documentElement;
   const count = (swapped) => { if (swapped > 0) root.setAttribute("data-ge-files-swapped", String(Number(root.getAttribute("data-ge-files-swapped") ?? 0) + swapped)); };
 
@@ -157,10 +219,10 @@ export function followFiles({ slug, win = globalThis.window } = {}) {
     running = true;
     try {
       while (waiting.size > 0) {
-        const stamps = heard().stamps ?? {};
-        const files = Object.fromEntries([...waiting].filter((file) => typeof stamps[file] === "string" && stamps[file]).map((file) => [file, stamps[file]]));
+        const stamps = heard();
+        const files = Object.fromEntries([...waiting].filter((file) => Object.hasOwn(stamps, file)).map((file) => [file, stamps[file]]));
         waiting.clear();
-        count(await swapFiles(doc, files, { slug }).catch(() => 0));
+        count(await swapFiles(doc, files, { slug, heard: stamps }).catch(() => 0));
       }
     } finally {
       running = false;
@@ -176,12 +238,19 @@ export function followFiles({ slug, win = globalThis.window } = {}) {
   const watch = () => {
     if (watcher || typeof win.MutationObserver !== "function") return;
     watcher = new win.MutationObserver((records) => {
-      const { stamps = {}, moved = {} } = heard();
+      const stamps = heard();
+      let reader = null;
       const stale = new Set();
       const look = (node, name) => {
         const value = read(node, name);
-        if (!value || !value.includes(MARK)) return;
-        for (const { file, stamp } of addressesIn(value, slug)) if (file && Object.hasOwn(moved, file) && stamps[file] && stamp !== stamps[file]) stale.add(file);
+        if (!mayHold(value)) return;
+        const { shapes, stampOf } = (reader ??= readerOf(slug, stamps));
+        for (const [pattern, filesOf] of shapes) {
+          for (const [, address, , written, stamp] of value.matchAll(pattern)) {
+            const shows = filesOf(written, address).filter((file) => file && Object.hasOwn(stamps, file));
+            if (shows.length && stamp !== stampOf(shows)) for (const file of shows) stale.add(file);
+          }
+        }
       };
       for (const record of records) {
         const { target } = record;
@@ -197,7 +266,7 @@ export function followFiles({ slug, win = globalThis.window } = {}) {
     watcher.observe(doc, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "srcset", "href", "poster", "data", "background", "style"] });
   };
 
-  const moved = Object.keys(heard().moved ?? {});
+  const moved = Object.keys(heard());
   if (moved.length > 0) {
     watch();
     swap(moved);

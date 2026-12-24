@@ -137,11 +137,21 @@ async function frameOffset(page, frame) {
   return { x: box.x + inset.x, y: box.y + inset.y };
 }
 
+// Whether frame `frame` and every one it is in are drawn: the workbench keeps the pages just left in their place, unseen (0.5.4,
+// iframe[data-warm]: visibility hidden, its box as ever), and their scrollers are nobody's.
+async function drawn(page, frame) {
+  for (let at = frame; at && at !== page.mainFrame(); at = at.parentFrame()) {
+    const element = await at.frameElement().catch(() => null);
+    if (!(await element?.evaluate((node) => getComputedStyle(node).visibility !== "hidden").catch(() => false))) return false;
+  }
+  return true;
+}
+
 // Every scroller in the window (each frame's, placed in the window), and where the sidebar ends.
 async function scrollersOf(page) {
   const all = [];
   for (const frame of page.frames()) {
-    if (frame.isDetached()) continue;
+    if (frame.isDetached() || !(await drawn(page, frame))) continue;
     const at = await frameOffset(page, frame);
     if (!at) continue;
     const frameClass = frame === page.mainFrame() ? "" : await frame.frameElement().then((element) => element?.evaluate((node) => String(node.className))).catch(() => "");

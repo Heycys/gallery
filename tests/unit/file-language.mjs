@@ -153,7 +153,7 @@ try {
   {
     const folder = path.join(temp, "command");
     await fs.mkdir(folder, { recursive: true });
-    const quiet = { CLAUDE_CONFIG_DIR: path.join(temp, "agents", "claude"), CODEX_HOME: path.join(temp, "agents", "codex"), GALLERY_CACHE_DIR: path.join(temp, "cache"), GALLERY_NO_UPDATE_CHECK: "1" };
+    const quiet = { GALLERY_INSTALLS_HOME: path.join(temp, "agents"), CLAUDE_CONFIG_DIR: path.join(temp, "agents", "claude"), CODEX_HOME: path.join(temp, "agents", "codex"), GALLERY_CACHE_DIR: path.join(temp, "cache"), GALLERY_NO_UPDATE_CHECK: "1" };
     const gallery = async (language, args) => {
       const env = { ...process.env, ...quiet, GALLERY_DATA_DIR: path.join(temp, "command-data"), GALLERY_ASSETS_DIR: path.join(temp, "command-assets"), GALLERY_DEFAULT_WORKSPACE: path.join(temp, "command-home"), GALLERY_NO_PREVIEW: "1", GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_AUTOSTART: "1", [LANGUAGE_VARIABLE]: language };
       try {

@@ -44,6 +44,13 @@ function routeOf({ how, way, holding = [], mains = [], minis = [] } = {}) {
 }
 
 /**
+ * Whether a start opens the small window alone (0.5.4): Gallery was not running, `files` files came with the start (a double-click in
+ * Explorer or Finder) and the setting `way` sends them there. The last start's main windows are not opened (they were, until 0.5.4,
+ * behind the small window: a second workbench loading beside the one the person waits for); the session holds them (session.cjs hold).
+ */
+const startsSmall = ({ files = 0, way } = {}) => Number.isInteger(files) && files > 0 && openedFilesOf(way) === "mini";
+
+/**
  * The windows' order of use: `add(id)` a window made (it is in front: a new window is shown and focused; a hidden window of the
  * tests is never focused, and so the last made is in front, as Electron's own list has it), `use(id)` one focused, `remove(id)` one
  * closed, `order()` the ids, the most recent first.
@@ -130,4 +137,20 @@ function placeAtPoint(point, size, displays) {
   };
 }
 
-module.exports = { KINDS, kindOf, SYSTEM_WAYS, OPENED_FILES, openedFilesOf, routeOf, createRecent, OPEN_EVERY, MOST_WINDOWS, createLimiter, MINI_FIRST, AT_POINT, pointOf, placeAtPoint };
+/**
+ * The address of a main window made ready for a tab (index.cjs readyWindow): the workbench's, saying that it waits (?waiting=…, the page
+ * that asked gives it): the workbench then opens nothing by itself (src/workbench/app/windowKind.ts waitingWindow). `waitsAs(address)`:
+ * what it waits as (each tab's its own), null for any other address; `waits(address)`: whether it says so; `openingAddress(address)`:
+ * the same address opened as any other, for a window that is the person's by now and has to load it again (the server went as its page
+ * was on its way).
+ */
+const waitsAs = (address) => (URL.canParse(address) ? new URL(address).searchParams.get("waiting") : null);
+const waits = (address) => waitsAs(address) !== null;
+function openingAddress(address) {
+  if (!waits(address)) return address;
+  const url = new URL(address);
+  url.searchParams.delete("waiting");
+  return url.href;
+}
+
+module.exports = { waitsAs, waits, openingAddress, KINDS, kindOf, SYSTEM_WAYS, OPENED_FILES, openedFilesOf, routeOf, startsSmall, createRecent, OPEN_EVERY, MOST_WINDOWS, createLimiter, MINI_FIRST, AT_POINT, pointOf, placeAtPoint };

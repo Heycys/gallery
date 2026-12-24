@@ -3,7 +3,7 @@
 //
 // Rows of the sidebar dragged out of the window to other programs (0.5.2; docs/desktop.md "Dragging files out"), the app run hidden
 // with roots of the test's own (HOME too), GALLERY_DESKTOP_TEST set, so the shell checks and logs but never starts the system's drag:
-//   1. the bridge: apiVersion 4, prepareFileDrag and startFileDrag functions; a frame in the page has no bridge to ask with;
+//   1. the bridge: apiVersion 6, prepareFileDrag and startFileDrag functions; a frame in the page has no bridge to ask with;
 //   2. a document and a folder of 我的文档 prepared: an id and their real paths; a start with no button held refused (`button`),
 //      after a press of the left button (CDP) the start logs that the system's drag was not started, with the checked paths;
 //      once released, refused again; a second start of the same id refused (`stale`);
@@ -81,7 +81,7 @@ try {
     const api = window.galleryDesktop;
     return { version: api?.apiVersion, prepare: typeof api?.prepareFileDrag, start: typeof api?.startFileDrag, inFrame };
   });
-  check(bridge.version === 4 && bridge.prepare === "function" && bridge.start === "function", `1. apiVersion 4 with prepareFileDrag and startFileDrag (${JSON.stringify(bridge)})`);
+  check(bridge.version === 6 && bridge.prepare === "function" && bridge.start === "function", `1. apiVersion 6 with prepareFileDrag and startFileDrag (${JSON.stringify(bridge)})`);
   check(bridge.inFrame === "undefined", `1. a frame in the page has no bridge to ask with (${bridge.inFrame})`);
 
   // ---- 2: prepared, started ------------------------------------------------------------------------------------------------------

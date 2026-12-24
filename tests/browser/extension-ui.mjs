@@ -398,7 +398,7 @@ export async function extensionDocuments(t, { openHome, waitFor }) {
   t.check(!JSON.stringify(resolved).includes(t.root.replaceAll('\\', '\\\\')) && !JSON.stringify(resolved).includes(t.root), 'no absolute path in the answer', JSON.stringify(resolved));
 
   // A note put on the page (its folder's 批注 route, as the page's own 批注 does): onChange told within seconds.
-  const frame = t.page.frames().find(each => each.url().includes('/generated/'));
+  const frame = t.docFrames()[0];
   const target = await frame.evaluate(() => {
     const block = [...document.querySelectorAll('main p[data-block-id]')].find(node => node.textContent.trim().length > 6);
     return { block: block.getAttribute('data-block-id'), text: block.textContent };

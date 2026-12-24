@@ -6,12 +6,14 @@ import { markerOf } from "../shared/places.mjs";
 import { legacyWorkspaceSaid, legacyWorkspaceVariable } from "../migrations/legacy-env.mjs";
 import { commandArguments } from "./arguments.mjs";
 import { versionOf } from "./gallery.mjs";
-import { desktopStatus, desktopUpgrade, distributionHere, galleryRun, installCommand, npmStatus, skillStates, upgradeRun, viaNpx } from "./updates.mjs";
+import { copyBehind } from "./update-target.mjs";
+import { canLevel, copiesNext, copiesSaid, desktopStatus, desktopUpgrade, distributionHere, galleryRun, installCommand, npmStatus, skillStates, upgradeRun, viaNpx } from "./updates.mjs";
 
 // gallery doctor [--json] (./usage.mjs): is this machine ready for Gallery, in one command and one next
 // step. Looked at, one line each: the Node it runs on (package.json's engines), this Gallery and what
 // npm has newer (the update cache only: a stale one starts the background check gallery --version
-// starts, and nothing here waits for it), the Gallery skills installed where gallery skill install
+// starts, and nothing here waits for it), the desktop app and npm's gallery when both are here at two
+// versions (./update-target.mjs copyBehind), the Gallery skills installed where gallery skill install
 // would write them or wrote them (./updates.mjs skillFolders: older or newer than this gallery; gallery
 // --version brings the older ones that are no project's to its version by itself), whether Gallery's
 // data folder can be written (or, when it is not made yet, the folder it would be made in), 我的文档 as it
@@ -22,7 +24,7 @@ import { desktopStatus, desktopUpgrade, distributionHere, galleryRun, installCom
 // nothing but a file it writes into the data folder and takes away at once, to know that it can
 // write there (gallery.mjs MAKES_NOTHING).
 // The first thing to do, by priority: Node, the data folder, 我的文档 (an old workspace to migrate), the skill (older than this
-// gallery: install it; newer: this gallery is the one to update), a newer Gallery on npm, the browser.
+// gallery: install it; newer: this gallery is the one to update), a newer Gallery on npm or the two copies' versions, the browser.
 // --json: one object { ok, version, data, checks: [{ id, status ("ok", "problem" or "note"), text,
 // ...the check's own fields }], next } (usage.mjs says the fields).
 // The desktop app's own gallery (`desktop`: ./updates.mjs distributionHere) is updated by the user in the app (设置 › 检查更新…:
@@ -34,7 +36,7 @@ const NEW_SESSION = "然后开一个新的会话";
 const unique = (list) => [...new Set(list)];
 
 /** The checks of this machine as { id, status, text, … }, in the order they are said, and the one thing to do first (null when nothing is a problem). */
-export async function examine({ version = versionOf(), env = process.env, cwd = process.cwd(), node = process.versions.node, npx = viaNpx(), desktop = distributionHere() === "desktop", browser = null } = {}) {
+export async function examine({ version = versionOf(), env = process.env, cwd = process.cwd(), node = process.versions.node, npx = viaNpx(), desktop = distributionHere() === "desktop", browser = null, behind = npx ? null : copyBehind({ version, env }) } = {}) {
   const checks = [];
   const todo = []; // [priority, what to do] of each problem
   const make = (status, { id, text, ...own }) => ({ id, status, text, ...own });
@@ -65,6 +67,13 @@ export async function examine({ version = versionOf(), env = process.env, cwd = 
     fine({ id: "gallery", version, latest: npm.latest, text: `Gallery ${version}（npm 上最新的是 ${npm.latest}，没有更新的）` });
   } else {
     note({ id: "gallery", version, latest: null, text: `Gallery ${version}（还不知道 npm 上有没有新版：后台正在查，下次 gallery doctor 就有答案）` });
+  }
+
+  // The desktop app and npm's gallery at two versions: said only then, and a problem only where something can be done about it.
+  if (behind) {
+    const copies = { id: "copies", desktop: behind.copy === "desktop" ? behind.version : behind.to, npm: behind.copy === "npm" ? behind.version : behind.to, text: copiesSaid(behind) };
+    if (canLevel(behind, env)) problem(copies, 3, copiesNext(behind));
+    else note({ ...copies, text: `${copies.text}（桌面版有这一版的安装包以后，它自己会提示更新）` });
   }
 
   // The skills.

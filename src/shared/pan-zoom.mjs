@@ -4,6 +4,10 @@
 // pixel of the picture; the editor's: times the size it fits the window at), its middle `x`, `y` CSS pixels off the box's middle (a
 // translate, then a scale about the picture's middle). A box and a size are { width, height } in CSS pixels. Numbers alone: no
 // element, no window, so a unit holds each (tests/unit/pan-zoom.mjs).
+//
+// `foot` (0: none, the editor's): how much of the box's bottom is taken by a bar floating over it (the workbench's picture bar). A picture
+// is fitted above it, and one that fits there stands clear of it; a small one keeps the box's exact middle, and one larger than the
+// room above the bar can be moved until its last row is above it. There is no step between the three.
 
 /** @typedef {{ scale: number, x: number, y: number }} View */
 /** @typedef {{ width: number, height: number }} Size */
@@ -23,12 +27,12 @@ const plain = (value) => value + 0;
 /**
  * The scale at which a picture of `size` fits in `box` with `gap` CSS pixels left on each side, never past `cap` (the workbench's
  * 1∶1, the editor's 1: a picture is never enlarged to fit). A picture of no size is 1, a box smaller than its gaps 1 pixel each way.
- * @param {Size} box @param {Size} size @param {{ gap?: number, cap?: number }} [options] @returns {number}
+ * @param {Size} box @param {Size} size @param {{ gap?: number, cap?: number, foot?: number }} [options] @returns {number}
  */
-export function fit(box, size, { gap = 0, cap = Infinity } = {}) {
+export function fit(box, size, { gap = 0, cap = Infinity, foot = 0 } = {}) {
   if (!(size?.width > 0 && size?.height > 0)) return 1;
   const across = Math.max(1, box.width - 2 * gap);
-  const down = Math.max(1, box.height - 2 * gap);
+  const down = Math.max(1, box.height - gap - Math.max(gap, foot));
   return Math.min(cap, across / size.width, down / size.height);
 }
 
@@ -62,18 +66,20 @@ export function wheelFactor(deltaY, deltaMode = 0) {
 
 /**
  * `view` moved no farther than its picture's edges: a picture narrower than the box (or lower) stays in the middle that way, a wider
- * one never shows the box past its edge (its middle at most half the difference off the box's).
- * @param {View} view @param {Size} box @param {Size} size @returns {View}
+ * one never shows the box past its edge (its middle at most half the difference off the box's), but for the `foot` under it.
+ * @param {View} view @param {Size} box @param {Size} size @param {{ foot?: number }} [options] @returns {View}
  */
-export function clampPan(view, box, size) {
-  const reach = (length, room) => Math.max(0, (length * view.scale - room) / 2);
-  const across = reach(size.width, box.width);
-  const down = reach(size.height, box.height);
-  return { scale: view.scale, x: plain(clamp(view.x, -across, across)), y: plain(clamp(view.y, -down, down)) };
+export function clampPan(view, box, size, { foot = 0 } = {}) {
+  const across = Math.max(0, (size.width * view.scale - box.width) / 2);
+  const over = (size.height * view.scale - box.height) / 2;
+  // The highest it may stand (its last row just above the foot), and the lowest (its first row at the box's top).
+  const high = -over - foot;
+  const y = 2 * over + foot > 0 ? clamp(view.y, high, over) : Math.min(0, high);
+  return { scale: view.scale, x: plain(clamp(view.x, -across, across)), y: plain(y) };
 }
 
-/** Whether a picture of `size` at `view` is larger than `box` either way, so that it can be moved. @type {(view: View, box: Size, size: Size) => boolean} */
-export const movable = (view, box, size) => size.width * view.scale > box.width + 0.5 || size.height * view.scale > box.height + 0.5;
+/** Whether a picture of `size` at `view` is larger than `box` either way (its height, than what is above the `foot`), so that it can be moved. @type {(view: View, box: Size, size: Size, options?: { foot?: number }) => boolean} */
+export const movable = (view, box, size, { foot = 0 } = {}) => size.width * view.scale > box.width + 0.5 || size.height * view.scale > box.height - foot + 0.5;
 
 /**
  * Where a double-click takes the workbench's view (the scale; zoomTo about the point clicked): between `fitted` (the picture fitted

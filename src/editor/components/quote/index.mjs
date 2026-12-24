@@ -167,7 +167,7 @@ export default {
     // is 提示块 there (0.5.2's notes 6.2: a quote has no type); it turns into what a quote turns into, its title their first
     // paragraph, as a disclosure's does (`content`, `title`).
     obsidianCallout: {
-      turn: 12.5, menu: ["basic", 13.6], fresh: 0.6,
+      turn: 12.5, placedAs: "callout", menu: ["basic", 13.6], fresh: 0.6,
       tag: "blockquote", kind: "quote", box: "mdCallout", container: `blockquote[${CALLOUT}]`, takesAsIs: true, holder: 2.5,
       // Copied with its type, metadata, fold sign, title and blocks (CALLOUT_CLIPBOARD); its page.mjs `build` makes it again.
       clipboard: CALLOUT_CLIPBOARD,

@@ -9,9 +9,10 @@
 #     that the question repairs nothing), and whether that is Gallery (only the person makes it so, in the system's settings);
 # then whether HKCU\Software\HeycysGallery\Capabilities and RegisteredApplications' value HeycysGallery are there (what the Default
 # apps page lists Gallery by), and what of Gallery's is left anywhere it registers (identifiers, OpenWithProgids values, Capabilities,
-# RegisteredApplications, Classes\Applications\Gallery.exe).
-# -Expect installed: exit 1 unless Gallery is a candidate for every type of the list and Capabilities and RegisteredApplications are
-# there; -Expect uninstalled: exit 1 unless nothing of Gallery's is left. With no -Expect it only says (exit 0).
+# RegisteredApplications, Classes\Applications\Gallery.exe and GalleryOpen.exe).
+# -Expect installed: exit 1 unless Gallery is a candidate for every type of the list, by a command whose program is there, and
+# Capabilities and RegisteredApplications are there; -Expect uninstalled: exit 1 unless nothing of Gallery's is left. With no -Expect it
+# only says (exit 0).
 # -Key (a test's, as the installer helper's GALLERY_INSTALLER_CLASSES_KEY): the HKCU subkey that stands for HKCU\Software; Gallery's
 # registrations are read there (its Classes, HeycysGallery, RegisteredApplications) instead of the shell's view, the default programs
 # are still the system's.
@@ -67,7 +68,7 @@ function Read-Keys($root, [string]$name) {
 $classes = if ($Key) { $hkcu } else { $hkcr }
 $classesUnder = if ($Key) { "$soft\Classes\" } else { '' }
 
-$candidates = 0; $defaults = 0; $left = @()
+$candidates = 0; $defaults = 0; $left = @(); $gone = @()
 Write-Output ("{0,-10} {1,-10} {2,-40} {3}" -f 'type', 'candidate', 'its identifier runs', 'the default program now')
 foreach ($type in $list) {
   $ext = [string]$type.ext; $progId = [string]$type.progId
@@ -78,8 +79,10 @@ foreach ($type in $list) {
   $defaultName = [GalleryAssocCheck]::Ask($ext, $ASSOCSTR_FRIENDLYAPPNAME)
   $defaultId = [GalleryAssocCheck]::Ask($ext, $ASSOCSTR_PROGID)
   $defaultCommand = [GalleryAssocCheck]::Ask($ext, $ASSOCSTR_COMMAND)
-  $isGallery = ($defaultId -like 'HeycysGallery.*') -or ($defaultCommand -match '\\Gallery\.exe"? -- ')
+  $isGallery = ($defaultId -like 'HeycysGallery.*') -or ($defaultCommand -match '\\Gallery(Open)?\.exe"? -- ')
   if ($named) { $candidates += 1 }
+  # The program the command runs (GalleryOpen.exe since 0.5.4, Gallery.exe before): a command that runs nothing opens nothing
+  if ($named -and $command -match '^"([^"]+)"' -and -not (Test-Path -LiteralPath $Matches[1])) { $gone += "$progId runs $($Matches[1]), which is not there" }
   if ($isGallery) { $defaults += 1 }
   $default = if ($defaultName -or $defaultId) { "$defaultName ($defaultId)" } else { '(none: the system asks)' }
   if ($isGallery) { $default += '  <- Gallery' }
@@ -103,13 +106,16 @@ $identifiers = @(Read-Keys $hkcu "$soft\Classes" | Where-Object { $_ -like 'Heyc
 $left += @($identifiers | ForEach-Object { "HKCU\$soft\Classes\$_" })
 if ($hasCapabilities) { $left += "HKCU\$capabilities" }
 if ($registered) { $left += "HKCU\$soft\RegisteredApplications\HeycysGallery" }
-$application = Read-Value $hkcu "$soft\Classes\Applications\Gallery.exe\shell\open\command" ''
-if ($application) { Write-Output "Classes\Applications\Gallery.exe (the system makes it when Gallery is chosen in 'Choose another app'; left to it): $application" }
+foreach ($file in 'Gallery.exe', 'GalleryOpen.exe') {
+  $application = Read-Value $hkcu "$soft\Classes\Applications\$file\shell\open\command" ''
+  if ($application) { Write-Output "Classes\Applications\$file (the system makes it when Gallery is chosen in 'Choose another app'; left to it): $application" }
+}
 
 Write-Output ''
 Write-Output ("Gallery is a candidate for $candidates of $($list.Count) type(s), the default program of $defaults" + $(if ($left.Count) { "; Gallery's registrations: $($left.Count) (identifiers $($identifiers.Count))" } else { "; nothing of Gallery's is registered" }))
 if ($Expect -eq 'installed') {
-  $ok = ($candidates -eq $list.Count) -and $hasCapabilities -and [bool]$registered
+  $ok = ($candidates -eq $list.Count) -and $hasCapabilities -and [bool]$registered -and ($gone.Count -eq 0)
+  foreach ($each in $gone) { Write-Output "  $each" }
   Write-Output $(if ($ok) { 'as installed: yes' } else { 'as installed: NO' })
   exit $(if ($ok) { 0 } else { 1 })
 }

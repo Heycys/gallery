@@ -5,17 +5,16 @@ import { addByCommand } from "./folder-sidebar.mjs";
 
 // C1 of the workbench plan (docs/folders.md "Scanning"), in the real browser. folderEarlyOpen: a folder's first full read held back
 // (the server started again with GALLERY_TEST_SCAN_HOLD, a file renamed and another written while it was stopped): its column
-// lists what the registry has at once, a last line 还有文件待发现… under it (not 这里没有…), a document the registry knows opens by its
+// lists what the registry has at once and says nothing of the rest (not 这里没有…), a document the registry knows opens by its
 // address before the read is done, the renamed file located by its new path keeps its file id, 搜索文档 says 结果不完整 (the folder by its
 // name: “early-open” 还在读取，结果可能不全, 2.1 of the 0.5.2 file tree); once the read
-// is done the line goes, the file written meanwhile is listed, the search says nothing more. The renamed file's address opened in a
+// is done the file written meanwhile is listed, the search says nothing more. The renamed file's address opened in a
 // second tab before anything located it (a tab restored) shows its words once the read is done, never the 404 of the path its record
 // said (C1's review). ③ (the discovery): the hold is of the background's reads below the root (a level asked for read at once); the
-// folder written while stopped, found by the root's read and not read yet, a row of its own (.row.folder-unknown, its "?") once it
-// waits UNKNOWN_AFTER, never a folder row (.folder-dir) yet; opened, its level read for the reader at once: its document listed before
-// the read is done. The server started again as it was at the end. GALLERY_C1_SHOTS=<folder> takes the pictures of the change (light and dark).
+// folder written while stopped, found by the root's read and not read yet, an ordinary row at once (0.5.4, docs/folders.md "A level from
+// its names"); opened, its level read for the reader at once: its document listed before the read is done. The server started again as it was at the end. GALLERY_C1_SHOTS=<folder> takes the pictures of the change (light and dark).
 
-const HOLD = 12000; // (6000 before C1's review: its second tab takes a second or two of the hold; 8000 before ③: its unknown row waits 2 s)
+const HOLD = 12000; // (6000 before C1's review: its second tab takes a second or two of the hold)
 const SHOTS = process.env.GALLERY_C1_SHOTS ?? "";
 const shot = async (t, name) => {
   if (!SHOTS) return;
@@ -59,11 +58,17 @@ export async function folderEarlyOpen(t, context) {
   const section = `.section[data-folder="${folder.id}"]`;
   const has = (selector) => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), selector);
   t.check(await waitFor(t, () => has(`${section} .row.folder-doc[data-path="README.md"]`), 15000), "the folder's rows");
+  // Registered and written down before the server is stopped below: a row is listed by its name before that (0.5.4), and an id the server
+  // has only in its memory goes with it.
+  t.check(await waitFor(t, () => has(`${section} .row.folder-doc[data-path="README.md"][data-pick^="doc:"]`), 15000), "its documents registered");
   const guide = await post(t, folder.id, "/__gallery/folder/locate", { path: "docs/guide.md" });
   const old = await post(t, folder.id, "/__gallery/folder/locate", { path: "docs/old-name.md" });
   t.check(guide.status === 200 && old.status === 200, "its files registered", JSON.stringify([guide, old]));
 
   try {
+    // (The page left first: Vite's client reloads an open one once the server is back, and a reload under way as the address below is
+    // opened, the same page but for its hash, takes its place: the page stayed where it was and the opening waited 30 s for nothing.)
+    await t.page.goto("about:blank");
     // The server started again, its folders' first reads held HOLD ms; meanwhile a file renamed and another written.
     await t.restart({ env: { GALLERY_TEST_SCAN_HOLD: String(HOLD) }, between: async () => {
       await fs.rename(path.join(root, "docs", "old-name.md"), path.join(root, "docs", "new-name.md"));
@@ -74,19 +79,14 @@ export async function folderEarlyOpen(t, context) {
     // The known document's page before the read is done.
     const frame = await frameWith(t, waitFor, guide.body.doc.id, "蓝莓果酱", HOLD);
     t.check(Boolean(frame) && Date.now() - started < HOLD, `a known document opened before the folder is read whole (${Date.now() - started} ms)`);
-    // The column: the registry's rows at once, the last line 还有文件待发现…, never 这里没有….
-    const pendingLine = () => t.page.evaluate((section) => document.querySelector(`${section} .folder-pending`)?.textContent ?? null, section);
-    t.check(await waitFor(t, async () => (await pendingLine()) === "还有文件待发现…", HOLD), "the column says more files are still to find", String(await pendingLine()));
-    t.check(await has(`${section} .row.folder-doc[data-path="README.md"]`) && await has(`${section} .row.folder-dir[data-path="docs"]`), "the registry's rows listed meanwhile");
-    t.check(!(await t.page.evaluate((section) => document.querySelector(section)?.textContent.includes("这里没有 Gallery 能打开的文件") ?? false, section)), "not said empty");
-    t.check(!(await has(`${section} .row.folder-dir[data-path="later"]`)), "the folder written while stopped not listed yet");
-    // ③: that folder a row not read yet ("?"), opened: its level read at once, its document listed, before the read is done.
-    t.check(await waitFor(t, () => has(`${section} .row.folder-unknown[data-path="later"]`), 6000), "the folder not read yet a row of its own");
-    t.check(await t.page.evaluate((section) => document.querySelector(`${section} .row.folder-unknown[data-path="later"] .row-unknown-mark`)?.textContent === "?" && !document.querySelector(`${section} .row.folder-unknown[data-path="later"]`).hasAttribute("data-pick"), section), "its ? and no choosing");
-    await t.page.click(`${section} .row.folder-unknown[data-path="later"]`);
+    // The column: the registry's rows at once, nothing said of the rest, never 这里没有….
+    t.check(await waitFor(t, () => has(`${section} .row.folder-doc[data-path="README.md"]`), HOLD) && await has(`${section} .row.folder-dir[data-path="docs"]`), "the registry's rows listed meanwhile");
+    t.check(await t.page.evaluate((section) => !document.querySelector(`${section} .sb-note`), section), "nothing said: not empty, not reading");
+    // The folder written while stopped, not read yet: a row like any other, opened: its level read at once, its document listed, before the read is done.
+    t.check(await waitFor(t, () => has(`${section} .row.folder-dir[data-path="later"][data-pick]`), 3000), "the folder not read yet an ordinary row");
+    await t.page.click(`${section} .row.folder-dir[data-path="later"]`);
     const laterNode = () => t.page.evaluate((section) => (document.querySelector(`${section} .row[data-path="later"]`)?.closest(".node")?.outerHTML ?? "none").replace(/<svg[\s\S]*?<\/svg>/g, "").slice(0, 900), section);
     t.check(await waitFor(t, () => has(`${section} .row.folder-doc[data-path="later/fresh.md"]`), 4000), "opened: its document listed", await laterNode());
-    t.check(await waitFor(t, () => has(`${section} .row.folder-dir[data-path="later"]`), 3000), "a folder row once read");
     t.check(Date.now() - started < HOLD, `all this before the read is done (${Date.now() - started} ms)`);
     await shot(t, "c1-column-pending");
     // The renamed file's address in a second tab, before anything located it: its page waits for the read (C1's review).
@@ -115,10 +115,9 @@ export async function folderEarlyOpen(t, context) {
     t.check(await waitFor(t, async () => /“[^”]+” 还在读取，结果可能不全/.test(await waitWords()), HOLD), "…naming a folder still read (its names answer's roots: early-open and the studio's are both held)", await waitWords());
     t.check(Date.now() - started < HOLD + 1000, `said before the read is done (${Date.now() - started} ms)`);
     await shot(t, "c1-search-incomplete");
-    // The read done: the line gone, the file written meanwhile listed, the search no longer saying it.
+    // The read done: the file written meanwhile listed, the search no longer saying it.
     t.check(await waitFor(t, async () => !stillReading(await waitWords()), HOLD + 15000), "the search says nothing more once the read is done", await waitWords());
     await t.press("Escape");
-    t.check(await waitFor(t, async () => (await pendingLine()) === null, 15000), "the line gone once the read is done");
     t.check(await waitFor(t, () => has(`${section} .row.folder-dir[data-path="later"]`), 10000), "the folder written while stopped listed");
     const now = await post(t, folder.id, "/__gallery/folder/locate", { path: "docs/new-name.md" });
     t.check(now.body?.doc?.id === old.body.doc.id, "the renamed file's id the same after the read", JSON.stringify(now));

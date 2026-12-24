@@ -11,11 +11,15 @@
 //              editing (dist/web-parse.mjs: src/formats/web-html/web-parse.mjs, MF-5b), the one a Markdown file is read and
 //              written in (dist/markdown-worker.mjs: src/formats/markdown/markdown-worker.mjs, which bounded.mjs starts; md-parse-bound),
 //              the one an Excel workbook is read in (dist/sheet-worker.mjs: src/server/sheet-worker.mjs, which sheet-pool.mjs starts),
+//              the one the files' records are moved, written in number and backed up in (dist/registry-store-worker.mjs: src/server/registry-store-worker.mjs),
+//              the one the folders' search runs in (dist/search-worker.mjs: src/server/search-worker.mjs, which folder-index.mjs starts),
+//              the one the folders are watched in on Windows (dist/watch-worker.mjs: src/server/watch-worker.mjs, which watch-thread.mjs starts),
 //              bundled by esbuild with their shared
 //              chunks beside them (one folder: the worker and the check are found beside the chunk that
 //              starts them)
 //   web/       the workbench (src/workbench/app/, React) built by vite build: index.html and assets/
 //   browser/   the editor's browser modules the preview serves, at their path under src/, and the emoji data
+//   browser-pages/   the page modules a page is served with, each in one file with all it imports (src/render/editor-build.mjs)
 //   kit/, vendor/   the shared kit built, the vendors' files (d3, KaTeX and its fonts, mhchem) copied
 //   vendor/typescript/, vendor/types/@types/   TypeScript minified with the libraries the type check
 //              reads, and d3's types (src/render/typescript.mjs, typecheck.mjs)
@@ -187,7 +191,13 @@ const bundled = await esbuild.build({
     // The in-process service of the embed's SDK (embed/service.mjs names it: src/server/embed-service.mjs).
     "embed-service": "src/server/embed-service.mjs",
     // An Excel workbook read within its limits (xlsx-reader): the worker src/server/sheet-pool.mjs starts beside its chunk.
-    "sheet-worker": "src/server/sheet-worker.mjs" },
+    "sheet-worker": "src/server/sheet-worker.mjs",
+    // The long work on the files' records (0.5.4): the worker src/server/registry-store.mjs starts beside its chunk.
+    "registry-store-worker": "src/server/registry-store-worker.mjs",
+    // The search of the local folders (0.5.4): the worker src/server/folder-index.mjs starts beside its chunk.
+    "search-worker": "src/server/search-worker.mjs",
+    // The folders watched on Windows (0.5.4): the worker src/server/watch-thread.mjs starts beside its chunk.
+    "watch-worker": "src/server/watch-worker.mjs" },
   bundle: true, platform: "node", format: "esm", target: "node22", minify: true, splitting: true,
   outdir: path.join(out, "dist"), chunkNames: "chunk-[hash]", outExtension: { ".js": ".mjs" },
   legalComments: "none", metafile: true, logLevel: "warning",
@@ -231,6 +241,13 @@ said("web (the workbench)", "web");
 // (5) The editor's browser modules and the emoji data, at their path under src/.
 for (const file of browserFiles) copy(file, path.join("browser", path.relative(browserDirectory, file)));
 said("browser (the editor's modules, the emoji data)", "browser");
+
+// (5b) Those a page is served with, each in one file with all it imports (src/render/editor-build.mjs): what the browser is
+// answered at the module's own address (src/server/app-routes.mjs); the server imports browser/'s.
+const { buildPageModules } = await import("../render/editor-build.mjs");
+const pageModules = await buildPageModules();
+for (const [name, text] of pageModules.texts) write(`browser-pages/${name}`, text);
+said(`browser-pages (${pageModules.texts.size} page modules, of ${pageModules.modules} modules)`, "browser-pages");
 
 // (6) TypeScript minified, with the libraries es2022, dom and dom.iterable reach (/// <reference lib>),
 // a CommonJS package of its own; d3's types; pdf.js's text reader.
@@ -321,7 +338,7 @@ const release = {
   version: metadata.version,
   built: new Date().toISOString(),
   stamps: {
-    editor: hashOfFiles(releasedModules, path.join(out, "browser")),
+    editor: hashOfFiles([...releasedModules, ...[...pageModules.texts.keys()].sort().map((name) => path.join(out, "browser-pages", name))], out),
     kit: Object.fromEntries(ASSETS.map((asset) => [asset.id, hashOfFiles([releasedFileOf(asset)], out)])),
     // The text surface's files (kit/surface/), one stamp of them all: its entry's address carries it (src/server/folder-runtime.mjs).
     surface: hashOfFiles(fs.readdirSync(path.join(out, "kit", "surface")).filter((name) => name.endsWith(".js")).sort().map((name) => path.join(out, "kit", "surface", name)), out),
@@ -338,12 +355,12 @@ const packageJson = {
   keywords: ["gallery", "documents", "html", "report", "editor", "agent", "skill", "claude", "codex", "offline"],
   license: "MIT",
   author: "Heycys",
-  repository: { type: "git", url: "git+https://github.com/heycys/gallery.git" },
-  homepage: "https://github.com/heycys/gallery#readme",
-  bugs: { url: "https://github.com/heycys/gallery/issues" },
+  repository: { type: "git", url: "git+https://github.com/Heycys/gallery.git" },
+  homepage: "https://github.com/Heycys/gallery#readme",
+  bugs: { url: "https://github.com/Heycys/gallery/issues" },
   type: "module",
   bin: { gallery: "bin/gallery.mjs" },
-  files: ["bin/", "dist/", "web/", "browser/", "kit/", "vendor/", "starter/", "assets/", "packs/", "sdk/", "skill/", "embed/", "release.json", "THIRD-PARTY-NOTICES.md"],
+  files: ["bin/", "dist/", "web/", "browser/", "browser-pages/", "kit/", "vendor/", "starter/", "assets/", "packs/", "sdk/", "skill/", "embed/", "release.json", "THIRD-PARTY-NOTICES.md"],
   engines: { node: ">=22.13.0" },
   ...(jsdomBundled ? {} : { dependencies: { jsdom: require("jsdom/package.json").version } }),
   publishConfig: { access: "public" },

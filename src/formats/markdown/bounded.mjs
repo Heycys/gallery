@@ -14,7 +14,8 @@ import { REFUSALS as WRITE_REFUSALS } from "./put.mjs";
 // (./markdown-worker.mjs, its jobs ./bounded-jobs.mjs) while this thread waits on a flag they share (Atomics.wait, then the
 // answer taken off the port: receiveMessageOnPort), so that every caller stays as synchronous as it was; but a save's put
 // (putLater: md-async-put, 2026-12-16), a card's read (peekText) and the notes' check (noteCheckIn), which this thread waits on
-// none of, their answers taken as messages while it serves the rest. A job is held to a
+// none of, their answers taken as messages while it serves the rest. A card's read of a long file has a worker of its own (APART), so that no
+// page and no save waits behind one. A job is held to a
 // time (limitOf: so much for a job and so much more for each MB of the file), the worker to a heap (HEAP); past either the
 // worker is ended (the next job starts another) and the file is one too costly to read: its view is its text as it is, read
 // only (costlyView: the page of a plain text file, ../text/index.mjs plainView, with a line saying why on top, which the folder
@@ -24,7 +25,8 @@ import { REFUSALS as WRITE_REFUSALS } from "./put.mjs";
 // the heap answers within the limit and goes on, every other file as before. What a job answers is plain data: a view's
 // blocks without their maps of each character (bounded-jobs.mjs lightView), never its trees; put runs where the view it
 // writes from was made (the worker keeps a few views and parses: bounded-jobs.mjs), its `removed` sent there and back.
-// The worker ends after IDLE with nothing to do, sooner if it has served only cards.
+// The worker ends after IDLE with nothing to do, sooner if it has served only cards; while someone has Gallery open (keepWarm)
+// one waits instead, its modules loaded and its code run once: the first file read by a new worker waited 330 ms for that.
 // A view the worker made within its time is a page this thread then makes (the edit map, the page's HTML parsed and served:
 // src/server/folder-runtime.mjs editorPage), held to no time and no heap but this thread's: a view weighing more than pageMost
 // (bounded-jobs.mjs weightOf: its units, its text blocks, a hundredth of its HTML) is answered as a file too large to edit (costlyView again,
@@ -44,16 +46,31 @@ const STARTUP = 3000;
  */
 const HEAP = Object.freeze({});
 // (GALLERY_MARKDOWN_HEAP: another heap in MB, the tests' of a worker that runs out of it, in a process started without that flag.)
+// `heapMost`: this thread's own (boundHeap): the search's worker reads files nobody asked to see, within less.
+let heapMost = null;
+/** The heap (MB) of a worker this thread starts from now on. */
+export function boundHeap(most) {
+  heapMost = most;
+}
 const heapOf = () => {
-  const most = Number(process.env.GALLERY_MARKDOWN_HEAP);
+  const most = Number(process.env.GALLERY_MARKDOWN_HEAP || heapMost || NaN);
   return Number.isFinite(most) && most >= 16 ? { maxOldGenerationSizeMb: most, maxYoungGenerationSizeMb: Math.min(64, Math.max(4, Math.floor(most / 8))) } : HEAP;
 };
 const IDLE = 5 * 60_000;
 const CARD_IDLE = 15_000;
+/**
+ * A card's read (peekText) of a text of more characters than this is made in a worker apart from the pages': a job begun is ended by nothing
+ * but its limit, and a page opened, or a save, meanwhile waited for it (call's drain), this thread with it: notes of 120 to 400 KB read for the
+ * home page's cards held a small page's opening up for 270 ms, 800 at most, where it takes 40 (0.5.4). One this short takes some 30 ms, and
+ * goes with the pages': no other worker started for the few words of a note just written.
+ */
+const APART = 16_000;
 // Keep the ordinary worker hot, but do not pin a large parsing heap for five minutes after
 // the last save. The port is idle then and a later job can reconstruct its view from the text.
 const LARGE_HEAP = 256 * 2 ** 20;
 const LARGE_IDLE = 60_000;
+// A worker kept for the next file (keepWarm) is another one once its heap has grown past this (a new one's is some 30 MB).
+const WARM_HEAP = 64 * 2 ** 20;
 /** How long a text found too costly is answered so at once (ms), and how many are remembered. */
 const COSTLY_FOR = 10 * 60_000;
 const COSTLY_MOST = 100;
@@ -99,13 +116,16 @@ export function pageMost() {
 
 // ---------- the worker ----------
 
-let current = null; // { worker, port, flag, idle, online, pending, cardsOnly }
+// The lanes, a worker each while it has something to do, one job in flight in each: the pages', the saves', the commands' and the short reads'
+// of the cards (`pages`), and the cards' long reads (APART). `held`: { lane, worker, port, flag, idle, online, pending, cardsOnly }, or null.
+const pages = { held: null };
+const cards = { held: null };
 let serial = 0;
 const counts = { started: 0, ended: 0, died: 0, costly: 0 }; // the tests': workers started, ended at the limit, seen ended of themselves (out of memory), texts found too costly
 
-function stop(why = "stop") {
-  const held = current;
-  current = null;
+function stop(why = "stop", lane = pages) {
+  const { held } = lane;
+  lane.held = null;
   if (!held) return;
   held.pending?.finish(null);
   clearTimeout(held.idle);
@@ -116,7 +136,7 @@ function stop(why = "stop") {
   if (why === "died") counts.died++;
 }
 
-function start() {
+function start(lane = pages) {
   const { port1, port2 } = new MessageChannel();
   const flag = new Int32Array(new SharedArrayBuffer(8));
   // Of the process's own flags, none of V8's heap (a worker refuses them: its heap is HEAP) nor an --eval's alone (as
@@ -135,9 +155,9 @@ function start() {
   port1.unref();
   // An error of its own (out of memory) is told after the job it ended has been answered so (the flag never set): nothing more.
   worker.on("error", () => {});
-  const made = { worker, port: port1, flag, idle: 0, online: false, pending: null, cardsOnly: true };
+  const made = { lane, worker, port: port1, flag, idle: 0, online: false, pending: null, cardsOnly: true };
   worker.on("exit", () => {
-    if (current === made) stop("died");
+    if (lane.held === made) stop("died", lane);
   });
   // Told once this thread has waited no more since the worker started (a job of a server that has answered since): from then
   // on a worker ended while this thread waits (out of memory) is seen within DEAD_CHECK (gone, below) and not at the limit.
@@ -145,12 +165,30 @@ function start() {
     made.online = true;
   });
   counts.started++;
-  current = made;
+  lane.held = made;
   return made;
 }
 
-function send(op, args, limit, card = false) {
-  const held = current ?? start();
+let wanted = null; // whether a Markdown file may be opened any moment (keepWarm)
+
+/**
+ * A worker kept ready while `open()` says someone has Gallery open (src/server/app-routes.mjs: its workbench pages): started
+ * now, before the first file is asked for, its modules loaded and a small sample read (./markdown-worker.mjs), so that the
+ * first Markdown file opened, and the first after IDLE, are read as the ones after them are (28 KB: 330 ms of waiting for the
+ * worker, 10 without). One that has read much is ended as it is without this, another taking its place (WARM_HEAP).
+ */
+export function keepWarm(open) {
+  wanted = open;
+  if (!pages.held && open()) warm();
+}
+function warm() {
+  const held = start();
+  held.port.postMessage({ warm: true });
+  idle(held, { heap: 0 });
+}
+
+function send(op, args, limit, { card = false, lane = pages } = {}) {
+  const held = lane.held ?? start(lane);
   if (!card) held.cardsOnly = false;
   clearTimeout(held.idle);
   const id = ++serial;
@@ -164,12 +202,18 @@ function send(op, args, limit, card = false) {
 // A cache eviction is ordered behind any current write on the same port. It never opens a
 // worker, changes its idle deadline, or takes a place in the request/answer protocol.
 export function releasePage(doc) {
-  if (doc) current?.port.postMessage({ release: doc });
+  if (doc) pages.held?.port.postMessage({ release: doc });
 }
 
 function idle(held, message) {
   const delay = held.cardsOnly ? CARD_IDLE : message.heap >= LARGE_HEAP ? LARGE_IDLE : IDLE;
-  held.idle = setTimeout(() => current === held && stop(), delay);
+  held.idle = setTimeout(() => {
+    if (held.lane.held !== held) return;
+    const open = held.lane === pages && Boolean(wanted?.());
+    if (open && message.heap < WARM_HEAP) return idle(held, message); // as good as a new one
+    stop("stop", held.lane);
+    if (open) warm();
+  }, delay);
   held.idle.unref?.();
 }
 
@@ -186,20 +230,20 @@ function receive({ held, id, seen, until }) {
     if (gone(held)) {
       const last = receiveMessageOnPort(held.port);
       if (last?.message?.id === id) return last.message;
-      stop("died");
+      stop("died", held.lane);
       return null;
     }
     Atomics.wait(held.flag, 0, seen, Math.ceil(held.online ? Math.min(left, DEAD_CHECK) : left));
   }
-  stop("limit");
+  stop("limit", held.lane);
   return null;
 }
 
-// One worker and one job in flight, including while the home page reads a folder. A
+// One worker for the pages and one job in flight there, including while the home page reads a folder. A
 // synchronous Markdown request takes over waiting for that one reply (on its original
 // deadline) before posting its own. It never waits behind the rest of the folder.
 function call(op, args, limit) {
-  const pending = current?.pending;
+  const pending = pages.held?.pending;
   if (pending) pending.drain();
   return receive(send(op, args, limit));
 }
@@ -208,7 +252,7 @@ function call(op, args, limit) {
 // none of it, and a synchronous job of its own meanwhile takes over waiting for it first (call's drain), on its deadline. Its
 // message, or null past its deadline or with the worker ended (as receive's).
 async function later(op, args, limit) {
-  while (current?.pending) await current.pending.done;
+  while (pages.held?.pending) await pages.held.pending.done;
   return background(send(op, args, limit));
 }
 
@@ -329,7 +373,7 @@ export function costlyView(file, options = {}, { limit, weight, most } = {}) {
 /**
  * The view of Markdown file `file` (index.mjs view's, its blocks light: bounded-jobs.mjs lightView), or costlyView's: of a file
  * too costly to read, or of one whose view weighs more than pageMost (the worker answers its weight alone, the view never sent).
- * `options.keep`: false for a read kept nowhere (the search's).
+ * `options.keep`: false for a read kept nowhere (the search's: wordsLater, which holds nobody).
  */
 export function view(file, options = {}) {
   const { keep = true, ...rest } = options ?? {};
@@ -342,17 +386,23 @@ export function view(file, options = {}) {
 
 /** A card needs only the HTML, never a page's edit map. Let the server answer other
  * requests while reading it, and leave no trees of unopened files in the worker. */
-export async function peekText(text, options = {}) {
-  while (current?.pending) await current.pending.done;
+export const peekText = async (text, options = {}) => (await wordsLater(text, { ...options, apart: text.length > APART })).text;
+
+/** view()'s `text` and `title` alone (a card's, the search's), kept nowhere, this thread waiting on none of the read. `most`: the weight
+ * its page may have, pageMost of the thread that makes it (the search's worker, src/server/search-worker.mjs, is told the server's). `apart`:
+ * in the cards' own worker (APART). */
+export async function wordsLater(text, { most = pageMost(), apart = false, ...options } = {}) {
+  const lane = apart ? cards : pages;
+  while (lane.held?.pending) await lane.held.pending.done;
   const key = keyOf(text);
   const known = costlyOf(text, key);
-  if (known) return costlyView(text, options, known).text;
+  if (known) return costlyView(text, options, known);
   const limit = limitOf("view", text.length);
-  const job = send("view", { text, options, keep: false, most: pageMost(), textOnly: true }, limit, true);
+  const job = send("view", { text, options, keep: false, most, textOnly: true }, limit, { card: true, lane });
   const message = await background(job);
   const view = message && answerOf(message);
-  if (view && !view.large) return view.text;
-  return costlyView(text, options, markCostly(key, view?.large ?? { limit })).text;
+  if (view && !view.large) return view;
+  return costlyView(text, options, markCostly(key, view?.large ?? { limit }));
 }
 
 // The catalog of blocks a write is read under, by a number the worker knows it by (one read again there when it changes).
@@ -488,7 +538,7 @@ export { sourceUnits } from "./note-places.mjs";
 export async function noteCheckIn(text, options, { html = null, items = [], keep = [], searchAll = false, version = "" } = {}, light = null) {
   const value = String(text ?? "");
   if (light?.costly || costlyOf(value)) return { unchecked: "costly" };
-  while (current?.pending) await current.pending.done;
+  while (pages.held?.pending) await pages.held.pending.done;
   const job = send("noteCheck", { text: value, options, html, items, keep, searchAll, version, catalog: catalogOf() }, limitOf("view", value.length));
   const message = await background(job);
   if (!message) return { unchecked: "slow" };
@@ -623,9 +673,10 @@ export function rawState({ reset = false } = {}) {
 
 /** The tests': how many workers started, were ended by a limit or were seen ended of themselves, how many texts were found too costly; `reset` forgets them, and ends the worker. */
 export function boundedState({ reset = false } = {}) {
-  const state = { ...counts, running: current !== null, remembered: costly.size };
+  const state = { ...counts, running: pages.held !== null, apart: cards.held !== null, remembered: costly.size };
   if (reset) {
     stop();
+    stop("stop", cards);
     costly.clear();
     Object.assign(counts, { started: 0, ended: 0, died: 0, costly: 0 });
   }
@@ -634,7 +685,7 @@ export function boundedState({ reset = false } = {}) {
 
 /** The probes': the heap the worker uses now (MB, V8's own count of it; none running: null). */
 export async function workerHeap() {
-  const held = current;
+  const { held } = pages;
   if (!held || typeof held.worker.getHeapStatistics !== "function") return null;
   const stats = await held.worker.getHeapStatistics().catch(() => null);
   return stats ? Math.round(stats.used_heap_size / 2 ** 20) : null;

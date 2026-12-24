@@ -150,7 +150,7 @@ try {
   assert.ok(listed.includes(url) && !listed.includes("unsafe"), listed);
   const exports = run(["sandbox", "env", name]);
   assert.match(exports, /GALLERY_NO_AUTOSTART\s*=\s*'1'/);
-  assert.ok(exports.includes("CODEX_HOME") && exports.includes("CLAUDE_CONFIG_DIR"), exports);
+  assert.ok(["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GALLERY_INSTALLS_HOME"].every((name) => exports.includes(name)), exports);
   assert.ok(exports.includes(process.platform === "win32" ? "Set-Location -LiteralPath" : "cd --"), exports);
   assert.ok(exports.includes(process.platform === "win32" ? "test''s" : "test'\\''s"), exports);
   assert.ok(exports.includes(process.platform === "win32" ? "‘‘directory’’" : "‘directory’"), exports);

@@ -39,7 +39,7 @@ async function skillIn(home, version) {
 async function environment(name, { latest = null, off = true } = {}) {
   const base = folder(name);
   const env = {
-    CLAUDE_CONFIG_DIR: path.join(base, "claude"), CODEX_HOME: path.join(base, "codex"), GALLERY_CACHE_DIR: path.join(base, "cache"), GALLERY_DATA_DIR: path.join(base, "data"),
+    GALLERY_INSTALLS_HOME: base, CLAUDE_CONFIG_DIR: path.join(base, "claude"), CODEX_HOME: path.join(base, "codex"), GALLERY_CACHE_DIR: path.join(base, "cache"), GALLERY_DATA_DIR: path.join(base, "data"),
     // 我的文档 of its own (never made: "coming"), not the process's: kit:check's one process has documents there by now.
     GALLERY_DEFAULT_WORKSPACE: path.join(base, "documents"),
     GALLERY_REGISTRY: registry, GALLERY_NO_UPDATE_CHECK: off ? "1" : "", CI: "", NO_UPDATE_NOTIFIER: "", GALLERY_BROWSER: process.execPath,
@@ -155,6 +155,35 @@ try {
     // A cache of another registry is not believed.
     assert.equal(npmStatus(VERSION, { env: { ...env, GALLERY_REGISTRY: "http://127.0.0.1:8/" } }).latest, null);
     assert.equal(registryOf(env), registry);
+  }
+
+  // The desktop app and npm's gallery at two versions: a problem that says which is which; at one version, or with one copy, no
+  // line (the checks above have none).
+  {
+    const { env, base, claude } = await environment("copies");
+    await skillIn(claude, VERSION);
+    const said = (behind) => examine({ version: VERSION, env, cwd: root, browser: { path: "/x/chrome" }, behind });
+    const older = await said({ copy: "npm", version: "0.5.1", to: "0.5.3" });
+    assert.deepEqual(older.checks.map(({ id }) => id), ["node", "gallery", "copies", "skill", "data", "documents", "browser"]);
+    assert.deepEqual([byId(older.checks).copies.status, byId(older.checks).copies.desktop, byId(older.checks).copies.npm], ["problem", "0.5.3", "0.5.1"]);
+    assert.equal(byId(older.checks).copies.text, "这台电脑上有两份 Gallery，版本不一样：桌面版 0.5.3，npm 装的 gallery 命令 0.5.1");
+    assert.equal(older.next, "问过用户后运行 gallery update，两份会到同一个版本");
+    const cut = await said({ copy: "npm", version: null, to: "0.5.3" });
+    assert.deepEqual([byId(cut.checks).copies.npm, cut.next], [null, "问过用户后运行 gallery update，把它重新装好"]);
+    // The app the older one: nothing to do until its own check knows an installer.
+    const app = await said({ copy: "desktop", version: "0.5.1", to: "0.5.3" });
+    assert.deepEqual([app.ok, app.next, byId(app.checks).copies.status, byId(app.checks).copies.desktop, byId(app.checks).copies.npm], [true, null, "note", "0.5.1", "0.5.3"]);
+    const known = path.join(env.GALLERY_DATA_DIR, "desktop", "update-check.json");
+    await fs.mkdir(path.dirname(known), { recursive: true });
+    await fs.writeFile(known, JSON.stringify({ key: `0.5.1 ${process.platform} ${process.arch} `, checked: Date.now(), outcome: { state: "newer", latest: "0.5.3" } }));
+    const there = await examine({ version: VERSION, env: { ...env, GALLERY_NO_UPDATE_CHECK: "" }, cwd: root, browser: { path: "/x/chrome" }, behind: { copy: "desktop", version: "0.5.1", to: "0.5.3" } });
+    assert.equal(byId(there.checks).copies.status, "problem");
+    assert.ok(there.next.includes("请用户在桌面版的窗口里确认更新到 0.5.3"), there.next);
+    assert.equal((await said(null)).ok, true);
+    // The skill of another tool of the home: named as Claude Code's is.
+    const droid = await skillIn(path.join(base, ".factory"), OLD);
+    const tools = await said(null);
+    assert.ok(byId(tools.checks).skill.text.includes(droid) && tools.next.startsWith("运行 gallery skill install --dir "), tools.next);
   }
 
   // The data folder: writable(), used for 1) made or not, 2) written or not, 3) another program's gallery.json.
@@ -382,7 +411,7 @@ try {
     assert.ok(mixed.stdout.includes(`OK   ${shown(good)}`) && mixed.stderr.includes(`FAIL ${shown(invented)}`) && mixed.stderr.trimEnd().endsWith(`1 document failed: ${shown(invented)}`), mixed.stdout + mixed.stderr);
     assert.equal(await fs.readFile(good, "utf8"), before, "check writes nothing");
   }
-  console.log("Checked gallery doctor: each check (Node, Gallery and npm's newer one from the cache, the skills older or newer, the data folder written or not and never made, 我的文档 as it stands, the browser), one next step by the order of the problems, the exit code, --json; and the 需要处理 line the other commands end with: said once when a skill is older, never for a newer one on npm (gallery --version and doctor say that), none under GALLERY_NO_UPDATE_CHECK, with --json, help, --version, doctor or a wrong command line; and gallery check failing a made-up block id, an id moved onto a list item's paragraph, each with how to mend it.");
+  console.log("Checked gallery doctor: each check (Node, Gallery and npm's newer one from the cache, the desktop app and npm's copy at two versions, the skills older or newer, the data folder written or not and never made, 我的文档 as it stands, the browser), one next step by the order of the problems, the exit code, --json; and the 需要处理 line the other commands end with: said once when a skill is older, never for a newer one on npm (gallery --version and doctor say that), none under GALLERY_NO_UPDATE_CHECK, with --json, help, --version, doctor or a wrong command line; and gallery check failing a made-up block id, an id moved onto a list item's paragraph, each with how to mend it.");
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }

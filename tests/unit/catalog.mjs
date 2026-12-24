@@ -130,7 +130,7 @@ try {
     // A block of the kit's own may have files of its own that a page holding one loads (its description's
     // `assets`: the database's, a React drawing no package has a use for).
     const blocksOwn = new Set(COMPONENTS.flatMap((component) => component.assets ?? []));
-    assert.deepEqual(ASSETS.filter((asset) => !KIT_ASSETS.has(asset.id) && !asset.always && !asset.added && !asset.page && !asset.trusted && !asset.frame && !blocksOwn.has(asset.id)).map(({ id }) => id), [], "every file of the kit's a page does not have anyway can be asked for (a custom page's own, the board's, on every custom page and asked for by none), or is a block's of the kit's own, or the trusted page's (in place of another: chart-frames.js) or the chart sandbox's (chart-frame.js)");
+    assert.deepEqual(ASSETS.filter((asset) => !KIT_ASSETS.has(asset.id) && !asset.always && !asset.added && !asset.page && !asset.trusted && !asset.frame && !asset.uses && !blocksOwn.has(asset.id)).map(({ id }) => id), [], "every file of the kit's a page does not have anyway can be asked for (a custom page's own, the board's, on every custom page and asked for by none), or is a block's of the kit's own (one its markup alone asks for, visual-cards.js: `uses`), or the trusted page's (in place of another: chart-frames.js) or the chart sandbox's (chart-frame.js)");
     assert.deepEqual([...blocksOwn].filter((id) => !KIT_ASSETS.has(id)).sort(), ["database", "database-styles"], "the files only a block of the kit's own loads");
   }
 

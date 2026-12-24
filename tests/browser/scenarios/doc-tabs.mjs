@@ -18,7 +18,7 @@ export async function docTabsCore(t, { openHome, frameReady, visibleFrame }) {
     const { tabs, active } = tabsStore.get();
     return {
       tabs: tabs.map((tab) => tab.target.slug), ids: tabs.map((tab) => tab.id), active: tabs.findIndex((tab) => tab.id === active),
-      current: navStore.get().current?.slug ?? null, frames: document.querySelectorAll("iframe.report-frame").length,
+      current: navStore.get().current?.slug ?? null, frames: document.querySelectorAll("iframe.report-frame:not([data-warm])").length,
     };
   });
   const call = (name, ...args) => t.page.evaluate(async (name, args) => (await import("/src/workbench/app/state/navigation.ts"))[name](...args), name, args);

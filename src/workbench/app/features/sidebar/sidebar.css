@@ -225,8 +225,8 @@ body:not(.dragging) .sec-toggle:active { background: var(--fillStrong); }
 /* 页面行：圆角 8，行与行之间照旧 1px；指针移上 5%（--fillQuiet），移走立刻消失（不淡出：指针划过一串行时不留一串逐个淡掉的灰底，2026-11-29）；打开着的那一行 7%（--fill，指针在上面也不变）；
    按下 10%（--fillStrong，开始拖动后不算：body.dragging） */
 .row {
-  position: relative; height: 30px; margin-bottom: 1px;
-  display: flex; align-items: center; padding: 5px 8px 5px calc(16px + var(--depth, 0) * 8px);
+  position: relative; height: 26px; margin-bottom: 1px;
+  display: flex; align-items: center; padding: 2px 8px 2px calc(16px + var(--depth, 0) * 8px);
   border-radius: var(--r-ctl); cursor: pointer; user-select: none; font-size: 14px; color: var(--texAcc);
 }
 .row:hover, .row.menu-open { background: var(--fillQuiet); }
@@ -341,9 +341,12 @@ body.dragging button.row-icon:hover { background: transparent; }
 :is(.ws-btn,.g-sidebar-row) svg { flex: none; width: 18px; height: 18px; color: var(--sidIco); }
 :is(.ws-btn,.g-sidebar-row):hover, :is(.ws-btn,.g-sidebar-row).menu-open { background: var(--fillQuiet); }
 body:not(.dragging) :is(.ws-btn,.g-sidebar-row):active { background: var(--fillStrong); }
-/* 列表密度（设置 › 外观）：紧凑 26、标准 30、宽松 34，每档差 4px（用户 2026-12-21：宽松原来 36，“比紧凑到标准的跨度大，应该一致”） */
-.sidebar[data-density="compact"] .sb-scroll .row { height: 26px; padding-block: 2px; }
-.sidebar[data-density="roomy"] .sb-scroll .row { height: 34px; }
+/* 列表密度（设置 › 外观）：紧凑 24、标准 26（.row）、宽松 30。0.5.4 整体降了一档（用户 2026-12-24：“标准会变成原来的紧凑，然后紧凑会变成……更紧凑的（类似从10变成9），
+   然后原来的宽松就变成之前的标准”；原来是 26、30、34）。24 是照用户量的两张截图算的：行距 49.25 比 45，26 的行（加 1px 是 27）降到约 24。
+   图标那一格还是 22，行尾两个按钮跟着矮 2px，上下照样各露 1px */
+.sidebar[data-density="compact"] .sb-scroll .row { height: 24px; padding-block: 1px; }
+.sidebar[data-density="compact"] .sb-scroll .row .row-act { height: 22px; }
+.sidebar[data-density="roomy"] .sb-scroll .row { height: 30px; }
 .ws-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 @media (max-width: 768px) {
@@ -362,14 +365,11 @@ body:not(.dragging) :is(.ws-btn,.g-sidebar-row):active { background: var(--fillS
 .row-wait-bar { flex: 0 1 auto; width: 45%; max-width: 160px; height: 8px; border-radius: 4px; background: var(--fillQuiet); }
 .sb-note { margin: 4px 16px; font-size: 13px; color: var(--texSec); }
 .sb-note.inset { margin: 2px 8px 4px; padding-left: 8px; }
-/* 一栏没读全（①，SidebarFolder.tsx FolderGaps）：第一层最后一两行小一号的淡灰字，路径长了在任意处折行 */
-.sb-note.folder-gaps { font-size: 12px; line-height: 1.5; color: var(--texTer); overflow-wrap: anywhere; }
+/* 一栏没读全（①，SidebarFolder.tsx FolderGap）：第一层最后一两行小一号的淡灰字，一类一行（.one-line：路径在提示里，不写进栏里） */
+.sb-note.folder-gaps { font-size: 12px; line-height: 1.5; color: var(--texTer); }
 .sb-note.folder-gaps[data-kind="root"] { font-size: 13px; color: var(--texSec); }
-/* 展开的一层自己还没读到（③，SidebarFolder.tsx FolderDirect）：这一层最后一行小一号的淡灰字，缩进跟着这一层 */
+/* 展开的一层自己还没读到、读不出来（③，SidebarFolder.tsx NoteRow）：小一号的淡灰字，缩进跟着这一层 */
 .sb-note.folder-direct { font-size: 12px; color: var(--texTer); padding-left: calc(8px + var(--depth, 0) * 16px); }
-/* 还没读到的文件夹（③，FolderUnknownRow）：名字淡一些，右边一个淡灰的「?」，悬停时也不让给按钮（它没有） */
-.row.folder-unknown .row-title { color: var(--texSec); }
-.row-tag.row-unknown-mark { color: var(--texTer); }
 /* 本地文件夹的根换成了另一个文件夹：一句话下面两个扁平的按钮（接回、重新添加） */
 .folder-replaced-acts { display: flex; gap: 2px; margin: 4px 0 0 -8px; }
 .folder-replaced-acts .dialog-btn { height: 26px; padding: 0 8px; font-size: 13px; }
@@ -383,10 +383,13 @@ body:not(.dragging) :is(.ws-btn,.g-sidebar-row):active { background: var(--fillS
 .sb-foot > .ws-update-ready:is(:hover, :focus-visible) { background: var(--texPri); opacity: .86; }
 body:not(.dragging) .sb-foot > .ws-update-ready:active:not(:disabled) { background: var(--texPri); opacity: .72; }
 .sb-foot > .ws-update-ready:focus-visible { box-shadow: 0 0 0 2px var(--sidBac), 0 0 0 4px var(--blue); }
+/* 命令行（npm）那份比桌面版旧时的提醒：同一个位置，平的，和「有新版本」一样的蓝字颜色；点开看过一次就不再出（features/preferences/copies-state.ts） */
+.sb-foot > .ws-copies { margin-right: 4px; color: var(--btnPriTex); }
+.sb-foot > .ws-copies + .icon-btn { margin-left: 0; }
 /* 浏览器、需要手动安装或下载失败时，从文字入口打开关于页。 */
 .ws-dot.update { width: 6px; height: 6px; background: var(--newDot); }
 .ws-update { flex: none; min-height: 30px; padding: 0 2px; border: 0; background: none; color: var(--btnPriTex); font-size: 12px; line-height: 1.2; cursor: pointer; white-space: nowrap; }
-.sb-foot:has(.ws-update, .ws-update-ready) .ws-btn { flex-shrink: 1; }
+.sb-foot:has(.ws-update, .ws-update-ready, .ws-copies) .ws-btn { flex-shrink: 1; }
 .ws-update:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
 .ws-update:active { color: var(--texPri); }
 
@@ -463,6 +466,8 @@ body:not(.dragging) .sb-add-folder:active { background: var(--fillStrong); }
 .row.loose-fold .pg-icon { color: var(--sidIco); }
 .row[data-scope="folder"] { cursor: pointer; }
 .folder-note { overflow-wrap: anywhere; }
+/* 栏里讲一个文件夹的一句（没读到、读不出来、找不到）：永远一行，放不下的收尾成省略号（全文或路径在提示里） */
+.sb-note.one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 侧栏条目的图标选择器的框（iconPicker.ts；条目和自定义页的 ··· 菜单、右键菜单里的「更换图标」打开它）：铺满整个窗口、透明，选择器在里面；
    关着时完全透明、不接指针（不用 visibility：焦点要能进去），框说它的选择器摆好了（shown）才显出来。在弹出菜单那一层（1000），提示条（2500）和提示（3000）在它上面 */

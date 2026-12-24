@@ -68,11 +68,16 @@ const openUnified = async (t) => {
 };
 const endUnified = async (t, folders, studio) => {
   await t.page.goto("about:blank").catch(() => {});
-  for (const name of ["data/workspace", "data/settings.json", "data/workbench.json", "data/workbench.lock", "data/hints.json", "data/blocks.json", "data/pages", "data/trash", "data/writing-preferences", "assets"]) {
+  for (const name of ["data/workspace", "data/settings.json", "data/workbench.json", "data/workbench.lock", "data/hints.json", "data/blocks.json", "data/pages", "data/trash", "assets"]) {
     await fs.rm(path.join(t.root, name), { recursive: true, force: true, maxRetries: 5 });
   }
   for (const folder of folders) await fs.rm(folder, { recursive: true, force: true, maxRetries: 5 });
-  await t.restart({ between: studio.back });
+  await t.restart({
+    between: async () => { // no server now: the records of the 写作偏好, open while one ran, can go
+      await fs.rm(path.join(t.root, "data", "writing-preferences"), { recursive: true, force: true, maxRetries: 5 });
+      await studio.back();
+    },
+  });
 };
 const THEME = "gallery/workbench:theme";
 const LANGUAGE = "gallery:language";
@@ -136,7 +141,7 @@ const docFrame = (t, name) => t.page.frames().find((frame) => !frame.isDetached(
 // pixels: the frame's place added).
 const frameFacts = async (t, frame) => {
   const place = await t.page.evaluate(() => {
-    const box = document.querySelector("iframe.report-frame")?.getBoundingClientRect();
+    const box = document.querySelector("iframe.report-frame:not([data-warm])")?.getBoundingClientRect();
     return box ? { left: box.left, top: box.top } : { left: 0, top: 0 };
   });
   const facts = await frame.evaluate(() => {

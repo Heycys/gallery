@@ -4,7 +4,9 @@
 // needed for GitHub from China; Node's fetch in the server does not), compares it with the app's own version (app.getVersion(): the
 // shell's, which the installer updates, not the server's, which may be npm's and newer) and looks for this platform's installer by
 // name. The window's workbench asks through the preload (window.galleryDesktop.checkUpdates) and shows the answer; a workbench
-// without that function asks the server (GET /__gallery/updates), which does the same with Node's fetch.
+// without that function asks the server (GET /__gallery/updates), which does the same with Node's fetch. GitHub's API allows an address
+// sixty requests an hour without a sign-in: past that (403, 429) the releases' page is asked instead, which answers without the
+// installer's digest (askPage).
 //
 // The outcome is src/server/update-check.mjs releaseOutcome's, the same function kept apart because the main process is CommonJS in
 // app.asar and the package is bundled (tests/unit/desktop-updates.mjs holds the two to each other, and installerName to
@@ -23,14 +25,15 @@ const RELEASES_PAGE = `https://github.com/${REPOSITORY}/releases`;
 /**
  * How long GitHub is waited for; how long an answer is kept for the background: a day, and an hour for what is not settled yet
  * (offline, refused, and noInstaller: a release is published before its installers are built and put on it, twenty to thirty
- * minutes later, or later still when a platform's build is run again).
+ * minutes later, or later still when a platform's build is run again) and for what came by the releases' page (via: the API is
+ * asked again an hour later, for the in-app update's turn).
  */
 const GITHUB_TIMEOUT = 8000;
 const FRESH = 24 * 60 * 60 * 1000;
 const RETRY = 60 * 60 * 1000;
 const SHORT_LIVED = new Set(["offline", "refused", "noInstaller"]);
-/** How long an answer of this state is kept for the background (src/server/update-check.mjs keptFor). */
-const keptFor = (state) => (SHORT_LIVED.has(state) ? RETRY : FRESH);
+/** How long an answer of this state, come this way (`via`), is kept for the background (src/server/update-check.mjs keptFor). */
+const keptFor = (state, via) => (via || SHORT_LIVED.has(state) ? RETRY : FRESH);
 const RELEASED = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
 
 /** -1, 0 or 1 as version `a` is older than, the same as or newer than `b` (src/shared/versions.mjs compareVersions). */
@@ -86,12 +89,91 @@ function releaseOutcome(release, { version, platform, arch, env = process.env })
   return { state: "newer", latest: tag, page, installer, download: trustedLink(asset.browser_download_url, env), size: Number.isFinite(asset.size) ? asset.size : null };
 }
 
+/** The releases' pages for a person: GitHub's, or the test feed's in their place, never the two mixed (src/server/update-check.mjs releasesPage). */
+function releasesPage(env = process.env) {
+  const feed = env.GALLERY_UPDATE_FEED;
+  return feed ? `${feed.endsWith("/") ? feed : `${feed}/`}${REPOSITORY}/releases` : RELEASES_PAGE;
+}
+
+/** The version whose release page `location` (a redirect of <pages>/latest) is: exactly <pages>/tag/v<version> (RELEASED), nothing before or after; else null. */
+function taggedVersion(location, pages) {
+  try {
+    const address = new URL(location, `${pages}/latest`).href;
+    const tag = new URL(`${pages}/tag/v`).href;
+    const version = address.startsWith(tag) ? address.slice(tag.length) : "";
+    return RELEASED.test(version) ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One HEAD whose redirect is read, not followed, with `fetchImpl` (Node's fetch; in the app netHop takes its place): { status, location }. */
+const hopOf = (fetchImpl) => async (url, init) => {
+  const response = await fetchImpl(url, { ...init, method: "HEAD", redirect: "manual" });
+  return { status: response.status, location: response.headers.get("location") };
+};
+
 /**
- * GitHub asked once with `fetchImpl` (net.fetch in the app; GITHUB_TIMEOUT): "refused" on 403 or 429, "latest" when there is no
- * release (404), "offline" for no answer, another status or no JSON; else releaseOutcome (src/server/update-check.mjs askGitHub).
+ * hopOf by Electron's `net.request`: its `net.fetch` throws on redirect: "manual", and the response.url of a followed one is not the
+ * address it ended at. A redirect not followed is cancelled by Electron, which says so with an "error" after the "redirect", when the
+ * answer is already given. Aborted with `signal`.
  */
-async function askGitHub({ version, platform, arch, env = process.env, fetchImpl, timeout = GITHUB_TIMEOUT }) {
+const netHop = (net) => (url, { signal, headers = {} }) => new Promise((resolve, reject) => {
+  signal.throwIfAborted();
+  const request = net.request({ url, method: "HEAD", redirect: "manual" });
+  for (const [name, value] of Object.entries(headers)) request.setHeader(name, value);
+  const stop = () => {
+    reject(signal.reason);
+    request.abort();
+  };
+  signal.addEventListener("abort", stop, { once: true });
+  const answer = (settle, value) => {
+    signal.removeEventListener("abort", stop);
+    settle(value);
+  };
+  request.on("redirect", (status, method, location) => answer(resolve, { status, location }));
+  request.on("response", (response) => {
+    response.on("data", () => {});
+    answer(resolve, { status: response.statusCode, location: null });
+  });
+  request.on("error", (error) => answer(reject, error));
+  request.end();
+});
+
+/**
+ * The second way, after the API's 403 or 429 (src/server/update-check.mjs askPage, the same): <pages>/latest redirects to the latest
+ * release's page, whose address names its version, and GitHub counts neither against the API's limit. When that version is newer, a
+ * HEAD of this platform's installer (its redirect to GitHub's file host followed) says whether it is there (404: "noInstaller") and
+ * its size. releaseOutcome's shape and `via: "page"`; null when this way does not answer either. No digest comes this way: the app's
+ * installer (./install-update.cjs) asks the API for it, as before, so a page offers the manual download.
+ */
+async function askPage({ version, platform, arch, env, fetchImpl, hop, signal }) {
+  const pages = releasesPage(env);
+  const headers = { "User-Agent": "Gallery" };
+  const { status, location } = await hop(`${pages}/latest`, { signal, headers });
+  const latest = status >= 300 && status < 400 && location ? taggedVersion(location, pages) : null;
+  if (!latest) return null;
+  const found = { state: "latest", latest, page: `${pages}/tag/v${latest}`, installer: null, download: null, size: null, via: "page" };
+  if (compareVersions(latest, version) <= 0) return found;
+  const installer = installerName(latest, platform, arch);
+  if (!installer) return { ...found, state: "noInstaller" };
+  const download = `${pages}/download/v${latest}/${installer}`;
+  const response = await fetchImpl(download, { method: "HEAD", signal, headers });
+  if (response.status === 404) return { ...found, state: "noInstaller", installer };
+  if (!response.ok) return null;
+  const size = Number(response.headers.get("content-length"));
+  return { ...found, state: "newer", installer, download, size: Number.isSafeInteger(size) && size > 0 ? size : null };
+}
+
+/**
+ * GitHub asked once with `fetchImpl` (net.fetch in the app; GITHUB_TIMEOUT): "latest" when there is no release (404), "offline" for
+ * no answer, another status or no JSON; else releaseOutcome. On 403 or 429 alone (the API's limit for an address) the releases' page
+ * is asked instead (askPage; `hop`), and it is "refused" only when that does not answer either. `timeout` and a half bounds both
+ * ways together (src/server/update-check.mjs askGitHub).
+ */
+async function askGitHub({ version, platform, arch, env = process.env, fetchImpl, hop = hopOf(fetchImpl), timeout = GITHUB_TIMEOUT }) {
   const none = { latest: null, page: null, installer: null, download: null, size: null };
+  const whole = AbortSignal.timeout(Math.round(timeout * 1.5));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   let response;
@@ -102,7 +184,11 @@ async function askGitHub({ version, platform, arch, env = process.env, fetchImpl
     return { state: "offline", ...none };
   }
   try {
-    if (response.status === 403 || response.status === 429) return { state: "refused", ...none };
+    if (response.status === 403 || response.status === 429) {
+      clearTimeout(timer);
+      const found = await askPage({ version, platform, arch, env, fetchImpl, hop, signal: whole }).catch(() => null);
+      return found ?? { state: "refused", ...none };
+    }
     if (response.status === 404) return { state: "latest", ...none };
     if (!response.ok) return { state: "offline", ...none };
     return releaseOutcome(await response.json(), { version, platform, arch, env });
@@ -118,11 +204,11 @@ const offOf = (env) => ["GALLERY_NO_UPDATE_CHECK", "CI", "NO_UPDATE_NOTIFIER"].s
 /**
  * The app's checker: check({ now }) resolves to what GET /__gallery/updates answers, for the app itself ({ ok, updates, source
  * "github", distribution "desktop", version, platform, arch, state, latest, command (null), download, installer, size, page,
- * checked }). `now` (检查更新… clicked) asks GitHub at once; else (the background: 有新版本 beside 设置) the answer kept in `file`
- * (<userData>/update-check.json) while fresh (keptFor: a day; an hour after offline, refused or noInstaller), "off" under GALLERY_NO_UPDATE_CHECK, CI or
- * NO_UPDATE_NOTIFIER. Never rejects.
+ * checked }, and `via: "page"` when it came by the releases' page: askPage). `now` (检查更新… clicked) asks GitHub at once; else (the
+ * background: 有新版本 beside 设置) the answer kept in `file` (<userData>/update-check.json) while fresh (keptFor: a day; an hour after
+ * offline, refused or noInstaller, and for one with via), "off" under GALLERY_NO_UPDATE_CHECK, CI or NO_UPDATE_NOTIFIER. Never rejects.
  */
-function createUpdates({ version, platform = process.platform, arch = process.arch, env = process.env, fetchImpl, file = null, clock = Date.now } = {}) {
+function createUpdates({ version, platform = process.platform, arch = process.arch, env = process.env, fetchImpl, hop, file = null, clock = Date.now } = {}) {
   const read = () => {
     try {
       return file ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
@@ -143,7 +229,7 @@ function createUpdates({ version, platform = process.platform, arch = process.ar
   // more of GitHub's hourly allowance than one that asks once).
   let asking = null;
   const ask = (at) => {
-    asking ??= askGitHub({ version, platform, arch, env, fetchImpl }).then((outcome) => {
+    asking ??= askGitHub({ version, platform, arch, env, fetchImpl, hop }).then((outcome) => {
       write({ key: key(), checked: at, outcome });
       return { outcome, checked: at };
     }).finally(() => { asking = null; });
@@ -155,7 +241,7 @@ function createUpdates({ version, platform = process.platform, arch = process.ar
     try {
       if (!now && offOf(env)) return { ...base, state: "off" };
       const kept = now ? null : read();
-      if (kept && kept.key === key() && kept.outcome && at - kept.checked >= 0 && at - kept.checked < keptFor(kept.outcome.state)) {
+      if (kept && kept.key === key() && kept.outcome && at - kept.checked >= 0 && at - kept.checked < keptFor(kept.outcome.state, kept.outcome.via)) {
         return { ...base, ...kept.outcome, checked: kept.checked };
       }
       const { outcome, checked } = await ask(at);
@@ -174,16 +260,18 @@ function createUpdates({ version, platform = process.platform, arch = process.ar
  * the app's version is `app.getVersion()`, the kept answer is <userData>/update-check.json. Returns the checker (createUpdates).
  */
 function registerUpdates({ ipcMain, app, net, trusted, env = process.env, prepare, platform, arch }) {
-  const updates = createUpdates({ version: app.getVersion(), platform, arch, env, fetchImpl: (url, init) => net.fetch(url, init), file: path.join(app.getPath("userData"), "update-check.json") });
+  const hop = typeof net.request === "function" ? netHop(net) : undefined;
+  const updates = createUpdates({ version: app.getVersion(), platform, arch, env, fetchImpl: (url, init) => net.fetch(url, init), hop, file: path.join(app.getPath("userData"), "update-check.json") });
   // Only a trusted background check can start a silent download. A shared cached
   // answer (many windows, reloads) gets one attempt, even when verification fails.
   // The installer looks up the official asset again and accepts no URL from here.
+  // An answer by the releases' page (via) starts none: the installer needs the API, which has just refused.
   let attempted = null;
   ipcMain.handle(UPDATES_CHANNEL, async (event, options) => {
     if (!trusted(event)) return { ok: false, reason: "sender" };
     const now = Boolean(options?.now);
     const result = await updates.check({ now });
-    if (!now && prepare && result.state === "newer" && result.latest &&
+    if (!now && prepare && result.state === "newer" && result.latest && !result.via &&
         (attempted?.latest !== result.latest || attempted.checked !== result.checked)) {
       attempted = { latest: result.latest, checked: result.checked };
       await prepare(result.latest);
@@ -193,4 +281,4 @@ function registerUpdates({ ipcMain, app, net, trusted, env = process.env, prepar
   return updates;
 }
 
-module.exports = { UPDATES_CHANNEL, UPDATES_VERSION, RELEASES_PAGE, GITHUB_TIMEOUT, keptFor, compareVersions, installerName, releasesUrl, trustedLink, releaseOutcome, askGitHub, createUpdates, registerUpdates };
+module.exports = { UPDATES_CHANNEL, UPDATES_VERSION, RELEASES_PAGE, GITHUB_TIMEOUT, keptFor, compareVersions, installerName, releasesUrl, releasesPage, trustedLink, releaseOutcome, netHop, askGitHub, createUpdates, registerUpdates };

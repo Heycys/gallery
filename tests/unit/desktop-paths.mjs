@@ -381,7 +381,19 @@ if (process.platform === "win32") {
   process.chdir(planted);
   const ranLines = () => { try { return readFileSync(ran, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; } };
   let info = null;
+  const posted = []; // what the app asked of the stand-in server by a POST
   const answering = http.createServer((request, response) => {
+    if (request.method === "POST") {
+      let text = "";
+      request.on("data", (chunk) => { text += chunk; });
+      request.on("end", () => {
+        posted.push({ url: request.url, host: request.headers.host, origin: request.headers.origin, token: request.headers["x-gallery-token"], type: request.headers["content-type"], body: JSON.parse(text) });
+        if (request.url === "/moved") return response.writeHead(302, { location: "/__gallery/workspace/info" }).end();
+        if (request.url === "/never") return;
+        response.writeHead(request.url === "/odd" ? 200 : 409, { "content-type": "application/json" }).end(request.url === "/odd" ? "not json" : '{"ok":false,"reason":"path","message":"no"}');
+      });
+      return;
+    }
     if (request.url !== "/__gallery/workspace/info" || !info) return response.writeHead(404).end();
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(info));
   });
@@ -415,6 +427,20 @@ if (process.platform === "win32") {
     assert.deepEqual({ ok: answer.ok, address: answer.address, pid: answer.pid, keeper: answer.keeper, version: answer.version, started: answer.started }, { ok: true, address: `http://127.0.0.1:${port}/`, pid: process.pid, keeper: 7, version: "0.5.0", started: false }, "the data folder's server (its name in either case)");
     assert.equal(ranLines().length, runsBefore, "…found: nothing run (restartServer on a running server starts no process)");
     assert.equal(late.origin(), `http://127.0.0.1:${port}`);
+    // ask (0.5.4: a file opened by the server itself): a POST of that server, as its announcement and its own answer name it, its token
+    // given to it alone; none found, another's token, a redirect, no answer in time: null, and nothing sent where none is verified.
+    assert.deepEqual(await late.ask("/__gallery/workspace/open-file", { path: "C:\\a.md" }), { status: 409, answer: { ok: false, reason: "path", message: "no" } });
+    assert.deepEqual(posted, [{ url: "/__gallery/workspace/open-file", host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, token: "the token", type: "application/json", body: { path: "C:\\a.md" } }]);
+    assert.deepEqual(await late.ask("/odd", {}), { status: 200, answer: null }, "an answer that is no JSON");
+    assert.equal(await late.ask("/moved", {}), null, "a redirect is not followed");
+    assert.equal(await late.ask("/never", {}, { timeout: 100 }), null, "no answer in time");
+    assert.ok(!said.some((line) => line.includes("the token")), "the token is never logged");
+    posted.length = 0;
+    info = { ...info, token: "another token" };
+    assert.equal(await late.found(), null);
+    assert.equal(await late.ask("/__gallery/workspace/open-file", {}), null, "the last look found none: nobody asked");
+    assert.deepEqual(posted, []);
+    info = { ...info, token: "the token" };
     await fs.writeFile(path.join(data, "server.json"), JSON.stringify({ port, pid: process.pid, token: "the token", home: planted, protocol: SERVICE_PROTOCOL + 1 }));
     assert.equal((await late.ensure()).reason, "protocol");
     assert.equal(ranLines().length, runsBefore, "no second service on a protocol mismatch");

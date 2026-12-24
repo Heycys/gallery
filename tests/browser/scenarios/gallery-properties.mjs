@@ -219,10 +219,9 @@ export async function galleryProperties(t, context) {
     await reader.setJavaScriptEnabled(false);
     await reader.setViewport({ width: 1200, height: 800 });
     await reader.setContent(exported.text, { waitUntil: "load" });
-    // With no script the kit's first paint is held 1.2 s (the doc-reveal animation of its base styles) before the page shows:
-    // until then a click lands on nothing.
+    // With no script the kit's first paint is held 1.2 s (the doc-reveal animation of its base styles) before the page shows.
     for (let end = Date.now() + 5000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
-      if (await reader.evaluate(() => getComputedStyle(document.body).visibility === "visible")) break;
+      if (await reader.evaluate(() => getComputedStyle(document.body).opacity === "1")) break;
     }
     const shut = await reader.evaluate(() => ({ bar: Boolean(document.querySelector(".doc-md-front")), line: document.querySelector(".doc-md-front .doc-md-line")?.textContent ?? "", table: getComputedStyle(document.querySelector(".doc-md-front dl.doc-md-props")).display }));
     await reader.click(".doc-md-front summary");

@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { JSDOM, VirtualConsole } from "jsdom";
+import { recordsOnDisk } from "../registry-records.mjs";
 
 // What a reader of a folder's Gallery document sees as 0.4.3's workspace showed it (5a-O; docs/folders.md "Showing a Gallery
 // document", "Exporting a Gallery document", "Links"):
@@ -342,7 +343,7 @@ try {
 
 // ---------- gallery export of a file in no registered folder: nothing of it taken in ----------
 // Its page blocks are asked of no runtime (src/cli/gallery-file.mjs exportChipsOf: none opens them), and the file is not mounted,
-// which would register it among the files opened by themselves (<data>/loose/files.json, no server running here). A file of a
+// which would register it among the files opened by themselves (the shard of those in <data>/files.db, no server running here). A file of a
 // registered folder is asked as before.
 const DATA = process.env.GALLERY_DATA_DIR;
 const listed = async (folder) => (await fs.readdir(folder, { recursive: true }).catch(() => [])).map((each) => each.split(path.sep).join("/")).sort();
@@ -357,8 +358,8 @@ try {
   await fs.writeFile(path.join(elsewhere, "单独", "乙.html"), await galleryText("乙的标题"));
   const dataBefore = await listed(DATA);
   assert.equal(await exportChipsOf(looseFile), null, "a file in no registered folder: none of its page blocks named (the words it gives)");
-  assert.deepEqual(await listed(DATA), dataBefore, "and nothing written of it in the data folder (no loose/files.json)");
-  assert.ok(!(await fs.stat(path.join(DATA, "loose")).catch(() => null)), "no loose/ in the data folder");
+  assert.deepEqual(await listed(DATA), dataBefore, "and no file of it made in the data folder");
+  assert.deepEqual(recordsOnDisk(DATA), {}, "no record of a file opened by itself");
   // A file of a registered folder: its page blocks asked of a runtime of its folder made here (no server runs), named as now.
   const folder = path.join(elsewhere, "登记的");
   await fs.mkdir(folder, { recursive: true });

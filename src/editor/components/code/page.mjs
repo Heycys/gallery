@@ -7,8 +7,8 @@ import { svg } from "../icons.mjs";
 import { capsFor, texOnly } from "../registry.mjs";
 import { addStyle, loadScript } from "../../page/ui.mjs";
 import { convertCard } from "../../../shared/visual/cards.mjs";
-import { FOLDED_LINES, LANGUAGE, LINE, VISUAL_ICON, VISUAL_LANGUAGE, codeBaseline, codeLanguage, codePre, codeText, isCode, isVisualBlock, linesOf, openCode, setCode, syncGutter, titleRefused, visualLanguageOf } from "./index.mjs";
-import { FOLDED_NOW, NOWRAP_NOW, VIEW_FOLD, VIEW_LINES, VIEW_VISUAL, VIEW_WRAP, codeFoldedNow, codeHeightNow, codeLinesNow, codeTitled, codeWrapsNow, setCodeView, setVisualSource, visualSourceNow } from "../../../shared/code-view.mjs";
+import { FOLDED_LINES, LANGUAGE, LINE, VISUAL_LANGUAGE, cardShown, codeBaseline, codeLanguage, codePre, codeText, isCode, linesOf, openCode, setCode, syncGutter, titleRefused, visualLanguageOf } from "./index.mjs";
+import { FOLDED_NOW, NOWRAP_NOW, VIEW_FOLD, VIEW_LINES, VIEW_VISUAL, VIEW_WRAP, codeFoldedNow, codeHeightNow, codeLinesNow, codeTitled, codeWrapsNow, setCodeView, setVisualLook, visualLookOf, wholeCodeHeight } from "../../../shared/code-view.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { preference } from "../../../shared/preferences.mjs";
 import { allows, pageProfile } from "../../page/profile.mjs";
@@ -30,31 +30,27 @@ import { allows, pageProfile } from "../../page/profile.mjs";
 // kit's toolbar, on this page alone: 0.5.2's notes 6.4) opens a menu of 显示标题 (its title row shown or hidden,
 // doc-code--notitle: one undo step, saved; hidden, its code always shows, unfolded, its lines' structures folding none) and
 // 全部折叠 / 全部展开 (every code block of the page whose title row shows folded or opened: the reader's reading state, as
-// its arrow's). A block whose title row is hidden, or that has none, folds neither way.
+// its arrow's), and nothing else. A block whose title row is hidden, or that has none, folds neither way.
 //
-// 可视化块 (0.5.2, md-visual-blocks §4.1–4.4): a code block of the language gallery whose code is HTML (index.mjs isVisualBlock)
-// shows what its code draws (the kit's .doc-visual after its pre: src/render/kit/visual.js), its header and code hidden, its
-// picture. Its toolbar's </> (the kit's) shows its source above the picture and opens its code, the caret at its start, and
-// hides it again (VIEW_VISUAL="source": the reader's, no undo step, never saved nor kept, every load showing the picture). "/" 可视化块
-// makes one (its type `visual`, index.mjs), its source shown, the caret in its code, which says <div>…</div> while it is empty;
-// the language menu's 可视化块 turns a code block into one, its source shown, and HTML back. What is typed is drawn again a pause
-// after (VISUAL_PAUSE; never while an input method composes), undone or redone at once, and so is what a language picked and
-// another's write bring; a block that holds the caret shows its source (under its picture then, the kit's line of what Gallery
-// does not show of its code: <script>, onclick…). The arrow keys select one
-// showing its picture as a whole block (as Notion's image), and go on past it from there; Enter on it selected opens its source.
-// Its "…" says 下载为图片 (its picture as the block menu's makes it, ../../page/block-picture.mjs) and 转为普通代码块 (its
-// language HTML, one undo step), 显示标题 too while its source shows; its block menu has 下载为图片 too (block-menu/).
+// Its two looks (可视化块, 0.5.2; one at a time since 0.5.4): a code block whose code the kit can draw (a visual block, or HTML:
+// src/render/kit/visual.js) shows the card it draws, its header and code out of sight, or its code as any code block, and the
+// button in its toolbar (the kit's) goes from one to the other in its place, the caret left where it is or, in code that goes out
+// of sight, taken out of it. The reader's alone: no undo step, never saved; plain HTML shown as its card is kept in this browser as
+// a fold is, a visual block's code shown is not (each load shows its card). "/" 可视化块 makes one (its type `visual`, index.mjs),
+// its code shown, the caret in it, which says <div>…</div> while it is empty. The card is drawn from the code as it is when it is
+// shown; what is typed is read a pause after (VISUAL_PAUSE; never while an input method composes: the button comes with the first
+// code that draws something), undone or redone at once, and so is what a language picked and another's write bring; a block that
+// holds the caret shows its code. The arrow keys select one showing its card as a whole block (as Notion's image), and go on past
+// it from there; Enter on it selected opens its code, the caret at its start. Its "…" then says 下载为图片 alone (its picture as
+// the block menu's makes it, ../../page/block-picture.mjs).
 
-// A 可视化块's source shown (its code above its picture) on this page: the reader's, on the block alone, never saved (the attribute
-// src/shared/code-view.mjs VIEW_VISUAL, which the kit's styles read).
-
-// How long typing in a 可视化块's code rests before its picture is drawn again.
+// How long typing in a code block rests before what it draws is read again.
 const VISUAL_PAUSE = 200;
-// A ChatGPT card the paste kept as it came (src/editor/page/clipboard/import/: a fence of this language), which its "…" turns.
-const CARD_LANGUAGE = "gallery-card";
-const cardBlock = (block) => String(block?.getAttribute?.(LANGUAGE) ?? "").trim().toLowerCase() === CARD_LANGUAGE;
-// The kit's </> in a 可视化块's toolbar (src/render/kit/visual.js), which shows its source or hides it: the editor's click here.
+// The kit's button between a block's two looks (src/render/kit/visual.js): the editor's click here.
 const SOURCE_BUTTON = ".doc-code-source";
+// What the kit reads an AI answer's card kept as it was written by (```gallery-card), on a page that came without one: a page served
+// with one has it of the kit's (visual-cards.js).
+if (globalThis.document) globalThis.DocVisualCards ??= Object.freeze({ convertCard });
 
 // A code block as it is edited (the kit draws the rest, styles/code.css): the page's styles.
 const STYLE = `
@@ -65,11 +61,10 @@ const STYLE = `
   /* Opened, its code and line numbers side by side; the room below the last line the code's own (a row
      of flex items leaves the scroller's bottom padding out of what it scrolls through: scrolled to its
      end, the last line stood against the edge). */
-  [data-ge-editing] .doc-code:not(${FOLDED_NOW}) > pre:has(> code[data-ge-kind="code"]) { display: flex; align-items: flex-start; padding-bottom: 0; }
-  [data-ge-editing] .doc-code:not(${FOLDED_NOW}) > pre:has(> code[data-ge-kind="code"]) > * { margin-bottom: 18px; } /* a margin: the line numbers count the code's own height */
-  /* A 可视化块 showing its picture alone hides its code opened for editing too (the kit's rule, styles/visual.css, is weaker than
-     the one above). */
-  [data-ge-editing] main .doc-code:has(> .doc-visual:not([data-doc-visual-limited])):not([${VIEW_VISUAL}="source"], [data-doc-visual-source]) > pre:has(> code[data-ge-kind="code"]) { display: none; }
+  /* Not while the block shows its card (its code out of sight: the kit's styles/visual.css), but while the kit measures the
+     scrollbar the code would have (code-bar.js). */
+  [data-ge-editing] :is(.doc-code:not(${FOLDED_NOW}, :has(> .doc-visual)) > pre, .doc-code-tools[data-doc-code-measured] ~ pre):has(> code[data-ge-kind="code"]) { display: flex; align-items: flex-start; padding-bottom: 0; }
+  [data-ge-editing] :is(.doc-code:not(${FOLDED_NOW}, :has(> .doc-visual)) > pre, .doc-code-tools[data-doc-code-measured] ~ pre):has(> code[data-ge-kind="code"]) > * { margin-bottom: 18px; } /* a margin: the line numbers count the code's own height */
   [data-ge-editing] pre > code[data-ge-kind="code"], [data-ge-editing] pre > code[data-ge-kind="code"]:focus { --ge-text-tint: none; flex: 1 1 auto; display: block; min-width: 0; min-height: var(--doc-code-line-height, 20px); padding: 0 2px; white-space: pre-wrap; word-break: break-word; outline: none; }
   [data-ge-editing] ${NOWRAP_NOW} > pre > code[data-ge-kind="code"] { flex: 1 0 auto; min-width: auto; white-space: pre; word-break: normal; }
   .ge-code-gutter { flex: none; display: flex; flex-direction: column; color: var(--doc-code-line-number, #b4b1ab); font-size: var(--doc-code-number-size, 12px); line-height: var(--doc-code-line-height, 20px); font-variant-numeric: tabular-nums; user-select: none; pointer-events: none; }
@@ -93,8 +88,8 @@ const STYLE = `
   /* A code block's title being edited: one line (its placeholder is the typing's). */
   [data-ge-editing] .doc-code-title[contenteditable="true"] { --ge-text-tint: none; outline: none; text-overflow: clip; cursor: text; }
   /* Its language opens the menu of languages: a button with a chevron, held while the menu is open;
-     folded, plain text (its language is picked unfolded). */
-  [data-ge-editing] main .doc-code:is(${UNIT}):not(${FOLDED_NOW}) .doc-code-language { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; border-radius: 4px; cursor: pointer; }
+     folded, plain text (its language is picked unfolded), and none over a card (visual.css). */
+  [data-ge-editing] main .doc-code:is(${UNIT}):not(${FOLDED_NOW}, :has(> .doc-visual)) .doc-code-language { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; border-radius: 4px; cursor: pointer; }
   [data-ge-editing] main .doc-code:is(${UNIT}):not(${FOLDED_NOW}) .doc-code-language::after { content: ""; width: 12px; height: 12px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.25 4.75 6 7.5l2.75-2.75' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.25 4.75 6 7.5l2.75-2.75' fill='none' stroke='black' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat; }
   [data-ge-editing] main .doc-code:is(${UNIT}):not(${FOLDED_NOW}) .doc-code-language:hover, [data-ge-editing] .doc-code[data-ge-menu] .doc-code-language { background: var(--doc-hover); }
   [data-ge-editing] .doc-code[data-ge-menu] > .doc-code-tools { opacity: 1; pointer-events: auto; }
@@ -116,7 +111,6 @@ const MORE_ICONS = {
   title: svg('<rect x="3.25" y="3.75" width="13.5" height="12.5" rx="2.25"/><path d="M3.25 7.75h13.5M6.25 5.75h4"/>'),
   fold: svg('<path d="M6.5 3.75 10 7.25l3.5-3.5M6.5 16.25 10 12.75l3.5 3.5"/>'),
   unfold: svg('<path d="M6.5 7.25 10 3.75l3.5 3.5M6.5 12.75l3.5 3.5 3.5-3.5"/>'),
-  plain: svg('<path d="M6.5 5.5 2.25 10l4.25 4.5M13.5 5.5l4.25 4.5-4.25 4.5M11.6 3.75 8.4 16.25"/>'), // 转为普通代码块: code's mark
 };
 
 /** Whether a new code block shows its title row: the reader's default (设置's 代码块, 0.5.2's notes 6.3), on until one is set. */
@@ -131,10 +125,10 @@ const openHost = (block) => codePre(block)?.querySelector(':scope > code[data-ge
 // is there (colored), those typed as they are typed.
 let colored = null; // (code element) => its text highlighted (create)
 let watchTitle = null; // (block) => its title row watched, and its "…" put in (create)
-// A new code block of a 可视化块's language (one pasted, cut and pasted back, made by "/"): drawn once the page holds it (create).
-// newCode makes it apart from the page and the paste or the "/" puts it in after: the kit mounts none put in later, and its
-// language set before it is placed changes nothing the language watcher sees, so without this a 可视化块 copied and pasted showed
-// as an open code block until the page was opened again (the review of 052-visual-edit).
+// A new code block (one pasted, cut and pasted back, made by "/") read for what it draws once the page holds it (create): newCode
+// makes it apart from the page and the paste or the "/" puts it in after, the kit mounts none put in later, and its language set
+// before it is placed changes nothing the language watcher sees, so without this a 可视化块 copied and pasted showed as an open
+// code block until the page was opened again (the review of 052-visual-edit).
 let placedVisual = null;
 const loadKit = () => loadScript("/kit/code.js", () => globalThis.DocCode);
 
@@ -178,10 +172,11 @@ export function newCode(doc, text = "", title = "", language = null, first = nul
     if (!ok || !block.isConnected) return;
     globalThis.DocCode.decorate(block);
     if (code.textContent.trim()) colored?.(code);
+    placedVisual?.(block);
   });
   syncGutter(code);
   watchTitle?.(block);
-  if (visualLanguageOf(block)) placedVisual?.(block);
+  placedVisual?.(block);
   return block;
 }
 
@@ -192,8 +187,8 @@ export function build({ doc, block }) {
 
 /**
  * A code block made of a block's text (its type's `create`), standing for that block: the caret goes into its code. Of the type
- * `visual` (可视化块, "/" and 在下方新建 alone: an empty block it stands for), a code block of the language gallery, its source shown,
- * and of no title row whatever the reader's default (its picture has none; a Markdown page writes a bare ```gallery, as an Agent
+ * `visual` (可视化块, "/" and 在下方新建 alone: an empty block it stands for), a code block of the language gallery, its code shown,
+ * and of no title row whatever the reader's default (its card has none; a Markdown page writes a bare ```gallery, as an Agent
  * does, and reads one back as such a block).
  */
 export const make = ({ type, doc, text, put, stand }) => {
@@ -207,7 +202,7 @@ export const make = ({ type, doc, text, put, stand }) => {
 export const isCodeTitle = (host) => host?.getAttribute("data-ge-kind") === "codeTitle";
 
 /**
- * Editing code blocks, with what the editor gives it: the edit map, the baselines, the last
+ * Editing code blocks, with what the editor gives it: the edit map, the last
  * recorded content of each block, recordText (one step of typing), whether an input method is
  * composing, caretAtOffset (the caret after a number of characters of a block), look(element,
  * { classes, sizes, attributes }, select) (the editor's undoable change), say (the status line),
@@ -224,7 +219,7 @@ const PROFILED = {
   codeTitle: ".doc-code > .doc-code-title",
 };
 
-export function create({ map, baselines, lastKnown, recordText, isComposing, caretAtOffset, look, struct, say, closeTools, blocks = () => null }) {
+export function create({ map, lastKnown, recordText, isComposing, caretAtOffset, look, say, closeTools, blocks = () => null }) {
   addStyle(STYLE);
   const hidden = Object.entries(PROFILED).filter(([feature]) => !allows(feature)).map(([, selector]) => selector);
   if (hidden.length > 0) addStyle(`:is(${hidden.join(", ")}) { display: none !important; }`);
@@ -237,19 +232,21 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
   // A code block keeps the lines the kit highlighted until the reader clicks into it (openAt);
   // its baseline is its source text. The code block is its unit, the pre, which holds no text block
   // meanwhile: one written with no code element has the pre for its element, and what the kit drew
-  // there is not its text.
+  // there is not its text. Returns that baseline (none of one locked), as the display formula's does,
+  // for the caller to keep: a page taken up beside this one (page/autosave.mjs recover) has a map and
+  // baselines of its own.
   // `unit`: its unit's element where the caller has found it (enter(), by core.mjs unitsOnPage), else searched.
   function prepare(block, unit = document.querySelector(`[data-ge-unit="${block.unit}"]`)) {
     const pre = codePre(unit);
-    if (!pre) return;
+    if (!pre) return undefined;
     if (!matchesSource(pre, block.inner)) {
       pre.setAttribute("data-ge-lock", "script");
-      return;
+      return undefined;
     }
     pre.setAttribute("data-ge-code", String(block.id));
     pre.removeAttribute("data-ge-block");
-    baselines.set(block.id, codeBaseline(block.inner));
     watchTitle(unit);
+    return codeBaseline(block.inner);
   }
 
   // Open a code block for editing, with the caret where the reader pressed (or at its start).
@@ -430,7 +427,8 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
   // ---------- its "…" ----------
   // The kit's toolbar (language, copy, wrap) gets the editor's "…" last, once a block is the page's to edit (prepared, made,
   // arrived, or the pointer over it: a long page prepares its blocks as they near). Its menu (below it, at its right edge):
-  // 显示标题, checked while its title row shows; 全部折叠, or 全部展开 once every code block whose title row shows is folded.
+  // 显示标题, checked while its title row shows; 全部折叠, or 全部展开 once every code block whose title row shows is folded; and of
+  // a block showing its card 下载为图片 alone.
   function putMore(block) {
     const bar = block.querySelector(":scope > .doc-code-tools > .doc-code-toolbar");
     if (!bar || bar.querySelector(":scope > .doc-code-more") || !block.closest("main") || !block.matches(UNIT)) return;
@@ -446,43 +444,26 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     const block = event.target?.closest?.(".doc-code");
     if (block && !block.querySelector(":scope > .doc-code-tools > .doc-code-toolbar > .doc-code-more")) watchTitle(block);
   });
-  // The page's code blocks whose title row shows (those 全部折叠 folds), and whether any of them is open; a 可视化块 none of
-  // them (its picture shows whatever its code's folding: 显示标题 is its alone).
-  const titledBlocks = () => [...document.querySelectorAll("main .doc-code")].filter((block) => block.matches(UNIT) && codeTitled(block) && !isVisualBlock(block));
+  // The page's code blocks whose title row shows (those 全部折叠 folds); none that shows its card (it shows whatever its code's folding).
+  const titledBlocks = () => [...document.querySelectorAll("main .doc-code")].filter((block) => block.matches(UNIT) && codeTitled(block) && !cardShown(block));
   const moreMenu = createMenu();
   let moreFrom = null; // the "…" a press closed its menu from: its click does not open it again
   function openMore(block, button) {
-    const titled = codeTitled(block);
-    const hasTitle = Boolean(block.querySelector(":scope > .doc-code-title"));
-    const titleRow = {
-      label: t("显示标题"), icon: MORE_ICONS.title, checked: titled, disabled: !hasTitle,
-      run: () => showTitle(block, !titled),
-    };
+    const card = cardShown(block);
     let rows;
-    if (isVisualBlock(block)) {
-      // A 可视化块's: its picture downloaded, its language HTML (a code block again), and its title row while its source shows.
-      const picture = blocks()?.picture;
-      rows = [
-        ...(picture ? [{ label: t("下载为图片"), icon: ICONS.download, run: () => picture(block) }] : []),
-        { label: t("转为普通代码块"), icon: MORE_ICONS.plain, run: () => plainCode(block) },
-        ...(sourceShown(block) ? [{ separator: true }, titleRow] : []),
-      ];
-    } else {
+    if (card) rows = [{ label: t("下载为图片"), icon: ICONS.download, disabled: !blocks()?.picture, run: () => blocks().picture(block) }];
+    else {
+      const titled = codeTitled(block);
       const titledOnes = titledBlocks();
       const open = titledOnes.some((each) => !codeFoldedNow(each));
+      const folds = open || titledOnes.length === 0;
       rows = [
-        // A ChatGPT card kept as it came (```gallery-card): turned into a 可视化块 here.
-        ...(cardBlock(block) ? [{ label: t("转换为可视化块"), icon: VISUAL_ICON, run: () => cardToVisual(block) }, { separator: true }] : []),
-        titleRow,
-        { separator: true },
-        {
-          label: open || titledOnes.length === 0 ? t("全部折叠") : t("全部展开"), icon: open || titledOnes.length === 0 ? MORE_ICONS.fold : MORE_ICONS.unfold, disabled: titledOnes.length === 0,
-          run: () => foldAll(open),
-        },
+        { label: t("显示标题"), icon: MORE_ICONS.title, checked: titled, disabled: !block.querySelector(":scope > .doc-code-title"), run: () => showTitle(block, !titled) },
+        { label: folds ? t("全部折叠") : t("全部展开"), icon: folds ? MORE_ICONS.fold : MORE_ICONS.unfold, disabled: titledOnes.length === 0, run: () => foldAll(open) },
       ];
     }
     block.setAttribute("data-ge-more", "");
-    moreMenu.open(rows, button.getBoundingClientRect(), { label: isVisualBlock(block) ? t("可视化块") : t("代码块"), align: "end", onClose: () => block.removeAttribute("data-ge-more") });
+    moreMenu.open(rows, button.getBoundingClientRect(), { label: card ? t("可视化块") : t("代码块"), align: "end", onClose: () => block.removeAttribute("data-ge-more") });
   }
   // 显示标题: its title row shown or hidden, one undo step (doc-code--notitle, saved); hidden, its code shows (folded no more, the
   // reader's; the caret, its language menu off what folds away).
@@ -507,39 +488,43 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     say(fold ? t("已折叠 {0} 个代码块", changed) : t("已展开 {0} 个代码块", changed));
   }
 
-  // ---------- 可视化块 ----------
-  // Its source shown (the reader's: VIEW_VISUAL), or its picture alone.
-  const sourceShown = (block) => visualSourceNow(block);
-  const pictureShown = (block) => isVisualBlock(block) && !sourceShown(block);
+  // ---------- its two looks ----------
+  // The text the kit draws a block's card from: its open code's (its pre holds the line numbers too), else what the kit reads.
+  const drawnFrom = (block) => (openHost(block) ? codeText(openHost(block)) : undefined);
 
-  // Its </> (the kit's, in its toolbar): its source shown, its code opened, the caret at its start; or hidden again, the caret
-  // leaving its code and the language menu closing. No undo step, nothing saved.
-  function showSource(block, on) {
+  // Its card ("card") or its code ("source"), where it stands (the kit's DocCode.look): the caret out of code that goes out of
+  // sight, and out of code that comes into it with no focus in it (an undo left the selection there while its card showed); its
+  // language menu closed. No undo step, nothing saved.
+  function showLook(block, look) {
     if (!block?.isConnected) return;
-    if (!on) {
-      leaveCode(block);
-      if (block.hasAttribute("data-ge-menu")) menu.close();
-    }
-    setVisualSource(block, on, { editing: true });
-    globalThis.DocCode?.decorate?.(block);
-    drawVisual(block);
-    if (on) codeAtStart(block);
+    if (look === "card" || !inCode(block)) leaveCode(block);
+    if (look === "card" && block.hasAttribute("data-ge-menu")) menu.close();
+    globalThis.DocCode?.look?.(block, look, drawnFrom(block));
+  }
+  // Its code shown, the caret at its start (Enter on its card selected).
+  function openSource(block) {
+    showLook(block, "source");
+    codeAtStart(block);
   }
 
-  // The caret out of a block (its picture alone): its focus and the selection in it both go, or the next redraw of its code
-  // (highlight's caretAtOffset) puts the caret back, focusin showing its source again.
+  // The caret out of a block (its card shown): its focus and the selection in it both go, or the next redraw of its code
+  // (highlight's caretAtOffset) puts the caret back, focusin showing its code again.
   function leaveCode(block) {
-    if (block.contains(document.activeElement)) document.activeElement.blur();
+    if (inCode(block)) document.activeElement.blur(); // (its switch, pressed from the keyboard, keeps the focus)
     const selection = document.getSelection();
     if (selection?.rangeCount && block.contains(selection.anchorNode)) selection.removeAllRanges();
   }
 
-  // A code block's code with the caret at its start: unfolded first (the reader's), opened where it is not yet.
+  // Unfolded (the reader's, never saved) where the reader goes into its code: the switch to its code leaves it as folded as it was.
+  function unfold(block) {
+    if (!codeFoldedNow(block)) return;
+    setCodeView(block, { fold: false });
+    globalThis.DocCode?.decorate?.(block);
+  }
+
+  // A code block's code with the caret at its start: unfolded first, opened where it is not yet.
   function codeAtStart(block) {
-    if (codeFoldedNow(block)) {
-      setCodeView(block, { fold: false });
-      globalThis.DocCode?.decorate?.(block);
-    }
+    unfold(block);
     const pre = codePre(block);
     const host = openHost(block) ?? (pre?.hasAttribute("data-ge-code") ? openAt(pre) : null);
     if (!host) return null;
@@ -550,10 +535,9 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     return host;
   }
 
-  // Its picture drawn again as its code says now (the kit's DocCode.visual: the open code's text given it, as its pre holds the
-  // line numbers too), with the kit's line of what Gallery does not show of it; `later`: once typing rests (VISUAL_PAUSE), never
-  // while an input method composes. One that is no 可视化块 now (its language another, its code no HTML) has its picture taken off
-  // by the same call.
+  // A code block read again for what it draws, as its code says now (the kit's DocCode.visual): its card drawn anew, or the button
+  // to it put in or taken off; `later`: once typing rests (VISUAL_PAUSE), never while an input method composes. Code that holds the
+  // caret stays shown, whatever it has come to draw (a language undone, its first `<` typed again).
   const visualTimers = new Map(); // block -> its timer
   function drawVisual(block, { later = false } = {}) {
     clearTimeout(visualTimers.get(block));
@@ -567,20 +551,11 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     }
     const kit = globalThis.DocCode;
     if (!block?.isConnected || typeof kit?.visual !== "function") return;
-    if (!visualLanguageOf(block) && !block.querySelector(":scope > .doc-visual")) return; // nothing drawn, nothing to draw
-    const host = openHost(block);
-    try {
-      kit.visual(block, host ? codeText(host) : undefined);
-    } catch {}
-    // Its code holding the caret stays shown: the kit takes the source state off a block that draws nothing (its code a moment
-    // not starting with <), and its drawing back would hide the code typed in.
-    if (visualLanguageOf(block) && inCode(block) && !sourceShown(block)) {
-      setVisualSource(block, true, { editing: true });
-      kit.decorate?.(block);
-    }
+    if (inCode(block) && visualLookOf(block) !== "source") setVisualLook(block, visualLanguageOf(block) ? "source" : null, { editing: true });
+    kit.visual(block, drawnFrom(block));
   }
 
-  // A new one (newCode: pasted, made by "/") drawn once the page holds it: the paste and the "/" put it in within the same task
+  // A new one (newCode: pasted, made by "/") read once the page holds it: the paste and the "/" put it in within the same task
   // (else at the next frame).
   placedVisual = (block) => queueMicrotask(() => {
     if (block.isConnected) drawVisual(block);
@@ -590,56 +565,22 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
   // Whether the focus is in a code block's code or its title row (the reader's typing there).
   const inCode = (block) => Boolean(document.activeElement?.closest?.(".doc-code > pre, .doc-code > .doc-code-title")?.parentElement === block);
 
-  // 转为普通代码块 (its "…"): its language HTML, one undo step; its source shows, as any code block's.
-  function plainCode(block) {
-    if (!block.isConnected) return;
-    block.removeAttribute(VIEW_VISUAL);
-    if (!look(block, { attributes: { [LANGUAGE]: "html" } })) return;
-    say(t("{0} · Ctrl+Z 撤销", t("已转为普通代码块")));
-  }
-
-  // 转换为可视化块 (the "…" of a ```gallery-card block: a ChatGPT card pasted that the paste could not turn, kept as it came): its code
-  // turned by the paste's converter (src/shared/visual/cards.mjs convertCard) and its language gallery, one undo step (its code's
-  // text and its language: `struct`), its picture shown; one it still cannot turn stays as it is, the status line saying why.
-  function cardToVisual(block) {
-    if (!block.isConnected || !struct) return;
-    const pre = codePre(block);
-    const host = openHost(block) ?? (pre?.hasAttribute("data-ge-code") ? openAt(pre) : null);
-    if (!host) return;
-    const made = convertCard(codeText(host));
-    if (typeof made?.html !== "string") {
-      say(t("这张卡片里有 Gallery 认不出的写法：{0}", made?.failed ?? ""));
-      return;
-    }
-    const done = struct([block.parentElement], [host], () => {
-      setCode(host, made.html);
-      block.setAttribute(LANGUAGE, VISUAL_LANGUAGE);
-      block.removeAttribute(VIEW_VISUAL);
-      return { touched: [host] };
-    }, { attributes: [[block, [LANGUAGE]]] });
-    if (!done) return;
-    highlight(host);
-    leaveCode(block); // its picture alone (focusin would show its source)
-    drawVisual(block);
-    say(t("{0} · Ctrl+Z 撤销", t("已转换为可视化块")));
-  }
-
-  // ---------- the keys around a 可视化块 showing its picture ----------
+  // ---------- the keys around a block showing its card ----------
   // The arrow keys stop on it as on a picture (Notion's): from text before or after it, an arrow that leaves that block for it
   // selects it whole (its code, hidden, never takes the caret); from it selected alone, an arrow goes on to the place beyond it
-  // (caret.mjs's: the text before at its end or the text after at its start, a code block opened, another 可视化块 selected);
-  // Enter opens its source, the caret at its code's start. Held before the editor's keys (its keydown listener, registered after
+  // (caret.mjs's: the text before at its end or the text after at its start, a code block opened, another card selected);
+  // Enter opens its code, the caret at its start. Held before the editor's keys (its keydown listener, registered after
   // the page objects are made), which never see these.
   const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING
   const reachable = (node) => node.getClientRects().length > 0 && !node.closest("[inert]") && node.checkVisibility?.() !== false;
   // Where the arrow keys stop, in document order (caret.mjs places's: the text blocks, a formula block's none, and the code
-  // blocks a press opens), and the 可视化块 showing their picture.
+  // blocks a press opens), and the blocks showing their card.
   function stops() {
     const scope = document.querySelector("dialog[open]") ?? document;
-    const pictures = [...scope.querySelectorAll("main .doc-code")].filter((block) => block.matches(UNIT) && pictureShown(block) && reachable(block));
-    const outside = (node) => !pictures.some((block) => block.contains(node)); // its code and title: none of the keys' (hidden by the kit's styles too)
+    const cards = [...scope.querySelectorAll("main .doc-code")].filter((block) => block.matches(UNIT) && cardShown(block) && reachable(block));
+    const outside = (node) => !cards.some((block) => block.contains(node)); // its code and title: none of the keys' (hidden by the kit's styles too)
     const codes = [...scope.querySelectorAll("main pre[data-ge-code]")].filter((pre) => reachable(pre) && outside(pre));
-    return [...hosts().filter((node) => !texOnly(node) && outside(node)), ...codes, ...pictures].sort((a, b) => (a.compareDocumentPosition(b) & FOLLOWING ? -1 : 1));
+    return [...hosts().filter((node) => !texOnly(node) && outside(node)), ...codes, ...cards].sort((a, b) => (a.compareDocumentPosition(b) & FOLLOWING ? -1 : 1));
   }
   // The stop beyond `from` (forward: after it, else before it), none inside it.
   function beyond(from, forward, list = stops()) {
@@ -674,8 +615,8 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     }
     return true;
   }
-  // A 可视化块 selected by the keys: the block tools' selection (its fill, its handle), the status line saying what Enter does.
-  function selectPicture(block) {
+  // A block showing its card selected by the keys: the block tools' selection (its fill, its handle), the status line saying what Enter does.
+  function selectCard(block) {
     const tools = blocks();
     if (!tools) return false;
     tools.select(block, { quiet: true });
@@ -683,10 +624,10 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     say(t("已选中{0} · Enter 编辑源码 · Delete 删除 · Esc 取消", t("可视化块")));
     return true;
   }
-  // The caret, or a selection, at a stop the keys reach from a 可视化块: a text block's start (forward) or end, a code block
-  // opened (at its start, or its end coming back), another 可视化块 selected.
+  // The caret, or a selection, at a stop the keys reach from a card: a text block's start (forward) or end, a code block
+  // opened (at its start, or its end coming back), another card selected.
   function reach(stop, forward) {
-    if (stop.matches(".doc-code")) return selectPicture(stop);
+    if (stop.matches(".doc-code")) return selectCard(stop);
     if (stop.localName === "pre") {
       const host = openAt(stop);
       if (!forward) caretAtOffset(host, codeText(host).length);
@@ -708,13 +649,13 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
       event.preventDefault();
       event.stopImmediatePropagation();
     };
-    // One selected alone: Enter opens its source; an arrow goes on past it.
-    if (picked.length === 1 && pictureShown(picked[0]) && !event.shiftKey) {
+    // One selected alone: Enter opens its code; an arrow goes on past it.
+    if (picked.length === 1 && cardShown(picked[0]) && !event.shiftKey) {
       const [block] = picked;
       if (event.key === "Enter") {
         stop();
         tools.clear();
-        showSource(block, true);
+        openSource(block);
       } else if (forward !== undefined) {
         stop();
         const next = beyond(block, forward);
@@ -724,7 +665,7 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
       }
       return;
     }
-    // The caret in text leaving its block for one showing its picture: that one selected.
+    // The caret in text leaving its block for one showing its card: that one selected.
     if (forward === undefined || event.shiftKey || picked.length > 0) return;
     const host = hostOf(event);
     if (!host?.closest("main") || !getSelection().isCollapsed) return;
@@ -737,17 +678,17 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     const next = beyond(cell && table ? table : host, forward);
     if (!next?.matches(".doc-code")) return;
     stop();
-    selectPicture(next);
+    selectCard(next);
   }, true);
-  // The focus come into a 可视化块 showing its picture (undo putting the caret back in its code, a search's match): its source
-  // shown, its code never typed in unseen.
-  // (A link in its picture taking the focus is the picture's: no source.)
+  // The focus come into the code of a block showing its card (undo putting the caret back in it, a search's match): its code
+  // shown, never typed in unseen, unfolded where it was folded (its title's alone shows folded too).
+  // (A link in its card taking the focus is the card's.)
   document.addEventListener("focusin", (event) => {
-    const block = event.target?.closest?.("main .doc-code > pre, main .doc-code > .doc-code-title")?.parentElement;
-    if (!block || !pictureShown(block) || !block.matches(UNIT)) return;
-    setVisualSource(block, true, { editing: true });
-    globalThis.DocCode?.decorate?.(block);
-    drawVisual(block);
+    const into = event.target?.closest?.("main .doc-code > pre, main .doc-code > .doc-code-title");
+    const block = into?.parentElement;
+    if (!block || !cardShown(block) || !block.matches(UNIT)) return;
+    showLook(block, "source");
+    if (into.localName === "pre") unfold(block);
   });
 
   // ---------- a title a Markdown fence can hold ----------
@@ -775,9 +716,8 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     for (const { target, attributeName } of records) if (target.matches?.(".doc-code")) changed.set(target, (changed.get(target) ?? new Set()).add(attributeName));
     for (const [block, names] of changed) {
       if (names.has(LANGUAGE)) {
-        // A 可视化块 no more: its source state goes; one holding the caret (a language undone with it in its code) shows its source.
-        if (!visualLanguageOf(block)) block.removeAttribute(VIEW_VISUAL);
-        else if (block.contains(document.activeElement)) block.setAttribute(VIEW_VISUAL, "source");
+        // Its look its own again, but for one holding the caret (a language undone with it in its code: drawVisual).
+        setVisualLook(block, null, { editing: true });
         redraw(block);
         drawVisual(block);
       }
@@ -820,10 +760,10 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     visualTyped(host);
   }
 
-  // A 可视化块's code typed in: its picture drawn again once typing rests.
+  // A block's code typed in: what it draws read again once typing rests.
   function visualTyped(host) {
     const block = host.closest(".doc-code");
-    if (block && (visualLanguageOf(block) || block.querySelector(":scope > .doc-visual"))) drawVisual(block, { later: true });
+    if (block) drawVisual(block, { later: true });
   }
 
   // A code block's code, opened for editing or not; null when it cannot be read (left to a script).
@@ -850,9 +790,9 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
     if (!block || !block.closest("main") || !block.matches(UNIT)) return false;
     event.preventDefault();
     event.stopImmediatePropagation();
-    // A 可视化块's </>: its source shown or hidden (the reader's, never saved), not the kit's own click.
+    // Its other look (the reader's, never saved), not the kit's own click.
     if (button.matches(SOURCE_BUTTON)) {
-      if (isVisualBlock(block)) showSource(block, !sourceShown(block));
+      showLook(block, cardShown(block) ? "source" : "card");
       return true;
     }
     if (button.matches(".doc-code-more")) {
@@ -957,8 +897,7 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
   function pick(block, language) {
     const kit = globalThis.DocCode;
     if (!block.isConnected) return;
-    // 可视化块 picked: drawn, its source still shown under the menu it was picked in (</> hides it).
-    if (language === VISUAL_LANGUAGE) block.setAttribute(VIEW_VISUAL, "source");
+    if (language === "html" && visualLanguageOf(block)) return; // its code is HTML already: the word of its fence stays the file's
     if (!look(block, { attributes: { [LANGUAGE]: language } })) return;
     say(t("{0} · Ctrl+Z 撤销", language ? t("代码语言：{0}", kit.languageName(language)) : t("代码语言：自动识别（{0}）", kit.languageName(kit.autoLanguage(block)))));
   }
@@ -1013,11 +952,13 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
       globalThis.DocCode.decorate(block);
       globalThis.DocCode.draw(block);
       watchTitle(block);
-      drawVisual(block); // a 可视化块's picture, as its code says now
     },
     click: headerClick,
-    /** What the reader calls a 可视化块 (the block menu's title, a drag's label, its picture's name); undefined for another code block. */
-    nameOf: (target) => (isVisualBlock(target) ? t("可视化块") : undefined),
+    // Undo and redo with the focus on a button of it (a press leaves it there: its switch, its wrap button, a fold's arrow): the
+    // page's, no text block being there to hear them. The focus stays, so that Enter presses the button again.
+    undoHere: (node) => Boolean(node?.closest?.("main .doc-code button")),
+    /** What the reader calls a block showing its card (the block menu's title, a drag's label, its picture's name); undefined for another code block. */
+    nameOf: (target) => (cardShown(target) ? t("可视化块") : undefined),
     /**
      * What was typed in its code highlighted; a change of its text undone or redone, its line numbers.
      * After a composition (`composed`) a task later: a browser may still put the composed words in after
@@ -1042,7 +983,7 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
       const block = host.closest(".doc-code");
       if (block) {
         host.toggleAttribute("data-ge-visual-empty", visualLanguageOf(block) && codeText(host) === "");
-        drawVisual(block); // a 可视化块's picture as its code is again
+        drawVisual(block); // what it draws, as its code is again
       }
     },
     // Its keys: in its code Enter breaks the line, and Tab types two
@@ -1069,16 +1010,16 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
       highlight(code);
       lastKnown.set(code, ownHTML(code));
       const block = code.closest(".doc-code");
-      if (block) drawVisual(block); // a 可视化块's (empty: the kit's 空的可视化块)
+      if (block) drawVisual(block); // its card, or the button to it
       return false;
     },
     /**
-     * Enter on it selected: opened, when it is one of the file's (a new one's code takes the caret as any text); a 可视化块
-     * showing its picture, its source shown and its code at its start.
+     * Enter on it selected: opened, when it is one of the file's (a new one's code takes the caret as any text); one showing its
+     * card, its code shown, the caret at its start.
      */
     activate(unit) {
-      if (pictureShown(unit)) {
-        showSource(unit, true);
+      if (cardShown(unit)) {
+        openSource(unit);
         return true;
       }
       const pre = unit.matches(".doc-code") ? unit.querySelector(":scope > pre[data-ge-code]") : null;
@@ -1086,12 +1027,12 @@ export function create({ map, baselines, lastKnown, recordText, isComposing, car
       return Boolean(pre);
     },
     /**
-     * A code block's row of the block menu once its frame has a height (the reader's, or its file's): 显示全部代码, the frame of
-     * no height of its own for the reader (none for another block).
+     * A code block's row of the block menu once its frame has a height (the reader's, or its file's) that may hide some of it:
+     * 显示全部代码, every line of it for the reader (none for another block, nor for one showing its card).
      */
     menuItems(target) {
-      if (target?.getAttribute?.("data-ge-unit-kind") !== "code" || codeHeightNow(target) === "") return [];
-      return [{ label: t("显示全部代码"), icon: ICONS.reset, run: () => { if (setCodeView(target, { height: "" })) say(t("代码块已显示全部代码")); } }];
+      if (target?.getAttribute?.("data-ge-unit-kind") !== "code" || cardShown(target) || ["", "none"].includes(codeHeightNow(target))) return [];
+      return [{ label: t("显示全部代码"), icon: ICONS.reset, run: () => { if (setCodeView(target, { height: wholeCodeHeight(target) })) say(t("代码块已显示全部代码")); } }];
     },
     /** Whether a node is the language menu's or the "…" menu's (its keys are its own). */
     keepsKeys: (node) => menu.contains(node) || moreMenu.contains(node),

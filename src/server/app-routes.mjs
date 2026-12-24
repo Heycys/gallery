@@ -10,7 +10,7 @@ import { renderPageHtml, withPageAssets } from "../render/page-html.mjs";
 import { writeSharedAssets } from "../render/pipeline.mjs";
 import { writeSurface } from "../render/surface-build.mjs";
 import { placeAll, settleDocument } from "../render/report-tree.mjs";
-import { browserDirectory, kitPublicDirectory, kitSourceDirectory, release } from "../shared/paths.mjs";
+import { browserDirectory, kitPublicDirectory, kitSourceDirectory, pageModulesDirectory, release } from "../shared/paths.mjs";
 import { sendJson, serve, serveFound } from "../shared/http.mjs";
 import { escapeMarkup, scriptJson } from "../shared/escape.mjs";
 import { currentCatalog, problemIn, settingsLine } from "../shared/component-catalog.mjs";
@@ -49,7 +49,7 @@ import { servePageAsset } from "./media-route.mjs";
 import { serveIcon } from "./icon-route.mjs";
 import { createNetRoute, localHop } from "./net-route.mjs";
 import { projectHtml } from "./project-html.mjs";
-import { formatOf } from "../formats/registry.mjs";
+import { formatById, formatOf, loadFormat } from "../formats/registry.mjs";
 import { previewFolder } from "./folder-scan.mjs";
 import { pickFolder, prepareFolderPicker } from "./folder-picker.mjs";
 import { defaultFolderFacts } from "./default-folder.mjs";
@@ -269,7 +269,7 @@ export function oldAddressPage(response, { status = 410 } = {}) {
  * and what ./projects.mjs tells it: refresh(), updated(key), folderChanged(id), tellData(kinds), migrationChanged(),
  * appearanceChanged(); `edits` the request checks (./request-check.mjs: its token, check, respond), `workspace` the workbench's
  * service, `activity` the record of edits (<data>/activity.json: the folders' runtimes count their documents' edits into it, 5a-D).
- * Options: `token`, `logger`, `kind`, `workbenchPage`, `presence`, `closeServer`, `exit`, `charts`,
+ * Options: `token`, `logger`, `kind`, `workbenchPage`, `presence`, `records` (who the folders' files are: ../workbench/service.mjs), `closeServer`, `exit`, `charts`,
  * `library`, `favoriteFiles`, `projects` (what the workbench's search asks of the folders), `onWorkspaceChange`, `announceServer`;
  * `oldColumns()`: where the old workspaces stand among the sidebar's columns (src/migrations/survey.mjs oldColumnsOf: the
  * workbench's outline draws each one's migration section there, 5a-G);
@@ -277,7 +277,7 @@ export function oldAddressPage(response, { status = 410 } = {}) {
  * for the folders' Gallery documents' pages, which listen on their folder's stream (./projects.mjs: each runtime's tellCatalog).
  */
 export function createAppRoutes({
-  token, logger = console, kind = "dev", workbenchPage = null, presence = undefined, closeServer = async () => {}, exit = () => process.exit(0),
+  token, logger = console, kind = "dev", workbenchPage = null, presence = undefined, records = undefined, closeServer = async () => {}, exit = () => process.exit(0),
   charts = null, library = null, favoriteFiles = null, projects = undefined, onWorkspaceChange = () => {}, announceServer = true, onCatalog = () => {},
   oldColumns = null,
 } = {}) {
@@ -336,7 +336,7 @@ export function createAppRoutes({
     exit();
   })());
   const workspace = createWorkspaceService({
-    projects, presence,
+    projects, presence, records,
     trash: { fits: fitsGallery, release: releaseTrashEntry, bin: systemTrash },
     server: { kind, version: galleryVersion, stop, sandbox, home: appRoot },
     edits, library,
@@ -408,6 +408,15 @@ ${nonceKeeper}
 <script type="module" src="/__gallery/edit/v/${await editorStamp()}/src/editor/page/icon-frame.mjs"></script>
 </head><body></body></html>`, 3);
 
+  // Gallery is open, or opening, in a window: the reader of Markdown files kept ready meanwhile (src/formats/markdown/bounded.mjs
+  // keepWarm; asked again as each window opens), so that the first file opened does not wait for it to start.
+  let shellAt = -Infinity; // when a workbench page was last served: its stream comes a moment later
+  const windowOpen = () => [...listeners].some((listener) => listener.workspace) || performance.now() - shellAt < 30_000;
+  function readyToRead() {
+    shellAt = performance.now();
+    setImmediate(() => void loadFormat(formatById("markdown")).then((adapter) => adapter.keepWarm(windowOpen)).catch(() => {}));
+  }
+
   async function handle(request, response, next) {
     try {
       if (!hostAllowed(request)) return sendJson(response, 403, { ok: false, reason: "host" });
@@ -427,6 +436,7 @@ ${nonceKeeper}
         response.write("retry: 3000\n\n");
         const listener = { slug: url.searchParams.get("slug"), page: url.searchParams.get("page"), workspace: url.searchParams.has("workspace"), response };
         listeners.add(listener);
+        if (listener.workspace) readyToRead();
         const { stamp, settings } = currentCatalog();
         response.write(`data: components ${stamp}\n\n`);
         response.write(`data: ${settingsLine(settings)}\n\n`);
@@ -480,7 +490,10 @@ ${nonceKeeper}
       if (command) return workspace.handle(request, response, command);
       const [, stamped, editorFile] = pathname.match(browserModule) ?? [];
       if (editorFile) {
-        const body = await fs.readFile(path.join(sourceDirectory, editorFile), "utf8").catch(() => null);
+        // The release's page modules are one file each, with all they import (pageModulesDirectory); any other module, and the
+        // source checkout's, is served as it is.
+        const body = (pageModulesDirectory && (await fs.readFile(path.join(pageModulesDirectory, editorFile), "utf8").catch(() => null)))
+          ?? (await fs.readFile(path.join(sourceDirectory, editorFile), "utf8").catch(() => null));
         return serveFound(response, body, { type: "text/javascript; charset=utf-8", headers: stamped ? forGood : noStore });
       }
       const kitAsset = url.searchParams.has("v") && ASSETS.find((asset) => publicPathOf(asset) === pathname);
@@ -499,7 +512,9 @@ ${nonceKeeper}
       }
       // Any other of the editor's routes is a document's (its folder's runtime): none here.
       if (pathname.startsWith("/__gallery/edit/")) return sendJson(response, 404, { ok: false, reason: "unknown" });
-      if (workbenchPage && (pathname === "/" || pathname === "/index.html")) {
+      const shell = pathname === "/" || pathname === "/index.html"; // the workbench's page: the host's (dev), or the built one (./static.mjs)
+      if (shell) readyToRead();
+      if (workbenchPage && shell) {
         await door.ready(request);
         return serve(response, { type: "text/html; charset=utf-8", headers: { ...noStore, "Content-Security-Policy": workbenchPolicy(chartSandbox?.origin) }, body: await workbenchPage(url.pathname, request) });
       }

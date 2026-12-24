@@ -282,6 +282,8 @@ jobs:
       - name: Build the package the installers carry
         run: npm run release:build
 
+      # On Windows also the launcher the file types run (desktop/launcher/), compiled with the .NET Framework's own compiler, which these
+      # machines have, and run once.
       - name: Stage the package, the commands and the official Node
         run: node desktop/scripts/stage.mjs
 
@@ -292,7 +294,8 @@ jobs:
       # Windows signing, when the SignPath Foundation grants it (a request to their service; nothing here is needed before): sign the
       # installer after the step above, with their action named by its full commit and the project's own organisation id, project and
       # policy; the token is a secret of an environment of its own, as the macOS ones. Their rules come first (a signing request is made
-      # from an uploaded artifact and the signed file comes back); the separate verify job then runs on the signed installer.
+      # from an uploaded artifact and the signed file comes back); the separate verify job then runs on the signed installer. Gallery.exe
+      # and GalleryOpen.exe beside it are signed inside it too: a small unsigned program is what a security program stops first.
       #
       # - name: Sign the installer (SignPath)
       #   uses: signpath/github-action-submit-signing-request@<full commit of the release> # vX.Y.Z

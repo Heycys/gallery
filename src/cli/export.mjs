@@ -155,7 +155,6 @@ export async function exportFiles(argv) {
   const outFile = values.has("--out") && /\.(?:html?|pdf|md|docx|zip)$/i.test(out);
   if (outFile && positional.length > 1) throw new UsageError("--out names one file: export one document with it, or give --out a folder.");
   const registry = sharedFileRegistry();
-  await registry.load();
   let failed = false;
   // --subpages: the page at `file` with its subpages written (true), or none there (null: the page alone, below), or said why not
   // (false). The zip as the folder's runtime makes it (./gallery-file.mjs exportTreeOf: the running server's, else one made here).

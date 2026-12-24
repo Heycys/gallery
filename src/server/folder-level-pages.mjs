@@ -25,13 +25,15 @@ export const LEVEL_SNAPSHOTS = 32;
 /** The versions of before a snapshot answers for at most (`aliases`: built again to the same rows). */
 export const LEVEL_ALIASES = 16;
 
+/** Rows asked after at once (find) at most. */
+export const LEVEL_FIND_MOST = 64;
 const VIEWS = new Set(["documents", "all"]);
 const whole = (value) => typeof value === "string" && /^\d{1,9}$/.test(value);
 
 /**
  * What a request of a level asks (GET folder/level's query, `params` a URLSearchParams): { ok: true, view, dir, start, limit, keys
- * (fields=keys), version (null for none), find (a key, or null) } or { ok: false, reason } ("view", "fields", "page": a start or a
- * limit that is no whole number in range). `dir` is the runtime's to check.
+ * (fields=keys), version (null for none), find (the keys asked after, or null) } or { ok: false, reason } ("view", "fields", "find":
+ * more than LEVEL_FIND_MOST, "page": a start or a limit that is no whole number in range). `dir` is the runtime's to check.
  */
 export function levelAsked(params) {
   const view = params.get("view") ?? "documents";
@@ -46,8 +48,9 @@ export function levelAsked(params) {
   const limit = limitText === null ? LEVEL_PAGE : Number(limitText);
   if (limit < 1 || limit > (keys ? LEVEL_KEYS_MOST : LEVEL_PAGE_MOST)) return { ok: false, reason: "page" };
   const version = params.get("version");
-  const find = params.get("find");
-  return { ok: true, view, dir: params.get("dir") ?? "", start, limit, keys, version: version || null, find: find || null };
+  const find = params.getAll("find").filter(Boolean);
+  if (find.length > LEVEL_FIND_MOST) return { ok: false, reason: "find" };
+  return { ok: true, view, dir: params.get("dir") ?? "", start, limit, keys, version: version || null, find: find.length ? find : null };
 }
 
 /**

@@ -6,12 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { ICNS_CHUNKS, ICO_SIZES, smallCut, writeIcns, writeIco } from "../../desktop/scripts/make-icons.mjs";
-import { checkRelease, markDesktop, nodeTarget, parseShasums, sha256Of, stage, stageBin, stageNode, verifyArchive } from "../../desktop/scripts/stage.mjs";
+import { checkRelease, markDesktop, nodeTarget, parseShasums, sha256Of, stage, stageBin, stageLauncher, stageNode, verifyArchive } from "../../desktop/scripts/stage.mjs";
 
 // The desktop app's staging (desktop/scripts/stage.mjs, docs/desktop.md): what the installer carries is release/npm of the very version
 // the installer is named after, its release.json marked "distribution": "desktop", the official Node checked against the SHA-256
-// desktop/package.json pins and against nodejs.org's own SHASUMS256.txt, and the commands with `gallery` executable. The download and
-// the unpacking are the tests' stand-ins; nothing here reaches the network or the real desktop/stage/.
+// desktop/package.json pins and against nodejs.org's own SHASUMS256.txt, the commands with `gallery` executable and, for Windows, the
+// launcher compiled and seen to run. The download, the unpacking and the compiler are the tests' stand-ins (the launcher itself is
+// desktop-launcher.mjs's); nothing here reaches the network or the real desktop/stage/.
 
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-desktop-stage-"));
 const sha = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
@@ -182,6 +183,20 @@ try {
     assert.deepEqual(stageBin({ stageDirectory: path.join(temporary, "real-bin-stage") }).names, ["gallery", "gallery.cmd", "gallery.ps1"], "desktop/bin holds the three commands");
   }
 
+  // ---------- stageLauncher: compiled for a Windows build only, and never staged without having run ----------
+  {
+    const stageFolder = path.join(temporary, "launcher-stage");
+    const file = path.join(stageFolder, "launcher", "GalleryOpen.exe");
+    const asked = [];
+    const compile = (options) => { asked.push(options); fs.mkdirSync(path.dirname(options.out), { recursive: true }); fs.writeFileSync(options.out, "MZ"); return { out: options.out, bytes: 2 }; };
+    const options = { stageDirectory: stageFolder, desktopDirectory: "D", version: "2.0.0", company: "C", compile, runs: () => true };
+    assert.deepEqual(stageLauncher({ platform: "win32", ...options }), { out: file, bytes: 2 });
+    assert.deepEqual(asked, [{ out: file, version: "2.0.0", company: "C", desktopDirectory: "D" }], "compiled into the stage, with the version and the name of whose it is");
+    throwsWith(() => stageLauncher({ platform: "win32", ...options, runs: () => false }), /does not run on this machine/, "one that does not run stops the build");
+    assert.equal(stageLauncher({ platform: "darwin", ...options }), null, "a Mac build has none");
+    assert.ok(!fs.existsSync(path.dirname(file)) && asked.length === 2, "…and one a Windows build left is taken away");
+  }
+
   // ---------- stage: a tree of the shape release:build makes ----------
   {
     const fake = path.join(temporary, "tree");
@@ -213,8 +228,9 @@ try {
       fs.writeFileSync(path.join(folder, "node.exe"), "MZ");
       fs.writeFileSync(path.join(folder, "LICENSE"), "licence");
     };
+    const launcher = { compile: ({ out }) => { fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, "MZ"); return { out, bytes: 2 }; }, runs: () => true };
     const said = [];
-    const result = stage({ platform: "win32", arch: "x64", root: fake, desktopDirectory: desktopFolder, log: (line) => said.push(line), download, extract });
+    const result = stage({ platform: "win32", arch: "x64", root: fake, desktopDirectory: desktopFolder, log: (line) => said.push(line), download, extract, launcher });
     assert.deepEqual([result.version, result.platform, result.arch], ["2.0.0", "win32", "x64"]);
     const staged = path.join(desktopFolder, "stage");
     for (const name of Object.keys(files)) assert.equal(fs.readFileSync(path.join(staged, "gallery", name), "utf8"), files[name], `${name} is copied as it is`);
@@ -223,25 +239,27 @@ try {
     assert.deepEqual(fs.readdirSync(path.join(staged, "node")).sort(), ["LICENSE", "node.exe"]);
     assert.deepEqual(fs.readdirSync(path.join(staged, "bin")).sort(), ["gallery", "gallery.cmd", "gallery.ps1"], "the commands are staged");
     assert.ok(said.some((line) => /^bin: gallery, gallery\.cmd, gallery\.ps1 copied to desktop\/stage\/bin, gallery executable$/.test(line)), "and said so");
+    assert.deepEqual(fs.readdirSync(path.join(staged, "launcher")), ["GalleryOpen.exe"], "the launcher is staged");
+    assert.ok(said.some((line) => /^launcher: GalleryOpen\.exe compiled and run once/.test(line)), "and said so");
     const record = JSON.parse(fs.readFileSync(path.join(staged, "stage.json"), "utf8"));
     assert.deepEqual([record.version, record.distribution, record.platform, record.node.version, record.node.sha256], ["2.0.0", "desktop", "win32", "24.24.0", sha(archive)]);
     assert.ok(!said.some((line) => /^warning/.test(line)), "src/ is older than the build: no warning");
 
     // a rerun replaces what was staged (a file the build no longer has is not left)
     fs.writeFileSync(path.join(staged, "gallery", "stale.txt"), "left over");
-    stage({ platform: "win32", arch: "x64", root: fake, desktopDirectory: desktopFolder, log: () => {}, download, extract });
+    stage({ platform: "win32", arch: "x64", root: fake, desktopDirectory: desktopFolder, log: () => {}, download, extract, launcher });
     assert.ok(!fs.existsSync(path.join(staged, "gallery", "stale.txt")), "a rerun starts the package afresh");
 
     // src/ newer than the build: said, not refused
     fs.writeFileSync(path.join(fake, "src", "newer.mjs"), "");
     const warned = [];
-    stage({ platform: "win32", arch: "x64", root: fake, desktopDirectory: desktopFolder, log: (line) => warned.push(line), download, extract });
+    stage({ platform: "win32", arch: "x64", root: fake, desktopDirectory: desktopFolder, log: (line) => warned.push(line), download, extract, launcher });
     assert.ok(warned.some((line) => /^warning: src\/ has files newer than release\/npm/.test(line)), "src/ newer than the build: a warning");
 
     // the desktop version behind: stops before anything is staged
     fs.rmSync(staged, { recursive: true });
     desktopPackage("1.9.0");
-    throwsWith(() => stage({ platform: "win32", arch: "x64", root: fake, desktopDirectory: desktopFolder, log: () => {}, download, extract }), /desktop\/package\.json 1\.9\.0/, "versions apart");
+    throwsWith(() => stage({ platform: "win32", arch: "x64", root: fake, desktopDirectory: desktopFolder, log: () => {}, download, extract, launcher }), /desktop\/package\.json 1\.9\.0/, "versions apart");
     assert.ok(!fs.existsSync(staged), "nothing staged when the versions differ");
   }
 

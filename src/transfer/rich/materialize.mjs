@@ -6,6 +6,7 @@ import { pictureSize } from "../../render/picture-sizes.mjs";
 import { diskFiles } from "../../shared/disk-files.mjs";
 import { escapeMarkup } from "../../shared/escape.mjs";
 import { mediaTypeOf } from "../../shared/media.mjs";
+import { sameFile } from "../../shared/same-file.mjs";
 import { findBrowser, formulaPictures, recodedPictures } from "../browser.mjs";
 import { CHART_LINE, MARKER } from "./dialect.mjs";
 import { keptLink } from "./normalize.mjs";
@@ -103,7 +104,7 @@ async function fileBytes(where, most) {
     const ours = await handle.stat({ bigint: true });
     const now = await where();
     const theirs = now ? await fs.stat(now, { bigint: true }).catch(() => null) : null;
-    if (!ours.isFile() || !theirs || theirs.dev !== ours.dev || theirs.ino !== ours.ino) return null;
+    if (!ours.isFile() || !sameFile(ours, theirs)) return null;
     if (Number(ours.size) > most) return { heavy: true };
     return { bytes: await handle.readFile() };
   } catch {

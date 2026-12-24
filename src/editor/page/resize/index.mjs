@@ -27,7 +27,7 @@ import { allows } from "../profile.mjs";
 // are resized by the gaps between them: columns/.)
 // A table of a dozen rows or fewer has no bottom edge to drag. A code block's bottom edge sets the
 // height of its frame: shorter than its code, the code scrolls inside it, and the edge snaps to the
-// height that shows all of it (no height of its own). That height is the reader's (0.5.2, 03 §4: a
+// height that shows all of it (every line, past the kit's own 29 too). That height is the reader's (0.5.2, 03 §4: a
 // reading state, its unit's `readerHeight`, src/shared/code-view.mjs): no undo step, never saved, on
 // every page (a Markdown document's too), over a height its file sets, which stays as it is. Letting go where the drag started changes
 // nothing. Anything that ends the press another way (the capture lost, the window losing the
@@ -210,7 +210,7 @@ export function createResize({ units, active, look, say, settle = () => {}, owns
       const whole = rect.height + (code.scrollHeight - code.clientHeight); // all its lines, no scrolling
       const height = Math.min(Math.max(y - rect.top, Math.min(whole, header + heightRange(kind).min)), whole);
       if (before !== null && Math.abs(rect.top + height - rect.bottom) <= SNAP / 2) return { edge: rect.bottom, label: t("原高度"), value: before, snapped: true };
-      if (whole - height <= SNAP) return { edge: rect.top + whole, label: t("显示全部代码"), value: null, snapped: true };
+      if (whole - height <= SNAP) return { edge: rect.top + whole, label: t("显示全部代码"), value: READER_HEIGHTS[kind].whole(node), snapped: true };
       const frame = Math.round(height - header);
       return { edge: rect.top + header + frame, label: t("高 {0}px · 其余滚动查看", frame), value: `${frame}px` };
     }

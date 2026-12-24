@@ -3,9 +3,11 @@
 // comes four ways: 文件 › 打开文件… (the system's open dialog), a second start's command line (Explorer's 打开方式, a terminal's
 // `Gallery.exe <file>`; the first app takes it: index.cjs second-instance), macOS's open-file (Finder), a file dropped on the
 // workbench (the preload sends the dropped files' paths: desktop:drop-files). Each path is checked here before anything is read of it,
-// then opened as `gallery open <file>` opens it (src/cli/gallery-file.mjs openGalleryFile: the server's /__gallery/workspace/loose,
-// or its folder's /__gallery/folder/locate when a registered folder holds it), never by a route of the app's own; the window shows
-// the address that command gives. What is not opened is said, one line each, in one message.
+// then opened as `gallery open <file>` opens it, by the server that runs: POST /__gallery/workspace/open-file, the command's own logic
+// and its very line of JSON (src/server/open-file.mjs: a registered folder's file by its folder, any other by itself), so that no
+// process is started for it (a command took 0.8 to 2 s here, 0.3 to 0.4 of it Node starting); a server with no such route (a Gallery
+// older than 0.5.4) or an answer that is not that line: the command itself, as before. The window shows the address either gives. What
+// is not opened is said, one line each, in one message.
 //
 // The checks (checkFile; pure but for the disk it reads, so that tests/unit/desktop-open.mjs holds them):
 //   - a path on this machine's disks: on Windows a drive's (C:\…); a network path (\\server\share, //server) and a device path
@@ -23,8 +25,8 @@
 // A drive letter mapped to a network share is the person's own: opened as Explorer opens it.
 //
 // No command the app runs after Electron is ready starts a server (docs/desktop.md "The quit that never ended"): the server is first
-// found or started cleanly (server.ensure), then `gallery open <file>` runs with GALLERY_NO_START=1 (src/cli/server-process.mjs
-// serverFor: the server that answers, none started or replaced).
+// found or started cleanly (server.ensure), then asked; `gallery open <file>`, where it is still run, runs with GALLERY_NO_START=1
+// (src/cli/server-process.mjs serverFor: the server that answers, none started or replaced).
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -42,6 +44,8 @@ const MOST = 20;
 const BURST_QUIET = 250;
 const BURST_LONGEST = 1000;
 const LINKS = 32;
+/** The server's own open of a file by its path (src/server/projects.mjs openFile). */
+const OPEN_ROUTE = "/__gallery/workspace/open-file";
 const LONGEST_PATH = 4096;
 
 // A network path (\\server\share, //server/share, \??\UNC\…), a device's (\\.\, \\?\, \??\) or another odd one, by its text alone.
@@ -121,7 +125,7 @@ function checkFile(file, { platform = process.platform, lstat = fs.lstatSync, re
 }
 
 /**
- * The opener: `server` (server.cjs's: ensure, run), `serverOrigin()`, `show(address, window, { first, fileId, find, how })` (the window
+ * The opener: `server` (server.cjs's: ensure, ask, run), `serverOrigin()`, `show(address, window, { first, fileId, find, how })` (the window
  * that shows the address a file opened at, `first` the first of the batch, `how` the way it came, which decides for the system's files
  * whether they go to the small window: index.cjs, windows.cjs routeOf), `tell(lines, window)` (says what was not opened), `words`, `log`.
  * open(paths, { window, how }): each path checked and opened, in turn, one batch after another.
@@ -134,18 +138,32 @@ function createOpener({ server, serverOrigin, show, tell, words, log, platform =
     return (words[key] ?? words.whyRefused).replace("{file}", () => file).replace("{message}", () => message);
   };
 
+  // The server's own answer to the file's path (above): the command's line of JSON, or null for anything else (no such route, a
+  // refusal of the request itself, no answer in time): the command is run then.
+  async function askedDirectly(file) {
+    const asked = await server.ask?.(OPEN_ROUTE, { path: file });
+    const { status, answer } = asked ?? {};
+    if (status === 200 && answer?.ok === true && typeof answer.address === "string") return answer;
+    if (status === 409 && answer?.ok === false && typeof answer.reason === "string" && typeof answer.message === "string") return answer;
+    if (server.ask) log(`open: the server did not open ${file} itself (${status ?? "no answer"}): gallery open asked`);
+    return null;
+  }
   async function openOne(file) {
     const running = await server.ensure();
     if (!running.ok) return { ok: false, reason: "server", message: running.message };
-    const run = await server.run(["open", file, "--no-browser", "--json"], { env: { GALLERY_NO_START: "1" } });
-    const answer = openAnswer(run.stdout);
-    if (!answer) return { ok: false, reason: "refused", message: (run.stderr || run.stdout || `exit ${run.code}`).trim().split(/\r?\n/)[0].slice(0, 300) };
+    const answer = (await askedDirectly(file)) ?? (await askedOfCommand(file));
     if (!answer.ok) return { ok: false, reason: answer.reason === "ports" ? "server" : "refused", message: String(answer.message ?? answer.reason ?? "").slice(0, 300) };
     if (typeof answer.address !== "string" || !serverOrigin() || originOf(answer.address) !== serverOrigin()) {
       return { ok: false, reason: "refused", message: `the address is not the window's server's (${originOf(answer.address) ?? "none"})` };
     }
     // Its file id (gallery open --json's fileId), so that the window holding it already is the one it goes to (index.cjs showAddress).
     return { ok: true, address: answer.address, format: answer.format ?? null, fileId: typeof answer.fileId === "string" ? answer.fileId : null };
+  }
+  // `gallery open <file> --no-browser --json`: its line, or a refusal of its last words.
+  async function askedOfCommand(file) {
+    const run = await server.run(["open", file, "--no-browser", "--json"], { env: { GALLERY_NO_START: "1" } });
+    const answer = openAnswer(run.stdout);
+    return answer ?? { ok: false, reason: "refused", message: (run.stderr || run.stdout || `exit ${run.code}`).trim().split(/\r?\n/)[0].slice(0, 300) };
   }
 
   // `more`: files of the same burst past MOST that createBurst already left out, said here with the others; `find`: a file the system
@@ -196,10 +214,12 @@ function createOpener({ server, serverOrigin, show, tell, words, log, platform =
 /**
  * The files the system hands the app one at a time gathered into batches (docs/desktop.md "Opening a file"): Explorer's files chosen
  * and opened start one Gallery.exe each, which hand their files to the first app one second start at a time; Finder's are one
- * open-file each. `add(files, how)` takes them; a batch is handed to `open(files, { how, more })` once `quiet` ms pass with no file
- * more, or `longest` ms after its first, whichever comes first, in the order they came. The files that keep coming with less than
- * `quiet` ms between them are one burst, opened in batches as above (the first never waits more than `longest`), at most `most` of
- * them in all: the rest are not opened, and said once the burst has ended (`more` of the last batch, which may then hold no file).
+ * open-file each. `add(files, how)` takes them. The first to come, no burst under way, are handed to `open(files, { how, more })` at
+ * once: most often there is no other, and the person waits for that one (until 0.5.4 it waited `quiet` ms for others). Those that
+ * follow are gathered: a batch is handed on once `quiet` ms pass with no file more, or `longest` ms after its first, whichever comes
+ * first, in the order they came (the opener opens one batch after another: createOpener). The files that keep coming with less than
+ * `quiet` ms between them are one burst, the first and the batches after it, at most `most` of them in all: the rest are not
+ * opened, and said once the burst has ended (`more` of the last batch, which may then hold no file).
  * `timers` and `now`: the machine's (a test's).
  */
 function createBurst({ open, quiet = BURST_QUIET, longest = BURST_LONGEST, most = MOST, timers = { setTimeout, clearTimeout }, now = () => Date.now() }) {
@@ -238,6 +258,7 @@ function createBurst({ open, quiet = BURST_QUIET, longest = BURST_LONGEST, most 
       const given = (Array.isArray(files) ? files : []).filter((each) => typeof each === "string" && each);
       if (!given.length) return;
       const at = now();
+      const starts = last === null; // no burst under way: these are its first, opened now
       for (const file of given) {
         if (taken < most) {
           batch.push(file);
@@ -249,6 +270,13 @@ function createBurst({ open, quiet = BURST_QUIET, longest = BURST_LONGEST, most 
         how = way;
       }
       last = at;
+      if (starts) {
+        const files = batch;
+        batch = [];
+        how = null;
+        first = null;
+        open(files, { how: way, more: 0 });
+      }
       schedule();
     },
     /** How many files wait for their batch. */

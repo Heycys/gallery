@@ -1,4 +1,4 @@
-import "./workspace-env.mjs";
+import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away as the process ends: a server stopped a moment ago may still hold files.db)
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -42,7 +42,7 @@ import { findBrowser, startBrowser } from "../../src/transfer/browser.mjs";
 
 const run = promisify(execFile);
 const bin = path.join(projectRoot, "src", "cli", "bin.mjs");
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-component-"));
+const root = removedAtExit(fs.mkdtempSync(path.join(os.tmpdir(), "gallery-component-")));
 const workspace = path.join(root, "workspace");
 // The places of one folder's (./places.mjs layoutOf): the asset folder the workspace (its components/), the data folder its
 // .gallery/. The commands name no workspace (--workspace is retired). Put back at the end.
@@ -1122,7 +1122,6 @@ try {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }
 
 console.log("Checked gallery block (and gallery component, its other name): new (the scope gallery refused, --recipe), add (as it ships, recorded, updated, never over a changed copy), list by places with Gallery's own not added yet, show and check, each kind of refusal, what is said of a package that cannot be used, and a scaffold and the fixtures passing a check that names each thing wrong at its line.");

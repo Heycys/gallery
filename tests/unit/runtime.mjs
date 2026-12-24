@@ -997,7 +997,11 @@ for (const name of ['scrollTop', 'scrollLeft']) Object.defineProperty(frameWrap,
 // where the browser's timeline would, once a frame, never in the scroll event itself), and a size changed (what the
 // scrollbars' observer hears, as the layout's does: placed again; the scroll alone places nothing).
 const scrolled = () => { frameWrap.dispatchEvent(new env.w.Event('scroll')); env.tick(); };
-const resized = () => { for (const observer of resizeCallbacks) if (observer.targets.has(frameWrap) || observer.targets.has(frameTarget)) observer.callback([]); env.tick(); };
+// (The scrollbars' observer watches every frame and its table: it is told which.)
+const resized = () => {
+ for (const observer of resizeCallbacks) if (observer.targets.has(frameWrap) || observer.targets.has(frameTarget)) observer.callback(observer.targets.has(frameWrap) && observer.targets.has(frameTarget) ? [{target:frameWrap}] : []);
+ env.tick();
+};
 const yRail = layer.querySelector('.doc-scrollbar--y');
 const xRail = layer.querySelector('.doc-scrollbar--x');
 const railValue = (name, rail = yRail) => parseFloat(rail.style.getPropertyValue(name));
@@ -3741,6 +3745,10 @@ console.log('Checked detail cards: opened by a link to the dialog or by data-doc
   assert.deepEqual(Object.keys(given.workspace).sort(), members('DocWorkspace'), 'its workspace what DocWorkspace declares (setTodo among them, in a document)');
   const refusal = await given.workspace.query('table', { slug: 'a', key: 'k' }).catch((error) => error.code);
   const unknown = await given.workspace.query('nope').catch((error) => error.code);
+  // What the page's blocks have read, said to the editor that asks (for the server to listen for while the page rests), and no part of DocKit.
+  const kinds = new page.w.Set();
+  page.w.dispatchEvent(new page.w.CustomEvent('doc-kinds-read', { detail: kinds }));
+  assert.deepEqual([...kinds], ['table'], 'the kinds its blocks have read, and none it refused');
   assert.deepEqual([refusal, unknown], ['offline', 'kind'], 'table asked like any kind (no address of a server here: offline), a kind it does not know refused before anything is asked');
   assert.deepEqual(Object.keys(DocKit.stats()).sort(), members('DocKitStats'));
   page.dom.window.close();

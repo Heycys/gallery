@@ -6,6 +6,7 @@ import { keyedTable } from "../shared/file-table.mjs";
 import { reportLines } from "../shared/search.mjs";
 import { fileVersion, todosOf } from "../shared/todos.mjs";
 import { countWords } from "../shared/words.mjs";
+import { breather, firstOf } from "../shared/in-slices.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
 import { mergedDays, sharedActivity } from "./activity.mjs";
 import { FACT_KINDS, QUERY_KINDS, SNAPSHOT_LIMITS, queryOptions } from "../shared/workspace-query.mjs";
@@ -90,8 +91,11 @@ export function factKinds(before, after) {
   return [...kinds];
 }
 
-/** What `factsOf` gives of a document's text: its words, its to-dos and the hash of its file's `source`. */
+/** What `factsOf` gives of a document's text: its words, its to-dos and the hash of its file's `source` (counted otherwise: FACTS_VERSION, ../server/folder-facts.mjs). */
 export const textFacts = (source, text) => ({ hash: fileVersion(source), words: countWords(text), todos: todosOf(text) });
+
+/** The order the to-dos and the recent answers give documents in: the one edited last first, its slug (told apart by it) after. */
+export const latestFirst = (a, b) => b.edited - a.edited || a.slug.localeCompare(b.slug);
 
 // The start of the week `now` falls in: its Monday, 0:00 of the server's clock.
 function weekStart(now) {
@@ -202,14 +206,15 @@ export function createIndex({ root, read, draw = (text) => text, activity = null
   // Home cards often ask for recent documents, to-dos and statistics together. Share
   // only their in-flight scan; the next request still checks the files on disk.
   let readingAll = null;
-  // `local`: the index's own documents alone, whatever `across` says (what an export embeds: `snapshot`).
-  async function all({ local = false } = {}) {
+  // `local`: the index's own documents alone, whatever `across` says (what an export embeds: `snapshot`). `only` (a Set of slugs): no
+  // other document of the library's need be there (none of the others read, where the library can tell them).
+  async function all({ local = false, only = null } = {}) {
     const pending = readingAll ??= collect();
     try {
       // With `across`, every registered folder's documents too (the library's: their
       // facts each with its folder's project id, `folder`), read again at each ask, each folder's runtime keeping them by
       // its files' size and time (src/server/folder-runtime.mjs documentFacts).
-      const more = across && library && !local ? await library.all().catch(() => []) : [];
+      const more = across && library && !local ? await (only && library.some ? library.some([...only]) : library.all()).catch(() => []) : [];
       return [...await pending, ...more]; // callers may sort their own result
     } finally {
       if (readingAll === pending) readingAll = null;
@@ -222,13 +227,20 @@ export function createIndex({ root, read, draw = (text) => text, activity = null
   const folderOf = (entry) => (entry.folder ? { folder: entry.folder } : {});
 
   // Each answer's second argument: { local } (the index's own documents alone: an export's, `snapshot`), and a table's
-  // `words` too.
+  // `words` too. No answer orders or copies more documents than it gives, and what goes over all of them does in slices (0.5.4: of 24,000
+  // documents each card held the server for a tenth of a second).
   const ANSWER = {
     // The to-dos, of the documents edited last first, each in its document's order.
     async todos({ done, slugs, limit }, { local = false } = {}) {
-      const documents = (await all({ local })).filter((entry) => !slugs || slugs.includes(entry.slug)).sort((a, b) => b.edited - a.edited || a.slug.localeCompare(b.slug));
+      const named = slugs && new Set(slugs);
+      const having = [];
+      const breath = breather();
+      for (const entry of await all({ local, only: named })) {
+        if ((!named || named.has(entry.slug)) && entry.todos.some((todo) => done === undefined || todo.done === done)) having.push(entry);
+        if (breath.due()) await breath.taken();
+      }
       const list = [];
-      for (const entry of documents) {
+      for (const entry of await firstOf(having, limit, latestFirst)) { // (each gives one at least)
         const { slug, title, icon, todos, hash } = entry;
         for (const todo of todos) {
           if (done !== undefined && todo.done !== done) continue;
@@ -239,19 +251,24 @@ export function createIndex({ root, read, draw = (text) => text, activity = null
       return list;
     },
     async recent({ limit }, { local = false } = {}) {
-      return (await all({ local })).sort((a, b) => b.edited - a.edited || a.slug.localeCompare(b.slug)).slice(0, limit)
+      // The library's own first few (none of the others' texts read for them) beside the index's documents.
+      const some = across && library?.recent && !local ? [...await all({ local: true }), ...await library.recent(limit).catch(() => [])] : await all({ local });
+      return (await firstOf(some, limit, latestFirst))
         .map((entry) => ({ slug: entry.slug, title: entry.title, icon: entry.icon, edited: new Date(entry.edited).toISOString(), ...folderOf(entry) }));
     },
     async stats(_, { local = false } = {}) {
       const documents = await all({ local });
       const week = weekStart(now());
-      const todos = documents.flatMap((entry) => entry.todos);
-      return {
-        documents: documents.length,
-        todos: { done: todos.filter((todo) => todo.done).length, total: todos.length },
-        words: documents.reduce((sum, entry) => sum + entry.words, 0),
-        editedThisWeek: documents.filter((entry) => entry.edited >= week).length,
-      };
+      const sums = { documents: documents.length, todos: { done: 0, total: 0 }, words: 0, editedThisWeek: 0 };
+      const breath = breather();
+      for (const { todos, words, edited } of documents) {
+        for (const todo of todos) if (todo.done) sums.todos.done += 1;
+        sums.todos.total += todos.length;
+        sums.words += words;
+        if (edited >= week) sums.editedThisWeek += 1;
+        if (breath.due()) await breath.taken();
+      }
+      return sums;
     },
     async activity({ days }) {
       // The app host and the folders' runtimes give the data folder's record as `folders` alone (one record of <data>/activity.json

@@ -6,9 +6,10 @@ import { parse as parseHtml } from "parse5";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { recordsOnDisk } from "../registry-records.mjs";
 import { FORMATS, extensionOf, formatOf, loadFormat } from "../../src/formats/registry.mjs";
 import { syncBuiltinESMExports } from "node:module";
-import { VAULT_UP, detectDialect, filesNamed, previewFolder, readVaultApp, rulesOf, scanFolder, vaultOf, vaultPlace } from "../../src/server/folder-scan.mjs";
+import { VAULT_UP, createNameFinder, detectDialect, filesNamed, previewFolder, readVaultApp, rulesOf, scanFolder, vaultOf, vaultPlace } from "../../src/server/folder-scan.mjs";
 import { appInFolder, attachmentPlace, readObsidianApp } from "../../src/server/folder-attachments.mjs";
 import { openFolderStore } from "../../src/server/folder-store.mjs";
 import { watchFolder } from "../../src/server/folder-watch.mjs";
@@ -314,6 +315,16 @@ try {
   }
   assert.deepEqual(await filesNamed(tree, "README.MD"), ["README.md"], "a file by its name, case alike, where a column looks");
   assert.deepEqual(await filesNamed(tree, "README.md", { settings }), ["README.md"], "not in node_modules, not in an ignored folder");
+  // Many asked at once (a page's pictures by their names alone): one walk for the first, one more for all the others, not one each.
+  {
+    let walks = 0;
+    const find = createNameFinder(tree, () => { walks++; return { settings, rules: rulesOf(tree, settings) }; });
+    const first = find("README.MD");
+    await Promise.resolve();
+    const others = Array.from({ length: 30 }, (_, at) => find(`none-${at}.png`));
+    const again = find("readme.md");
+    assert.deepEqual([await first, await again, (await Promise.all(others)).flat(), walks], [["README.md"], ["README.md"], [], 2]);
+  }
 
   // ---------- the store and its fence ----------
   const storeId = folderProjectId(`${"s".repeat(25)}a`);
@@ -321,8 +332,7 @@ try {
   const store = await openFolderStore({ id: storeId, root: tree });
   const firstRead = await store.reconcile(read.docs);
   assert.equal(firstRead.made.length, 7, "a first read gives every document its id");
-  const shard = JSON.parse(await fs.readFile(path.join(state, "files.json"), "utf8"));
-  assert.equal(Object.keys(shard.files).length, 7, "kept in the FileRegistry's shard of the folder (folders/<folder id>/files.json)");
+  assert.equal(Object.keys(recordsOnDisk(process.env.GALLERY_DATA_DIR, "s".repeat(25) + "a")).length, 7, "kept among the FileRegistry's records of the folder (<data>/files.db)");
   assert.equal(nodeFs.existsSync(path.join(state, "docs.json")), false, "no docs.json: who a file is, is the registry's alone");
   const readmeId = store.idOf(path.join(tree, "README.md"));
   assert.ok(isFileId(readmeId), "its id a file id: random, 26 lower-case base32 characters (src/core/ids.mjs)");
@@ -740,10 +750,10 @@ try {
   assert.ok(titled.results.some((result) => result.doc?.id === homeId && result.title), "by the page's big title (the front matter's)");
   let indexed = false;
   for (let tries = 0; tries < 50 && !indexed; tries++) {
-    indexed = nodeFs.existsSync(path.join(states.cache("search"), `${bareFolderId(vaultId)}.json`));
+    indexed = nodeFs.existsSync(path.join(states.cache("search"), `${bareFolderId(vaultId)}.db`));
     if (!indexed) await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  assert.ok(indexed, "the index kept in Gallery's data folder (a cache: cache/search/<folder id>.json), by each file's size and time");
+  assert.ok(indexed, "the index kept in Gallery's data folder (a cache: cache/search/<folder id>.db), by each file's size and time");
 
   // K2 (the Obsidian alignment, 2026-12-16), through the server: a folder of a vault added alone, two folders below it. Its
   // dialect the vault's (kept in the machine's settings.json with the way up), its pages drawn by it, its links found in it
@@ -793,7 +803,7 @@ try {
   assert.deepEqual(await fingerprint(library), before, "the user's folder is as it was, byte for byte, not a file more");
   assert.deepEqual(await fingerprint(vault), vaultBefore, "the vault too: its pages opened, its links followed, its pictures served, searched");
   const kept = await fs.readdir(folderStateDirectory(libraryId));
-  assert.ok(kept.includes("files.json") && kept.includes("settings.json") && !kept.includes("docs.json"), "what Gallery keeps of it is in its data folder");
+  assert.ok(Object.keys(recordsOnDisk(process.env.GALLERY_DATA_DIR, libraryId.slice(3))).length > 0 && kept.includes("settings.json") && !kept.includes("docs.json"), "what Gallery keeps of it is in its data folder");
   assert.ok(top.documents.some(({ id: docId }) => nodeFs.existsSync(states.folder(docId))), "and what it keeps of each document opened, by its file id (documents/<file id>/)");
 } finally {
   await server?.close?.();

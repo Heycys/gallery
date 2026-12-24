@@ -9,7 +9,7 @@ import { readPreviewRecords } from "./preview-store.mjs";
 // The sidebar's 临时文件 (0.5.2; the user's notes of 2026-12-20, 排查记录 §3.3 and 03 §1 "临时文件是最近记录"; docs/folders.md
 // "Files opened by themselves" and docs/workbench.md "The sidebar"): the files opened by the user in no added folder, the most
 // recently opened first, a list of their ids and when each was last opened, apart from what they are. A document opened by itself
-// is a record of the FileRegistry's loose shard (<data>/loose/files.json, its file id), a picture, a PDF, a sound or a video looked
+// is a record of the FileRegistry's (one of no folder, its file id), a picture, a PDF, a sound or a video looked
 // at by itself a preview grant (<data>/previews.json, its pv- id); this list names them, nothing more, so that taking one off it
 // (past the limit, the limit made smaller) forgets nothing: its record, its history, its notes, a tab of it stay as they were.
 //
@@ -17,6 +17,7 @@ import { readPreviewRecords } from "./preview-store.mjs";
 // never more than `limit` (RECENT_DEFAULT unless the user set another, one of RECENT_LIMITS or any whole number from 1 to
 // RECENT_MOST), `hidden` whether the section is hidden (隐藏临时文件; 显示临时文件 on the sidebar's blank space shows it again).
 // Changed under its lock (<file>.lock, shared/file-lock.mjs: the server's routes and a migration may write it), whole, renamed over.
+// Those records are the caller's to give (`loose`, a function: () => registry.records(null), asked when they are needed), here and below.
 // Changed only as the user opens a file (gallery open, gallery new, the desktop app's 打开文件…, a file dropped on its window, a
 // system's 打开方式: POST workspace/loose with `recent`, POST workspace/preview-open) or sets the section (POST workspace/recent-files),
 // and by a migration that registers documents by themselves; never by a command an Agent runs on a file (gallery read, set…), a
@@ -42,18 +43,12 @@ const goodId = (value) => typeof value === "string" && (isPreviewGrantId(value) 
 
 /**
  * What the list may name in data folder `data` now, each { id (a file id, or a grant's pv- id), at (a time to seed by: its file's
- * last change, a grant's), there (whether its file is there) }: the loose shard's records not trashed, then the preview grants.
+ * last change, a grant's), there (whether its file is there) }: the `loose` records not trashed, then the preview grants.
  */
-export function recentCandidates({ data = dataDirectory() } = {}) {
-  let stored = null;
-  try {
-    stored = JSON.parse(readFileSync(path.join(data, "loose", "files.json"), "utf8"));
-  } catch {}
+export function recentCandidates({ data = dataDirectory(), loose }) {
   const candidates = [];
-  for (const [id, record] of Object.entries(stored?.files ?? {})) {
-    if (!record || record.trashed || typeof record.relativePath !== "string" || !goodId(id) || isPreviewGrantId(id)) continue;
-    const at = Number(record.evidence?.mtimeMs) || Date.parse(record.created ?? "") || 0;
-    candidates.push({ id, at, there: record.state === "present" && existsSync(record.relativePath) });
+  for (const { fileId, relativePath: file, state, trashed, evidence, created } of loose()) {
+    if (!trashed) candidates.push({ id: fileId, at: Number(evidence?.mtimeMs) || Date.parse(created ?? "") || 0, there: state === "present" && existsSync(file) });
   }
   for (const grant of readPreviewRecords({ data })) candidates.push({ id: grant.id, at: grant.added, there: existsSync(grant.path) });
   return candidates;
@@ -91,8 +86,8 @@ function storedOf(text) {
  * The list of data folder `data` as it stands: { limit, hidden, recent: [{ id, at }] (newest first, only ids `candidates` has,
  * at most `limit`), seeded (true: no file yet, the list made of what is there) }. `candidates`: recentCandidates' (read now when not given).
  */
-export function readRecent({ data = dataDirectory(), candidates = null } = {}) {
-  const known = candidates ?? recentCandidates({ data });
+export function readRecent({ data = dataDirectory(), loose, candidates = null }) {
+  const known = candidates ?? recentCandidates({ data, loose });
   let text = null;
   try {
     text = readFileSync(recentFile(data), "utf8");
@@ -108,10 +103,10 @@ export function readRecent({ data = dataDirectory(), candidates = null } = {}) {
  * under its lock: each id once, only those the candidates have (and `keep`'s: a record made a moment ago is one already), at most its
  * limit (the newest kept). Resolves to the list written.
  */
-export async function changeRecent(change, { data = dataDirectory(), keep = [] } = {}) {
+export async function changeRecent(change, { data = dataDirectory(), loose, keep = [] }) {
   const file = recentFile(data);
   return withLock(file, async () => {
-    const candidates = recentCandidates({ data });
+    const candidates = recentCandidates({ data, loose });
     const now = readRecent({ data, candidates });
     const next = { ...now, ...(change(now) ?? {}) };
     const limit = goodLimit(next.limit) ? next.limit : now.limit;
@@ -130,22 +125,22 @@ export async function changeRecent(change, { data = dataDirectory(), keep = [] }
 }
 
 /** File `id` (a file id or a grant's id) opened by the user at `at`: first in the list (once), the oldest past the limit off it. */
-export const openedRecent = (id, { data = dataDirectory(), at = Date.now() } = {}) =>
-  changeRecent((now) => ({ recent: [{ id, at }, ...now.recent.filter((each) => each.id !== id)] }), { data, keep: [id] });
+export const openedRecent = (id, { data = dataDirectory(), loose, at = Date.now() }) =>
+  changeRecent((now) => ({ recent: [{ id, at }, ...now.recent.filter((each) => each.id !== id)] }), { data, loose, keep: [id] });
 
 /** Files `ids` opened together (a migration's documents registered by themselves): first in the list, in the order given. */
-export const openedRecentAll = (ids, { data = dataDirectory(), at = Date.now() } = {}) =>
-  changeRecent((now) => ({ recent: [...ids.map((id) => ({ id, at })), ...now.recent.filter((each) => !ids.includes(each.id))] }), { data, keep: ids });
+export const openedRecentAll = (ids, { data = dataDirectory(), loose, at = Date.now() }) =>
+  changeRecent((now) => ({ recent: [...ids.map((id) => ({ id, at })), ...now.recent.filter((each) => !ids.includes(each.id))] }), { data, loose, keep: ids });
 
 /** The section set: `limit` (a smaller one keeps the newest), `hidden`. Neither forgets a record. */
-export const setRecent = ({ limit, hidden } = {}, { data = dataDirectory() } = {}) =>
-  changeRecent(() => ({ ...(goodLimit(limit) ? { limit } : {}), ...(typeof hidden === "boolean" ? { hidden } : {}) }), { data });
+export const setRecent = ({ limit, hidden } = {}, { data = dataDirectory(), loose }) =>
+  changeRecent(() => ({ ...(goodLimit(limit) ? { limit } : {}), ...(typeof hidden === "boolean" ? { hidden } : {}) }), { data, loose });
 
 /**
  * What GET workspace/outline says of the list (its `folders.recent`): { limit, hidden, ids } — `ids` the sidebar's keys newest first,
  * a document's its project id (fp-<file id>), a grant's its pv- id.
  */
-export function recentFacts({ data = dataDirectory() } = {}) {
-  const { limit, hidden, recent } = readRecent({ data });
+export function recentFacts({ data = dataDirectory(), loose }) {
+  const { limit, hidden, recent } = readRecent({ data, loose });
   return { limit, hidden, ids: recent.map((each) => (isPreviewGrantId(each.id) ? each.id : folderProjectId(each.id))) };
 }

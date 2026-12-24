@@ -15,6 +15,7 @@ import { carryFolds, foldsOf, keepFolds } from "./folds.mjs";
 import { LIST, ROW, createList } from "./list.mjs";
 import { entriesOf, touchesOutline } from "./read.mjs";
 import { STRIP_TOP, createStrip } from "./strip.mjs";
+import { createTop } from "./top.mjs";
 import { currentOf, followTop, glideFrom, keysOf, markedRow, nodesOf, pathTo, rowsOf, signatureOf, spyLine, treeOf } from "./tree.mjs";
 
 // 目录: the page's outline at the right of the editor area (docs/editor.md, "The outline and the right side"), while the
@@ -30,7 +31,7 @@ import { currentOf, followTop, glideFrom, keysOf, markedRow, nodesOf, pathTo, ro
 // with their headings under them. Its form is margin.mjs's: the list in full at the window's right
 // edge, the column in the middle of what it leaves (200px unless the reader dragged its guide: a quiet
 // list on the page's background, a hairline guide down its left close to its top level's titles, the
-// current row's segment dark on it), or, with less room, its strip (strip.mjs), which shows the list
+// current row's segment dark on it, and over it, in the page's top room, its 目录 button), or, with less room, its strip (strip.mjs), which shows the list
 // as a card while the pointer is on it, each of its lines lighting its own row. A form that changes after the page came is faded in (the list sliding a
 // little from the right), never there all at once.
 //
@@ -57,10 +58,13 @@ import { currentOf, followTop, glideFrom, keysOf, markedRow, nodesOf, pathTo, ro
 //   reader scrolled it in the last 1.5s (the pointer gone after that, a row scrolled out of sight is
 //   brought back). The wheel over it scrolls it, and at its ends the page.
 // - A triangle at a parent's left folds or unfolds it (a folded one always shows it; an open one while
-//   the pointer is over the rows or the keyboard is in the list, the guide fading out meanwhile: each
-//   just short of its title, a top-level one on the guide, the titles never moving); what is folded is kept for the report (folds.mjs), so the page the workbench shows again after an Agent's write folds the same, and
+//   the pointer is over the rows or the keyboard is in the list: each just short of its title, a top-level
+//   one on the guide, which stays, open where that triangle stands, the titles never moving); what is folded is kept for the report (folds.mjs), so the page the workbench shows again after an Agent's write folds the same, and
 //   follows a heading whose key changes (one with no block id, keyed by its text, typed in or given its
 //   id as it is saved). The top level's headings are bold.
+// - Its 目录 button (top.mjs), over the list and in the strip's card, opens a menu: 收起目录 (展开目录 in
+//   the card), what a click on the guide does, and 全部折叠, 全部展开, every parent of the outline folded or
+//   none, kept as a triangle's fold is (the document's own headings stay as they are).
 // - Its guide line, dragged, makes the list wider or narrower (160 to 360px, as far as the room lets
 //   it while the column keeps its edge room at both sides), the column staying in the middle of what
 //   it leaves (margin.mjs: its two rooms giving or taking half each); let go, the width is the
@@ -80,17 +84,24 @@ import { currentOf, followTop, glideFrom, keysOf, markedRow, nodesOf, pathTo, ro
 const DOCK = { top: 52, left: MARGIN.guide, right: 8 }; // the list's room in the dock: below the page's top room, from 8px in (where the column's right room ends: margin.mjs; its guide LIST.guide further in), 8px short of the scrollbar
 const CARD = 56; // the strip's card: as wide as the list chosen, and this much more
 const CARD_PAD = 8; // and its list this far in from its left edge (as far in as the card's right padding)
-const GUIDE_FADE = 120; // ms the guide fades out as the triangles show, and in as they go (at once with reduced motion: the kit's base.css)
+const HEAD = { height: 24, gap: 4 }; // the 目录 button over the list, in the page's top room: the list stands where it stood without it
 // The pointer's rest after it left the rows (for the grip, or along the guide from one top-level triangle to another,
-// across the grip between them) before the triangles go and the guide comes back (the grip's darker bar comes as late).
+// across the grip between them) before the triangles go and the guide closes behind them (the grip's darker bar comes as late).
 const LEAVE = 120;
-// What shows the triangles and fades the guide: the pointer on a row (its triangle included), the keys in the list (the
-// focus seen). The pointer on the list but on no row (its gutter, left of the grip) shows nothing: crossing it to the grip
-// changes nothing.
+const MARK = 16; // px: the current row's segment on the guide (and the lit row's), in the middle of its row
+const END = 6; // px: what stays of the guide above a top-level triangle shown, and below it (STYLE)
+// What shows the triangles, the guide open at the top level's: the pointer on a row (its triangle included), the keys in the
+// list (the focus seen). The pointer on the list but on no row (its gutter, left of the grip) shows nothing: crossing it to
+// the grip changes nothing.
 const OVER = ":has(.ge-outline-row:hover), :focus-visible, :has(:focus-visible)";
 const GRIPS = ".ge-outline-grip, .ge-outline-card-grip"; // the guide's grips (in the list's scroller, the card's)
 const ENTER = { ms: 160, slide: 8 }; // the list in full coming after the page did: faded in, sliding this far from the right
 const RESIZING = "data-ge-outline-resize"; // on the document element while the guide is dragged
+// The guide under the pointer on its grip, which is the reader's to press (the card's only where the list has room).
+const HELD_GUIDE = ":is(.ge-outline-grip, .ge-outline-card-grip[data-fits]):hover ~ .ge-outline-list";
+// A top-level row with others under it: its triangle stands on the guide. Its triangle showing: folded, or the triangles all shown (OVER).
+const ON_GUIDE = '.ge-outline-row[aria-level="1"][aria-expanded]';
+const OPEN_GUIDE = `:is(.ge-outline-row[aria-level="1"][aria-expanded="false"], .ge-outline-list:is(${OVER}) > .ge-outline-row[aria-level="1"][aria-expanded="true"])`;
 const CLICK = 3; // px across the pointer goes on the guide before a press is a drag, not a click (the workbench's sidebar edge: Sidebar.tsx Resizer)
 const JUMP_TOP = 24; // a heading's top after a jump, below the window's
 const STAY = 40; // px the page moves after a jump before the heading gone to stops being the current one
@@ -117,6 +128,12 @@ const STYLE = `
   /* The dock: fixed at the window's right edge, its whole height, the list from the page's top room down; only the list and its guide take the pointer. */
   /* The right edges of the dock, the strip and the card are in from the window's by the page's scrollbar room while a detail card holds the page still (the kit's dialog.css, --doc-page-bar; 0 otherwise): they stay where they were. */
   .ge-outline { position: fixed; top: 0; right: var(--doc-page-bar, 0px); bottom: 0; z-index: ${Z.outline}; width: ${MARGIN.full}px; box-sizing: border-box; padding: ${DOCK.top}px ${DOCK.right}px 0 ${DOCK.left}px; display: flex; flex-direction: column; pointer-events: none; }
+  /* The 目录 button over the list (top.mjs), its word in line with the top level's titles: in the dock in the page's top room, over the list's place; in the strip's card its first line. It does not scroll. */
+  .ge-outline-top { flex: none; display: flex; height: ${HEAD.height}px; padding-left: ${LIST.row}px; }
+  .ge-outline > .ge-outline-top { margin: ${-HEAD.height - HEAD.gap}px 0 ${HEAD.gap}px; }
+  .ge-outline-card > .ge-outline-top { margin-bottom: ${HEAD.gap}px; }
+  .ge-outline-title { pointer-events: auto; padding: 0 ${LIST.text}px; }
+  .ge-outline-title[aria-expanded="true"] { background: var(--ge-hover); color: var(--ge-tx); }
   .ge-outline-frame { position: relative; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
   /* The list scrolls by itself with no scrollbar (none to move its rows as it comes and goes, none beside the page's own): its fades say there is more; the wheel and a touch move it, and at its ends go on to the page (no wheel trapped over it). */
   .ge-outline-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
@@ -125,29 +142,33 @@ const STYLE = `
   .ge-outline-scroll[data-more="up"] { -webkit-mask-image: linear-gradient(transparent, #000 24px); mask-image: linear-gradient(transparent, #000 24px); }
   .ge-outline-scroll[data-more="down"] { -webkit-mask-image: linear-gradient(#000 calc(100% - 32px), transparent); mask-image: linear-gradient(#000 calc(100% - 32px), transparent); }
   .ge-outline-scroll[data-more="up down"] { -webkit-mask-image: linear-gradient(transparent, #000 24px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(transparent, #000 24px, #000 calc(100% - 32px), transparent); }
-  /* The guide's grip (MARGIN.grip left of its hairline, 5px right): dragged, the list wider or narrower; clicked, the list collapsed to its strip; under the pointer (a moment after it came) and while dragged, the guide a wider, darker bar. It stands in the list's scroller, placed by the frame (the card), so it lies under a top-level triangle shown (z-index): that triangle, its row's, takes its own box; the grip the rest of the guide (rows with no triangle shown, above and below one), and every one hidden (visibility: no target). */
+  /* The guide's grip (MARGIN.grip left of its hairline, 5px right): dragged, the list wider or narrower; clicked, the list collapsed to its strip; under the pointer (a moment after it came) and while dragged, the guide wider (HELD_GUIDE, drawn by the rows: below). It stands in the list's scroller, placed by the frame (the card), so it lies under a top-level triangle shown (z-index): that triangle, its row's, takes its own box; the grip the rest of the guide (rows with no triangle shown, above and below one), and every one hidden (visibility: no target). */
   .ge-outline-grip, .ge-outline-card-grip { position: absolute; z-index: 1; width: 9px; pointer-events: auto; }
   .ge-outline-grip { left: ${LIST.guide - MARGIN.grip}px; top: 0; bottom: 24px; cursor: col-resize; }
-  .ge-outline-grip::after, .ge-outline-card-grip::after { content: ""; position: absolute; left: 3px; top: 4px; bottom: 4px; width: 3px; border-radius: 2px; transition: background-color 120ms ease; }
-  .ge-outline-grip:hover::after, .ge-outline-card-grip[data-fits]:hover::after { background: var(--ge-line-strong); transition-delay: 120ms; }
-  :root[${RESIZING}] .ge-outline-grip::after { background: color-mix(in srgb, var(--ge-tx3) 70%, transparent); transition-delay: 0s; }
   :root[${RESIZING}] .ge-outline-scroll { pointer-events: none; }
   ${gestureLock(RESIZING, { cursor: "col-resize", select: true })}
 
-  /* The list (list.mjs LIST): a hairline guide a little in from its left edge, close to the top level's titles, the current row's segment darker on it, the lit row's blue (whole pixels: crisp at any scale); the rows from right of the guide (a top-level one's fill reaching across it to take in its triangle: below). */
+  /* The list (list.mjs LIST): a hairline guide a little in from its left edge, close to the top level's titles, always there; the rows from right of it (a top-level parent's fill reaching across it to take in its triangle: below). */
   .ge-outline-list { position: relative; padding-left: ${LIST.row}px; outline: none; }
-  .ge-outline-list::before { content: ""; position: absolute; left: ${LIST.guide}px; top: 4px; bottom: 4px; width: 1px; background: var(--ge-line-strong); }
-  .ge-outline-list[data-empty]::before { display: none; }
-  .ge-outline-mark { position: absolute; left: ${LIST.guide - 1}px; top: 0; width: 2px; height: 16px; border-radius: 1px; background: var(--ge-tx); pointer-events: none; }
-  .ge-outline-mark[data-hot] { background: var(--ge-accent); }
-  .ge-outline-mark[hidden] { display: none; }
-  /* While the pointer is on the rows or the keys are in the list (OVER), the triangles show and the guide (its hairline, its segments) fades out at once; the rows left, it comes back a moment later (LEAVE), so the pointer going along the guide from one top-level triangle to another, across the grip, keeps them. */
-  .ge-outline-list::before, .ge-outline-list > .ge-outline-mark { transition: opacity ${GUIDE_FADE}ms ease ${LEAVE}ms; }
-  .ge-outline-list:is(${OVER})::before, .ge-outline-list:is(${OVER}) > .ge-outline-mark { opacity: 0; transition-delay: 0s; }
+  /* The guide, drawn by the rows, each its own height of it, end to end (whole pixels: crisp at any scale; 4px short at the list's two ends); under the pointer on its grip (a moment after it came) a wider bar, dragged a darker one too. A top-level parent's piece is two ends with a middle between them (the ends its borders, the middle its background): while its triangle shows the middle is gone, and the guide stops short of the triangle above it and below it; the triangle gone (LEAVE after the pointer left the rows, which keeps them as it goes along the guide from one such triangle to another, across the grip), it closes. In such a row filled (below) the two ends go too: the guide stops at the fill, no stub of it inside. */
+  :is(.ge-outline-row, .ge-outline-empty)::before { content: ""; position: absolute; box-sizing: border-box; left: ${LIST.guide - LIST.row}px; top: 0; bottom: 0; width: 1px; border: 0 solid var(--ge-line-strong); background: var(--ge-line-strong) padding-box; pointer-events: none; transition: left 120ms ease var(--ge-wide, 0s), width 120ms ease var(--ge-wide, 0s), background-color 0s linear var(--ge-open, ${LEAVE}ms); }
+  .ge-outline-row:where([aria-level="1"][aria-expanded])::before { border-block-width: ${END}px; }
+  .ge-outline-row:first-child::before, .ge-outline-empty::before { top: 4px; border-top-width: 0; }
+  .ge-outline-row:last-child::before, .ge-outline-empty::before { bottom: 4px; border-bottom-width: 0; }
+  .ge-outline-empty::before { background-color: transparent; }
+  ${HELD_GUIDE} > *::before, :root[${RESIZING}] .ge-outline-frame .ge-outline-list > *::before { --ge-wide: ${LEAVE}ms; left: ${LIST.guide - LIST.row - 1}px; width: 3px; background-color: var(--ge-line-strong); }
+  :root[${RESIZING}] .ge-outline-frame .ge-outline-list > *::before { --ge-wide: 0s; --ge-open: 0s; border-color: color-mix(in srgb, var(--ge-tx3) 70%, transparent); background-color: color-mix(in srgb, var(--ge-tx3) 70%, transparent); }
+  ${OPEN_GUIDE}::before { --ge-open: 0s; background-color: transparent; }
+  ${OPEN_GUIDE}:is(:hover, :focus-visible, [data-hot])::before { border-color: transparent; }
+  /* The current row's segment on the guide, dark, and the lit row's, blue; where the row's triangle stands on the guide, the triangle takes the color instead. */
+  .ge-outline-row:is([data-current], [data-hot])::after { content: ""; position: absolute; left: ${LIST.guide - LIST.row - 1}px; top: ${(ROW - MARK) / 2}px; width: 2px; height: ${MARK}px; border-radius: 1px; background: var(--ge-tx); pointer-events: none; transition: visibility 0s linear ${LEAVE}ms; }
+  .ge-outline-row[data-hot]::after { background: var(--ge-accent); }
+  ${OPEN_GUIDE}::after { visibility: hidden; transition-delay: 0s; }
   .ge-outline-row { position: relative; display: flex; align-items: center; height: ${ROW}px; box-sizing: border-box; padding: 0 6px 0 calc(${LIST.text}px + var(--ge-depth, 0) * ${LIST.step}px); border-radius: var(--ge-r-ctl); cursor: pointer; white-space: nowrap; outline: none; }
   .ge-outline-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  /* A row's fill (under the pointer, the keys' focus, lit from the strip, pressed) takes in its triangle's column: it starts at the row's left (2px clear of the hairline) or ${LIST.step + LIST.text - LIST.twist - LIST.gap}px left of the column, whichever is further left (that room is what a second-level row's fill leaves left of its triangle). Only a top-level row's column stands left of the row (across the guide), so only its fill reaches further, a step (LIST.step) further left, past the hairline, its triangle in the grey as a deeper one is (the user's of 2026-11-07), a leaf's as its siblings'. That part is the row's shadow, no target: the pointer there is still the list's gutter or the grip. */
-  .ge-outline-row { --ge-row-fill: transparent; background: var(--ge-row-fill); box-shadow: min(0px, calc((var(--ge-depth, 0) - 1) * ${LIST.step}px)) 0 var(--ge-row-fill); }
+  /* A row's fill (under the pointer, the keys' focus, lit from the strip, pressed) starts at the row's left, 2px clear of the hairline. A top-level parent's, its triangle showing, reaches a step (LIST.step) further left, past the hairline, to take in the triangle as a deeper one's does (the user's of 2026-11-07; ${LIST.step + LIST.text - LIST.twist - LIST.gap}px clear left of it, as a second-level row's): the guide is open there. That part is the row's shadow, no target: the pointer there is still the list's gutter or the grip. A top-level row with no triangle keeps to the guide's right, which goes on beside it. */
+  .ge-outline-row { --ge-row-fill: transparent; background: var(--ge-row-fill); }
+  ${OPEN_GUIDE} { box-shadow: -${LIST.step}px 0 var(--ge-row-fill); }
   .ge-outline-row:is(:hover, :focus-visible, [data-hot]) { color: var(--ge-tx); --ge-row-fill: var(--ge-hover); }
   .ge-outline-row:active { --ge-row-fill: var(--ge-press); }
   .ge-outline-row[data-current] { color: var(--ge-tx); font-weight: ${MEDIUM}; }
@@ -157,6 +178,8 @@ const STYLE = `
   .ge-outline-twist { position: absolute; z-index: 2; top: ${(ROW - 16) / 2}px; left: calc(var(--ge-depth, 0) * ${LIST.step}px + ${LIST.text - LIST.twist - LIST.gap}px); width: ${LIST.twist}px; height: 16px; border-radius: 4px; color: var(--ge-tx3); }
   .ge-outline-twist svg { width: 16px; margin-left: ${(LIST.twist - 16) / 2}px; fill: currentColor; transition: transform 200ms ease-out; }
   .ge-outline-twist:hover { color: var(--ge-tx2); }
+  ${ON_GUIDE}[data-current] > .ge-outline-twist { color: var(--ge-tx); }
+  ${ON_GUIDE}[data-hot] > .ge-outline-twist { color: var(--ge-accent); }
   .ge-outline-twist:active { background: var(--ge-press); }
   .ge-outline-row[aria-expanded="true"] .ge-outline-twist svg { transform: rotate(90deg); }
   .ge-outline-row[aria-expanded="true"] .ge-outline-twist { visibility: hidden; transition: visibility 0s linear ${LEAVE}ms; }
@@ -166,7 +189,7 @@ const STYLE = `
   .ge-outline-tab { display: inline-block; max-width: 100%; box-sizing: border-box; height: 22px; padding: 0 6px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; font-weight: ${MEDIUM}; line-height: 22px; color: var(--ge-tx2); }
   .ge-outline-row[data-shown] .ge-outline-tab { background: var(--ge-hover); color: var(--ge-tx); }
   .ge-outline-row[data-shown]:is(:hover, :focus-visible, [data-hot]) .ge-outline-tab { background: transparent; }
-  .ge-outline-empty { padding: 4px 0 4px ${LIST.text}px; color: var(--ge-tx3); white-space: normal; }
+  .ge-outline-empty { position: relative; padding: 4px 0 4px ${LIST.text}px; color: var(--ge-tx3); white-space: normal; }
 
   /* The strip: short lines, each its own target: the one under the pointer blue, longer and thicker. */
   .ge-outline-strip { position: fixed; top: 0; right: var(--doc-page-bar, 0px); bottom: 0; z-index: ${Z.outline}; width: ${MARGIN.strip}px; pointer-events: none; }
@@ -179,12 +202,12 @@ const STYLE = `
   .ge-outline-none { display: block; width: 16px; height: 16px; color: var(--ge-tx3); }
   /* Its card: the list over the page beside the strip, its top level with the strip's lines, the menus' surface; the list scrolls inside it, faded at its ends as in full. */
   .ge-outline-card { position: fixed; z-index: ${Z.menu}; top: ${STRIP_TOP}px; right: calc(${MARGIN.strip + 4}px + var(--doc-page-bar, 0px)); width: ${MARGIN.full + CARD}px; max-height: calc(100vh - ${STRIP_TOP + 16}px); box-sizing: border-box; display: flex; flex-direction: column; padding: 8px 8px 8px ${CARD_PAD}px; border-radius: var(--ge-r-card); background: var(--ge-bg); box-shadow: var(--ge-shadow-card); }
-  /* Its guide's grip (about the hairline, CARD_PAD + LIST.guide in; in the card's scroller as the dock's is in its own, under a top-level triangle shown): clicked, the list in full again; a hand and the darker bar only where the room allows it (data-fits). */
-  .ge-outline-card-grip { left: ${CARD_PAD + LIST.guide - MARGIN.grip}px; top: 8px; bottom: 8px; }
+  /* Its guide's grip (about the hairline, CARD_PAD + LIST.guide in, from under the 目录 button down; in the card's scroller as the dock's is in its own, under a top-level triangle shown): clicked, the list in full again; a hand and the wider bar only where the room allows it (data-fits). */
+  .ge-outline-card-grip { left: ${CARD_PAD + LIST.guide - MARGIN.grip}px; top: ${8 + HEAD.height + HEAD.gap}px; bottom: 8px; }
   .ge-outline-card-grip[data-fits] { cursor: pointer; }
 
   /* While a block is dragged, a box drawn, text selected across blocks or something resized, the outline lets the pointer through. */
-  :root:is([data-ge-drag], [data-ge-marquee], [data-ge-cross], [data-ge-resize], [data-ge-gap-drag], [data-ge-tdrag], [data-ge-tresize], [data-ge-tcells]) :is(.ge-outline-scroll, .ge-outline-ticks, .ge-outline-grip, .ge-outline-card-grip) { pointer-events: none; }
+  :root:is([data-ge-drag], [data-ge-marquee], [data-ge-cross], [data-ge-resize], [data-ge-gap-drag], [data-ge-tdrag], [data-ge-tresize], [data-ge-tcells]) :is(.ge-outline-scroll, .ge-outline-title, .ge-outline-ticks, .ge-outline-grip, .ge-outline-card-grip) { pointer-events: none; }
 
   /* A heading lit for a moment after a jump: its fill's shape, a quiet gray. */
   .ge-outline-flash { z-index: ${IN_LAYER.tint}; pointer-events: none; background: var(--ge-outline-flash); }
@@ -235,8 +258,20 @@ export function createOutline({ slug }) {
   const grip = element("div", { class: "ge-outline-grip", role: "separator", "aria-orientation": "vertical", "aria-label": t("拖动调整目录宽度") });
   const scroller = element("div", { class: "ge-outline-scroll" }, grip, list.node);
   const dock = element("nav", { class: "ge-outline", "aria-label": t("目录"), "data-doc-dev": "", hidden: "" }, element("div", { class: "ge-outline-frame" }, scroller));
+  // The 目录 button over the list, in the dock or in the strip's card, with the list.
+  const top = createTop({
+    state: () => {
+      const room = form !== "strip" || fits();
+      return { collapsed: form === "strip", note: room ? null : waiting(), idle: !room && !collapsed, foldable: nodesOf(tree).some((node) => node.children.length > 0) };
+    },
+    collapse: (value) => setCollapsed(value),
+    foldAll,
+    escape: () => giveBack(),
+    closed: () => strip.settle(),
+  });
   const strip = createStrip({
     list,
+    top,
     opened: () => frames.wake(),
     closed: () => frames.wake(),
     escape: () => giveBack(),
@@ -367,6 +402,17 @@ export function createOutline({ slug }) {
   function toggle(node) {
     if (folded.has(node.key)) folded.delete(node.key);
     else folded.add(node.key);
+    foldsChanged();
+  }
+
+  // 全部折叠, 全部展开: every row with others under it folded (those under a folded one too), or none.
+  function foldAll(value) {
+    folded.clear();
+    if (value) for (const node of nodesOf(tree)) if (node.children.length) folded.add(node.key);
+    foldsChanged();
+  }
+
+  function foldsChanged() {
     keepFolds(local, slug, folded, keysOf(tree));
     dirty = true;
     frames.wake();
@@ -608,12 +654,15 @@ export function createOutline({ slug }) {
     const active = document.activeElement;
     const focusedRow = list.node.contains(active) ? Number(active.closest?.(".ge-outline-row")?.dataset.index ?? -1) : -1;
     const hadFocus = holds(active);
+    const onTop = top.holds(active);
+    top.close();
     const was = form;
     form = next;
     if (was === "full") dock.hidden = true;
     if (was === "strip") strip.show(false);
     if (form === "full") {
       if (list.node.parentNode !== scroller) scroller.append(list.node);
+      if (top.node.parentNode !== dock) dock.prepend(top.node);
       for (const animation of dock.getAnimations?.() ?? []) animation.cancel();
       dock.hidden = false;
       if (fade && !still()) dock.animate?.([{ opacity: 0, transform: `translateX(${ENTER.slide}px)` }, { opacity: 1, transform: "none" }], { duration: ENTER.ms, easing: "ease-out" });
@@ -629,7 +678,8 @@ export function createOutline({ slug }) {
       frames.wake(); // drawn by the loop, which says what went wrong
     }
     if (hadFocus) {
-      if (form === "full") list.focus(focusedRow >= 0 ? focusedRow : Math.max(0, list.marked));
+      if (form === "full" && onTop) top.button.focus({ preventScroll: true });
+      else if (form === "full") list.focus(focusedRow >= 0 ? focusedRow : Math.max(0, list.marked));
       else strip.focusButton();
     }
   }
@@ -777,7 +827,7 @@ export function createOutline({ slug }) {
   document.addEventListener("pointerdown", composed, true);
 
   function holds(target) {
-    return Boolean(target?.nodeType === 1 && (dock.contains(target) || strip.holds(target)));
+    return Boolean(target?.nodeType === 1 && (dock.contains(target) || strip.holds(target) || top.contains(target)));
   }
   made = { holds, get shown() { return form !== null; } };
   return made;

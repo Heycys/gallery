@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { buildRows, createTreeModel, levelOrder, parentOf, shownLevels, type TreeModel } from '../../../shared/tree-rows.mjs';
+import { buildRows, createTreeModel, levelOrder, parentOf, shownLevels, waitsAt, type TreeModel } from '../../../shared/tree-rows.mjs';
 import { createStore, useStore } from '../lib/store';
 import { sessionStore } from '../session/sessionStore';
 import { folderKey, foldersStore, levelSlots, loadEntries, loadLevel, revealFolderDoc, trashingAt, trashingStore } from './folders';
@@ -11,7 +11,7 @@ import { allFilesOf, setExpandedKey, treeStore } from './tree';
 /**
  * 本地文件夹一栏的行模型（文件树第 ④ 步前半，0.5.2；docs/workbench.md「Local folder columns」）：
  * 这一栏从上到下画出来的行，按读到的层（state/folders.ts 的 levels，「全部文件」时是 entries）、展开状态和「文档 / 全部文件」（state/tree.ts）、
- * 正在移到回收站的（trashingStore）、打开着的那一篇的多维表格（sessionStore）算出来（纯函数在 src/shared/tree-rows.mjs，单元测试 tests/unit/tree-rows.mjs）。
+ * 正在移到回收站的（trashingStore）、读了一阵还没有一行的层（lateStore）、打开着的那一篇的多维表格（sessionStore）算出来（纯函数在 src/shared/tree-rows.mjs，单元测试 tests/unit/tree-rows.mjs）。
  * 这一栏就是按它一行一行画的（0.5.2 文件树 ④ 的扁平行，SidebarFolder.tsx ColumnRows：useColumnModel 订阅这几样，useColumnLevels 读展开了还没读到的层）；
  * 多选（Shift 连选、全选、↑ ↓、选中的文件夹盖住里面的、灰着的原因：state/selection.ts）、拖动（落在哪一层、排第几、能不能放：useTreeDnd.ts）
  * 和定位（revealRow）都读它，不读页面上的行；页面上的行只用来知道指针在哪一行上、把焦点和滚动交给那一行（0.5.2 文件树 ⑤ 起一栏超过 300 行时只画看得见的几行：
@@ -24,6 +24,7 @@ interface Kept {
   levels: unknown;
   expanded: unknown;
   trashing: unknown;
+  late: unknown;
   db: unknown;
   dbDoc: string | null;
   model: TreeModel;
@@ -47,7 +48,38 @@ function rowsOf(column: string, all: boolean, levels: unknown, expanded: Record<
     expanded,
     databases,
     hidden: path => trashingAt(trashing, column, path),
+    late: dir => Boolean(lateStore.get()[column]?.[lateKey(all, dir)]),
   });
+}
+
+/**
+ * 「正在读取文件夹…」什么时候说（0.5.4）：一层画着（第一层、展开着的）、还在读、一行都没有（tree-rows.mjs waitsAt），过了 LATE_AFTER 才说一句；
+ * 之前什么都不画，读到了就不说了。栏 → 视图和层（lateKey）
+ */
+const LATE_AFTER = 800;
+const lateStore = createStore<Record<string, Record<string, true>>>({});
+const lateKey = (all: boolean, dir: string) => `${all ? 'all' : 'documents'}:${dir}`;
+const lateTimers = new Map<string, number>();
+function watchLate(column: string, model: TreeModel, all: boolean) {
+  const read = foldersStore.get();
+  const levels = (all ? read.entries[column] : read.levels[column]) ?? {};
+  const waiting = new Set(shownLevels(model.rows).filter(({ dir }) => waitsAt((levels as Record<string, Parameters<typeof waitsAt>[0]>)[dir], dir === '')).map(({ dir }) => lateKey(all, dir)));
+  endLate(column, waiting);
+  for (const key of waiting) {
+    const id = `${column}\n${key}`;
+    if (lateTimers.has(id) || lateStore.get()[column]?.[key]) continue;
+    lateTimers.set(id, window.setTimeout(() => {
+      lateTimers.delete(id);
+      lateStore.set(s => ({ ...s, [column]: { ...s[column], [key]: true } }));
+    }, LATE_AFTER));
+  }
+}
+/** column 那一栏里不再等着的层（不在 waiting 里的）：不数了，说着的那一句收起来 */
+function endLate(column: string, waiting: ReadonlySet<string> = new Set()) {
+  for (const [id, timer] of lateTimers) if (id.startsWith(`${column}\n`) && !waiting.has(id.slice(column.length + 1))) { clearTimeout(timer); lateTimers.delete(id); }
+  const own = lateStore.get()[column];
+  if (!own || Object.keys(own).every(key => waiting.has(key))) return;
+  lateStore.set(s => ({ ...s, [column]: Object.fromEntries(Object.keys(own).filter(key => waiting.has(key)).map(key => [key, true as const])) }));
 }
 
 /** column 那一栏（文件夹 id）的行模型：画着的那一种（drawnAllOf：刚换过去、新的那一种还没读好时是原来的） */
@@ -57,11 +89,13 @@ export function columnModel(column: string): TreeModel {
   const read = foldersStore.get();
   const levels = all ? read.entries[column] : read.levels[column];
   const trashing = trashingStore.get();
+  const late = lateStore.get()[column];
   const { list, doc } = databasesOf(column);
   const before = kept.get(column);
-  if (before && before.all === all && before.levels === levels && before.expanded === tree.expanded && before.trashing === trashing && before.db === list && before.dbDoc === doc) return before.model;
-  const model = createTreeModel(rowsOf(column, all, levels, tree.expanded, trashing, list && doc ? { doc, keys: list.map(one => one.key) } : null));
-  kept.set(column, { all, levels, expanded: tree.expanded, trashing, db: list, dbDoc: doc, model });
+  if (before && before.all === all && before.levels === levels && before.expanded === tree.expanded && before.trashing === trashing && before.late === late && before.db === list && before.dbDoc === doc) return before.model;
+  const model = createTreeModel(rowsOf(column, all, levels, tree.expanded, trashing, list && doc ? { doc, keys: list.map(one => one.key) } : null),
+    { unsettled: !all && Object.values((levels ?? {}) as Record<string, unknown>).some(level => Boolean(level && typeof level === 'object' && 'unsettled' in level && level.unsettled)) });
+  kept.set(column, { all, levels, expanded: tree.expanded, trashing, late, db: list, dbDoc: doc, model });
   return model;
 }
 
@@ -152,6 +186,7 @@ export function useColumnModel(column: string): TreeModel {
   useStore(foldersStore, s => (all ? s.entries[column] : s.levels[column]));
   useStore(treeStore, s => s.expanded);
   useStore(trashingStore, s => s);
+  useStore(lateStore, s => s[column]);
   const prefix = `~${column}/`;
   useStore(sessionStore, s => (s.connected && s.slug?.startsWith(prefix) ? s.slug : null));
   useStore(sessionStore, s => (s.connected && s.slug?.startsWith(prefix) ? s.databases ?? null : null));
@@ -170,6 +205,8 @@ export function useColumnModel(column: string): TreeModel {
  */
 export function useColumnLevels(column: string, model: TreeModel, all: boolean) {
   const dimShown = useRef(new Set<string>());
+  useEffect(() => watchLate(column, model, all), [column, model, all]);
+  useEffect(() => () => endLate(column), [column]);
   useEffect(() => {
     const read = foldersStore.get();
     const levels = shownLevels(model.rows);
@@ -233,18 +270,24 @@ const aMoment = () => new Promise<void>(resolve => setTimeout(resolve, 16));
 
 /**
  * 分页的层（0.5.2 文件树 ⑤）里 key 那一行可能还没读到：问服务器它在哪（GET folder/where：从第一层往下每一层它那一行在第几行），展开它上面的几层，
- * 每一层只读它那一行所在的那一页（state/folders.ts levelSlots）；侧栏不列它（missing、unlisted）、读不到时答 false
+ * 每一层只读它那一行所在的那一页（state/folders.ts levelSlots，按它答的版本）；侧栏不列它（missing、unlisted）、读不到时答 false。
+ * 问完以后哪一层又变了：再问一次它在哪，至多三次
  */
 async function locate(column: string, key: string, stop: () => boolean): Promise<boolean> {
   const view = drawnAllOf(column) ? 'all' : 'documents';
-  const where = await api.folderWhere(column, view, key).catch(() => null);
-  if (!where || stop()) return false;
-  revealFolderDoc(column, '');
-  for (const level of where.levels.slice(1)) setExpandedKey(folderKey(column, level.dir), true);
-  for (const level of where.levels) {
-    if (stop() || !(await levelSlots(view, column, level.dir, level.index, level.index + 1))) return false;
+  for (let tries = 0; tries < 3; tries++) {
+    const where = await api.folderWhere(column, view, key).catch(() => null);
+    if (!where || stop()) return false;
+    revealFolderDoc(column, '');
+    for (const level of where.levels.slice(1)) setExpandedKey(folderKey(column, level.dir), true);
+    let read = true;
+    for (const level of where.levels) {
+      if (stop()) return false;
+      read = read && (await levelSlots(view, column, level.dir, level.index, level.index + 1, level.version));
+    }
+    if (read) return true;
   }
-  return true;
+  return false;
 }
 
 /**

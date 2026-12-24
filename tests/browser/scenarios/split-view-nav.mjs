@@ -654,7 +654,7 @@ export async function splitRestore(t, helpers) {
     const sides = await bySide(t);
     t.check((await keysIn(t)) !== "b", `${label}: the keyboard not in the other pane's page`, say(await keysIn(t)));
     t.check(now.focus === "a" && now.current === f.entries["乙.md"] && now.other?.slug === f.entries["甲.md"] && Math.abs(now.ratio - 0.35) < 1e-9 && sides[0]?.page === f.ids["乙.md"] && sides[0].width < sides[1].width, `${label}: 乙 on the left at 0.35 with the focus, 甲 on the right`, say({ now, sides }));
-    t.check(now.tabs.length === 3 && (await t.page.$$("iframe.report-frame")).length === 2, `${label}: 丙 a tab still, not loaded`, say(now.tabs));
+    t.check(now.tabs.length === 3 && (await t.page.$$("iframe.report-frame:not([data-warm])")).length === 2, `${label}: 丙 a tab still, not loaded`, say(now.tabs));
   };
   // A reload (F5): from the window's own storage.
   await t.page.reload({ waitUntil: "load" });

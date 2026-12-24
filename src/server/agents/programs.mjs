@@ -4,15 +4,17 @@ import path from "node:path";
 import { dataDirectory } from "../../shared/gallery-paths.mjs";
 import { said } from "../../shared/i18n/index.mjs";
 import { absoluteOn, programNames, programRefusal } from "../../shared/program-guard.mjs";
+import { USUAL_PLACES } from "../../shared/program-places.mjs";
 
 // Where an Agent tool's program is (发送给 Agent, docs/workbench.md "Sending notes to an Agent"): what an adapter of ./providers.mjs
 // starts, found the way 在外部编辑器中打开 finds its program (src/workbench/external-editor.mjs): never named by a request.
 //
 //   in this order   1. <data>/agent-programs.json ({ "codex": "/absolute/path", … }: the reader's own file, read each time, never
 //                      written by Gallery: a program to start is not something any of Gallery's writers may set); 2. the PATH of the
-//                      server's own environment; 3. the usual places (~/.local/bin, /opt/homebrew/bin, /usr/local/bin, %APPDATA%\npm,
-//                      and those an adapter adds). No login shell is started to learn a PATH: a desktop app on macOS has no
-//                      terminal's PATH, and agent-programs.json is where its reader says where the program is.
+//                      server's own environment; 3. the usual places (src/shared/program-places.mjs: ~/.local/bin, /opt/homebrew/bin,
+//                      /usr/local/bin, %APPDATA%\npm, and those an adapter adds). No login shell is started to learn a PATH: a
+//                      desktop app on macOS has no terminal's PATH, and agent-programs.json is where its reader says where the
+//                      program is.
 //   never           a .cmd or .bat and a command interpreter or a launcher that hands its arguments to one (cmd, powershell, sh,
 //                   bash, wt, wsl…: src/shared/program-guard.mjs, the external editor's list), by the name written and the real one.
 //   npm's shims     on Windows a command npm installed is a .cmd (%APPDATA%\npm\codex.cmd) that runs node with a script beside it:
@@ -26,10 +28,6 @@ import { absoluteOn, programNames, programRefusal } from "../../shared/program-g
 
 /** The file the reader names the programs in, under the data folder. */
 export const PROGRAMS_FILE = "agent-programs.json";
-/** The usual places a tool's program is, besides the PATH (an adapter adds its own). */
-export const USUAL_PLACES = ({ env = process.env, platform = process.platform, home = os.homedir() } = {}) => (platform === "win32"
-  ? [env.APPDATA ? path.join(env.APPDATA, "npm") : path.join(home, "AppData", "Roaming", "npm"), path.join(home, ".local", "bin")]
-  : [path.join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", path.join(home, ".npm-global", "bin")]);
 
 // npm's shim (cmd-shim): the line that runs node with its script, "%dp0%\node_modules\…\x.js" (older npm: "%~dp0\…").
 const NPM_SHIM = /"%(?:dp0%|~dp0)\\([^"%\r\n]+\.(?:js|mjs|cjs))"\s+%\*/i;

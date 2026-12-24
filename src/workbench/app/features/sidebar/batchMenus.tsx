@@ -42,7 +42,7 @@ const rowAt = (column: string, path: string) => document.querySelector<HTMLEleme
  * 单项菜单里的「移动到…」（计划 D15：文档、列出的文件夹、没登记的文件都有；走同一条批量路由，项数为 1）：选好以后照批量移动，
  * 链接照单项问，同一栏的能撤销。单项拖动照旧（commands.ts moveFolderEntry）
  */
-/** kids：一页的同名文件夹（子页面，S3）：卡片里它自己的子页面文件夹灰着 */
+/** kids：一页的同名文件夹（子页面，S3）：卡片里它自己的子页面文件夹灰着。doc：文档的文件 id，还没有的不给（按路径移动，服务器先登记它） */
 export function moveToEntry(column: string, kind: PickKind, path: string, doc?: string, kids?: string): MenuEntry {
   if (kind === 'doc') return {
     icon: 'moveTo', label: t('移动到文件夹'), submenuClass: 'controlled move-picker',

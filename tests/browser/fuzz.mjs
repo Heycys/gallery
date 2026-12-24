@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { addBlockIds, findUnits, hashOf, naturalize, shownSource } from "../../src/editor/source.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
+import { unopenedCode } from "./fuzz-codes.mjs";
 import { markdownSession } from "./fuzz-markdown.mjs";
 import { galleryHtmlSession } from "./fuzz-gallery-html.mjs";
 import { createStudio } from "./harness.mjs";
@@ -268,6 +269,9 @@ function shape() {
       if (child.closest("[data-doc-dev]") || child.matches("header, script, style, .doc-code-fold, .doc-code-tools")) continue;
       const tag = child.localName;
       if (child.matches("[data-doc-component]")) out.push(instance(child));
+      // A code block's text, its white space not told (the lines the kit draws of one not opened have no line breaks between them)
+      // nor the editor's gutter.
+      else if (tag === "pre") out.push(`pre:${[...child.querySelectorAll("code")].map((code) => code.textContent).join("").replace(/\s+/g, "")}`);
       else if (["p", "h1", "h2", "h3", "h4", "li"].includes(tag)) {
         const own = [...child.childNodes].filter((kid) => !(kid.nodeType === 1 && kid.matches(HELD)))
           .map((kid) => kid.textContent).join("").replace(/ /g, " ").replace(/\s+/g, " ").trim();
@@ -1350,12 +1354,15 @@ export async function session(t, seed, steps = 40, start = null, { more = false,
     if (problem && trace.some((line) => line.startsWith("  "))) console.log(trace.join("\n"));
     return { problem, ops, file: fileText, notes };
   }
-  await combo("Control", "s");
-  try {
-    await t.settle("saved", 20000);
-  } catch {
-    problem = `never saved: ${await t.state()}, ${await t.status()}`;
-  }
+  const settled = async () => {
+    await combo("Control", "s");
+    try {
+      await t.settle("saved", 20000);
+    } catch {
+      problem = `never saved: ${await t.state()}, ${await t.status()}`;
+    }
+  };
+  await settled();
   // Blocks not finished are not written until they are (a row of columns with one empty:
   // docs/editor.md): nothing to compare. What components wrote is compared
   // with the file's own markup of it, the rest with the page opened again on the file.
@@ -1367,6 +1374,34 @@ export async function session(t, seed, steps = 40, start = null, { more = false,
     const inFile = await page.evaluate(shape);
     if (onPage !== inFile) problem = `the file differs from the page\n    page: ${onPage}\n    file: ${inFile}`;
     else if (apart.length > 0) problem = `what components wrote differs on the page and in the file: ${JSON.stringify(apart).slice(0, 1500)}`;
+  }
+  // Then code blocks no press has opened (0.5.4, fuzz-codes.mjs): two the Agent writes at the document's end, one of them in a
+  // quote, and four steps on them, by a generator of their own (the session above is its seed's as it was); the file again as the page.
+  if (!problem && !waitsForText && !instances) {
+    const codes = generator(seed * 6007 + 29);
+    const code = (name) => `<div class="doc-code"><div class="doc-code-title"></div><pre><code>let ${name} = 1;\nlet ${name}二 = 2;</code></pre></div>`;
+    await t.agentEdit((text) => text.replace(/(\s*)<\/main>/, (end) => `\n<p>码前</p>\n${code("a")}\n<p>码后</p>\n<blockquote>\n<p>引前</p>\n${code("b")}\n<p>引后</p>\n</blockquote>${end}`));
+    await t.open();
+    let typed = 0;
+    const written = [];
+    for (let step = 0; step < 4 && !problem; step++) {
+      const op = await unopenedCode(t, codes, { word: () => ` c${++typed}x`, touch: async () => { written.push(`c${typed + 1}x`); } });
+      if (op === null) break;
+      ops.push(op);
+      await settled();
+      const file = await t.read();
+      const lost = written.filter((word) => !file.includes(word));
+      if (!problem && lost.length > 0) problem = `words typed in a code block not in the file after ${op}: ${lost.join(" ")}`;
+      const errors = t.takeErrors();
+      if (errors.length > 0) problem ??= `a page error after ${op}: ${errors.join(" | ")}`;
+    }
+    notes.push(`${written.length} code block(s) no press had opened typed in`);
+    if (!problem) {
+      const onPage = await page.evaluate(shape);
+      await t.open();
+      const inFile = await page.evaluate(shape);
+      if (onPage !== inFile) problem = `the file differs from the page once its code blocks were typed in\n    page: ${onPage}\n    file: ${inFile}`;
+    }
   }
   // A session that starts from the kit's markup ends in it (every commit is the kit's markup where it writes); one that starts
   // natural (--natural, 2a) keeps what no commit touched as the Agent wrote it, its view the page (above).

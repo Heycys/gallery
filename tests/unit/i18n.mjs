@@ -43,6 +43,10 @@ SERVER.push("src/server/embed-apply.mjs");
 SERVER.push("src/server/folder-drop.mjs");
 // What the link menu's server refuses (0.5.2 双链: src/server/folder-link-menu.mjs, link-for's and link-place's 409s).
 SERVER.push("src/server/folder-link-menu.mjs");
+// What the write of a picture turned or cropped refuses (0.5.4: src/server/picture-write.mjs).
+SERVER.push("src/server/picture-write.mjs");
+// What the store of the files' records refuses (0.5.4: src/server/registry-db.mjs).
+SERVER.push("src/server/registry-db.mjs");
 const CONTENT = new Set(["未命名文档", "新文档", "写作偏好", "preferences/通用写作.md", "preferences/项目报告写作.md", "Agent 每次写报告前都会先读的写作偏好", "（副本）"]);
 
 const files = (directories) => directories.flatMap((directory) => {

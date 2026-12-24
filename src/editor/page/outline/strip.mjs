@@ -24,6 +24,8 @@ import { ticksOf } from "./tree.mjs";
 //
 // The card's guide (its list's hairline) has a grip of its own (`guide`, a few px either side of it):
 // index.mjs makes a click on it take the reader's collapse back (the list in full where the room allows it).
+// Over its list stands the outline's 目录 button (`top`: top.mjs), whose menu counts as the card's: open, the card
+// stays wherever the pointer goes, and goes a moment after the menu does if the pointer is on neither.
 
 // Three lines, the lower two set in: the 目录 icon (the workbench's 更多 row draws the same, icons.ts outline).
 export const OUTLINE_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.75 5.25h12.5M7.25 10h9M7.25 14.75h9"/></svg>';
@@ -36,10 +38,10 @@ const FADE = { top: 24, bottom: 32 }; // the card's faded ends (index.mjs STYLE)
 const still = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /**
- * list: list.mjs (shown in the card). opened(), closed(): the card opened, closed. escape(): Esc on
- * the strip. choose(row): a line clicked, row its index in the rows drawn.
+ * list: list.mjs (shown in the card). top: the 目录 button over it (top.mjs). opened(), closed(): the card opened, closed.
+ * escape(): Esc on the strip. choose(row): a line clicked, row its index in the rows drawn.
  */
-export function createStrip({ list, opened, closed, escape, choose }) {
+export function createStrip({ list, top, opened, closed, escape, choose }) {
   const button = element("div", { class: "ge-outline-ticks", role: "button", tabindex: "0", "aria-label": t("目录"), "aria-expanded": "false" });
   const strip = element("div", { class: "ge-outline-strip", "data-doc-dev": "", hidden: "" }, button);
   // Its guide's grip in its scroller, before the list, placed by the card (as the dock's: index.mjs).
@@ -142,6 +144,12 @@ export function createStrip({ list, opened, closed, escape, choose }) {
     else finish();
   }
 
+  // The 目录 button and the list in the card (index.mjs moves them between the dock and the card).
+  function take() {
+    if (list.node.parentNode !== scroll) scroll.append(list.node);
+    if (top.node.parentNode !== card) card.prepend(top.node);
+  }
+
   /** Open the card; `focus`: by a key, the focus in its list (on its current row). */
   function openCard({ focus = false } = {}) {
     clearTimeout(hideTimer);
@@ -155,7 +163,7 @@ export function createStrip({ list, opened, closed, escape, choose }) {
     open = true;
     keyed = focus;
     button.setAttribute("aria-expanded", "true");
-    if (list.node.parentNode !== scroll) scroll.append(list.node);
+    take();
     showCard();
     // The row lit (else the current one) in the card's middle (as far as the list goes), not at its edge.
     const shown = list.light(hot);
@@ -174,6 +182,7 @@ export function createStrip({ list, opened, closed, escape, choose }) {
     if (!open) return;
     open = false;
     keyed = false;
+    top.close();
     over = button.matches(":hover"); // (the card going from under a still pointer tells no leaving)
     button.setAttribute("aria-expanded", "false");
     list.light(-1);
@@ -196,9 +205,12 @@ export function createStrip({ list, opened, closed, escape, choose }) {
     if (event.pointerType === "touch" || inside(event.relatedTarget)) return;
     over = false;
     light(-1);
+    hideSoon();
+  }
+  function hideSoon() {
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!over && !(keyed && focusIn())) closeCard();
+      if (!over && !top.isOpen && !(keyed && focusIn())) closeCard();
     }, HIDE);
   }
   button.addEventListener("pointerenter", (event) => {
@@ -234,15 +246,15 @@ export function createStrip({ list, opened, closed, escape, choose }) {
     if (open && keyed) closeCard({ focus: true });
     else openCard({ focus: true });
   });
-  // A press anywhere but on the strip and its card closes the card.
+  // A press anywhere but on the strip and its card (its 目录's menu with it) closes the card.
   document.addEventListener("pointerdown", (event) => {
-    if (open && !inside(event.target)) closeCard();
+    if (open && !inside(event.target) && !top.contains(event.target)) closeCard();
   }, true);
   // So does the focus leaving both (Tab out of it, to the workbench or another window, as the block
   // menu closes), unless the pointer holds it there: looked at once the focus has settled, since rows
   // drawn again (a fold) take the focus with them and give it back.
   const left = () => setTimeout(() => {
-    if (open && !over && !focusIn()) closeCard();
+    if (open && !over && !top.isOpen && !focusIn()) closeCard();
   }, 0);
   card.addEventListener("focusout", left);
   button.addEventListener("focusout", left);
@@ -259,6 +271,8 @@ export function createStrip({ list, opened, closed, escape, choose }) {
     /** Whether the keys opened the card (a heading chosen by a key closes it; by the pointer, it stays while the pointer is on it). */
     get keyed() { return keyed; },
     focusButton: () => button.focus({ preventScroll: true }),
+    /** The 目录 button's menu gone: the card goes a moment later unless the pointer is on it. */
+    settle: () => { if (open && !over) hideSoon(); },
     /** Show the strip (or take it away, its card with it). `fade`: it comes faded in. */
     show(on, { fade = false } = {}) {
       clearTimeout(hideTimer);
@@ -266,6 +280,7 @@ export function createStrip({ list, opened, closed, escape, choose }) {
         if (open) {
           open = false;
           keyed = false;
+          top.close();
           button.setAttribute("aria-expanded", "false");
           for (const animation of card.getAnimations?.() ?? []) animation.cancel();
           card.hidden = true;
@@ -276,7 +291,7 @@ export function createStrip({ list, opened, closed, escape, choose }) {
         strip.hidden = true;
         return;
       }
-      if (list.node.parentNode !== scroll) scroll.append(list.node);
+      take();
       drawn = "";
       for (const animation of strip.getAnimations?.() ?? []) animation.cancel();
       strip.hidden = false;

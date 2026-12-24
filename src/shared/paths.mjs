@@ -53,6 +53,8 @@ export const vendorDirectory = sandboxAssets ? path.join(sandboxAssets, "vendor"
 export const kitPublicDirectory = sandboxAssets ? path.join(sandboxAssets, "kit") : inPackage(["kit"], "public", "kit");
 /** The editor's browser modules, at their path under src/ (the server serves them so: src/server/app-routes.mjs). */
 export const browserDirectory = inPackage(["browser"], "src");
+/** The page modules made one file each (src/render/editor-build.mjs), at their path under src/: the release's; none in the source checkout, which serves each module as it is. */
+export const pageModulesDirectory = release ? path.join(packageRoot, "browser-pages") : null;
 /** The emoji and icon data (the editor fetches it; the render reads it for a page's icon). */
 export const emojiDataDirectory = path.join(browserDirectory, "shared", "emoji", "data");
 /** The workbench as built (index.html and assets/): the release's; the source checkout's is Vite's (src/workbench/app/). */

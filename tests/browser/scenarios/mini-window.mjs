@@ -22,6 +22,11 @@ import { openSettingsSection } from "../settings-window.mjs";
 //   card (no native select), 在主窗口的新标签页打开 or 在独立小窗口打开, the hint 侧栏里点开的文件不受影响。, kept by the shell
 //   (setOpenedFiles) and read back after a reload; refused by the shell: the choice as it was, said; found by the settings' search;
 //   above the table of default apps when the shell has both; none with a shell that has no openedFiles.
+// - miniWindowKept (0.5.4; state/spareWindow.ts, docs/desktop.md "The small window kept ready"): the small window with no document in its
+//   address, as the shell keeps one ready: it opens nothing (a main window opens the home page there), says "nothing" to the shell
+//   (windowShows) once its list is read, again after a reload; an address given then opens in it, one tab, and "document" is said once,
+//   when the document is drawn; one opened on a document says "document" alone; a main window, told the same, says neither; a shell
+//   with no windowShows (older) is as before.
 const LIGHTS = 86; // Electron's overlay on macOS starts after the traffic lights' box (desktop-title-bar.mjs)
 const WINDOWS_BUTTONS = 137;
 const SIDEBAR_KEY = "gallery/workbench:sidebar";
@@ -49,7 +54,7 @@ async function shownFrame(t, page, src, timeout = 20000) {
     for (const frame of page.frames()) {
       if (frame === page.mainFrame() || frame.isDetached()) continue;
       const element = await frame.frameElement().catch(() => null);
-      if (!element || !(await element.evaluate((node, src) => node.isConnected && node.classList.contains("report-frame") && !node.hasAttribute("data-pending") && (!src || node.getAttribute("src") === src), src).catch(() => false))) continue;
+      if (!element || !(await element.evaluate((node, src) => node.isConnected && node.classList.contains("report-frame") && !node.hasAttribute("data-pending") && (!src || node.getAttribute("src")?.replace("?ahead", "") === src), src).catch(() => false))) continue;
       if (await frame.evaluate(() => Boolean(document.querySelector("[data-doc-ready]")) && document.documentElement.hasAttribute("data-ge-save")).catch(() => false)) found = frame;
     }
     return Boolean(found);
@@ -520,4 +525,65 @@ export async function miniWindowSetting(t, { openHome }) {
   await openSettingsSection(t, "general");
   t.check(!(await page.$('[data-settings-tab="association"]')), "neither: no 文件关联 section");
   t.check(t.takeErrors().length === 0, "no page error");
+}
+
+export async function miniWindowKept(t) {
+  t.newReport("another", "另一份报告");
+  const windows = [];
+  // A page told it is a window of the app whose shell has windowShows: what it says, and whether the document was drawn as it said so
+  const shell = async (kind, { older = false } = {}) => {
+    const made = await newWindow(t, { width: 880, height: 760 });
+    windows.push(made);
+    await desktopShell(made.page, { kind });
+    await made.page.evaluateOnNewDocument((older) => {
+      if (window !== window.top) return;
+      window.__shows = [];
+      if (!older) window.galleryDesktop.windowShows = (what) => {
+        const frame = document.querySelector("iframe.report-frame");
+        window.__shows.push({ what, drawn: Boolean(frame?.contentDocument?.documentElement?.hasAttribute("data-doc-ready")), hidden: Boolean(frame?.hasAttribute("data-pending")) });
+      };
+    }, older);
+    return made;
+  };
+  const says = (page) => page.evaluate(() => window.__shows.map((each) => each.what).join());
+  const stands = (page) => page.evaluate(() => ({ hash: location.hash, frames: document.querySelectorAll("iframe").length, tabs: document.querySelectorAll(".topbar .doc-tab").length, toast: document.querySelector(".toast.show")?.textContent ?? null, bar: Boolean(document.querySelector("header.topbar")), listens: typeof window.__onAddress === "function" }));
+  const empty = (seen) => seen.hash === "" && seen.frames === 0 && seen.tabs === 0 && !seen.toast && seen.bar && seen.listens;
+  try {
+    const kept = await shell("mini");
+    await kept.page.goto(t.home(), { waitUntil: "load" });
+    t.check(await until(t, async () => (await says(kept.page)) === "nothing", 20000), "the small window kept ready says it stands with nothing", await says(kept.page));
+    await t.sleep(1200);
+    let seen = await stands(kept.page);
+    t.check(empty(seen) && (await says(kept.page)) === "nothing", "…opening nothing, listening, said once", JSON.stringify(seen));
+    await kept.page.reload({ waitUntil: "load" });
+    t.check(await until(t, async () => (await says(kept.page)) === "nothing", 20000) && empty(seen = await stands(kept.page)), "loaded again (the language set in another window): the same, said again", JSON.stringify(seen));
+
+    await kept.page.evaluate((address) => window.__onAddress(address), `${t.home()}#${t.link()}`);
+    t.check(await until(t, async () => (await says(kept.page)) === "nothing,document"), "given an address: says its document is drawn", await says(kept.page));
+    const drawn = await kept.page.evaluate(() => window.__shows.at(-1));
+    t.check(drawn.drawn && !drawn.hidden, "…when it was, not before", JSON.stringify(drawn));
+    t.check(Boolean(await shownFrame(t, kept.page, pagePath(t, "sample"))), "…the sample, editing");
+    const tabs = await tabsOf(kept.page);
+    t.check(tabs.keys.length === 1 && tabs.active === keyOf(t, "sample"), "…its one tab", JSON.stringify(tabs));
+    await kept.page.evaluate((address) => window.__onAddress(address), `${t.home()}#${t.link("another")}`);
+    t.check(Boolean(await shownFrame(t, kept.page, pagePath(t, "another"))), "another address: a tab beside it");
+    t.check((await tabsOf(kept.page)).keys.length === 2 && (await says(kept.page)) === "nothing,document", "…\"document\" is the first one's, said once", await says(kept.page));
+
+    const opened = await shell("mini");
+    await opened.page.goto(`${t.home()}#${t.link()}`, { waitUntil: "load" });
+    t.check(Boolean(await shownFrame(t, opened.page, pagePath(t, "sample"))) && (await says(opened.page)) === "document", "a small window opened on a document says that alone", await says(opened.page));
+
+    const older = await shell("mini", { older: true });
+    await older.page.goto(t.home(), { waitUntil: "load" });
+    await until(t, async () => empty(await stands(older.page)));
+    await older.page.evaluate((address) => window.__onAddress(address), `${t.home()}#${t.link()}`);
+    t.check(Boolean(await shownFrame(t, older.page, pagePath(t, "sample"))), "a shell with no windowShows: an address opens as before");
+
+    const main = await shell("main");
+    await main.page.goto(`${t.home()}#${t.link()}`, { waitUntil: "load" });
+    t.check(Boolean(await shownFrame(t, main.page, pagePath(t, "sample"))) && (await says(main.page)) === "", "a main window says neither", await says(main.page));
+    for (const { errors } of windows) t.check(errors.length === 0, "no page error", errors.join(" | "));
+  } finally {
+    for (const { page } of windows) await page.close().catch(() => {});
+  }
 }

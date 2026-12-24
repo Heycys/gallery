@@ -65,12 +65,13 @@ async function until(test, ms = 20_000) {
   }
   return false;
 }
-// The workbench's pages (a window of the app's on the server, its top bar drawn), each with its window's kind.
+// The workbench's pages (a window of the app's on the server, its top bar drawn), each with its window's kind; not the small window the
+// app keeps ready (spare.cjs; spare.mjs tries it), whose page stands with no document at an address with no #….
 async function workbenches(browser) {
   const found = [];
   for (const page of await browser.pages()) {
     if (!page.url().startsWith(origin)) continue;
-    const kind = await page.evaluate(() => (document.querySelector("header.topbar") ? window.galleryDesktop?.windowKind ?? "none" : null)).catch(() => null);
+    const kind = await page.evaluate(() => (document.querySelector("header.topbar") && !(window.galleryDesktop?.windowKind === "mini" && !location.hash) ? window.galleryDesktop?.windowKind ?? "none" : null)).catch(() => null);
     if (kind) found.push({ page, kind });
   }
   return found;
@@ -201,7 +202,7 @@ try {
   server = serverPids();
   let main = run.page;
   check(await desktopCall(main, "openedFiles") === "tab", "the files the system hands over open in a tab of the main window at first");
-  check(await main.evaluate(() => window.galleryDesktop.windowKind) === "main" && await main.evaluate(() => window.galleryDesktop.apiVersion) === 4, "the first window is a main window; apiVersion 4");
+  check(await main.evaluate(() => window.galleryDesktop.windowKind) === "main" && await main.evaluate(() => window.galleryDesktop.apiVersion) === 6, "the first window is a main window; apiVersion 6");
 
   // ---- 1. window.open copies the session storage; openWindow does not ----------------------------------------------------------
   say("1. a window of window.open and one of openWindow: the session storage");

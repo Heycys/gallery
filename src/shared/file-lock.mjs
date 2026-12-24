@@ -1,3 +1,4 @@
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -70,3 +71,62 @@ export async function withLock(file, task) {
   }
 }
 
+/**
+ * The lock of file `file` held at once, this thread waiting for it by withLock's rules: { touch(), release() }. For what runs
+ * whole in one go with nothing else to serve meanwhile, a command or a worker (the move of the files' records into their
+ * database: src/server/registry-prepare.mjs). No timer turns while it runs, so the work itself calls touch() as it goes on, far
+ * more often than LOCK_HUNG.
+ */
+export function holdLock(file, { giveUp = LOCK_GIVE_UP } = {}) {
+  const lock = `${file}.lock`;
+  const mine = `${process.pid} ${Math.random().toString(16).slice(2)}`;
+  const text = () => {
+    try {
+      return fsSync.readFileSync(lock, "utf8");
+    } catch {
+      return null;
+    }
+  };
+  const drop = () => {
+    try {
+      fsSync.rmSync(lock, { force: true });
+    } catch {}
+  };
+  fsSync.mkdirSync(path.dirname(file), { recursive: true });
+  for (let refused = 0, until = Date.now() + giveUp; ;) {
+    try {
+      fsSync.writeFileSync(lock, mine, { flag: "wx" });
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST" && error.code !== "EPERM") throw error;
+      const there = text();
+      let age = 0;
+      try {
+        age = Date.now() - fsSync.statSync(lock).mtimeMs;
+      } catch (statError) {
+        if (statError.code === "ENOENT") age = null;
+      }
+      refused = error.code === "EPERM" && age === null ? refused + 1 : 0;
+      if (refused >= LOCK_REFUSED) throw error;
+      const holder = Number(String(there ?? "").split(" ")[0]);
+      const named = Number.isInteger(holder) && holder > 0;
+      const free = age !== null && (named ? !runs(holder) || age > LOCK_HUNG : age > LOCK_STALE);
+      if (free && text() === there) drop();
+      else if (Date.now() > until) throw Object.assign(new Error(`${lock} is held by process ${named ? holder : "?"}, which runs: try again`), { code: "ELOCKED" });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 + Math.random() * 20);
+    }
+  }
+  let touched = Date.now();
+  return {
+    touch() {
+      if (Date.now() - touched < LOCK_BEAT) return;
+      touched = Date.now();
+      try {
+        fsSync.utimesSync(lock, new Date(), new Date());
+      } catch {}
+    },
+    release() {
+      if (text() === mine) drop();
+    },
+  };
+}

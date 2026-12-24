@@ -7,6 +7,7 @@ import { PURPOSE, resolveResource } from "../core/resources.mjs";
 import { keptName } from "../editor/media-store.mjs";
 import { diskFiles } from "../shared/disk-files.mjs";
 import { IMPORT_LIMIT } from "../shared/import-types.mjs";
+import { sameIdentity } from "../shared/same-file.mjs";
 
 // The pictures a Markdown or HTML file of the disk shows, found where it says they are (import-pictures, the user's 2026-12-17:
 // 导入 .md 带相对路径图片; docs/folders.md "Importing", "Pictures of the disk"): what gallery import and the desktop app's 导入 hand the
@@ -131,7 +132,7 @@ export function noteOf(address, reason, { kept = false, dropped = false } = {}) 
 export const awayReason = (reason) => reason === "outside" || reason === "absolute";
 
 // Whether open file `stat` (a handle's, bigint) is the file `same` names (diskPictures' id: its volume and file id, as strings, exact past 2^53) and a file.
-const sameFile = (stat, same) => stat.isFile() && (!same || (String(stat.dev) === same.dev && String(stat.ino) === same.ino));
+const sameFile = (stat, same) => stat.isFile() && (!same || sameIdentity(`${stat.dev}:${stat.ino}`, `${same.dev}:${same.ino}`));
 const changed = () => Object.assign(new Error("the picture changed after it was checked"), { reason: "missing" });
 
 /**
