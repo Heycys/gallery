@@ -1,195 +1,142 @@
-<p align="center">
+<p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/wordmark-dark.png">
-    <img src="../../.github/readme/wordmark-light.png" alt="Gallery" width="190">
+    <img src="../../.github/readme/wordmark-light.png" alt="Gallery" width="150">
   </picture>
 </p>
 
-<h3 align="center">和 Agent 一起写 HTML 文档</h3>
+### 在自己的文件夹里，和 Agent 一起写文档
 
-<p align="center">
-  Gallery 是一个在本地运行的文档编辑器：Agent 写 HTML 文档的时候，你能像用 Notion 一样直接修改它。
+Gallery 是一个在本地运行的文档工作台：打开你已有的文件夹，就能像用 Notion 一样阅读和编辑里面的文档。修改直接保存在原来的文件里，你和 Agent 用的是同一份。
+
+[English](../../README.md) · **简体中文** · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/hero-dark.webp">
+  <img src="../../.github/readme/zh/hero-light.webp" width="100%" alt="一段循环的动图，画面是 Gallery 的一扇窗口，侧栏里有一个项目文件夹。第一幕「交给 Agent，你接着写」：发出一句请求以后，人在工作汇报里打字，Agent 的修改同时在旁边原地出现，新增标绿，删除标红，底部的差异条写着「Agent 已修改 +14 −13」，人点了「确认」。第二幕「改一个数字，图表跟着变」：改了表格里的一格，下面的条形图跟着重画。第三幕「整个文件夹都在这里」：点开一个 CSV，它显示成一张表，改掉其中一个标签，再点开一份 Excel 工作簿。">
+</picture>
 </p>
 
-<p align="center">
-  <a href="https://www.npmjs.com/package/@heycys/gallery"><img alt="npm" src="https://img.shields.io/npm/v/@heycys/gallery?label=npm&color=2383e2"></a>
-  <a href="../../LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2383e2"></a>
-</p>
+### 为什么做 Gallery
 
-<p align="center">
-  <a href="../../README.md">English</a> · <b>简体中文</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.es.md">Español</a>
-</p>
+让 Agent 写文档的时候，我们经常会遇到一个问题：它写好的计划、报告和笔记散在各个项目文件夹里，直接看源文件很累，想自己改一改的时候又很麻烦；如果换成使用**在线文档**，本地 Agent 也没法用熟悉的文件工具直接读写。
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/hero-dark.webp">
-    <img src="../../.github/readme/zh/hero-light.webp" width="100%" alt="三幕循环的动图。第一幕：输入框里打出一句请求，Agent 把一份工作汇报写出来，标题、指标卡片、表格和图表在页面上原地出现，页面往下滚，底部的修改条上点了「确认」。第二幕：人在同一页上回车起一段，打一句话，选中几个字加粗，再输入「/」插入一个代码块，把配置粘贴进去。第三幕：在首页上加一张「最近编辑」卡片，再把它拖去和「我的待办」换位置。">
-  </picture>
-</p>
+Gallery 不搬动这些文件，只是给你一个可以看、也可以直接改的页面。Agent 写的内容会出现在这个页面上，你改过的地方，Agent 下次读文件时也能看到。
 
-<!-- 在线演示（部署好之后再加）：<p align="center"><sub><a href="https://heycys.github.io/gallery/">在线打开一份导出成品</a></sub></p> -->
+### 快速开始
 
-## 为什么做 Gallery
+**桌面版**：在 [Releases](https://github.com/Heycys/gallery/releases/latest) 下载 Windows x64 或 macOS（Apple 芯片、Intel）的安装包，打开以后添加一个文件夹就可以用了，不需要先装 Node.js，没有 Agent 也能用。Windows 版目前是未签名的预览版，安装时系统会提醒你；Mac 版已签名并通过 Apple 公证。
 
-让 Agent 写文档的时候，我们经常会遇到一个问题：让它**写 Markdown**，但放不了交互式图表；让它**写 HTML**，但想自己改一改的时候又很麻烦；使用**在线文档**，本地 Agent 也没法用熟悉的文件工具直接读写。
-
-Gallery 的解决办法是：
-
-- 在 Agent 写的 HTML 文件上加了一个像 Notion 的编辑器。
-- 让 Agent 直接写文档的 `.html` 文件，同时你也可以像用 Notion 一样编辑它，两者互不冲突。
-- Gallery 会自动合并两边的修改，标出 Agent 改了什么，遇到冲突则等你确认。
-- 写好后可以导出独立的 HTML 等文件，发给任何人都能看。
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/flow-dark.png">
-    <img src="../../.github/readme/zh/flow-light.png" width="100%" alt="三扇窗口摆在一张图里。终端里，Agent 接到一句话，用 gallery new 新建文档文件，再用 gallery export 导出。中间是在 Gallery 里打开的这份文档，侧栏的「我的文档」里列着它。前面是导出的文件，在普通浏览器里从 file:// 地址打开。">
-  </picture>
-</p>
-
-## 快速开始
+**命令行**：需要 Node.js 22.13 或更高版本，浏览器可以用 Chrome、Microsoft Edge 或 macOS 上的 Safari。
 
 ```bash
 npm i -g @heycys/gallery
 gallery skill install
+gallery open
 ```
 
-第二条命令会把配套 Skill 装进 Claude Code（`~/.claude/skills/gallery`）和 Codex（`~/.codex/skills/gallery`），你装了哪个就装进哪个。随后你可以对 Agent 直接说：
+第二条命令会把配套 Skill 装进 Claude Code 和 Codex，你装了哪个就装进哪个。如果你用的是桌面版或者别的 Agent，可以在「设置」里打开「安装 Skill」，把里面的提示词发给它。装好以后开一个新会话，就可以直接对 Agent 说：
 
 > 用 Gallery 把 `./research` 里的材料和数据整理成一份报告，包含结论摘要、对比表格和趋势图。
 
-**接下来会发生什么：**
+### 打开你已有的文件夹
 
-1. Agent 先读取你的长期写作偏好（`~/.gallery/preferences/`），运行 `gallery new` 创建文档，并把本地预览地址发给你；
-2. 浏览器打开页面后，Agent 每保存一次，新内容就直接出现在页面上，你可以随时书写、调版式或选中文字写批注；
-3. 写好后，Agent 会运行 `gallery check` 检查文档；如果新加或改动了图表和版式，它还会看一遍截图自检，然后把文档交给你。你要单文件时，它再用 `gallery export` 导出。
+在侧栏右上角的新建按钮里选「添加文件夹…」，就能把一个文件夹按它在硬盘上的样子放进侧栏，可以是一个项目、一个笔记文件夹，也可以是一个 Obsidian 库。里面的文件不会被复制或转换：Markdown 按块编辑，CSV 和 JSONL 显示成表格，Excel 和 PDF 可以直接看，任意两个文件还能左右并排。
 
-**其他上手方式：**
-
-- **下载 Skill 包让 Agent 安装**：也可以从 [Releases](https://github.com/heycys/gallery/releases) 下载 `gallery-skill-<版本>.zip` 发送给 Agent，让它帮你安装。
-- **使用桌面版**：前往 [Releases](https://github.com/heycys/gallery/releases) 下载 Windows x64 未签名预览版，或已签名并通过 Apple 公证的 Mac 版（Apple 芯片、Intel）。桌面版自带 Node.js。
-- **先自己打开工作台看看**：运行 `gallery open`，或用 `gallery import ./notes.md` 导入现有文档（支持 Markdown、Word、PDF、HTML、CSV、EPUB 及 Notion 导出 ZIP）。
-- **继续交给 Agent 的话**：*“照我的批注改一下，更新图表数据，保留我改过的结论”* · *“给我做一个首页，放待办、最近文档和上线倒计时”*。
-
-**要求：** Node.js `22.13` 或更高版本。编辑器支持桌面版 **Chrome**、**Microsoft Edge** 和 **macOS 上的 Safari**。`gallery check` 拍的图和导出 PDF 需要 Chrome 或 Edge。桌面版不需要 Node.js。
-
-## 工作原理
-
-一份文档就是一个 `.html` 文件，可以放在你的任何文件夹里。侧栏的每一栏就是一个文件夹：「我的文档」（`~/Documents/Gallery`）一开始就有，用「添加文件夹…」（或 `gallery folder add`）可以把别的文件夹加在它旁边，比如一个项目、一个笔记文件夹或一个 Obsidian 库。
-
-```text
-~/Documents/Gallery/                # 「我的文档」，默认文件夹（你的任何文件夹都一样）
-├── release-review.html             # 一份文档：唯一的正文源文件（Agent、浏览器编辑器、Git 共用）
-├── assets/                         # 它的图片与附件，放在旁边
-└── meeting-notes.md                # Markdown、CSV、JSONL 文件也在原处显示、编辑
-```
-
-Gallery 自己记的东西不放进你的文件夹：你给文档写的批注（不进正文与导出文件）、历史版本和默认的导出文件在 Gallery 的数据目录里，自定义块、画布页（「首页」就是一个）、扩展和写作偏好在 `~/.gallery/`。
-
-文档是硬盘上标准的纯文本 HTML（`<head>` 里写着 `gallery:format` 和文档自己的编号），Agent、Git 和任何编辑器都能直接读写。你在页面上改一句话，Gallery 只改写文件里对应的那几行，其余字节原封不动，`git diff` 可以逐行审阅。
-
-从 Gallery 0.4 升级？0.4 里一份文档是装着 `doc.html` 和 `doc.json` 的文件夹。旧的工作区会在侧栏里显示成一张迁移卡片，点「开始迁移」就行（也可以运行 `gallery migrate <路径>`），细节见[使用手册](../manual.zh-CN.md)。
-
-## 功能详情
-
-### 两边同时写，不中断
-
-Agent 写入文件时，它写的内容就原地出现在页面上。你的光标、选区、撤销记录等都不受影响。Gallery 会逐块合并两边的修改。
-
-Agent 新增的内容用绿色标出，删除的内容带着删除线用红色标出。底部的差异条可以「确认」或「撤回」它的修改。「历史版本」里每一版都可以恢复。
-
+<p>
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/review-dark.png">
-  <img src="../../.github/readme/zh/review-light.png" width="100%" alt="一份文档里 Agent 改过的地方：新加的字标成绿色，删掉的字是带删除线的红色。底部的修改条写着「Agent 已修改 +14 −13」，可以撤回，也可以确认。旁边是一张冲突卡片，列出你的版本和文件里的版本，下面有「保留我的」和「用文件里的」。">
+  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/folders-dark.png">
+  <img src="../../.github/readme/zh/folders-light.png" width="100%" alt="同一个项目文件夹里的两个文件左右并排。左边是「上线计划.md」，有提示块、表格和打了勾的待办；右边是「灰度任务.csv」，显示成一张表，仓库和结果两列带着颜色。">
 </picture>
-
-当双方改到同一处，出现冲突时，会出一张卡片让你选择。**文字不会丢失**。Agent 照着旧内容重写整个文件、把你刚保存的修改改回去时，也会出卡片。Gallery 尽可能让字不会意外丢失。
-
-### 写批注，交回给 Agent
-
-选中文字或一个块，写下要改什么。Agent 自己可以用 `gallery notes` 读取。批注存在 Gallery 的数据目录里，不会混进文档和导出的文件。
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/notes-dark.png">
-  <img src="../../.github/readme/zh/notes-light.png" width="100%" alt="文档里选中的一句话标成黄色，旁边是一张正在写的批注：「数据出来后，表 1 和图 2 一起更新。」右下角的终端里，gallery notes 列出这条批注：引用的原文和写的意见。">
-</picture>
-
-### 有 HTML 的表现力，同时像 Notion 一样编辑
-
-- **上手即改的块编辑器**：块拖拽把手、`/` 命令菜单（中文输入法下按 `、` 同样呼出，支持字母筛选）、Markdown 快捷输入、跨块选区，支持从 Notion 和飞书直接粘贴。
-- **远超 Markdown 的信息密度**：内置支持合并单元格与排序的表格、KaTeX 数学公式、Shiki 代码高亮、折叠列表、选项卡、提示块、详情弹窗、步骤流程图、网页书签与嵌入等组件。
-- **自由的图形与定制块**：Agent 可以用 D3 为当前数据单独画交互图，或为特殊版式编写带独立样式的定制整体块，你在页面上依然能整块移动、直接改里面的字。
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/editing-dark.png">
-  <img src="../../.github/readme/zh/editing-light.png" width="100%" alt="在文档里输入「/」打开的块菜单：待办事项、表格、公式块、代码块，下面是文本、小字和各级标题。右边的正文里「同一主力模型」选中并加粗，下面是格式工具条，加粗是按下的。">
-</picture>
-
-### 自定义自己的首页
-
-首页是一个画布，有可以拖动、调大小的卡片：便签、待办、倒计时、习惯打卡、最近编辑、编辑热图、天气。想要一张没有的卡片，跟 Agent 说，它用 `gallery block` 做一张，或者用 `gallery page` 做一整页。例如：
-
-> 在首页帮我设计一张进度卡片，能直接修改本周目标数和已完成数。
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/home-dark.png">
-  <img src="../../.github/readme/zh/home-light.png" width="100%" alt="首页的画布上有四张卡片：倒计时（离上线还有 12 天，带一张月历）、便签、我的待办和最近编辑。倒计时那张正被按住手柄提起来，画布上露出对齐用的点阵。">
-</picture>
-
-## 常用命令
-
-Agent 需要从工作台做的事（新建、读取、收藏、历史版本、批注、导出等）都有对等的 `gallery` 命令，Agent 全程无需通过浏览器自动化点按界面。文档就是文件，移动、改名、删除由 Agent 自己的文件工具来做：
-
-| 命令 | 作用 |
-| --- | --- |
-| `gallery open [<文件>]` | 启动本机服务（仅监听 `127.0.0.1`），在默认浏览器打开工作台或指定文档 |
-| `gallery new <文件.html> "<标题>"` | 在这个路径新建文档，启动本机服务并输出预览地址 |
-| `gallery import <文件> [--to <文件夹>]` | 将 Markdown、HTML、Word、PDF、CSV、EPUB 或 ZIP（含 Notion 导出包）转为文档 |
-| `gallery list [<词>...]` | 列出侧栏里的文件夹和其中的文件，或只列出匹配这些词的（支持 `--json`） |
-| `gallery folder add <路径>` | 把你的一个文件夹加进侧栏（还有 `list`、`remove`） |
-| `gallery notes <文件>` | 查看、标记完成或清理文档批注 |
-| `gallery history <文件>` / `revert` | 查看历史版本、恢复指定快照，或一键撤回未确认的 Agent 修改 |
-| `gallery check <文件>...` | 只读检查文档结构、资源依赖与内联脚本语法，并为新加或改动的图表、版式拍图供你查看 |
-| `gallery export <文件.html>...` | 执行检查并导出离线单文件（默认放进 Gallery 数据目录的 `exports/`，`--out` 可指定位置；支持 `--format pdf\|markdown\|docx`） |
-| `gallery migrate <路径>` | 先出计划，加 `--run` 再把 0.4 的工作区和文档转成单个 `.html` 文件 |
-| `gallery block` / `gallery page` | 创建、安装、检查和测试自定义块、块包与自定义画布页 |
-| `gallery doctor` | 检查 Node 版本、Skill 配套状态、Gallery 数据目录的读写权限与本机浏览器环境 |
-
-完整参数列表可运行 `gallery help` 或查阅[使用手册](../manual.zh-CN.md)。
+</p>
 
 <details>
-<summary><b>还有这些</b></summary>
+<summary>每种文件能做什么</summary>
 <br>
 
-- **写作偏好。** 你给 Agent 的长期写作要求（写什么、按什么顺序、标题怎么起）存在 `~/.gallery/preferences/` 里，Agent 每次动笔前先读。
-- **有更新就亮个点。** Agent 改了你没在看的页面，侧栏里那一行会亮一个蓝点。
-- **工作台。** 磁盘上原样的文件夹（任何你添加的文件夹，里面的 Markdown、CSV、JSONL 也能看能改）、跨文件夹把文档放在一起的合集、收藏、全文搜索、演示视图。浅色和深色主题；界面有中文和英文。
-- **扩展。** 给工作台加栏目和设置开关，可以带自己的后台。
+| 文件 | 在页面上 | 确认、撤回 | 批注 | 历史版本 |
+| --- | --- | :---: | :---: | :---: |
+| Gallery 文档（`.html`） | 按块编辑 | ✓ | ✓ | ✓ |
+| Markdown | 按块编辑 | ✓ | ✓ | ✓ |
+| 其他网页 | 修改文字、图片和链接 | | ✓ | ✓ |
+| CSV、TSV、JSONL | 当作表格编辑 | | | ✓ |
+| 文本、JSON、YAML、LaTeX、代码 | 当作文本编辑 | | | ✓ |
+| Excel | 只读 | | | |
+| 图片 | 查看、裁剪、旋转 | | | |
+| PDF、音频、视频 | 查看、播放 | | | |
+
+按块编辑、修改网页和历史版本支持 2 MB 以内的文件。如果加进来的是 Obsidian 库，双链、标注、标签和嵌入都会按 Obsidian 的规则来读，但插件不会运行。
 
 </details>
 
-## 需要知道的
+### 两边同时写，不中断
 
-- **只在你的电脑上运行**：服务监听 127.0.0.1，只有这台电脑能访问。没有账号，没有云端；调用大模型的只有你自己的 Agent。网页书签、嵌入和天气这类联网卡片要联网，卡片会先问你。`gallery` 每天会在后台向 npm 源（你的 npm 用的那个）问一次有没有新版本，设 `GALLERY_NO_UPDATE_CHECK=1` 就不问。在 Windows、macOS 上用 `npm i -g` 装的 Gallery，登录系统后会在后台启动服务，在「设置」里关掉「开机自启动」或运行 `gallery startup disable` 就不启动。
+Agent 写入你正开着的 Gallery 文档或 Markdown 文件时，它写的内容会原地出现在页面上。你的光标、选区、撤销记录等都不受影响，Gallery 会逐块合并两边的修改。Agent 新增的内容用绿色标出，删除的内容带着删除线用红色标出，底部的差异条可以「确认」或「撤回」它的修改。
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/review-dark.png">
+  <img src="../../.github/readme/zh/review-light.png" width="100%" alt="工作汇报的最后一节，Agent 改过的地方标成绿色和红色。有一句话用红框圈了出来，旁边的冲突卡片写着你和 Agent 同时改了同一处，列出你的版本和文件里的版本，下面有「保留我的」和「用文件里的」。右边是差异条「Agent 已修改 +14 −13」，带着「撤回」和「确认」。">
+</picture>
+</p>
+
+当双方改到同一处，出现冲突时，会出一张卡片让你选择。Agent 照着旧内容重写整个文件、把你刚保存的修改改回去时，也会出卡片。
+
+### 写批注，交回给 Agent
+
+选中文字或一个块，点「批注」，写下要改什么，写完以后跟 Agent 说一句就可以：“照我的批注改一下，更新图表数据，保留我改过的结论”。Agent 会用 `gallery notes` 读取批注，改完一条就标记一条。批注存在 Gallery 的数据目录里，不会混进文档和导出的文件。
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/notes-dark.png">
+  <img src="../../.github/readme/zh/notes-light.png" width="100%" alt="工作汇报的第二节，有一张三个版本的对比表。正文里「v1.2+ 本周刚开始灰度，数据下周补上」标成黄色，旁边是一张正在写的批注：「数据出来后，表 1 和图 2 一起更新。」">
+</picture>
+</p>
+
+### 像 Notion 一样编辑
+
+拖动手柄可以移动一个块，输入 `/` 可以插入表格、公式和代码。如果一份内容用普通的 Markdown 放不下，可以让 Agent 写成一份 Gallery 文档。它是同一个文件夹里的一个 `.html` 文件，里面可以有流程图、分栏、多维表格，还有 Agent 为手上的数据单独画的图表，编辑起来和别的页面一样。写好后可以导出独立的 HTML 文件，发给任何人都能看，也可以导出 PDF、Word 或 Markdown。
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/zh/blocks-dark.png">
+  <img src="../../.github/readme/zh/blocks-light.png" width="100%" alt="工作汇报的第一节：四张指标卡片，下面一段正文，再下面一行刚输入了「/」，打开了块菜单，菜单后面是一张三步的流程图。">
+</picture>
+</p>
+
+### 文件还是普通的文件
+
+你在页面上改一句话，Gallery 只改写文件里对应的那几行，`git diff` 可以逐行审阅：
+
+```diff
+ ## 回退办法
+ 
+-一次通过率连续两天低于 70%，就关掉自动提 PR，只保留修改建议。
++一次通过率连续三天低于 70%，就关掉自动提 PR，只保留修改建议。
+```
+
+不用 Git 也可以回到以前的样子。一个文件在 Gallery 里打开过以后，无论是你还是别的程序改了它，Gallery 都会存下一版，在「历史版本」里可以恢复，文件改名或移动以后也还在。最近的 30 版都会留着，再早的每小时留一版，最多再留 50 版。历史版本和批注放在 Gallery 自己的数据目录里，不放进你的文件夹。
+
+### 还有这些
+
+- **链接和搜索**：输入 `[[` 就能链接到另一个页面，也能看到有哪些页面链接到这一篇。搜索会查找你加进来的所有文件夹，文档查全文，Excel、PDF 和代码文件只按名字找。
+- **多维表格**：同一批记录可以显示成表格、看板、列表、卡片、日历或图表。
+- **自己的首页**：首页上可以摆放待办、最近文档和倒计时这样的卡片。想要一张没有的卡片，跟 Agent 说，它可以做一张。
+- **导入**：Word、PDF、EPUB 和 Notion 导出的 ZIP 都可以转成 Gallery 文档。
+
+### 需要知道的
+
+- **只在你的电脑上运行**：服务只监听 127.0.0.1，没有账号，没有云端，调用大模型的只有你自己的 Agent。在 Windows 和 macOS 上，第一次打开以后，它会在你登录系统时在后台启动，在「设置」里可以关掉「开机自启动」。
+- **会联网的地方**：Gallery 大约每天检查一次新版本，桌面版会在后台下载好，等你选「重启并更新」时再安装；Mac 版下次启动时也会装上已经下载好的更新。Markdown 里的网络图片默认会加载，在「文件夹设置…」里可以关掉。网页书签和嵌入也要联网，天气这类卡片会先问你。
 - **“一起写”指的是你和 Agent**：Gallery 没有云同步，也没有多人协作。同一时间只让一个 Agent 写一份文档。
-- **文档自己带的脚本不在 Gallery 里运行**：Agent 画的图表在隔离的沙盒里画，别的脚本只显示一行说明，「隔离预览」可以在沙盒里只读地运行整篇。尽管如此，还是只打开你自己或你的 Agent 写的文档。
-- **目前测过的：** Windows 11 上的 Chrome 和 Edge，macOS 上的 Chrome 和 Safari（基本编辑与保存）。Linux、Firefox 和触屏设备都没测过；中文输入法只做过模拟测试。
-- **这一页上的图**里，产品的画面取自真实的页面：每个停下来的画面都是产品里真实出现过的状态，中间的动作按帧重放。窗口怎么摆、叠在上面的放大部分、主图开头的输入框、终端窗口（里面的命令和输出是真的）、浏览器的地址栏和鼠标指针是后做的。图里的文档和首页用的是示例数据。
+- **只打开你信任的文档**：Gallery 文档里，Agent 画的图表在隔离的沙盒里运行，别的脚本不会运行。其他网页会运行自己的脚本，Gallery 把它们放在沙盒里，默认尽量拦下联网，但不保证完全隔离。所以还是建议只打开你自己或你的 Agent 写的文档。
+- **界面语言**：界面有简体中文和英文两种，可以在「设置」里换。
+- **目前测过的**：Windows 11 上的 Chrome、Edge 和桌面版，桌面版的安装包每次发布时还会自动安装、更新、卸载一遍。Mac 版每次发布时会自动安装并检查一遍，真人只在较早的版本上试过基本的编辑。Linux、Firefox 和触屏设备都没测过，中文输入法只做过模拟测试。
+- **这一页上的图**：产品的画面都是真实的，里面的内容是示例数据。动图是用截图拼起来的，标题、鼠标指针、文字光标和输入框是后加的（Gallery 里没有这个输入框，请求是在你自己的 Agent 里发的），底部的差异条在动图里往上挪过一点。
 
-## 怎么测的
+### 更多
 
-人和 Agent 写同一个文件、合并不出错，是最要紧的部分，所以测得最多：
-
-- 700 多个在真实 Chrome 里操作页面的场景，包括模拟中文输入法；
-- 随机测试：人和 Agent 轮流随机改同一份文档，检查文件和页面一致，双方写的每个字要么在文件里，要么被列出来给你复制；
-- 每次发布前，把打好的包装一遍，每个命令跑一次。
-
-## 写给 Agent
-
-如果你是正在读这份说明的 Agent：用[快速开始](#快速开始)里的两条命令安装 Gallery，然后读 [`SKILL.md`](../../skills/gallery/SKILL.md)，照它做。
-
-## 更多
-
-- [使用手册](../manual.zh-CN.md) · [`SKILL.md`](../../skills/gallery/SKILL.md) · [维护者文档](../internals.md)（英文） · [Releases](https://github.com/heycys/gallery/releases)
-- **参与。** 现在最有用的是在 macOS、Linux 上，或用 Safari、Firefox 试一试，[把看到的告诉我们](https://github.com/heycys/gallery/issues)。报问题时请写上系统、浏览器、Node 版本和 Gallery 版本。想改代码的话，先看 [CONTRIBUTING.md](../../.github/CONTRIBUTING.md)（英文）。
-- **许可证。** [MIT](../../LICENSE)。仓库里别人的作品（表情图片和数据、图标集）和各自的许可证列在 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)（英文）。
+- [使用手册](../manual.zh-CN.md) · [维护者文档](../internals.md)（英文） · [提问题](https://github.com/Heycys/gallery/issues) · [参与开发](../../.github/CONTRIBUTING.md)（英文）
+- **写给 Agent**：如果你是正在读这份说明的 Agent，用[快速开始](#快速开始)里的命令安装 Gallery，然后读 [`SKILL.md`](../../skills/gallery/SKILL.md)，照着里面写的做。
+- **许可证**：[MIT](../../LICENSE)。仓库里别人的作品和各自的许可证列在 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)（英文）。

@@ -103,7 +103,7 @@ jobs:
     name: Publish
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     environment: npm
     permissions:
       id-token: write
@@ -150,7 +150,8 @@ jobs:
           else
             fail "npm has another package as $VERSION. A version is published once: use a new one."
           fi
-          for try in $(seq 1 30); do
+          # npm looks at a package before it serves it: 0.5.4 took eleven minutes. Twenty are given.
+          for try in $(seq 1 120); do
             there=$(live) || there=""
             if [ "$there" = "$mine" ]; then
               { echo "### @heycys/gallery $VERSION is on npm"; echo; echo "Integrity: \`$mine\`"; } >> "$GITHUB_STEP_SUMMARY"

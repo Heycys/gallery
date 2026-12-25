@@ -1,195 +1,142 @@
-<p align="center">
+<p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/wordmark-dark.png">
-    <img src="../../.github/readme/wordmark-light.png" alt="Gallery" width="190">
+    <img src="../../.github/readme/wordmark-light.png" alt="Gallery" width="150">
   </picture>
 </p>
 
-<h3 align="center">Escribe documentos HTML con tu agente</h3>
+### Escribe documentos con tu agente, en tus propias carpetas
 
-<p align="center">
-  Un editor local en el que puedes editar directamente, como en Notion, los documentos HTML que escribe tu agente de programación.
+Gallery es un espacio de trabajo para documentos que se ejecuta en tu equipo. Abre una carpeta que ya tengas y podrás leer y editar sus documentos como lo harías en Notion. Los cambios se guardan en los propios archivos, así que tú y tu agente trabajan sobre los mismos.
+
+[English](../../README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Español**
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/hero-dark.webp">
+  <img src="../../.github/readme/hero-light.webp" width="100%" alt="Una animación en bucle con una sola ventana de Gallery, que tiene la carpeta de un proyecto en la barra lateral. Primero, «Ask your agent, and keep writing» (pídeselo a tu agente y sigue escribiendo): se envía una petición y, mientras una persona escribe en el informe de avance, los cambios del agente van apareciendo alrededor, lo añadido en verde y lo eliminado en rojo, con una barra que dice «Agent made changes +14 −13»; la persona hace clic en Accept. Después, «Change a number, the chart follows» (cambia un número y el gráfico cambia con él): se edita una celda de una tabla y el gráfico de barras de debajo se vuelve a dibujar. Por último, «The whole folder opens here» (toda la carpeta se abre aquí): un archivo CSV se abre como tabla, se cambia una de sus etiquetas y luego se abre un libro de Excel para consultarlo.">
+</picture>
 </p>
 
-<p align="center">
-  <a href="https://www.npmjs.com/package/@heycys/gallery"><img alt="npm" src="https://img.shields.io/npm/v/@heycys/gallery?label=npm&color=2383e2"></a>
-  <a href="../../LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2383e2"></a>
-</p>
+### Por qué Gallery
 
-<p align="center">
-  <a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Español</b>
-</p>
+Cuando un agente escribe por ti, sus planes, informes y notas acaban repartidos por las carpetas de tus proyectos. Leerlos como código fuente cansa, y corregir algo a mano resulta tedioso. Si los pasas a un **documento en línea**, un agente local ya no puede leerlos ni escribirlos con las herramientas de archivos que conoce.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/hero-dark.webp">
-    <img src="../../.github/readme/hero-light.webp" width="100%" alt="Una animación en bucle, en tres actos. Primero: se escribe una petición en un cuadro de texto y un agente redacta un informe de avance; el encabezado, las tarjetas de métricas, una tabla y un gráfico aparecen en su sitio mientras la página se desplaza hacia abajo, y se hace clic en Accept en la barra inferior. Segundo: en la misma página, alguien presiona Enter, escribe una frase, pone unas palabras en negrita, escribe una barra diagonal para insertar un bloque de código y pega en él una configuración. Tercero: en la página de inicio se añade una tarjeta Recently edited y luego se arrastra para que intercambie su lugar con My to-dos.">
-  </picture>
-</p>
+Gallery deja los archivos donde están y te da una página donde leerlos y editarlos. Lo que escribe tu agente aparece en esa página, y lo que cambias tú ya está en el archivo la próxima vez que el agente lo lee.
 
-<!-- La demo en línea (cuando esté desplegada): <p align="center"><sub><a href="https://heycys.github.io/gallery/">Abrir en línea un documento exportado</a></sub></p> -->
+### Inicio rápido
 
-## Por qué Gallery
+**La app de escritorio.** Descarga desde [Releases](https://github.com/Heycys/gallery/releases/latest) el instalador para Windows x64 o macOS (Apple silicon o Intel), ábrelo y añade una carpeta. No necesitas Node.js ni un agente. La versión para Windows es, por ahora, una versión preliminar sin firmar, así que Windows te avisará al instalarla; las de Mac están firmadas y notarizadas por Apple.
 
-Cuando le pides a un agente que escriba un documento, suele aparecer el mismo problema. Si le pides que **escriba Markdown**, no hay sitio para un gráfico interactivo. Si le pides que **escriba HTML**, cambiar cualquier cosa por tu cuenta resulta tedioso. Si usas un **documento en línea**, un agente local no puede leerlo ni escribirlo con las herramientas de archivos que conoce.
-
-Lo que hace Gallery al respecto:
-
-- Pone un editor al estilo de Notion encima del archivo HTML que escribe el agente.
-- El agente escribe directamente el archivo `.html` del documento, y tú editas el mismo documento como lo harías en Notion. Ninguno estorba al otro.
-- Gallery combina los dos lados por su cuenta, marca qué cambió el agente y, donde los dos chocan, espera a que decidas tú.
-- Cuando el documento está terminado, lo exportas como un archivo HTML independiente (u otro formato) que cualquiera puede abrir.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/flow-dark.png">
-    <img src="../../.github/readme/flow-light.png" width="100%" alt="Tres ventanas en una sola imagen. En una terminal, el agente recibe una petición de una línea, crea el archivo del documento con gallery new y lo exporta con gallery export. En el centro, el mismo documento abierto en Gallery, en «My documents» (Mis documentos) de la barra lateral. Delante, el archivo exportado, abierto en un navegador corriente desde una dirección file://.">
-  </picture>
-</p>
-
-## Inicio rápido
+**La línea de comandos.** Necesitas Node.js 22.13 o posterior, y Chrome, Microsoft Edge o, en macOS, Safari.
 
 ```bash
 npm i -g @heycys/gallery
 gallery skill install
+gallery open
 ```
 
-El segundo comando instala la skill complementaria en Claude Code (`~/.claude/skills/gallery`) y en Codex (`~/.codex/skills/gallery`), en el que tengas instalado o en los dos. Después, basta con decirle a tu agente:
+El segundo comando instala la skill complementaria en Claude Code y en Codex, en el que tengas instalado o en los dos. Si usas la app de escritorio u otro agente, abre **Install Skill** (instalar la skill) en **Settings** (ajustes) y envíale a tu agente el prompt que encontrarás ahí. Después, abre una sesión nueva con tu agente y dile:
 
 > Usa Gallery para convertir el material y los datos de `./research` en un informe, con un resumen de las conclusiones, una tabla comparativa y un gráfico de tendencia.
 
-**Qué pasa después:**
+### Las carpetas que ya tienes
 
-1. El agente lee tus preferencias de escritura permanentes (`~/.gallery/preferences/`), ejecuta `gallery new` para crear el documento y te envía su dirección local.
-2. Con la página abierta en el navegador, todo lo que el agente guarda aparece en ella al instante. Tú puedes escribir, reorganizar o seleccionar un texto y dejar una nota en cualquier momento.
-3. Cuando el documento está terminado, el agente lo revisa con `gallery check`, mira las capturas que toma de los gráficos y maquetaciones nuevos o modificados y te entrega el documento. Escribe el archivo único con `gallery export` cuando se lo pides.
+Elige **Add folder…** (añadir carpeta) en el botón de crear, arriba a la derecha de la barra lateral, para poner ahí una carpeta tal como está en tu disco: un proyecto, tus notas o una bóveda de Obsidian. No se copia ni se convierte nada. Los archivos Markdown se editan por bloques, los CSV y JSONL se abren como tablas, los de Excel y los PDF se abren para consultarlos, y puedes poner dos archivos cualesquiera uno al lado del otro.
 
-**Otras formas de empezar:**
-
-- **Descarga la skill y deja que tu agente la instale.** Descarga `gallery-skill-<version>.zip` desde [Releases](https://github.com/heycys/gallery/releases), envíaselo a tu agente y pídele que lo instale.
-- **Usa la app de escritorio.** En [Releases](https://github.com/heycys/gallery/releases) hay una versión preliminar sin firmar para Windows x64 e instaladores firmados y notarizados por Apple para Mac con Apple silicon e Intel. La app de escritorio incluye Node.js.
-- **Echa primero un vistazo al entorno de trabajo.** Ejecuta `gallery open`, o trae un documento que ya tengas con `gallery import ./notes.md` (Markdown, Word, PDF, HTML, CSV, EPUB y archivos ZIP exportados de Notion).
-- **Lo siguiente que puedes pedirle:** *«Revísalo según mis notas, actualiza los datos del gráfico y conserva las conclusiones que edité.»* · *«Hazme una página de inicio con mis tareas, los documentos recientes y una cuenta regresiva para el lanzamiento.»*
-
-**Requisitos:** Node.js `22.13` o posterior. Se puede editar en **Chrome** o **Microsoft Edge** de escritorio y en **Safari para macOS**. Las imágenes que toma `gallery check` y la exportación a PDF requieren Chrome o Edge. La app de escritorio no necesita Node.js.
-
-## Cómo funciona
-
-Un documento es un único archivo `.html` y puede estar en cualquiera de tus carpetas. Las columnas de la barra lateral son carpetas: **My documents** (mis documentos, `~/Documents/Gallery`) está desde el principio, y **Add folder…** (añadir carpeta), o `gallery folder add`, pone a su lado otra tuya, como un proyecto, una carpeta de notas o una bóveda de Obsidian.
-
-```text
-~/Documents/Gallery/                # My documents, la carpeta por defecto (cualquiera de tus carpetas funciona igual)
-├── release-review.html             # un documento: la única fuente (la comparten el agente, el editor y Git)
-├── assets/                         # sus imágenes y archivos adjuntos, a su lado
-└── meeting-notes.md                # los archivos Markdown, CSV y JSONL se ven y se editan donde están
-```
-
-Lo que Gallery registra por su cuenta queda fuera de tus carpetas: tus notas sobre un documento (nunca van al documento ni a la exportación), su historial de versiones y, por defecto, los archivos que exportas están en la carpeta de datos de Gallery; tus bloques personalizados, páginas de lienzo (la página de inicio es una), extensiones y preferencias de escritura están en `~/.gallery/`.
-
-Un documento es HTML estándar, en texto plano, guardado en tu disco (su `<head>` dice `gallery:format` y lleva el identificador propio del documento), así que tu agente, Git y cualquier editor pueden leerlo y escribirlo. Si cambias una frase en la página, Gallery reescribe solo las líneas que la contienen y deja todos los demás bytes como estaban, de modo que `git diff` se puede revisar línea por línea.
-
-¿Vienes de Gallery 0.4, donde un documento era una carpeta con `doc.html` y `doc.json`? Un espacio de trabajo antiguo aparece en la barra lateral como una tarjeta con **Start migration** (iniciar migración), o ejecuta `gallery migrate <ruta>`; el [manual de usuario](../manual.zh-CN.md) (por ahora, en chino) da los detalles.
-
-## Funciones
-
-### Escribir los dos a la vez, sin interrupciones
-
-Cuando el agente escribe en el archivo, lo que escribió aparece en su sitio en la página. Tu cursor, tu selección y tu historial de deshacer se quedan como estaban. Gallery combina los dos lados bloque por bloque.
-
-Lo que el agente añadió se marca en verde, y lo que eliminó se muestra en rojo, tachado. Una barra en la parte inferior te permite **Accept** (aceptar) o **Revert** (revertir) sus cambios. Cualquier versión de **Version history** (historial de versiones) se puede restaurar.
-
+<p>
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/review-dark.png">
-  <img src="../../.github/readme/review-light.png" width="100%" alt="Un documento con los cambios del agente marcados: las palabras añadidas en verde y las eliminadas, tachadas en rojo. La barra inferior dice «Agent made changes +14 −13», con Revert y Accept. Al lado, una tarjeta de conflicto muestra tu versión y la del archivo, con Keep mine y Use the file's debajo.">
+  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/folders-dark.png">
+  <img src="../../.github/readme/folders-light.png" width="100%" alt="Dos archivos de la misma carpeta de proyecto, uno al lado del otro. A la izquierda, Rollout plan.md, con un cuadro destacado, una tabla y una lista de tareas. A la derecha, Canary tasks.csv como tabla, con etiquetas de colores en las columnas Repo y Result.">
 </picture>
-
-Si tú y el agente cambian el mismo punto, una tarjeta te deja elegir. **No se pierde ningún texto.** Si el agente reescribe todo el archivo a partir de una copia antigua y deshace algo que acabas de guardar, también aparece una tarjeta. Gallery hace todo lo posible para no perder ni una palabra por accidente.
-
-### Dejar notas y devolvérselas al agente
-
-Selecciona un texto o un bloque y escribe qué quieres cambiar. El agente lee las notas por su cuenta con `gallery notes`. Las notas se guardan en la carpeta de datos de Gallery, así que nunca acaban dentro del documento ni del archivo exportado.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/notes-dark.png">
-  <img src="../../.github/readme/notes-light.png" width="100%" alt="Una frase seleccionada en un documento, marcada en amarillo, con una nota que se está escribiendo al lado: «Update table 1 and figure 2 once the numbers land» (cuando lleguen las cifras, actualizar la tabla 1 y la figura 2). En la terminal de la esquina inferior derecha, gallery notes muestra la misma nota: su texto y las palabras que cita.">
-</picture>
-
-### La expresividad de HTML, editada como en Notion
-
-- **Un editor de bloques que puedes usar desde el primer momento:** asas para arrastrar, el menú `/` (con un método de entrada chino también se abre con `、`; escribe letras para filtrar), atajos de Markdown, selección de un bloque a otro y pegado directo desde Notion y Feishu.
-- **Mucho más denso que Markdown:** vienen integradas tablas con celdas combinadas y ordenación, fórmulas con KaTeX, resaltado de código con Shiki, listas desplegables, pestañas, cuadros destacados, tarjetas de detalle, diagramas de flujo por pasos, marcadores web y contenido incrustado.
-- **Gráficos libres y bloques personalizados:** el agente puede dibujar con D3 un gráfico interactivo pensado para los datos concretos, o escribir un bloque completo a medida, con estilos propios, para una maquetación especial. En la página puedes seguir moviéndolo como un solo bloque y editar el texto que contiene.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/editing-dark.png">
-  <img src="../../.github/readme/editing-light.png" width="100%" alt="El menú de bloques que se abre al escribir una barra diagonal en un documento: To-do list, Table, Block equation y Code, y debajo Text, Small text y los encabezados. En el texto de la derecha, «the same main model» está seleccionado y en negrita, con la barra de formato debajo y la negrita activada.">
-</picture>
-
-### Personalizar tu página de inicio
-
-La página de inicio es un lienzo de tarjetas que puedes arrastrar y cambiar de tamaño: notas, tareas, una cuenta regresiva, un seguimiento de hábitos, documentos editados recientemente, un mapa de calor de ediciones, el clima. Pídele a tu agente una tarjeta que no exista y la crea con `gallery block`, o una página entera con `gallery page`. Por ejemplo:
-
-> Diseña para mi página de inicio una tarjeta de progreso en la que pueda cambiar el objetivo de esta semana y cuántos llevo hechos.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/home-dark.png">
-  <img src="../../.github/readme/home-light.png" width="100%" alt="Cuatro tarjetas en el lienzo de la página de inicio: una cuenta regresiva (12 días para el lanzamiento, con el calendario del mes), una nota, My to-dos y Recently edited. La cuenta regresiva está sujeta por su asa, y el lienzo muestra los puntos a los que se ajustan las tarjetas.">
-</picture>
-
-## Comandos habituales
-
-Todo lo que un agente necesita del entorno de trabajo (crear, leer, marcar como favorito, historial de versiones, notas, exportar, etc.) tiene su comando `gallery` equivalente, así que nunca tiene que recorrer la interfaz a clics mediante automatización del navegador. Un documento es un archivo, así que moverlo, renombrarlo o borrarlo es trabajo de las propias herramientas de archivos del agente:
-
-| Comando | Qué hace |
-| --- | --- |
-| `gallery open [<file>]` | Inicia el servidor local (solo escucha en `127.0.0.1`) y abre el entorno de trabajo, o un documento, en tu navegador predeterminado |
-| `gallery new <file.html> "<title>"` | Crea un documento en esa ruta, inicia el servidor local y muestra la dirección del documento |
-| `gallery import <file> [--to <folder>]` | Convierte Markdown, HTML, Word, PDF, CSV, EPUB o un ZIP (incluidas las exportaciones de Notion) en documentos |
-| `gallery list [<words>...]` | Lista las carpetas de la barra lateral y sus archivos, o solo los que coinciden con las palabras (también con `--json`) |
-| `gallery folder add <path>` | Pone una carpeta tuya en la barra lateral (también `list` y `remove`) |
-| `gallery notes <file>` | Muestra las notas de un documento, las marca como hechas o las elimina |
-| `gallery history <file>` / `revert` | Muestra versiones anteriores y restaura una, o deshace los cambios del agente que aún no has aceptado |
-| `gallery check <file>...` | Comprobación de solo lectura de la estructura de un documento, sus recursos y los scripts en línea, con imágenes de sus gráficos y maquetaciones nuevos o modificados para que las mires |
-| `gallery export <file.html>...` | Ejecuta la comprobación y escribe el archivo único sin conexión (por defecto en `exports/` de la carpeta de datos de Gallery, o donde indique `--out`; también `--format pdf\|markdown\|docx`) |
-| `gallery migrate <path>` | Presenta un plan y, con `--run`, convierte un espacio de trabajo de la 0.4 y sus documentos en archivos `.html` únicos |
-| `gallery block` / `gallery page` | Crea, instala, comprueba y prueba bloques personalizados, paquetes de bloques y páginas de lienzo personalizadas |
-| `gallery doctor` | Comprueba la versión de Node, la skill instalada, si se puede escribir en la carpeta de datos de Gallery y el navegador local |
-
-Para ver todas las opciones, ejecuta `gallery help` o consulta el [manual de usuario](../manual.zh-CN.md) (por ahora, en chino).
+</p>
 
 <details>
-<summary><b>Y además</b></summary>
+<summary>Qué puedes hacer con cada tipo de archivo</summary>
 <br>
 
-- **Writing preferences** (preferencias de escritura). Tus reglas permanentes para el agente (qué escribir, en qué orden, cómo poner los títulos) se guardan en `~/.gallery/preferences/`. El agente las lee antes de escribir.
-- **Un punto cuando algo cambia.** Cuando tu agente actualiza una página que no estás mirando, aparece un punto azul junto a ella en la barra lateral.
-- **Entorno de trabajo.** Las carpetas de tu disco tal como están (cualquiera que añadas, y sus archivos Markdown, CSV y JSONL también se ven y se editan), colecciones que reúnen documentos de carpetas distintas, favoritos, búsqueda de texto completo, vista de presentación. Temas claro y oscuro; la interfaz está en inglés y chino.
-- **Extensiones.** Añade paneles y ajustes al entorno de trabajo, con un backend propio.
+| Archivo | En la página | Aceptar, revertir | Notas | Historial de versiones |
+| --- | --- | :---: | :---: | :---: |
+| Documento de Gallery (`.html`) | Editar por bloques | ✓ | ✓ | ✓ |
+| Markdown | Editar por bloques | ✓ | ✓ | ✓ |
+| Otras páginas web | Editar textos, imágenes y enlaces | | ✓ | ✓ |
+| CSV, TSV, JSONL | Editar como tabla | | | ✓ |
+| Texto, JSON, YAML, LaTeX, código | Editar como texto | | | ✓ |
+| Excel | Solo lectura | | | |
+| Imágenes | Ver, recortar y girar | | | |
+| PDF, audio, video | Ver o reproducir | | | |
+
+La edición por bloques, la edición de páginas web y el historial de versiones funcionan con archivos de hasta 2 MB. En una bóveda de Obsidian, los wikilinks, los cuadros destacados (callouts), las etiquetas y el contenido incrustado se leen igual que en Obsidian; sus plugins no se ejecutan.
 
 </details>
 
-## Conviene saber
+### Tú y tu agente, escribiendo a la vez
 
-- **Se ejecuta solo en tu equipo.** El servidor escucha en 127.0.0.1, así que solo este equipo puede acceder a él. No hay cuenta ni nube; lo único que llama a un modelo de lenguaje es tu propio agente. Los marcadores web, los contenidos incrustados y las tarjetas en línea, como la del clima, se conectan a internet, y las tarjetas preguntan antes. Además, una vez al día y en segundo plano, `gallery` pregunta al registro de npm (el que usa tu npm) si hay una versión nueva; `GALLERY_NO_UPDATE_CHECK=1` lo desactiva. Si lo instalas con `npm i -g` en Windows o macOS, Gallery arranca su servidor cuando inicias sesión; puedes desactivarlo con **Start at login** (arrancar al iniciar sesión) en **Settings** (ajustes), o con `gallery startup disable`.
-- **«Juntos» significa tú y tu agente.** Gallery no tiene sincronización en la nube ni edición multiusuario. Deja que un solo agente escriba un documento a la vez.
-- **Los scripts propios de un documento no se ejecutan dentro de Gallery.** Los gráficos que dibuja un agente se dibujan en un entorno aislado (sandbox), cualquier otro script muestra una nota, y **Isolated preview** (vista previa aislada) ejecuta un documento entero en ese entorno, solo de lectura. Aun así, abre solo documentos escritos por ti o por tu propio agente.
-- **Probado hasta ahora:** Windows 11 con Chrome y Edge, y macOS con Chrome y Safari (edición básica y guardado). Linux, Firefox y los dispositivos táctiles no se han probado, y la escritura con un método de entrada (IME) se ha probado solo mediante simulación.
-- **Las imágenes de esta página** muestran páginas reales del producto: cada imagen en reposo es un estado en el que el producto estuvo de verdad, y el movimiento entre esos estados se reproduce fotograma a fotograma. La composición se hizo después: dónde se colocan las ventanas, las partes ampliadas superpuestas, el cuadro de la petición al comienzo de la primera imagen, las ventanas de terminal (sus comandos y su salida son reales), la barra de direcciones del navegador y el puntero. Los documentos y la página de inicio que aparecen en ellas contienen datos de ejemplo.
+Cuando tu agente escribe en un documento de Gallery o un archivo Markdown que tienes abierto, su texto aparece en su sitio en la página. Tu cursor, tu selección y tu historial de deshacer se quedan como estaban, y Gallery combina los cambios de ambos bloque por bloque. Lo que el agente añadió se marca en verde, y lo que eliminó se muestra en rojo, tachado. En la barra inferior puedes aceptar sus cambios con **Accept** o revertirlos con **Revert**.
 
-## Cómo se prueba
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/review-dark.png">
+  <img src="../../.github/readme/review-light.png" width="100%" alt="La última sección del informe de avance, con los cambios de un agente marcados en verde y rojo. Una frase está enmarcada en rojo. Su tarjeta de conflicto dice que tú y el agente cambiaron el mismo sitio, muestra tu versión y la del archivo, y ofrece Keep mine (conservar la mía) y Use the file's (usar la del archivo). A su derecha está la barra «Agent made changes +14 −13», con Revert y Accept.">
+</picture>
+</p>
 
-Combinar en un solo archivo lo que escriben dos autores es la parte que tiene que salir bien, por eso es la que más pruebas recibe:
+Si los dos cambian el mismo texto, una tarjeta muestra ambas versiones y espera a que elijas. La misma tarjeta aparece cuando un agente reescribe todo el archivo a partir de una copia antigua y deshace algo que acabas de guardar.
 
-- más de 700 escenarios que controlan un Chrome real, incluida la escritura simulada con un método de entrada;
-- ejecuciones aleatorias en las que una persona y un agente se turnan para editar el mismo documento: el archivo y la página deben coincidir, y cada carácter acaba en el archivo o aparece en una lista para que lo copies;
-- antes de cada versión, una prueba de instalación del paquete de lanzamiento en la que se ejecuta cada comando una vez.
+### Dejar notas y devolvérselas al agente
 
-## Para agentes
+Selecciona un texto o un bloque, elige **Annotate** (anotar) y escribe qué quieres cambiar. Cuando termines, basta una frase para pasarle las notas al agente: *«Revísalo según mis notas, actualiza los datos del gráfico y conserva las conclusiones que edité»*. El agente las lee con `gallery notes` y marca cada una como hecha a medida que la resuelve. Las notas se guardan en la carpeta de datos de Gallery, así que nunca acaban dentro del documento ni de un archivo exportado.
 
-Si eres un agente y estás leyendo esto: instala Gallery con los dos comandos de [Inicio rápido](#inicio-rápido), luego lee [`SKILL.md`](../../skills/gallery/SKILL.md) y síguelo.
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/notes-dark.png">
+  <img src="../../.github/readme/notes-light.png" width="100%" alt="La segunda sección del informe de avance, con una tabla que compara tres versiones. En el texto, «v1.2+ joined the canary this week, so its numbers come next week» (la v1.2+ entró esta semana en la prueba canary, así que sus cifras llegan la próxima) está marcado en amarillo, y al lado se está escribiendo una nota: «Update table 1 and figure 2 once the numbers land.» (cuando lleguen las cifras, actualizar la tabla 1 y la figura 2).">
+</picture>
+</p>
 
-## Más
+### Editar como en Notion
 
-- [Manual de usuario](../manual.zh-CN.md) (por ahora, en chino) · [`SKILL.md`](../../skills/gallery/SKILL.md) · [Documentación para mantenedores](../internals.md) (en inglés) · [Releases](https://github.com/heycys/gallery/releases)
-- **Contribuir.** La ayuda más útil ahora mismo es probar Gallery en macOS o Linux, o en Safari y Firefox, y [contarnos lo que veas](https://github.com/heycys/gallery/issues). Si se trata de un error, incluye tu sistema operativo, tu navegador y las versiones de Node y de Gallery. Para trabajar en el código, empieza por [CONTRIBUTING.md](../../.github/CONTRIBUTING.md) (en inglés).
-- **Licencia.** [MIT](../../LICENSE). Lo que el repositorio contiene de otros autores (las imágenes y los datos de los emojis, los conjuntos de iconos) figura con sus licencias en [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) (en inglés).
+Arrastra un bloque por su tirador para moverlo, o escribe `/` para insertar una tabla, una fórmula o un bloque de código. Si una página necesita más de lo que cabe en Markdown, pídele a tu agente un documento de Gallery. Es un único archivo `.html` en la misma carpeta, en el que caben diagramas de flujo, columnas, bases de datos y gráficos que tu agente dibuja a partir de tus datos, y se edita como cualquier otra página. Cuando esté terminado, puedes exportarlo como un único archivo HTML que cualquiera puede abrir sin conexión, o como PDF, Word o Markdown.
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/blocks-dark.png">
+  <img src="../../.github/readme/blocks-light.png" width="100%" alt="La primera sección del informe de avance: cuatro tarjetas de métricas, un párrafo y una línea nueva en la que se acaba de escribir una barra diagonal. El menú de bloques está abierto sobre un diagrama de flujo de tres pasos.">
+</picture>
+</p>
+
+### Tus archivos siguen siendo archivos normales
+
+Si cambias una frase en la página, Gallery reescribe solo las líneas que la contienen. Puedes revisarlo línea por línea con `git diff`:
+
+```diff
+ ## Cómo volver atrás
+ 
+-Si la tasa de aprobación sigue por debajo del 70 % durante dos días, desactivar los PR automáticos.
++Si la tasa de aprobación sigue por debajo del 70 % durante tres días, desactivar los PR automáticos.
+```
+
+Para volver atrás no necesitas Git. Una vez que has abierto un archivo en Gallery, se guarda una versión cada vez que tú u otro programa escriben en él, y puedes restaurarla desde **Version history** (historial de versiones), incluso después de renombrar o mover el archivo. Se conservan las 30 últimas versiones y, de las anteriores, una por hora, hasta 50 más. Las versiones y las notas se guardan en la carpeta de datos de Gallery, no en las tuyas.
+
+### Y además
+
+- **Enlaces y búsqueda.** Escribe `[[` para enlazar otra página y consulta qué páginas enlazan a la actual. La búsqueda recorre el texto de los documentos de todas las carpetas que hayas añadido; los archivos de Excel, los PDF y los de código se encuentran por su nombre.
+- **Bases de datos.** Un mismo conjunto de registros se puede ver como tabla, tablero, lista, tarjetas, calendario o gráfico.
+- **Tu propia página de inicio.** Coloca tarjetas con tus tareas, los documentos recientes o una cuenta regresiva, y pídele a tu agente la que te falte.
+- **Importar.** Los archivos de Word, PDF y EPUB y los ZIP exportados de Notion se convierten en documentos de Gallery.
+
+### Conviene saber
+
+- **Se ejecuta solo en tu equipo.** El servidor solo escucha en 127.0.0.1. No hay cuenta ni nube, y lo único que llama a un modelo de lenguaje es tu propio agente. En Windows y macOS, después de abrirlo la primera vez, Gallery arranca en segundo plano cada vez que inicias sesión; puedes desactivarlo con **Start at login** (arrancar al iniciar sesión) en **Settings** (ajustes).
+- **Cuándo se conecta a internet.** Gallery comprueba más o menos una vez al día si hay una versión nueva; la app de escritorio la descarga en segundo plano y la instala cuando eliges **Restart and update** (reiniciar y actualizar). En Mac, una actualización ya descargada se instala también la próxima vez que abres Gallery. Las imágenes de la web que haya en un archivo Markdown se cargan por defecto; se puede desactivar en **Folder settings…** (ajustes de la carpeta). Los marcadores web y el contenido incrustado también se conectan, igual que algunas tarjetas, como la del clima, que preguntan antes.
+- **«Con tu agente» significa una persona y un agente.** Gallery no tiene sincronización en la nube ni edición multiusuario. Deja que un solo agente escriba un documento a la vez.
+- **Abre solo documentos de confianza.** En un documento de Gallery, los gráficos que dibuja tu agente se ejecutan en un entorno aislado (sandbox) y los demás scripts no se ejecutan. Cualquier otra página web sí ejecuta sus propios scripts, en un entorno aislado que Gallery intenta mantener sin conexión, salvo que la permitas en **Folder settings…** (ajustes de la carpeta). Eso no es una garantía, así que abre solo lo que hayan escrito tú o tu propio agente.
+- **Idiomas.** La interfaz está en inglés y en chino simplificado; todavía no está en español. Algunos mensajes del comando `gallery` aparecen en chino.
+- **Probado hasta ahora.** Windows 11 con Chrome, Edge y la app de escritorio, cuyo instalador también se instala, se actualiza y se desinstala de forma automática en cada versión. En macOS, cada versión se instala y se comprueba de forma automática, y a mano solo se ha probado la edición básica, en versiones anteriores. Linux, Firefox y los dispositivos táctiles no se han probado, y los métodos de entrada chinos se han probado solo mediante simulación.
+- **Las imágenes de esta página.** Las pantallas del producto son reales y muestran datos de ejemplo. La animación está montada con capturas de pantalla: los títulos, el puntero, el cursor de texto y el cuadro de la petición se añadieron después (la petición se hace en tu propio agente, no en Gallery), y la barra inferior aparece un poco más arriba de donde está en realidad.
+
+### Más
+
+- [Manual de usuario](../manual.zh-CN.md) (por ahora, en chino; `gallery help` muestra todos los comandos) · [Documentación para mantenedores](../internals.md) (en inglés) · [Informar de un problema](https://github.com/Heycys/gallery/issues) · [Contribuir](../../.github/CONTRIBUTING.md) (en inglés)
+- **Para agentes.** Si eres un agente y estás leyendo esto, instala Gallery con los comandos de [Inicio rápido](#inicio-rápido), luego lee [`SKILL.md`](../../skills/gallery/SKILL.md) y síguelo.
+- **Licencia.** [MIT](../../LICENSE). Las obras de otros autores que contiene el repositorio figuran con sus licencias en [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) (en inglés).
