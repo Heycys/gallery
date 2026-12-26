@@ -70,13 +70,23 @@ export function createWindow({ data, mount, still, scene, agent, told, failed })
   gallery.on("hand", (hand) => { if (hand.typed) typed = performance.now(); });
   gallery.on("active", ({ inside }) => { from = inside ? scrollY : null; });
 
+  /** What the Agent has just written lights up in the live window and comes to rest, its bar too: as the still over it has it from the start. Not waited for longer than two seconds and a half. */
+  async function marked() {
+    for (const from = performance.now(); performance.now() - from < 2500 && act === "agent" && wanted() === act; await new Promise((resolve) => setTimeout(resolve, 50))) {
+      const page = box.querySelector(".gallery-live")?.contentDocument?.querySelector("iframe.report-frame:not([data-pending]):not([data-warm])")?.contentDocument;
+      if (page?.querySelector(".ge-changes:not([hidden])") && !page.getAnimations().some((each) => each.playState === "running" && Number.isFinite(each.effect?.getComputedTiming().endTime))) return;
+    }
+  }
+
   gallery.ready.then(async () => {
     live = true;
     document.documentElement.dataset.live = "yes";
     agent.live(gallery);
     if (pinned && wanted() === "agent" && !agent.whole) return begin();
     // Tapped on a phone, or scrolled on before it was live: the window comes in where the visitor is, at the end that the still shows.
-    await enter(screen(), true).then(painted);
+    await enter(screen(), true);
+    if (act === "agent") await marked();
+    await painted();
     still(null);
     box.querySelector(".cover")?.remove();
     begin();
