@@ -6,20 +6,22 @@ import { Icon } from '../../components/Icon';
 import { Topbar } from '../topbar/Topbar';
 import type { MenuEntry } from '../../components/Menu';
 import { openMenu, usePopoverOwner } from '../../components/Popover';
-import { hideToast, setToastRoom, toast } from '../../components/Toast';
+import { hideToast, setToastRoom, toast, toastShown } from '../../components/Toast';
 import { useStore } from '../../lib/store';
 import { cls } from '../../lib/util';
 import { connectFrame, type SessionConnection, type SessionSnapshot } from '../../session/connection';
 import { downloadWords, left } from '../../session/guard';
+import type { Notice, Unsaved } from '../../session/protocol';
 import { attachSession, can, detachSession, sessionStore } from '../../session/sessionStore';
 import { paneConnection, paneStore } from '../../session/panes';
-import { extensionEntry, extensionUnreadable, navStore, openDraftPlace, openPage, pageKey, stepWithin, tabGone, type Current } from '../../state/navigation';
+import { extensionEntry, extensionUnreadable, navStore, openDraftPlace, openPage, openReport, pageKey, stepWithin, tabGone, type Current } from '../../state/navigation';
 import { DEFAULT_RATIO, DIVIDER, clampRatio, foldsAt, otherSlot, paneWidths, splitStore, warmBudget, type PaneId, type SplitState } from '../../state/split';
 import { closeSide, focusPane, focusSide, keysTo, swapSides } from '../../state/splitNav';
 import { focusFree } from '../../session/frames';
 import { RECALL_FOR, caretIn, leftPage, recall, type LeftView } from '../../state/recall';
 import { keyEntry, keyFace, tabKey, tabsStore, type TabFace } from '../../state/tabs';
 import { fileOfKey, takeHand, type Hand } from '../../state/doc-sessions';
+import { titleOf } from '../../state/updates';
 import { showFace } from '../../state/sourceView';
 import { desktopWindow } from '../../state/tabOpen';
 import { toggleSidebar } from '../../state/sidebar';
@@ -445,6 +447,8 @@ const newHere = (anchor: HTMLElement) => newOrAddFolder(anchor);
 
 /** 换上的新页面最多等它这么久（毫秒）：一直没准备好也换上，不让读者停在旧页面上（写作偏好的对话框也用它） */
 export const SWAP_TIMEOUT = 15000;
+/** 读者离开的那一篇有修改没保存的提示条留多久（毫秒）：两行字，带「打开」（sayUnsaved） */
+const LEFT_NOTICE_FOR = 10000;
 
 /** 等 iframe 里的页面再画两帧（主题、滚动位置都已经画出来）；读不到它的窗口时等工作台自己的两帧 */
 export const painted = (frame: HTMLIFrameElement) => new Promise<void>(resolve => {
@@ -639,6 +643,8 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
   let disposed = false;
   /** 页面最近一次放上的提示条的编号：它说收起时只收这一条 */
   let pageNotice = 0;
+  /** 那一条说的是有修改没保存（protocol.ts Unsaved）时：哪一页说的、它的原话，现在说的是不是读者已经离开它的那一种 */
+  let unsavedNotice: { frame: HTMLIFrameElement; slug: string; notice: Notice & { unsaved: Unsaved }; away: boolean } | null = null;
   /** 还没显示过第一个页面（它看工作台是不是在重新显示离开时的那一页） */
   let first = true;
   /** 重新显示的第一个页面最多等它这么久就显示 */
@@ -654,6 +660,28 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
   /** 留着的热页（见上），先离开的在前 */
   let warm: Page[] = [];
   const isWarm = (frame: HTMLIFrameElement) => warm.some(page => page.frame === frame);
+  /** 读者已经离开了这一页：打开的换成了别的，它只等着被换下（swap、clear），或者这一栏收起了（dispose）；还在载入的、按下时先载入的不算 */
+  const isLeft = (frame: HTMLIFrameElement) => disposed || (shown?.frame === frame ? Boolean(next) && next!.slug !== shown.slug : next?.frame !== frame && ahead?.frame !== frame && !isWarm(frame));
+  /**
+   * 有修改没保存：读者还在这一页时照页面说的（在左下方的卡片上选）；已经去了别的文档时，左下方什么都没有，改说是哪一篇、字还在哪里，
+   * 带「打开」回到它（docs/editor.md「Conflicts」）
+   */
+  const sayUnsaved = (frame: HTMLIFrameElement, slug: string, notice: Notice & { unsaved: Unsaved }) => {
+    const away = isLeft(frame);
+    const { count, clash, words } = notice.unsaved;
+    const detail = words ? (clash ? t('文件里的同一处刚好也被改了。你写的字还留着，回到这一篇会列在右下方。') : t('你写的字还留着，回到这一篇会列在右下方。'))
+      : clash ? t('文件里的同一处刚好也被改了。') : undefined;
+    pageNotice = away
+      ? toast(t('「{0}」里有 {1} 处修改没有保存', titleOf(slug), count), { tone: 'error', detail, duration: LEFT_NOTICE_FOR, pane: disposed ? undefined : pane, ...(isPageKey(slug) ? {} : { action: t('打开'), onAction: () => void openReport(slug) }) })
+      : toast(notice.text, { tone: notice.tone, duration: notice.hold, pane });
+    unsavedNotice = { frame, slug, notice, away };
+  };
+  /** 打开的换了（或又点了回来）：还站着的那一条照读者现在在哪里重说 */
+  const resayUnsaved = () => {
+    if (!unsavedNotice || !toastShown(pageNotice)) { unsavedNotice = null; return; }
+    const { frame, slug, notice, away } = unsavedNotice;
+    if (isLeft(frame) !== away) sayUnsaved(frame, slug, notice);
+  };
   /** 丢掉一个热页：断开会话，移除它的框 */
   const dropWarm = (page: Page) => {
     warm = warm.filter(each => each !== page);
@@ -821,9 +849,14 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     },
     // 报告页的提示（已保存、合并、冲突、离线……）用工作台的提示条，站在页面底部的面板上面
     // 收起时只收它自己的那一条（工作台自己的提示，例如别的页面刚被 Agent 更新，不跟着收）
-    onNotice: ({ text, tone, hold, room, download }) => {
+    onNotice: notice => {
+      const { text, tone, hold, room, download, unsaved } = notice;
       roomOf(frame, room);
       if (isWarm(frame)) return; // 热页说的：读者看不到它
+      if (text && unsaved) { sayUnsaved(frame, slug, { ...notice, unsaved }); return; }
+      // 页面说收起的是它自己那一句（到时间了）；读者离开以后改说的那一条照自己的时间走，换上的那一页收起它早先的一句时也不收它
+      if (!text && unsavedNotice?.away) return;
+      unsavedNotice = null;
       // 说在这一栏下面（分屏时；单栏照旧在正中）。带着可以存成文件的字的（分屏里没等到编辑权的字）：给「下载成文件」
       const keep = download && typeof download.text === 'string' ? { action: t('下载成文件'), onAction: () => downloadWords(download.text, typeof download.name === 'string' && download.name ? download.name : 'text.txt') } : {};
       if (text) pageNotice = toast(text, { tone, duration: hold, pane, ...keep }); else hideToast(pageNotice);
@@ -1065,6 +1098,7 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     old.frame.inert = true;
     old.frame.setAttribute('data-pending', '');
     placeToast();
+    resayUnsaved();
     void left(old.conn).then(() => {
       // 看的是网页、信息页：离开的这一页也留着（这期间又打开了它的，那一页是重新载入的，不留第二份）
       const keep = shown?.slug !== old.slug && next?.slug !== old.slug && keepsPage(old, NONE, stopped);
@@ -1141,6 +1175,7 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
       if (next) { drop(next, { rewarm: true }); next = null; }
       if (asked) again();
       else shown.frame.inert = false;
+      resayUnsaved();
       return;
     }
     if (next) { drop(next, { rewarm: true }); next = null; }
@@ -1151,10 +1186,12 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     if (back && left) {
       next = warmBack(back, left);
       void backWhenFresh(next);
+      resayUnsaved();
       return;
     }
     if (back) dropWarm(back); // 该从头开始（recall.ts）：重新载入
     next = load(slug, false, view.dataset.title ?? '', left);
+    resayUnsaved();
   }
 
   // 读者在一行上按下了（state/ahead.ts）：先载入它；松开成了点击，apply 用它，不然 release 丢掉。
@@ -1236,6 +1273,7 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     },
     dispose() {
       disposed = true;
+      resayUnsaved(); // 收起分屏的一侧：左下方的卡片跟着没了
       // 报告区拆掉时显示着的那一页：再建起来时重新显示它（显示着的页面随后移除，在 pagehide 里记下读者的位置）
       if (shown && isFocus()) leaveShown(shown.slug, DOC, viteReloads());
       window.removeEventListener('pagehide', leaving);

@@ -532,7 +532,7 @@ export function createProjects({ watch = true, ...options } = {}) {
     const past = Date.now() - UNDONE_MOST;
     const { forgotten } = readFolders();
     const ids = forgotten.filter((entry) => Date.parse(entry.forgotten) <= past).map((entry) => entry.id);
-    for (const cache of ["search", "facts"]) void forgetIndexes(cachePath(data, cache), ids);
+    for (const cache of ["search", "facts", "mentions"]) void forgetIndexes(cachePath(data, cache), ids);
     clearTimeout(forgetting);
     if (forgotten.some((entry) => Date.parse(entry.forgotten) > past)) forgetting = setTimeout(forgetCaches, UNDONE_MOST).unref();
   };

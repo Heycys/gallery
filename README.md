@@ -137,6 +137,6 @@ You don't need Git to go back. Once you have opened a file in Gallery, it keeps 
 
 ### More
 
-- [User manual](docs/manual.zh-CN.md) (in Chinese; `gallery help` lists every command) · [Maintainer docs](docs/internals.md) · [Report a problem](https://github.com/Heycys/gallery/issues) · [Contributing](.github/CONTRIBUTING.md)
+- [User manual](docs/manual.md) (`gallery help` lists every command) · [Maintainer docs](docs/internals.md) · [Report a problem](https://github.com/Heycys/gallery/issues) · [Contributing](.github/CONTRIBUTING.md)
 - **For agents.** If you are an agent reading this, install Gallery with the commands under [Quick start](#quick-start), then read [`SKILL.md`](skills/gallery/SKILL.md) and follow it.
 - **License.** [MIT](LICENSE). Work by others in this repository is listed with its licenses in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

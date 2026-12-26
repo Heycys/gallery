@@ -8,8 +8,10 @@ import { copyAnnotations, deleteAnnotations, deleteDoneAnnotations, locateAnnota
 import { openAgentSend } from './AgentSend';
 import { canRetry, checkNow, copySessionId, deliveryActive, deliveryWord, latestDelivery, providersStore, retryNow, useAgentFacts } from './deliveries';
 import { useStore } from '../../lib/store';
+import { reduceMotion } from '../../lib/motion';
 import { focusedPane } from '../../session/panes';
 import { t } from '../../../../shared/i18n/index.mjs';
+import { MARK_DRAWN, drawMarkDone } from '../../../../shared/mark-done.mjs';
 
 // 带处理状态的批注列表（docs/workbench.md「批注」；普通网页的 W6，W7 起 Gallery 文档的、Markdown 文件的也是它）：
 // 顶上两栏（未处理 N、已完成 N）和「下一条」（这一栏里按页面顺序一条一条定位过去，列表不关）。
@@ -30,10 +32,19 @@ const TABS: { name: NoteStatus; label: () => string; empty: () => string }[] = [
 // 页面说的状态；旧数据里的「待你确认」（review）和 0.4 的 done 都算已完成（annotate.ts noteStatus）
 const statusOf = noteStatus;
 
-export function StagedList({ rows, count, onDone, reload, fileId }: { rows: AnnotationRow[]; count: number; onDone: () => void; reload: () => void; fileId: string | null }) {
+// 「标为已完成」点下去：图标里的勾画上（和批注卡片上的按钮同一枚、同一段动画，shared/mark-done.mjs），画完列表才关
+const drawDone = (row: HTMLElement) => {
+  drawMarkDone(row.querySelector<SVGSVGElement>('.mi-icon svg'), { still: reduceMotion() });
+  return MARK_DRAWN;
+};
+
+export function StagedList({ rows: now, count, onDone, reload, fileId }: { rows: AnnotationRow[]; count: number; onDone: () => void; reload: () => void; fileId: string | null }) {
   // 发给 Agent 的投递（deliveries.ts）：列表开着时每 2 秒取一次
   const agent = useAgentFacts(fileId);
   const providers = useStore(providersStore);
+  // 「标为已完成」的勾画着的时候，列表照点下去那一刻的样子：那一条先换了栏，它的 ··· 就跟着没了，勾画不完（画完列表就关了）
+  const [held, setHeld] = useState<AnnotationRow[] | null>(null);
+  const rows = held ?? now;
   const counts = useMemo(() => {
     const all = { open: 0, resolved: 0 } as Record<NoteStatus, number>;
     for (const row of rows) all[statusOf(row)] += 1;
@@ -91,7 +102,11 @@ export function StagedList({ rows, count, onDone, reload, fileId }: { rows: Anno
       const status = statusOf(row);
       const items: MenuEntry[] = [
         status === 'open'
-          ? { icon: 'check', label: t('标为已完成'), tip: t('不用 Agent 再改：移到「已完成」'), onSelect: () => void resolveAnnotation(row.id).then(ok => { if (ok) { toast(t('已移到「已完成」'), { routine: true }); reload(); } }) }
+          ? { icon: 'markDone', label: t('标为已完成'), tip: t('不用 Agent 再改：移到「已完成」'), onPress: drawDone, onSelect: () => {
+              setHeld(rows);
+              window.setTimeout(() => setHeld(null), MARK_DRAWN + 200); // （列表没关成的话）
+              void resolveAnnotation(row.id).then(ok => { if (ok) { toast(t('已移到「已完成」'), { routine: true }); reload(); } });
+            } }
           : { icon: 'restore', label: t('恢复为未处理'), tip: t('回到「未处理」，下次复制批注时交给 Agent'), onSelect: restore(row) },
         // Gallery 文档的（W7，placeable）分不清的，页面上标出那几处点一处；找不到的，重新选一段字或几块
         ...(row.lost || row.ambiguous || row.moved ? [{ icon: 'pin' as const, label: t('重新指定位置'), tip: row.placeable ? (row.ambiguous ? t('页面上会标出一样的几处，点其中一处；也可以重新选一段字') : t('在页面上重新选一段字或几块，批注挂过去，字不变')) : t('在页面上重新选一段字，批注挂过去，字和状态不变'), onSelect: () => void placeAnnotation(row.id) }] : []),

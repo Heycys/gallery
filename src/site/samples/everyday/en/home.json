@@ -1,0 +1,36 @@
+{
+  "countdown": {
+    "title": "Beijing",
+    "day": 19
+  },
+  "habit": {
+    "name": "Morning run",
+    "ago": [
+      30,
+      29,
+      27,
+      26,
+      25,
+      23,
+      22,
+      20,
+      19,
+      18,
+      17,
+      15,
+      14,
+      13,
+      12,
+      10,
+      9,
+      8,
+      6,
+      5,
+      4,
+      3,
+      2,
+      1
+    ]
+  },
+  "note": "Ask the hotel about an early check-in.\nSend the report around by Friday."
+}

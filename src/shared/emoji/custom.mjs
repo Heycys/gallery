@@ -5,6 +5,7 @@
  * `notion://custom_emoji/local/<id>` (the icon block, components/icon/page.mjs, and the sidebar's frame, icon-frame.mjs,
  * read its id and copy the image into the document's folder), and the recent emojis kept in the browser hold it too.
  *   loadCustomEmojis()               reads the library once (a Promise)
+ *   customEmojisLoaded()             whether it is in
  *   customEmojiStrings()             every custom emoji's string, by name
  *   customEmojiOf(value)             a string → { id, name, url }; null for no custom emoji, one deleted or not read yet
  *   customEmojiKeywords(name)        the words the filter finds it by: its name normalized, and each word of that
@@ -20,6 +21,7 @@ let uiStorage = { loadEmojiLibrary: async () => [], addEmoji: async () => { thro
 export function setEmojiLibraryStorage(storage) {
   uiStorage = storage;
   loading = null;
+  loaded = false; // the list read before stays until the new one is in
 }
 
 // A custom emoji's string, `notion://custom_emoji/local/<id>`, is the stored form of a custom emoji, kept as it is
@@ -32,14 +34,18 @@ const SPACE = 'local';
 const VALID_NAME_TOKENS = '\\p{Ll}\\p{Lo}\\d_-';
 const VALID_NAME_REGEX = new RegExp(`^[${VALID_NAME_TOKENS}]+$`, 'u');
 
-let list = [], loading = null;
+let list = [], loading = null, loaded = false;
 
 export function loadCustomEmojis() {
-  loading ??= uiStorage.loadEmojiLibrary().then(items => {
+  if (loading) return loading;
+  const mine = loading = uiStorage.loadEmojiLibrary().then(items => {
+    if (loading !== mine) return loading; // another library is read meanwhile
     list = (Array.isArray(items) ? items : []).filter(e => e && e.id && e.name && e.url);
+    loaded = true;
   });
   return loading;
 }
+export const customEmojisLoaded = () => loaded;
 
 /* A custom emoji's string, and its id */
 export const isCustomEmojiString = value => typeof value === 'string' && value.startsWith(PREFIX);

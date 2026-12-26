@@ -84,7 +84,7 @@ export const checkOff = (env = process.env) => set(env.GALLERY_NO_UPDATE_CHECK) 
 export const viaNpx = (file = fileURLToPath(import.meta.url)) => /[\\/]_npx[\\/]/.test(file);
 
 /** The folder of the package `file` is in (the one up from it whose package.json is @heycys/gallery's), or null. */
-function packageFolder(file) {
+export function packageFolder(file) {
   for (let folder = path.dirname(file); ; folder = path.dirname(folder)) {
     try {
       if (JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8")).name === PACKAGE) return folder;

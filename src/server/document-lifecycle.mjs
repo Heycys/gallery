@@ -48,6 +48,8 @@ import { folderFactsRefusal, folderNameRefusal, isPageFormat, pageStem } from ".
 //   rewrite(fileId, change, o)  a change of its text written as the reader's (the edit engine's rewriteFile: through expect,
 //                               its versions before and after, its review's baseline taking it, its pages told): { ok, wrote,
 //                               before, after }
+//   mentions(names, docs)       which of documents `docs` ([{ id, format }]) are to be read by who looks for those whose text may name one
+//                               of `names` (optional: a light mount's has none): a byte each, null for all of them
 //   linking()                   the folder's dialect a Markdown link is read and written by (relinkMarkdown's)
 //   registeredRoots()           the roots of the registered folders (absolute; optional: none, a light mount's): a link of a
 //                               document that moves, out of its folder into another of them, written for its new place (3e)
@@ -276,12 +278,21 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
   // unless the caller holds them all already (a command that holds them for longer: holding).
   function held(sides, ids, task) {
     const service = sides[0].mount.documents;
-    const keys = [...new Set([...sides.map((side) => `${side.mount.id}-tree`), ...ids.map((id) => (sides.find((side) => side.store.recordOf(id)) ?? sides[0]).mount.key(id))])];
+    const keys = [...new Set([...sides.map((side) => `${side.mount.id}-tree`), ...ids.map((id) => ((sides.length > 1 && sides.find((side) => side.store.recordOf(id))) || sides[0]).mount.key(id))])];
     if (service.holding?.(keys)) return task();
     return service.coordinate(keys, task, { mounts: [...new Set(sides.map((side) => side.mount.id))] });
   }
 
   // ---------- links ----------
+  // Of `docs` those to read for who looks for the ones whose text may name one of `names` (mentionsOf): those the side's index knows not to
+  // left out (`side.mentions`: ./mention-index.mjs, a folder's runtime's; it answers for sure or not at all), and every one `always` says.
+  const mayName = async (side, names, docs, always = () => false) => {
+    const asked = docs.filter((doc) => !always(doc));
+    const wanted = (await side.mentions?.(names, asked).catch(() => null)) ?? null;
+    if (!wanted) return docs;
+    let at = 0;
+    return docs.filter((doc) => always(doc) || wanted[at++] === 1);
+  };
   /**
    * The documents of `side` whose links lead to a path that moves (`moves` [{ from, to }]: a document, or a folder and what it
    * holds), with what each would write: [{ docId, from, to, change, own }] (`change(text)`: { file, splices } or null). A file
@@ -315,20 +326,22 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       for (const docId of undetected) notes.silent({ docId, name: nameOf(side.store.recordOf(docId)?.path ?? ""), known: true, own: true });
     }
     const moved = movesOf(moves);
+    await new Promise((resolve) => setImmediate(resolve)); // (what waits on the server first: every document of the folder was just held)
     const before = given ?? side.store.list({ light: true });
     const after = before.map((doc) => ({ ...doc, path: moved(doc.path) ?? doc.path }));
     const exists = (relative) => mayBeThereSync(absolute(side, relative)); // (a link to one not said now leads there still)
     const there = (relative) => exists(relative) || Boolean(moved(relative) && exists(moved(relative)));
     const linking = side.linking();
     const beyond = beyondRoots(side.root, (await side.registeredRoots?.().catch(() => null)) ?? []);
-    const mentioned = mentionsOf(moves.map(({ from }) => nameOf(from).replace(MARKDOWN, "")));
+    const names = moves.map(({ from }) => nameOf(from).replace(MARKDOWN, ""));
+    const mentioned = mentionsOf(names);
     const plan = [];
     const mineOf = (doc) => Boolean(own?.has(doc.id));
-    const reads = before.filter((doc) => {
+    const reads = await mayName(side, names, before.filter((doc) => {
       const page = doc.format === "web-html";
       if ((doc.format !== "markdown" && doc.format !== "gallery-html" && !page) || doc.id === skip) return false;
       return !(page && (mineOf(doc) || moved(doc.path) !== null)); // a plain page that moves: nothing of it written, as before
-    });
+    }), mineOf);
     await eachText(side, reads, (doc, got) => {
       const page = doc.format === "web-html";
       const mine = mineOf(doc);
@@ -2273,7 +2286,8 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     };
     // The names a document that stays may name what moves by: each move's, and each document a folder takes along (a vault's
     // `[[a]]` to 项目/a.md never says 项目, and leads nowhere once 项目 is in another folder).
-    const mentioned = mentionsOf([...moves.map(({ from }) => nameOf(from)), ...inside.map((each) => nameOf(each.from))].map((name) => name.replace(MARKDOWN, "")));
+    const names = [...moves.map(({ from }) => nameOf(from)), ...inside.map((each) => nameOf(each.from))].map((name) => name.replace(MARKDOWN, ""));
+    const mentioned = mentionsOf(names);
     const entries = [];
     const left = { pages: 0, props: 0, embeds: 0, pictures: 0, drives: 0 };
     const othersLeft = { pages: 0, props: 0, embeds: 0, pictures: 0, drives: 0 };
@@ -2313,7 +2327,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     });
     for (const side of [source, target]) {
       const docs = side === source ? sourceBefore : targetBefore;
-      await eachOf(side, docs.filter((doc) => !ownOf.has(doc.id) && (doc.format === "markdown" || doc.format === "gallery-html" || doc.format === "web-html")), (doc, text) => {
+      await eachOf(side, await mayName(side, names, docs.filter((doc) => !ownOf.has(doc.id) && (doc.format === "markdown" || doc.format === "gallery-html" || doc.format === "web-html"))), (doc, text) => {
         if (text === null || !mentioned(text, { html: doc.format !== "markdown" })) return;
         const format = acrossFormat(doc.format, text);
         const context = { format: format ?? "gallery-html", was: { root: side.root, path: doc.path }, moved, roots, read: { dialect: side.linking(), docs, exists: side === source ? existed : (relative) => mayBeThereSync(absolute(target, relative)) }, platform };

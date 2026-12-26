@@ -56,7 +56,8 @@ const forget = (keys: string[]) => updatesStore.set(state => {
   return next;
 });
 
-const titleOf = (key: string) => {
+/** 提示条里叫一篇文档、一个自定义页的名字（太长的截短）；读者离开的那一篇有修改没保存时也用它（features/report/ReportView.tsx） */
+export const titleOf = (key: string) => {
   const ws = workspaceStore.get();
   const title = key.startsWith('@') ? pageTitle(pageOf(key.slice(1), ws)) : reportTitle(ws.reports[key]);
   return title.length > 24 ? `${title.slice(0, 23)}…` : title;

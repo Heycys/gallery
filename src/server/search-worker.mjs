@@ -5,6 +5,7 @@ import { formatById, loadFormat } from "../formats/registry.mjs";
 import { chipKey, drawPageChips, pageChipLinks, targetsOf } from "../render/page-chips.mjs";
 import { FOLDER_READ_LIMIT } from "../shared/folders.mjs";
 import { reportLines } from "../shared/search.mjs";
+import { saysGone } from "../shared/there.mjs";
 import { placeholderStat } from "./folder-backlinks.mjs";
 import { isBroken, isFull, openSearchBase, removeBase } from "./search-base.mjs";
 
@@ -21,7 +22,9 @@ import { isBroken, isFull, openSearchBase, removeBase } from "./search-base.mjs"
 //   docs  { key, turn, first, last, docs }  the folder's documents, a slice of them: [path, id, format, 1 for one not searched now
 //         (scope), its file where it is not <root>/<path>, ...], five a document; those in no slice of a whole turn are gone
 //   touch { key, ids } or { key, all }  these documents' files changed, or all of them are to be looked at again
-//   ask   { key, n, words, wait, asker }  a question (words null: only how far the read is, once it is done)
+//   ask   { key, n, words, wait, asker, unsure }  a question (words null: only how far the read is, once it is done; unsure: any file may have
+//         changed untold, those found are looked at first, those not as they were read left out and read again: facts.changed; those a slow
+//         disk said nothing of in LIMITS.check ms answered as they were read: facts.unlooked)
 //   given { n, value }  what was asked for (need)
 //   close { key, n }, end
 // Says:
@@ -47,6 +50,8 @@ const LIMITS = {
   most: 200,
   /** How long a question of a panel looks before it is answered with what it found (ms); it goes on looking meanwhile. */
   look: 300,
+  /** How long an answer waits for the files it names to be looked at (ms; ask's `unsure`); it goes on meanwhile. */
+  check: 200,
   /** How long after a folder could not be written it is tried again (ms). */
   again: 60_000,
 };
@@ -56,6 +61,8 @@ const STATS = 32; // files asked for their size at once
 const READS = { files: 32, bytes: 8_000_000 }; // files read ahead at once: a file's first read waits for the disk and the virus scanner
 const COMMIT = { chars: 8_000_000, ms: 2000 };
 const SOON = 60; // a panel's question waits for the read's end when no more documents than this are to read
+const CHECKS = 2; // files a folder's answers name looked at at once: a disk that does not answer holds as many of the process's threads for files
+const CALM = 50; // ms the read of the folders waits for them (a disk of this machine has said by then)
 const LOOKED_FOR = 5000; // a panel's question not asked again for so long is looked for no more
 const ROOM_AGAIN = 0.05;
 const BROKEN_MOST = 3; // a database broken again and again: names alone
@@ -123,7 +130,7 @@ function folderOf({ key, file, root, limits = {}, skip = [], kept = null }) {
     filling: true, // read for the first time, from nothing: a document read then is none that came
     working: false, // it has something unsaid: a transaction, its end to say
     stuck: null, // { at, why }: nothing written until then (a full disk, a file held)
-    broken: 0, reads: 0, lookings: new Map(), waits: new Set(), written: 0, since: 0, told: 0, slow: false, closed: false,
+    broken: 0, reads: 0, lookings: new Map(), waits: new Set(), checks: 0, checking: new Set(), written: 0, since: 0, told: 0, slow: false, closed: false,
   };
 }
 const totalOf = (F) => F.chars[0] + F.chars[1] + F.chars[2];
@@ -165,7 +172,7 @@ function settle(F, entry, title = null) {
 }
 function newEntry(F, relative, id, format) {
   const { rank, full } = kindOf(format);
-  const entry = { path: relative, id, format, rank, full, file: null, at: 0, turn: 0, hidden: false, todo: null, seen: false, settled: false, redraw: false, row: 0, chars: 0, size: -1, mtime: 0, title: null, why: null };
+  const entry = { path: relative, id, format, rank, full, file: null, at: 0, turn: 0, hidden: false, todo: null, seen: false, settled: false, redraw: false, row: 0, chars: 0, size: -1, mtime: 0, title: null, why: null, checked: 0, other: false };
   F.entries.set(relative, entry);
   if (id) F.byId.set(id, entry);
   return entry;
@@ -182,7 +189,7 @@ function forgetWords(F, entry) {
   F.freed += entry.chars;
   F.chips.delete(entry);
   F.out.delete(entry);
-  Object.assign(entry, { row: 0, chars: 0, size: -1, mtime: 0, why: null });
+  Object.assign(entry, { row: 0, chars: 0, size: -1, mtime: 0, why: null, other: false });
 }
 /** `entry` with `lines` kept, as `facts` ({ title, chips, why }) say, its file as `stat` says. */
 function keep(F, entry, { size, mtime }, { title = null, chips = false, why = null } = {}, lines = []) {
@@ -191,7 +198,7 @@ function keep(F, entry, { size, mtime }, { title = null, chips = false, why = nu
   F.chars[entry.rank] += chars - entry.chars;
   if (chars < entry.chars) F.freed += entry.chars - chars;
   F.written += chars + 1000;
-  Object.assign(entry, { row, chars, size, mtime, why });
+  Object.assign(entry, { row, chars, size, mtime, why, other: false });
   if (chars) F.byRow.set(row, entry);
   F.chips[chips ? "add" : "delete"](entry);
   F.out[why === "room" ? "add" : "delete"](entry);
@@ -249,7 +256,7 @@ function startOver(F) {
   F.out.clear();
   F.lookings.clear();
   F.chars = [0, 0, 0];
-  for (const entry of F.entries.values()) Object.assign(entry, { row: 0, chars: 0, size: -1, mtime: 0, why: null, seen: false });
+  for (const entry of F.entries.values()) Object.assign(entry, { row: 0, chars: 0, size: -1, mtime: 0, why: null, seen: false, other: false });
   if (F.base) takeIn(F);
   for (const entry of F.entries.values()) if (F.listed && !entry.hidden && entry.full) want(F, entry, "look");
 }
@@ -432,6 +439,7 @@ async function lookAt(F, set) {
     const [size, mtime] = [stat.size, stat.mtimeMs];
     if (entry.row && entry.size === size && entry.mtime === mtime) {
       entry.stat = null;
+      entry.other = false;
       want(F, entry, entry.redraw ? "draw" : null);
       continue;
     }
@@ -594,7 +602,7 @@ function roomAgain(F) {
 /** Between two documents: what was told taken in, a question first, what was written kept every so often. */
 async function between(F) {
   if (turnDue()) await turn();
-  while (talking) await turn();
+  while (talking || performance.now() < calm) await turn();
   if (F.closed || F.stuck || !F.base) return;
   if (F.written > COMMIT.chars || (F.base.writing && Date.now() - F.since > COMMIT.ms)) {
     guarded(F, () => commit(F));
@@ -676,6 +684,26 @@ const waiting = new Set(); // questions waiting for a read's end
 const later = new Set(); // questions of panels answered once, still looked for
 let answering = null;
 let talking = false;
+let calm = 0; // until when (performance.now()) nothing is read, the files an answer names being looked at
+/**
+ * `ask` waits beside the others for `ms` (null: as long as it takes), for one of `waits` to be called, or until it is given up or its folder let
+ * go of (`ask.now`); then it is asked again, from `goOn` on where that is given.
+ */
+function aside(ask, waits, ms, goOn = null) {
+  const timer = ms === null ? null : setTimeout(() => ask.now(), ms);
+  ask.now = () => {
+    waits.delete(ask.now);
+    waiting.delete(ask);
+    clearTimeout(timer);
+    ask.goOn = goOn;
+    asks.unshift(ask);
+    void talk();
+  };
+  waits.add(ask.now);
+  waiting.add(ask);
+}
+/** Whether nobody waits for `looking` any more: its panel asked for other words, or not for long, or its folder is let go of. */
+const givenUp = (looking) => looking.F.closed || Date.now() - looking.asked > LOOKED_FOR || Boolean(looking.asker && looking.F.lookings.get(looking.asker) !== looking);
 async function talk() {
   if (talking) return;
   talking = true;
@@ -683,8 +711,10 @@ async function talk() {
     const ask = asks.shift();
     if (ask) {
       answering = ask;
+      const goOn = ask.goOn ?? answer;
+      ask.goOn = null;
       try {
-        await answer(ask);
+        await goOn(ask);
       } catch (error) {
         warn(folders.get(ask.key), `a search failed: ${error.stack ?? error}`);
         say({ type: "found", n: ask.n, results: [], facts: {} });
@@ -695,9 +725,7 @@ async function talk() {
     const [looking] = later;
     if (!looking) break;
     try {
-      const { F } = looking;
-      const given = F.closed || F.lookings.get(looking.asker) !== looking || Date.now() - looking.asked > LOOKED_FOR;
-      if (given || (await look(looking, performance.now() + 50))) later.delete(looking);
+      if (givenUp(looking) || (await look(looking, performance.now() + 50))) later.delete(looking);
       await turn();
     } catch (error) {
       later.delete(looking);
@@ -737,6 +765,54 @@ async function look(looking, until, dropped = () => false) {
   return true;
 }
 
+// The files an answer is about to name looked at first, while any may have changed untold (ask's `unsure`): beside the questions, none of
+// which it holds, CHECKS at once in a folder however many are asked for, on for the panel's next question where the disk is slow.
+/** The file of `entry` looked at: not as it was read (`other`), to be read again, or gone (left for the server, which looks the folder over). Nothing is where the folder itself is away. */
+async function check(F, entry) {
+  const at = performance.now();
+  const stat = await fs.promises.stat(fileOf(F, entry)).catch((error) => (saysGone(error) ? null : undefined));
+  const away = stat === null && !(await fs.promises.stat(F.root).catch(() => null));
+  entry.checked = at;
+  if (F.closed || F.entries.get(entry.path) !== entry) return false;
+  entry.other = !away && stat !== undefined && !(stat && (!entry.row || (entry.size === stat.size && entry.mtime === stat.mtimeMs)));
+  if (entry.other && stat && !entry.todo) {
+    want(F, entry, "look");
+    void build();
+  }
+  return entry.other;
+}
+/** The next of them looked at: those of the question begun last first. */
+function checkOn(F) {
+  while (F.checks < CHECKS) {
+    for (const each of F.checking) if (!each.left.length || givenUp(each)) F.checking.delete(each);
+    const looking = [...F.checking].at(-1);
+    if (!looking) return;
+    F.checks += 1;
+    looking.checks += 1;
+    void check(F, looking.left.pop()).then((other) => {
+      F.checks -= 1;
+      looking.checks -= 1;
+      if (other) looking.others += 1;
+      if (!looking.left.length && !looking.checks) {
+        calm = 0;
+        for (const wait of [...looking.waits]) wait();
+      }
+      checkOn(F);
+    });
+  }
+}
+/** Those of `entries` not looked at since `looking` began to be; whether there are any. */
+function checkFiles(F, looking, entries) {
+  looking.left = entries.filter((entry) => entry.checked < looking.since).reverse();
+  if (!looking.left.length) return false;
+  looking.asked = Date.now();
+  F.checking.delete(looking);
+  F.checking.add(looking);
+  calm = performance.now() + CALM;
+  checkOn(F);
+  return true;
+}
+
 async function answer(ask) {
   const F = folders.get(ask.key);
   if (!F || F.closed || ask.dropped) {
@@ -750,17 +826,9 @@ async function answer(ask) {
   }
   if (ask.wait !== 0 && F.working && !F.stuck && (ask.words === null || !ask.asker || pendingOf(F) <= SOON)) {
     // Waited for without holding the others: asked again once the read is done, or the time is up.
-    const timer = ask.wait === null ? null : setTimeout(() => ask.now(), ask.wait);
-    ask.now = () => {
-      F.waits.delete(ask.now);
-      waiting.delete(ask);
-      clearTimeout(timer);
-      ask.wait = 0;
-      asks.unshift(ask);
-      void talk();
-    };
-    F.waits.add(ask.now);
-    waiting.add(ask);
+    const { wait } = ask;
+    ask.wait = 0;
+    aside(ask, F.waits, wait);
     return;
   }
   if (ask.words === null) {
@@ -772,6 +840,7 @@ async function answer(ask) {
   if (looking?.words !== ask.words) {
     looking = {
       F, words: ask.words, asker: ask.asker, rows: [], at: 0, last: 0, counts: new Map(),
+      since: null, left: [], checks: 0, others: 0, waits: new Set(), // (its documents' files: checkFiles)
       titled: (entry) => Boolean(entry) && (titleOf(entry).toLowerCase().includes(lower) || stemOf(entry.path).toLowerCase().includes(lower)),
     };
     if (ask.asker) {
@@ -779,7 +848,7 @@ async function answer(ask) {
       F.lookings.set(ask.asker, looking);
       if (F.lookings.size > 4) F.lookings.delete(F.lookings.keys().next().value);
     }
-  }
+  } else if (givenUp(looking)) looking.since = null;
   looking.asked = Date.now();
   const until = ask.asker ? performance.now() + F.limits.look : Infinity;
   let whole = false;
@@ -798,7 +867,7 @@ async function answer(ask) {
     if (entry.hidden || entry.turn === 0) continue;
     const count = (entry.chars && looking.counts.get(entry.row)) || 0;
     const titled = looking.titled(entry);
-    if (titled || count) found.push({ entry, titled, count });
+    if (titled || count) found.push({ entry, titled, count, row: entry.row });
     if (turnDue()) await turn();
   }
   if (F.closed || ask.dropped) {
@@ -810,14 +879,43 @@ async function answer(ask) {
   const more = found.length > most;
   const best = more ? found.sort((a, b) => Number(b.titled) - Number(a.titled) || b.count - a.count || a.entry.at - b.entry.at).slice(0, most) : found;
   best.sort((a, b) => a.entry.at - b.entry.at);
-  const results = [];
-  for (const { entry, titled, count } of best) {
-    if (turnDue()) await turn();
-    const { hits } = count && entry.chars && F.base ? F.base.find(entry.row, ask.words) : { hits: [] };
-    results.push([entry.id, entry.path, entry.format, titleOf(entry), titled, count, hits]);
-  }
+  const goOn = () => tellFound(ask, F, looking, best, { ...(more ? { more: true } : {}), ...(whole ? {} : { looking: true }) });
   if (!whole) later.add(looking);
-  say({ type: "found", n: ask.n, results, facts: { ...factsOf(F), ...(more ? { more: true } : {}), ...(whole ? {} : { looking: true }) } });
+  if (!ask.unsure || F.stuck) return goOn();
+  // (Since when: what a question before began goes on; none twice for one question.)
+  looking.since ??= ask.since ?? performance.now();
+  ask.since = looking.since;
+  if (checkFiles(F, looking, best.map(({ entry }) => entry))) return aside(ask, looking.waits, F.limits.check, goOn);
+  return goOn();
+}
+/** `ask` answered with `best`, those whose file is known not to be as it was read left out. */
+async function tellFound(ask, F, looking, best, said) {
+  if (F.closed || ask.dropped) {
+    say({ type: "found", n: ask.n, dropped: true, results: [], facts: {} });
+    return;
+  }
+  const unsure = ask.unsure && !F.stuck;
+  let unlooked = 0;
+  if (unsure) {
+    for (const { entry } of best) if (entry.checked < ask.since) unlooked += 1;
+    if (!unlooked) looking.since = null;
+    if (looking.others) ask.changed = Math.max(ask.changed ?? 0, looking.others); // (said all the same once they are read again)
+    looking.others = 0;
+    // (Read again now where that is a moment's work: asked once more then.)
+    if (ask.wait !== 0 && F.working && pendingOf(F) <= SOON && best.some(({ entry }) => entry.other)) return void asks.unshift(ask);
+    if (!looking.asker) looking.asked = 0; // (nobody asks for it again)
+  }
+  const results = [];
+  for (const { entry, titled, count, row } of best) {
+    if (unsure && entry.other) continue;
+    if (turnDue()) await turn();
+    // (One read again since it was found: by the words it has now.)
+    const anew = entry.row !== row;
+    const now = (count || anew) && entry.chars && F.base ? F.base.find(entry.row, ask.words) : { count: 0, hits: [] };
+    if (anew && (F.entries.get(entry.path) !== entry || (!now.count && !looking.titled(entry)))) continue;
+    results.push([entry.id, entry.path, entry.format, titleOf(entry), anew ? looking.titled(entry) : titled, anew ? now.count : count, now.hits]);
+  }
+  say({ type: "found", n: ask.n, results, facts: { ...factsOf(F), ...said, ...(ask.changed ? { changed: ask.changed } : {}), ...(unlooked ? { unlooked } : {}) } });
 }
 
 // ---------- what is told ----------
@@ -855,7 +953,7 @@ const TOLD = {
     if (F) {
       F.closed = true;
       folders.delete(F.key);
-      for (const wait of [...F.waits]) wait();
+      for (const ask of [...waiting]) if (ask.key === F.key) ask.now();
       try {
         F.base?.close();
       } catch (error) {

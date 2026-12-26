@@ -77,9 +77,11 @@ function node() {
  * it is. With 减少通知 on, a routine notice (quiet.mjs: what was just done, how to go on; a prompt's
  * too, a drag's) is not shown, nor a hint (the pointer resting there says it); an error always is.
  * `download` ({ text, name }): words to offer as a file (the workbench's 下载成文件 on its toast; in a workbench only: a split
- * window's words typed that the right to write never came for, split-follow.mjs).
+ * window's words typed that the right to write never came for, split-follow.mjs). `unsaved` ({ count, clash, words }): the
+ * notice is about edits of the reader's that were not saved and points at their cards on this page; the workbench says it in
+ * words of its own where the reader has gone on to another document (ReportView.tsx sayUnsaved).
  */
-export function say(said, kind = "note", hold = HOLD[kind] ?? HOLD.note, { download = null } = {}) {
+export function say(said, kind = "note", hold = HOLD[kind] ?? HOLD.note, { download = null, unsaved = null } = {}) {
   const text = t(said);
   if (!download && muted(text, kind)) return;
   clearTimeout(timer);
@@ -89,7 +91,7 @@ export function say(said, kind = "note", hold = HOLD[kind] ?? HOLD.note, { downl
   timer = setTimeout(settle, hold);
   if (embedded) {
     toldRoom = room;
-    const notice = { text, tone, hold, room, ...(download && typeof download.text === "string" ? { download: { text: download.text, name: String(download.name ?? "text.txt") } } : {}) };
+    const notice = { text, tone, hold, room, ...(unsaved ? { unsaved } : {}), ...(download && typeof download.text === "string" ? { download: { text: download.text, name: String(download.name ?? "text.txt") } } : {}) };
     if (relay) relay(notice);
     else waiting = notice;
     return;

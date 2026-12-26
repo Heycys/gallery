@@ -21,7 +21,9 @@ import { documentKey } from "./workspace-address.mjs";
 //                         reply    to a command, once it is done: { id, ok, ... }
 //                         key      a key combination the workbench registered, pressed in the page: { key }
 //                         notice   something to tell the reader, as the workbench's toast: { text, tone, hold,
-//                                  room }
+//                                  room }, and unsaved ({ count, clash, words }) where it is about edits not saved
+//                                  whose cards stand on the page: once the reader has gone on to another
+//                                  document the workbench names the one they are in instead
 //                         noticeRoom
 //                                  the room the page's bottom panels take changed: { room }, px above the
 //                                  frame's bottom (0: none), which the workbench's toasts stand above

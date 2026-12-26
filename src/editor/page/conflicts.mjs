@@ -2,7 +2,7 @@ import { blocksText, partOwner, plainText } from "./core.mjs";
 import { said as whose } from "./outside.mjs";
 import { typeLabel } from "./convert.mjs";
 import { reveal } from "./folded.mjs";
-import { wordDiff } from "./merge.mjs";
+import { wordDiff } from "./word-diff.mjs";
 import { PANEL_STYLE, panelGone, panelShown } from "./panel.mjs";
 import { addStyle, element, fadeIn, fadeOut, mount, still, textButton } from "./ui.mjs";
 import { t } from "../../shared/i18n/index.mjs";
@@ -130,7 +130,7 @@ function describe(entry, restorable) {
   return { text: whose(t("你新建（或放回）的这一块没法放进文件（周围的块已被 Agent 改动或删除）。"), t("你新建（或放回）的这一块没法放进文件（周围的块已在外部改动或删除）。")), actions: [[t("放到附近"), "nearby", true], [t("撤销这一块"), "undo"], copy] };
 }
 
-// The word diff (merge.mjs wordDiff).
+// The word diff (word-diff.mjs).
 export { wordDiff };
 
 // What of a version's markup the card shows where the two read the same (the feedback of 2026-12-04: 你的版本 and 文件里的
@@ -177,8 +177,9 @@ export function shapeLabel(shape, doc = document) {
 /**
  * The two versions as the card prints them, each with the words it alone has marked in place: the reader's in
  * <del>, the file's in <ins> ([mine's nodes, theirs' nodes]). Null, both printed plain, where more than half of
- * either is marked (a rewrite, not an edit: the marks would cover it whole) or where the diff does not give
- * either back whole (it reads the first 1500 words of each).
+ * either is its own word for word (a rewrite, not an edit: the marks would cover it whole; counted before the diff joins
+ * a phrase's words into one run, or "milk and eggs" for "bread and butter" would lose its marks in a short text) or where
+ * the diff does not give either back whole (it reads the first 1500 words of each).
  */
 export function markedVersions(mine, theirs) {
   const runs = wordDiff(mine, theirs);
@@ -186,8 +187,9 @@ export function markedVersions(mine, theirs) {
   const ours = side("del");
   const file = side("ins");
   const text = (list) => list.map((run) => run.text).join("");
-  const marked = (list) => list.reduce((sum, run) => sum + (run.tag ? run.text.length : 0), 0);
-  if (text(ours) !== mine || text(file) !== theirs || marked(ours) > mine.length / 2 || marked(file) > theirs.length / 2) return null;
+  const apart = wordDiff(mine, theirs, { phrases: false });
+  const alone = (own) => apart.reduce((sum, run) => sum + (run.tag === own ? run.text.length : 0), 0);
+  if (text(ours) !== mine || text(file) !== theirs || alone("del") > mine.length / 2 || alone("ins") > theirs.length / 2) return null;
   const nodes = (list) => list.map(({ tag, text }) => (tag ? element(tag, { text }) : document.createTextNode(text)));
   return [nodes(ours), nodes(file)];
 }

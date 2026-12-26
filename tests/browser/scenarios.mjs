@@ -82,7 +82,7 @@ import { formatBarMoreSteady } from "./scenarios/format-bar-steady.mjs";
 import { galleryFootnoteAgentUndo, galleryFootnoteBar, galleryFootnoteDialog, galleryFootnoteExport, galleryFootnoteInCard, galleryFootnotePaste, galleryFootnoteSlash } from "./scenarios/gallery-footnotes.mjs";
 import { folderProperties, folderPropertiesFirst, folderPropertiesNested, folderPropertiesPanel, folderPropertiesReview, folderPropertiesUndo } from "./scenarios/folder-properties.mjs";
 import { galleryProperties } from "./scenarios/gallery-properties.mjs";
-import { folderHalfWritten, folderHistory, folderRenamedOutside, folderReviewHidden, folderReviewMarks, folderReviewOff, folderReviewRevert, folderUpdatedDot } from "./scenarios/folder-review.mjs";
+import { folderHalfWritten, folderHistory, folderRenamedOutside, folderReviewBreaks, folderReviewHidden, folderReviewMarks, folderReviewOff, folderReviewRevert, folderUpdatedDot } from "./scenarios/folder-review.mjs";
 import { folderEmbedPictures, folderIcon, folderLook, folderNew, folderPictures, folderRelativePictures, folderTitle } from "./scenarios/folder-own.mjs";
 import { folderWeb, folderWebGuard, folderWebIcon, folderWebLinks, folderWebNet, folderWebNote, folderWebNoteEraseRace, folderWebNoteGuard, folderWebNoteSaveFail, folderWebProblems, folderWebReload, folderWebScrollInstant, folderWebWidth } from "./scenarios/folder-web.mjs";
 import { folderWebNoteAmbiguous, folderWebNoteRepoint } from "./scenarios/folder-web-locate.mjs";
@@ -122,7 +122,8 @@ import { mdNotesCopy } from "./scenarios/md-notes-copy.mjs";
 import { mdNotesSource, mdNotesSourceNone } from "./scenarios/md-notes-source.mjs";
 import { mdNotesRaw } from "./scenarios/md-notes-raw.mjs";
 import { notesAlignBars, notesAlignCopyLang, notesAlignDone, notesAlignList, notesAlignLook, notesAlignStack } from "./scenarios/notes-align.mjs";
-import { notesDoneBlocks, notesDoneCards, notesDoneWeb, notesDoneWebLines, notesListCentre } from "./scenarios/notes-done.mjs";
+import { notesDoneBlocks, notesDoneCards, notesDoneMeanwhile, notesDoneWeb, notesDoneWebLines, notesDoneWebMeanwhile, notesListCentre } from "./scenarios/notes-done.mjs";
+import { notesFirstWriting, notesFirstWritingSource, notesFirstWritingWeb } from "./scenarios/notes-first.mjs";
 import { docTabsCore } from "./scenarios/doc-tabs.mjs";
 import { openSettingsSection, closeSettingsWindow, openWriting } from "./settings-window.mjs";
 import { workbenchNavigation, workbenchSearchRecovery, workbenchTransient } from "./scenarios/workbench-ui.mjs";
@@ -138,7 +139,7 @@ import { docTabsKeys } from "./scenarios/doc-tabs-keys.mjs";
 import { desktopWindow, docTabsHistory, steppedByTab } from "./scenarios/doc-tabs-history.mjs";
 import { docTabsIdentity } from "./scenarios/doc-tabs-identity.mjs";
 import { docTabsWarm } from "./scenarios/doc-tabs-warm.mjs";
-import { keptPages, keptPagesNot, openedAhead } from "./scenarios/kept-pages.mjs";
+import { keptPages, keptPagesNot, leftUnsavedNotice, openedAhead } from "./scenarios/kept-pages.mjs";
 import { splitBars, splitNarrowCollapse, splitPanesBasic, splitWarmBudget } from "./scenarios/split-view.mjs";
 import { splitOpenSide, splitFocusNoLeave, splitSwapNoReload, splitCloseSide, splitCloseOtherTab, splitCloseLast, splitWindowClose, splitRestore, splitSameFace, splitFollowsFile } from "./scenarios/split-view-nav.mjs";
 import { splitAsyncBound, splitDeleteScoped, splitDropPage, splitStatus } from "./scenarios/split-view-bound.mjs";
@@ -151,6 +152,7 @@ import { splitCloseLastSame, splitSourceClose, splitSameFileGate, splitSameFileM
 import { splitLiveBackSaving, splitLiveBackSoon, splitLiveCarry, splitLiveIme, splitLiveLook, splitLiveMarkdown, splitLiveRefused, splitLiveRefusedTyping, splitLiveReloadPress, splitLiveRepress, splitLiveSamePlace, splitLiveSameRow, splitLiveSlowSave, splitLiveTable, splitLiveTableFocus } from "./scenarios/split-view-live.mjs";
 import { webSplitEntries, webSplitShots, webTabsMouse, webTabsEntryShots, webTabsKept, webTabsKeys, webTabsStrip } from "./scenarios/web-split.mjs";
 import { tableFrameWidth } from "./scenarios/table-frame-width.mjs";
+import { tableFitsText, tableFitsTextResize } from "./scenarios/table-fits-text.mjs";
 import { docTabsRestore } from "./scenarios/doc-tabs-restore.mjs";
 import { quickOpen } from "./scenarios/quick-open.mjs";
 import { fileViewShell } from "./scenarios/file-view.mjs";
@@ -194,6 +196,7 @@ import { folderDataFormula, folderDataFormulaGrid, folderDataFormulaJsonl } from
 import { folderJsonAgain, folderJsonAgainBroken, folderJsonBig, folderJsonBroken, folderJsonConflict, folderJsonHeldKey, folderJsonHistory, folderJsonLarge, folderJsonLongLine, folderJsonLongLineByTree, folderJsonRaces, folderJsonTree } from "./scenarios/folder-json.mjs";
 import { folderDataConflict, folderDataConflictCard, folderDataHeld, folderDataMovedRows, folderDataOwnRows, folderDataEditCard, folderDataEditCell, folderDataEditIme, folderDataEditRows, folderDataTopbar } from "./scenarios/folder-data-edit.mjs";
 import { folderDirIcon, folderRenameInPlace } from "./scenarios/sidebar-rename.mjs";
+import { iconPickerSteady, iconPickerSteadyRow } from "./scenarios/icon-picker-steady.mjs";
 import { subpagesRenameMixed, subpagesTrashPair, subpagesUnconvertFolder } from "./scenarios/subpages-life.mjs";
 import { subpagesDrag, subpagesLifecycle, subpagesMarkdownSlash, subpagesNew, subpagesPageBlock, subpagesPicker, subpagesShots, subpagesTree } from "./scenarios/subpages.mjs";
 import { mentionFiles, wikiMenuCancel, wikiMenuGallery, wikiMenuIme, wikiMenuNew, wikiMenuPlain, wikiMenuTargets, wikiMenuVault } from "./scenarios/link-menu.mjs";
@@ -47307,6 +47310,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderEditEmptyPlace(t) { return folderEditEmptyPlace(t, { openHome, waitFor, workbenchPost }); },
   // Stage P3b: written outside, reviewed, kept, reverted, its versions, half written, renamed, the sidebar's dot (tests/browser/scenarios/folder-review.mjs).
   async folderReviewMarks(t) { return folderReviewMarks(t, { openHome, waitFor, workbenchPost }); },
+  async folderReviewBreaks(t) { return folderReviewBreaks(t, { openHome, waitFor, workbenchPost }); },
   async folderReviewRevert(t) { return folderReviewRevert(t, { openHome, waitFor, workbenchPost }); },
   async folderReviewHidden(t) { return folderReviewHidden(t, { openHome, waitFor, workbenchPost }); },
   async folderReviewOff(t) { return folderReviewOff(t, { openHome, waitFor, workbenchPost }); },
@@ -47445,9 +47449,15 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async notesAlignStack(t) { return notesAlignStack(t, mdNotesContext()); },
   async notesDoneCards(t) { return notesDoneCards(t, mdNotesContext()); },
   async notesDoneBlocks(t) { return notesDoneBlocks(t, mdNotesContext()); },
+  async notesDoneMeanwhile(t) { return notesDoneMeanwhile(t, mdNotesContext()); },
   async notesDoneWeb(t) { return notesDoneWeb(t, mdNotesContext()); },
   async notesDoneWebLines(t) { return notesDoneWebLines(t, mdNotesContext()); },
+  async notesDoneWebMeanwhile(t) { return notesDoneWebMeanwhile(t, mdNotesContext()); },
   async notesListCentre(t) { return notesListCentre(t, mdNotesContext()); },
+  // 标为已完成 on a note's card: none while it is first written, its check drawn as it is pressed (tests/browser/scenarios/notes-first.mjs).
+  async notesFirstWriting(t) { return notesFirstWriting(t, mdNotesContext()); },
+  async notesFirstWritingWeb(t) { return notesFirstWritingWeb(t, mdNotesContext()); },
+  async notesFirstWritingSource(t) { return notesFirstWritingSource(t, mdNotesContext()); },
   // A9: gallery open <file> --line, --heading, --block: the address followed lands there, gallery status says the page's selection by lines (tests/browser/scenarios/cli-open-line.mjs).
   async cliOpenLine(t) { return cliOpenLine(t, { openHome, waitFor, workbenchPost }); },
   async documentViewLinks(t) { return documentViewLinks(t, { openHome, waitFor, workbenchPost }); },
@@ -47508,6 +47518,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async docTabsWarm(t) { return docTabsWarm(t, { openHome, waitFor, workbenchPost }); },
   async keptPages(t) { return keptPages(t, { openHome, waitFor, workbenchPost }); },
   async keptPagesNot(t) { return keptPagesNot(t, { openHome, waitFor, workbenchPost }); },
+  async leftUnsavedNotice(t) { return leftUnsavedNotice(t, { openHome, waitFor, workbenchPost }); },
   async openedAhead(t) { return openedAhead(t, { openHome, waitFor, workbenchPost }); },
   async splitPanesBasic(t) { return splitPanesBasic(t, { openHome, waitFor, workbenchPost }); },
   async splitNarrowCollapse(t) { return splitNarrowCollapse(t, { openHome, waitFor, workbenchPost }); },
@@ -47578,6 +47589,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async treeDragOutLateEnd(t) { return treeDragOutLateEnd(t, { openHome, waitFor }); },
   // A table's frame as wide as its table where motion is reduced (tests/browser/scenarios/table-frame-width.mjs).
   async tableFrameWidth(t) { return tableFrameWidth(t, { openHome, waitFor, workbenchPost }); },
+  // A table the reader sized to stand in the text stands in it whatever narrows the text (tests/browser/scenarios/table-fits-text.mjs).
+  async tableFitsText(t) { return tableFitsText(t, { filledStarter }); },
+  async tableFitsTextResize(t) { return tableFitsTextResize(t, { filledStarter, checkOverlays, openBlockMenu, clickRow }); },
   // TB8: a window's tabs kept and opened again, files opened from the system as tabs (tests/browser/scenarios/doc-tabs-restore.mjs).
   async docTabsRestore(t) { return docTabsRestore(t, { openHome, frameReady }); },
   async quickOpen(t) { return quickOpen(t, { openHome, waitFor, workbenchPost }); },
@@ -47807,6 +47821,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // The sidebar's in-place rename of a local folder's rows (F2 on a row, the words not moved; a double click renames nothing) and its folder icons (tests/browser/scenarios/sidebar-rename.mjs).
   async folderRenameInPlace(t) { return folderRenameInPlace(t, { openHome, waitFor, workbenchPost }); },
   async folderDirIcon(t) { return folderDirIcon(t, { openHome, waitFor, workbenchPost }); },
+  // The icon picker opening and closing with nothing flashing, on a page and from a sidebar row (tests/browser/scenarios/icon-picker-steady.mjs).
+  async iconPickerSteady(t) { return iconPickerSteady(t); },
+  async iconPickerSteadyRow(t) { return iconPickerSteadyRow(t, { openHome, waitFor, workbenchPost }); },
   // A page renamed in the sidebar with its subpages' folder; a mixed folder asked about first (tests/browser/scenarios/subpages-life.mjs).
   async subpagesRenameMixed(t) { return subpagesRenameMixed(t, { openHome, waitFor, workbenchPost }); },
   async subpagesTrashPair(t) { return subpagesTrashPair(t, { openHome, waitFor, workbenchPost }); },
@@ -67230,6 +67247,29 @@ ${rows.map(([task, status]) => `          <tr><td>${task}</td><td>${status}</td>
     await t.sleep(1000);
     const typed = (await log()).filter(([at]) => at >= typedAt - 5);
     t.check(typed.length === 0 && (await badge(t)) === SAVED, "typed and left to save by itself: the top bar's words never changed either", JSON.stringify({ typed, now: await badge(t) }));
+
+    // The "/" menu on a new line, read for longer than that: nothing is sent while it stands, and nothing of the reader's waits, only the "/". With a word of theirs
+    // that was not saved yet as it opened, 待保存 is the truth, and the menu closed lets it be saved.
+    const menu = () => frame.evaluate(() => Boolean(document.querySelector(".ge-pop [data-active]")));
+    await t.press("End");
+    await t.press("Enter");
+    t.check(await saved(), "a new line: saved");
+    await t.sleep(600);
+    const menuFrom = await clock();
+    await t.type("/");
+    t.check(await waitFor(t, menu, 4000), "\"/\" on it: the menu stands");
+    await t.sleep(4000);
+    const read = (await log()).filter(([at]) => at >= menuFrom - 5);
+    t.check((await menu()) && read.length === 0 && (await badge(t)) === SAVED, "the menu read for four seconds: the top bar's words never changed", JSON.stringify({ read, now: await badge(t) }));
+    await t.press("Escape");
+    await t.press("Backspace");
+    t.check(await saved(), "closed, the \"/\" taken out: saved");
+    await t.type("字 /");
+    t.check(await waitFor(t, menu, 4000), "a letter and \"/\" at once: the menu stands");
+    t.check(await waitFor(t, async () => (await badge(t)) === "待保存", 5000), "a letter waits behind the menu: the top bar says so", String(await badge(t)));
+    await t.press("Escape");
+    t.check(await saved(), "the menu closed: the letter is saved");
+    t.check(await waitFor(t, async () => (await badge(t)) === SAVED, 4000), "and the top bar says 已保存 again", String(await badge(t)));
 
     // A slow one: the answer to its commit held back.
     await frame.evaluate(() => {

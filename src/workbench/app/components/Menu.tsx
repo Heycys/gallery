@@ -41,6 +41,11 @@ export type MenuEntry =
       alternate?: { icon: IconName; label: string; tip?: string; onSelect: () => void };
       onSelect?: () => void;
       /**
+       * 点下去先在这一行上画一下、画完菜单才关（批注列表的「标为已完成」：图标里的勾画上，和批注卡片上的按钮一样）：给它这一行的元素，
+       * 还要画多少毫秒；onSelect 不等它，照样在点下去的那一刻执行
+       */
+      onPress?: (row: HTMLElement) => number;
+      /**
        * 打开一篇文档的一行（「N 个引用」的来源列表，0.5.2 双链）：给了它，这一行点下去叫它、不叫 onSelect，带着按的键（OpenHow）：
        * Ctrl/⌘+点击、中键、Mod+Enter 开新标签，Alt+点击、Alt+Enter 在右侧，和侧栏的行一样（state/tabOpen.ts clickIntent）。
        * 单独一个字段，不给 onSelect 加参数：别的菜单的 onSelect 有直接放函数的（copyAnnotations、openRow），它们收到这个对象会当成自己的参数
@@ -305,6 +310,8 @@ export function MenuList({ entries, onDone, scrolled = 0, first = false }: { ent
   const opened = useRef<string | null>(null);
   // 子菜单是不是用键盘打开的（→、回车）：是的话焦点进它里面自己收键盘的控件（Submenu）
   const byKeyboard = useRef(false);
+  // 点了的一行正在画（entry.onPress）：画完就关，这期间再点什么都不算
+  const pressing = useRef(false);
   const showSub = (index: number | null, keyboard = false) => {
     const id = index === null ? null : ids[index] ?? null;
     opened.current = id;
@@ -471,8 +478,14 @@ export function MenuList({ entries, onDone, scrolled = 0, first = false }: { ent
     ) : entry.kind === undefined || entry.kind === 'item' ? (
       <MenuItem key={ids[i]} entry={entry} open={sub === i} {...rowProps(i)} {...middle(i, entry)} onMore={() => openSub(i)}
         onClick={e => {
-          if (entry.disabled) return;
-          if (entry.onOpen) openRow(i, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, middle: false });
+          if (entry.disabled || pressing.current) return;
+          if (entry.onPress) {
+            const row = e.currentTarget as HTMLElement;
+            pressing.current = true;
+            const ms = entry.onPress(row);
+            entry.onSelect?.();
+            window.setTimeout(() => { pressing.current = false; if (row.isConnected && !entry.stay) onDone(); }, ms);
+          } else if (entry.onOpen) openRow(i, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, middle: false });
           else if (entry.submenu && !entry.more) {
             openSub(i);
             // Clicking a search submenu allows typing. Hover alone keeps the parent focused.

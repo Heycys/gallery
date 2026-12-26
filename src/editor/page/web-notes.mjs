@@ -3,7 +3,8 @@ import { t } from "../../shared/i18n/index.mjs";
 import { statusOf } from "../../shared/note-status.mjs";
 import { WEB_NOTE_LIMITS, cleanAreaMessage, cleanBubble, cleanCandidates, cleanHit, cleanPick, cleanPlaces, cleanSelect, cleanWebAnchor, createRate, sourceState, webNoteId } from "../../shared/web-notes.mjs";
 import { documentKey } from "../../shared/workspace-address.mjs";
-import { STYLE as CARD_STYLE, FADE, cardNode, coverOf, fadeGoing, fitField, sayStand } from "./annotate/card.mjs";
+import { STYLE as CARD_STYLE, cardNode, coverOf, fitField, sayStand } from "./annotate/card.mjs";
+import { fadeGoing, goesIn, tickOff } from "./note-going.mjs";
 import { keep as keepJson, local, stored } from "./storage.mjs";
 import { addStyle, element, still, textButton } from "./ui.mjs";
 
@@ -64,8 +65,8 @@ import { addStyle, element, still, textButton } from "./ui.mjs";
 //     pick) puts the note there. One whose words were edited (moved) is drawn where they are now, its card saying so (就是这里).
 //     One lost, ambiguous or moved can be put on others the reader selects or picks anew (重新指定位置: 批注 goes on for it).
 //     Moving it changes its anchor alone (the server's repoint): its text, status and created stay.
-//   - Where each stands (W6, ../../shared/note-status.mjs; the server keeps it): an open one's card has 标为已完成 (a check beside
-//     its delete: resolved, the reader's own word); one an Agent said it acted on (gallery notes done) is resolved at once (已完成:
+//   - Where each stands (W6, ../../shared/note-status.mjs; the server keeps it): an open one's card has 标为已完成 (an empty square beside
+//     its delete, none while it is first written: resolved, the reader's own word); one an Agent said it acted on (gallery notes done) is resolved at once (已完成:
 //     since 2026-12-16 no 待你确认 between, the owner's word), drawn nowhere but while the workbench's list opens its card, with
 //     恢复为未处理. The workbench's list asks the same (resolve, reopen), and copies one (copyOne).
 //   - A note of an element or an area keeps the element (an element note's anchor: ../../shared/web-notes.mjs cleanElement), told
@@ -92,7 +93,7 @@ const STYLE = `
     font: 14px/22px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif; }
   .web-note-float > * { position: absolute; left: 0; top: 0; pointer-events: auto; }
   .web-note-float .ge-note-card { position: absolute; }
-  .web-note-float .ge-note-delete svg { display: block; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+  .web-note-float :is(.ge-note-delete, .ge-note-tick) svg { display: block; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
   /* A note the page no longer has: what it was on, above its field. */
   .web-note-lost { margin: 0 28px 6px 0; color: var(--ge-tx2); font-size: 12px; line-height: 18px; }
   .web-note-lost-head { font-weight: 600; }
@@ -100,8 +101,8 @@ const STYLE = `
   /* Where its words are, when not simply there (W2): lost, edited, at several places, or being put on others. */
   .web-note-where { display: flex; flex-direction: column; gap: 4px; margin: 0 28px 6px 0; }
   /* Nothing to say (found where it was): none of it, its 6px either, the field the card's first line as on a document's card, beside
-     its delete and its check (until the 2026-12-17 visual check it stood 6px lower, and its check never went under the delete:
-     card.mjs placeTick). Saying something while 标为已完成 stands: clear of the check too. */
+     its delete and its 标为已完成 (until the 2026-12-17 visual check it stood 6px lower, and that never went under the delete:
+     card.mjs placeTick). Saying something while 标为已完成 stands: clear of it too. */
   .web-note-where[hidden] { display: none; }
   .web-note-float .ge-note-card[data-tick] .web-note-where { margin-right: 54px; }
   .web-note-where .web-note-lost { margin: 0; }
@@ -119,8 +120,8 @@ const STYLE = `
   .web-note-state[data-failed] { color: light-dark(#b25b00, #f0a868); }
   .web-note-state-text { flex: 1; min-width: 0; }
   .web-note-state .ge-btn { flex: none; margin-right: -6px; }
-  /* Where it stands (W6): the card's own (annotate/card.mjs sayStand, a document's card the same since 2026-12-17): 标为已完成, a
-     check left of the delete, while it is open; 已完成 and 恢复为未处理 once resolved. Its words grey then. */
+  /* Where it stands (W6): the card's own (annotate/card.mjs sayStand, a document's card the same since 2026-12-17): 标为已完成, an
+     empty square left of the delete, while it is open; 已完成 and 恢复为未处理 once resolved. Its words grey then. */
   .web-note-float .ge-note-card[data-status="resolved"] textarea { color: var(--ge-tx2); }
 `;
 
@@ -159,6 +160,7 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
   let spots = new Map(); // id -> the places it could be at, or is at edited: [{ at, rects, prefix, suffix, quote, hint }] (W2)
   let view = { w: 0, h: 0 };
   let selection = null; // { anchor, rects, view, picked? }: what a card is opened on next (批注's words or pick)
+  let behind = false; // the notes changed while a card was being written: read once it is put away (heardVersion)
   let card = null; // { id, fresh, anchor, node, field, erase, saved, focus, lost, closing, failed, restored, tried, erased, where, said, pick, repointing, picked, made, hovering, by }
   const erased = new Map(); // id -> the server's item or null: deleted here, its delete not answered yet (never drawn again)
   let restoredAll = false; // every draft kept from before put back (or none)
@@ -329,6 +331,7 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
   function take(answer) {
     if (!answer?.ok || !Array.isArray(answer.items)) return false;
     for (const item of answer.items) if (erased.has(item.id)) erased.set(item.id, item);
+    const wasOpen = Boolean(card && !card.fresh && !card.going && !card.late) && statusOf(items.get(card.id)) === "open";
     items = new Map(answer.items.filter((item) => !erased.has(item.id)).map((item) => [item.id, item]));
     version = answer.version ?? null;
     counted = true;
@@ -338,9 +341,15 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
       session()?.annotationsRemoved(gone.items);
     }
     if (card && !card.fresh && !items.has(card.id) && !writing()) closeCard({ keep: false });
-    // If the agent resolves a note while the pointer is on its bubble, remove the hover card with it.
-    if (card?.hovering && !writing() && statusOf(items.get(card.id)) === "resolved") closeCard();
-    if (card && !card.fresh && !card.going) standOf(card); // (one fading out says nothing new meanwhile: resolveHere)
+    // Resolved by someone else while its card is open (an Agent's done, another page's 标为已完成): the card never grows into 已完成
+    // where it stands. Only looked at, it goes as from its own check; being written, it stays as it was till it closes (`late`).
+    const done = Boolean(card && !card.fresh) && statusOf(items.get(card.id)) === "resolved";
+    if (card?.late && !done) card.late = false; // open again (its words rewritten, reopened)
+    if (wasOpen && done) {
+      if (writing()) card.late = true;
+      else resolveHere(card, async () => ({ ok: true }));
+    }
+    if (card && !card.fresh && !card.going && !card.late) standOf(card); // (one fading out says nothing new meanwhile: resolveHere)
     find();
     changed();
     draw();
@@ -492,7 +501,7 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
   function hoverAway() {
     clearTimeout(hoverTimer);
     hoverTimer = setTimeout(() => {
-      if (card?.hovering && !overCard && !focused() && !writing()) closeCard();
+      if (card?.hovering && !card.going && !overCard && !focused() && !writing()) closeCard(); // (one going stays till it has gone: resolveHere)
     }, 250);
   }
 
@@ -545,8 +554,8 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
     placeCard(frame.getBoundingClientRect());
   }
   function sendMarks() {
-    // A quick server reply must not remove the bubble before its card has finished fading.
-    const going = card?.going ? card.id : null;
+    // A quick server reply must not remove the bubble before its card has finished fading (nor one resolved while it is written).
+    const going = card?.going || card?.late ? card.id : null;
     const numbers = new Map(rows().filter((row) => !row.done || row.id === going).map((row, index) => [row.id, index + 1]));
     const list = [];
     for (const [key, id] of keys) {
@@ -556,7 +565,7 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
       const resolved = id !== going && statusOf(item) === "resolved";
       // A resolved one (已完成): nothing of it but while its card is open (the workbench's list's row), no bubble even then.
       if (resolved && !hot) continue;
-      list.push([key, resolved ? 0 : numbers.get(id) ?? 0, (hot ? 1 : 0) | (resolved ? 2 : 0) | (hot && card.going ? 4 : 0)]);
+      list.push([key, resolved ? 0 : numbers.get(id) ?? 0, (hot ? 1 : 0) | (resolved ? 2 : 0) | (hot && card.fading ? 4 : 0)]);
     }
     const spotKey = card && !card.fresh && places.get(card.id)?.state === "ambiguous" ? keyOf(card.id) : null;
     const message = { type: "marks", gen, list, spot: spotKey ? [spotKey, card.pick ?? -1] : null };
@@ -620,7 +629,7 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
   }
 
   function makeCard(id, { fresh, anchor = null, rects = null, focus, text = null }) {
-    // Where it stands (W6): the card's 标为已完成 (a check beside its delete) while it is open, which fades it out (resolveHere);
+    // Where it stands (W6): the card's 标为已完成 (beside its delete) while it is open, which draws its check and fades it out (resolveHere);
     // under the field 已完成 and 恢复为未处理 once resolved (standOf: the card's sayStand), as the workbench's list opens it.
     const made = cardNode({ resolve: () => void resolveHere(next) });
     const item = items.get(id);
@@ -639,7 +648,7 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
     face.insertBefore(state, made.tick);
     const words = anchor ?? (item ? { kind: "web", quote: item.anchor.quote, prefix: item.anchor.prefix, suffix: item.anchor.suffix } : null);
     // `waiting`: a draft put back, its words found only as the frame says next (no panel of where it is till then: W1, W2).
-    const next = { id, fresh, anchor: words, rects, node: made.node, field: made.field, erase: made.erase, saved: made.field.value, state, closing: false, failed: null, restored: false, tried: false, erased: false, where, said: null, pick: null, repointing: false, waiting: typeof text === "string", tick: made.tick, stand: made.stand, stood: null };
+    const next = { id, fresh, anchor: words, rects, node: made.node, field: made.field, erase: made.erase, saved: made.field.value, state, closing: false, failed: null, restored: false, tried: false, erased: false, first: fresh && focus, where, said: null, pick: null, repointing: false, waiting: typeof text === "string", tick: made.tick, stand: made.stand, stood: null };
     if (typeof text === "string") made.field.value = text; // a draft's words, put back
     retry.addEventListener("pointerdown", (event) => event.preventDefault()); // the keys stay in the field
     // A card a bubble's hover opened (hovering) stays while the pointer is over it, goes a moment after it leaves; a press in it
@@ -673,13 +682,17 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
         tell({ type: "level", step: event.key === "ArrowUp" ? 1 : -1 });
       }
     });
-    // The keys gone: into the frame (the reader's press there, or the page's taking them: keysLeft), the card stays; the host's
+    // The keys gone: into the frame (the reader's press there, or the page's taking them: keysLeft), the card stays (a new note's written
+    // for the first time till then: 标为已完成 on it from here on, standOf); the host's
     // window left (the workbench, another window), the field still its focus, the card stays and its words are kept now; else
     // (the field's focus elsewhere in this page) put away, its words kept, its note never deleted (an emptied one stays as kept).
     made.field.addEventListener("blur", () => setTimeout(() => {
       if (card !== next || focused() || next.closing) return; // put away by the reader, its words on their way: never the page's taking
       if (document.activeElement === frame) {
-        keysLeft(next);
+        if (!keysLeft(next) && next.first) {
+          next.first = false;
+          standOf(next);
+        }
         return;
       }
       if (document.activeElement === next.field) {
@@ -786,8 +799,9 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
   // ---------- where a note stands (W6) ----------
   /**
    * The open card's part saying where its note stands (the card's sayStand, a document's the same), made again only when that
-   * changed: open, 标为已完成 beside the delete and the word it was sent back with (one of before 2026-12-16); resolved (已完成),
-   * the word and 恢复为未处理.
+   * changed: open, 标为已完成 beside the delete (none while a new note is written for the first time, `first`: until the keys leave
+   * its card, saved meanwhile or not) and the word it was sent back with (one of before 2026-12-16); resolved (已完成), the word
+   * and 恢复为未处理.
    */
   function standOf(at) {
     if (!at) return;
@@ -795,33 +809,40 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
     const status = item ? statusOf(item) : null;
     if (status) at.node.dataset.status = status;
     else delete at.node.dataset.status;
-    if (!sayStand(at, { status, again: item?.again ?? "", resolvedAt: item?.resolvedAt ?? "", reopen: () => void move(at, "reopen") })) return;
+    if (!sayStand(at, { status: at.first ? null : status, again: item?.again ?? "", resolvedAt: item?.resolvedAt ?? "", reopen: () => void move(at, "reopen") })) return;
     fitField(at.node, at.field);
     draw();
   }
   /** Where `at`'s note stands moved by the reader (W6): resolve (标为已完成) or reopen (恢复为未处理). */
   async function move(at, how, again = "") {
     const done = await changeStatus(at.id, how, again);
-    if (card === at && !at.going) standOf(at); // one fading out says nothing new meanwhile (resolveHere)
+    if (card === at && !at.going && !at.late) standOf(at); // one fading out says nothing new meanwhile (resolveHere)
     return done;
   }
   /**
    * 标为已完成 on its card (the user's 2026-12-17: “点击已完成就直接淡出消失就好，不需要有一个什么已完成的状态显示然后光标移走才消失”):
-   * the card, its marker and its marks fade out together over FADE (a document's the same: annotate/index.mjs resolveHere) while
+   * its check drawn (tickOff), the card, its marker and its marks fade out together (a document's the same: annotate/index.mjs resolveHere) while
    * the server is asked (move: what is typed saved first); then it is put away, drawn no more but as the workbench's list opens it.
-   * The server saying no (said by changeStatus): all of it back as it was. Returns what move() returns.
+   * The server saying no (said by changeStatus): all of it back as it was. Returns what move() returns. `ask`: what the server is
+   * asked meanwhile, nothing for one it said resolved already (take).
    */
-  function resolveHere(at) {
+  function resolveHere(at, ask = () => move(at, "resolve")) {
     if (at.going) return at.going;
     let faded = false;
     let answer = null;
+    const tick = tickOff(at);
     at.node.setAttribute("data-going", "");
-    const back = fadeGoing([at.node]); // its marks and bubble fade in the page (marks: going)
+    const unfade = fadeGoing([at.node], { after: tick.after }); // its marks and bubble fade in the page (marks: going)
+    const back = () => {
+      tick.back();
+      unfade();
+    };
     const settle = () => {
       if (!faded || answer === null) return;
       at.node.removeAttribute("data-going");
       const run = at.going;
       at.going = null;
+      at.fading = false;
       if (answer && card === at) putAway(at);
       // Its marker drawn no more first, its fade let go of after (never a frame of it whole); one the server kept stands again at once.
       if (answer) requestAnimationFrame(() => requestAnimationFrame(back));
@@ -833,13 +854,17 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
     setTimeout(() => {
       faded = true;
       settle();
-    }, still() ? 0 : FADE);
-    at.going = move(at, "resolve").then((done) => {
+    }, goesIn(tick.after));
+    at.going = ask().then((done) => {
       answer = done.ok;
       settle();
       return done;
     });
-    draw(); // its marks fade (data-going)
+    setTimeout(() => {
+      if (!at.going) return;
+      at.fading = true;
+      draw(); // its marks fade with it, its check drawn first
+    }, tick.after);
     return at.going;
   }
   /** The server's resolve or reopen of note `id`, what is typed saved first (a rewritten suggestion is open: then this). */
@@ -1092,6 +1117,10 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
     at.node.remove();
     draw();
     if (at.restored || !restoredAll) restoreDrafts();
+    if (behind && !card) {
+      behind = false;
+      void read();
+    }
   }
 
   // ---------- the workbench's ----------
@@ -1276,7 +1305,9 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
     action: (message = {}) => (Object.hasOwn(ACTIONS, message.action) ? ACTIONS[message.action](message.note ?? message.id, message) : { ok: false, reason: "action" }),
     /** The stream's notes <version>: read again where it is not the one held. */
     heardVersion(next) {
-      if (next !== version && !writing()) void read();
+      if (next === version) return;
+      if (writing()) behind = true;
+      else void read();
     },
     flush,
     /** 批注 on or off (W5: the top bar's tool), its state answered. */

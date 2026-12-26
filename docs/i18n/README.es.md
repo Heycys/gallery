@@ -137,6 +137,6 @@ Para volver atrás no necesitas Git. Una vez que has abierto un archivo en Galle
 
 ### Más
 
-- [Manual de usuario](../manual.zh-CN.md) (por ahora, en chino; `gallery help` muestra todos los comandos) · [Documentación para mantenedores](../internals.md) (en inglés) · [Informar de un problema](https://github.com/Heycys/gallery/issues) · [Contribuir](../../.github/CONTRIBUTING.md) (en inglés)
+- [Manual de usuario](../manual.md) (en inglés; `gallery help` muestra todos los comandos) · [Documentación para mantenedores](../internals.md) (en inglés) · [Informar de un problema](https://github.com/Heycys/gallery/issues) · [Contribuir](../../.github/CONTRIBUTING.md) (en inglés)
 - **Para agentes.** Si eres un agente y estás leyendo esto, instala Gallery con los comandos de [Inicio rápido](#inicio-rápido), luego lee [`SKILL.md`](../../skills/gallery/SKILL.md) y síguelo.
 - **Licencia.** [MIT](../../LICENSE). Las obras de otros autores que contiene el repositorio figuran con sus licencias en [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) (en inglés).

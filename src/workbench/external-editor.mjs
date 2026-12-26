@@ -97,7 +97,7 @@ const extensionOfName = (name) => {
 // their arguments (what they hand it to is the system's to say, or a flag's); a "system" format's file is the system's own program's anyway.
 const LAUNCHERS = new Set(["explorer", "rundll32", "pcalua", "start", "cygstart", "wslview", "open", "xdg-open", "gio", "gvfs-open", "kde-open", "kde-open5", "kioclient", "kioclient5", "gnome-open", "exo-open", "mimeopen", "mimeo", "handlr", "run-mailcap", "see", "dex"]);
 const WEB_PAGE = /\.html?$/i;
-// A line of external-editor.json, as the refusal of a configured format's file with none shows it (docs/manual.zh-CN.md's 外部编辑器).
+// A line of external-editor.json, as the refusal of a configured format's file with none shows it (docs/manual-reference.zh-CN.md's 外部编辑器).
 const EXAMPLES = Object.freeze({
   win32: '{ "command": "C:\\\\Program Files\\\\Microsoft VS Code\\\\Code.exe" }',
   darwin: '{ "command": "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" }',

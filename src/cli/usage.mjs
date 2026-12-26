@@ -821,7 +821,7 @@ Writes the Gallery skill that matches this gallery command (what an Agent reads 
 with it: SKILL.md, references/, sdk/) where the Agent reads skills:
   Claude Code   ~/.claude/skills/gallery (CLAUDE_CONFIG_DIR/skills/gallery when that is set)
   Codex         ~/.codex/skills/gallery (CODEX_HOME/skills/gallery when that is set)
-for each of them whose folder is there (neither: Claude Code's), or the one --agent names. --project
+for each of them whose folder is there and the one that runs this command (none: Claude Code's), or the one --agent names. --project
 writes it into this folder's .claude/skills/gallery (.codex/skills/gallery for Codex) instead, for
 this project alone; --dir <path> writes it into <path> itself, the skill's own folder, for any other agent.
 A Gallery skill there is replaced (nothing done when it holds the same files; a folder that held files of your own is kept whole in
@@ -829,7 +829,8 @@ Gallery's data folder, old-skills/, and named). An older Gallery's
 skill (the whole tools: package.json and src/, or reports/, its SKILL.md named gallery or
 html-report-studio), there or anywhere in that skills folder, is moved whole into
 Gallery's data folder, old-skills/old-skill-<date>/ (never deleted), its documents with it (an old layout:
-gallery migrate <its reports/> makes them Gallery documents, said), so that the Agent sees one Gallery skill. Says what it did and where; then open a new Agent session.
+gallery migrate <its reports/> makes them Gallery documents, said), so that the Agent sees one Gallery skill. Says what it did and where, and last the SKILL.md for the
+Agent that ran it to read now; a new Agent session loads the skill by itself.
 Exits 1, changing nothing, when a target holds something else or an older skill's preview server
 still runs (stop it first); 1 too when an older skill cannot be moved (it stays where it is).`,
 };

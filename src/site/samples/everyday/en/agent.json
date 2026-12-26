@@ -1,0 +1,71 @@
+{
+  "open": "Progress report.html",
+  "outline": true,
+  "formats": [{ "id": "f-typescript", "name": "TypeScript", "extensions": [".ts"] }],
+  "recent": ["math", "code", "table"],
+  "tables": {
+    "Canary data.csv": {
+      "columns": {
+        "Repo": { "type": "text", "width": 120 },
+        "Version": { "type": "text", "width": 92 },
+        "Status": { "type": "select", "width": 132, "options": [{ "name": "On target", "color": "green" }, { "name": "Watching", "color": "yellow" }, { "name": "Below target", "color": "red" }] },
+        "Tasks": { "type": "number", "width": 116 },
+        "First pass": { "type": "number", "width": 128 },
+        "Minutes": { "type": "number", "width": 136 },
+        "Cost ($)": { "type": "number", "width": 136 }
+      },
+      "sums": ["Tasks", "First pass"]
+    }
+  },
+  "acts": {
+    "agent": {
+      "file": "Progress report.html",
+      "edits": [
+        { "beat": "lead", "edit": [{ "find": "is TBD.</p>", "to": "is 78.4%.</p>" }] },
+        { "beat": "diagram", "edit": [{ "find": "<p>Review</p><p>weekly</p>", "to": "<p>Sign-off</p><p>payments</p>" }] }
+      ],
+      "gone": "That document isn’t in the folder any more. It may be in the trash.",
+      "already": "That is in the document already.",
+      "asks": [
+        {
+          "id": "rounds",
+          "words": "Show the retry limit",
+          "says": "It is in the diagram now: a failed test is retried, three rounds at most.",
+          "edit": [
+            {
+              "find": "<p>retry on failure</p>",
+              "to": "<p>retry on failure, max 3</p>"
+            }
+          ]
+        },
+        {
+          "id": "results",
+          "words": "Fill in the table",
+          "says": "Done. The chart is drawn from the table, so its last bar is there too.",
+          "edit": [
+            {
+              "find": "<strong>740</strong>",
+              "to": "<strong>1,240</strong>"
+            },
+            {
+              "find": "<td>Asks before risky changes</td><td>TBD</td><td>TBD</td><td>TBD</td>",
+              "to": "<td>Asks before risky changes</td><td>78.4%</td><td>3.2 min</td><td>$0.18</td>"
+            }
+          ]
+        }
+      ]
+    },
+    "write": {
+      "file": "Meeting notes.md",
+      "after": "To do",
+      "type": "Next week: 12 repos. Who does what:",
+      "row": "Table"
+    },
+    "formats": {
+      "files": ["export-csv.ts", "Task log.jsonl", "Canary data.csv"],
+      "sort": "Minutes",
+      "cell": { "row": ["payments", "v1.2+"], "column": "Status" }
+    },
+    "more": { "file": "Beijing trip.html", "beside": "Trip budget.xlsx", "on": "Book the Forbidden City for day 1" }
+  }
+}

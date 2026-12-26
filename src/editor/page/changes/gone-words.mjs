@@ -1,4 +1,5 @@
 import { isPad } from "../pads.mjs";
+import { breaksBefore } from "../word-diff.mjs";
 
 // The words an Agent took out of a text block, shown where they were (docs/editor.md "Agent's
 // changes"): an empty inline span of the editor's own in the block's text (`span.ge-diff-del`,
@@ -17,14 +18,17 @@ const ATTRIBUTE = "data-ge-gone-words";
  * A mark of `words` taken out (not on the page yet). `before`, `after`: the characters of the text on
  * either side of where it goes. A space at either end of the words is drawn apart from them, neither
  * struck nor filled (data-ge-gone-lead, -tail), and only where the text beside has none: "words
- * [that were removed] stay", never a struck space.
+ * [that were removed] stay", never a struck space. `instead`: words added in their stead end right there. Against those, and
+ * after a space drawn apart, a line may break (data-ge-gone-break: a zero-width space the ::before draws with the words, so
+ * nowhere but on the page; word-diff.mjs breaksBefore), each run whole on its line where a narrow cell has no room for both.
  */
-export function goneMark(words, doc = document, { before, after } = {}) {
+export function goneMark(words, doc = document, { before, after, instead = false } = {}) {
   const span = doc.createElement("span");
   span.className = "ge-diff-del";
   const bare = words.trim();
   span.setAttribute(ATTRIBUTE, bare || words);
   if (bare && /^\s/.test(words) && before !== undefined && !/\s/.test(before)) span.setAttribute("data-ge-gone-lead", "");
+  if ((instead || span.hasAttribute("data-ge-gone-lead")) && breaksBefore(before, bare)) span.setAttribute("data-ge-gone-break", "");
   if (bare && /\s$/.test(words) && after !== undefined && !/\s/.test(after)) span.setAttribute("data-ge-gone-tail", "");
   span.setAttribute("contenteditable", "false");
   span.setAttribute("aria-hidden", "true");

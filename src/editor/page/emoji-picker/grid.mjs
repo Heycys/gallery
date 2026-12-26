@@ -1,16 +1,34 @@
-/* The focus the 表情符号 and 图标 tabs' grids share, and their tips.
+/* What the 表情符号 and 图标 tabs' grids share: how their groups are put on the page, the focus and the tips.
+ *   A grid drawn again (what it was waiting for has come, another filter) keeps each group that reads as it did, its
+ *   element with it (drawSections): a cell made anew is a new picture, empty for a frame, and a whole list of them made
+ *   anew under the reader is a flash.
  *   The pointer and the arrow keys move one focus (a gray fill). The arrows do not wrap; up and down keep the column (on a
  *   shorter row, its last cell). Moved by the keys, the focused cell is a deeper gray, scrolled into view below a group's
  *   title stuck at the list's top, and its name shows below it; resting the pointer on a cell 150ms shows its name below it.
  *   Pictures load as they scroll near: a cell's img[data-src] / img[data-svg] gets its src then (shared/emoji/emoji.mjs
  *   lazySrc; there are over a thousand, too many to load at once).
  * A cell is .ge-picker-cell[data-r][data-c]; its tip is its data-tip, else its aria-label; a cell with neither shows none.
- * createGridFocus({ scroller, grid, rows }) → { reset(focusFirst), move(key), focused(), observeImages(), destroy() };
+ * createGridFocus({ scroller, grid, rows }) → { reset(focusFirst), refresh(), move(key), focused(), observeImages(), destroy() };
+ *   refresh() puts the focus back on its cell once the grid was drawn again under it.
  *   rows() gives the number of cells in each row. reset(false) focuses no cell (no result: the arrows start again at the
  *   first one).
  */
 import { showTooltip, hideTooltip, isKeyboardMode } from './support.mjs';
 import { lazySrc } from '../../../shared/emoji/emoji.mjs';
+
+/** `grid` made to hold `htmls`, one element's markup each: `drawn` is what this returned the last time ([] at first). */
+export function drawSections(grid, drawn, htmls) {
+  const next = htmls.map((html, at) => {
+    if (drawn[at]?.html === html) return drawn[at];
+    const holder = document.createElement('div');
+    holder.innerHTML = html;
+    const el = holder.firstElementChild;
+    if (drawn[at]) drawn[at].el.replaceWith(el); else grid.append(el);
+    return { html, el };
+  });
+  for (const { el } of drawn.slice(htmls.length)) el.remove();
+  return next;
+}
 
 export function createGridFocus({ scroller, grid, rows }) {
   let focus = null, tipTimer = 0;
@@ -72,6 +90,7 @@ export function createGridFocus({ scroller, grid, rows }) {
 
   return {
     reset(focusFirst = true) { set(focusFirst && rows().length ? { r: 0, c: 0 } : null, false); },
+    refresh() { const cell = cellAt(focus); if (!cell) set(null, false); else if (!cell.classList.contains('focused')) set(focus, false); },
     move,
     focused: () => cellAt(focus),
     observeImages() { io.disconnect(); for (const img of grid.querySelectorAll('img[data-src], img[data-svg]')) io.observe(img); },

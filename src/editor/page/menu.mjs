@@ -156,6 +156,7 @@ export const ICONS = {
   wideDatabase: svg('<rect x="2.75" y="6.25" width="14.5" height="7.5" rx="1.5"/><path d="M2.75 8.75h14.5M6.75 8.75v5M9.25 11.25h4.5M6.25 2.75v2M13.75 2.75v2M6.25 15.25v2M13.75 15.25v2"/>'),
   swap: svg('<path d="M4.25 7.25h11.5M12.75 4.25l3 3-3 3"/><path d="M15.75 12.75H4.25M7.25 9.75l-3 3 3 3"/>'), // 替换: two arrows, one each way
   check: svg(UI_ICONS.check.body, 16),
+  markDone: svg(UI_ICONS.markDone.body), // 标为已完成 (shared/mark-done.mjs draws its check)
   frame: svg('<rect x="3.25" y="4.25" width="13.5" height="11.5" rx="3"/><path d="M6.25 7.75h3"/>'),
   rename: svg(UI_ICONS.rename.body),
   chevron: svg(UI_ICONS.chevron.body, 16), // the workbench's menus' › (components/icons.ts), drawn alike

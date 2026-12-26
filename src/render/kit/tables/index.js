@@ -1,8 +1,9 @@
+import { TABLE_SIZING } from "../../../shared/table-slots.mjs";
 import { allocateColumnWidths } from "./auto-column-widths.ts";
 import { elementFor, inferColumnSemantics, joinCodeRuns, splitCodeRuns, wrapperOf } from "./cells.js";
 import { WIDE, clearAcross } from "./across.js";
 import { markEdges } from "./edges.js";
-import { applyLayoutDefaults, fontsChange, forgetMeasures, idleLayout, layoutObservers, layouts, pendingLayouts, putOff, queueLayout, refreshLayout } from "./layout.js";
+import { applyLayoutDefaults, fontsChange, forgetMeasures, idleLayout, layoutObservers, layouts, pendingLayouts, putOff, queueLayout, refreshLayout, sizingOf } from "./layout.js";
 import { controllers, heldOrder, makeSortable } from "./sort.js";
 
 // The kit's tables (/kit/tables.js, an esbuild bundle of this folder; docs/render.md, "Table layout
@@ -47,6 +48,8 @@ global.DocTables = Object.freeze({
     return (layouts.get(table) || []).map(column => ({...column}));
   },
 });
+// The page editor's question, no part of the API: how widths the reader gives a table's columns are shown (layout.js sizingOf).
+document.addEventListener(TABLE_SIZING, (event) => { event.detail.sizing = sizingOf(event.target); });
 global.ReportTables = global.DocTables; // its old name (before 2026-10-26), for a script no tool rewrote (shared/old-names.mjs)
 
 // The kit's runtime (DocKit) keeps every table once the page has loaded, and those added later:

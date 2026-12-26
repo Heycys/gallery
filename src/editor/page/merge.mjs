@@ -4,7 +4,7 @@
 
 // Longest common subsequence of two lists of strings, as index pairs. Shared ends are matched
 // first, so the table only covers the part that changed. (The page's one LCS: the merge, the three-way
-// undo and the conflict card's word diff all use it.)
+// undo and the word diff a reader is shown, word-diff.mjs, all use it.)
 export function commonRun(xs, ys) {
   const head = [];
   let start = 0;
@@ -28,30 +28,6 @@ export function commonRun(xs, ys) {
     else j++;
   }
   return [...head, ...middle, ...tail];
-}
-
-// A word diff of two texts, the reader's version against the file's (the conflict card's), or an
-// Agent's baseline against the page (changes/): runs of { tag, text }, tag null
-// for words both have, "del" for the reader's alone and "ins" for the file's alone (an ins before
-// the del it stands beside). Words are runs of letters and digits, spaces, single other characters
-// (each Chinese character on its own); at most 1500 words of each (commonRun above finds what is shared).
-export function wordDiff(mine, theirs) {
-  const tokens = (text) => (text.match(/[A-Za-z0-9]+|\s+|[^A-Za-z0-9\s]/gu) ?? []).slice(0, 1500);
-  const a = tokens(mine);
-  const b = tokens(theirs);
-  const runs = [];
-  const add = (tag, text) => {
-    if (runs.at(-1)?.tag === tag) runs.at(-1).text += text;
-    else runs.push({ tag, text });
-  };
-  let [i, j] = [0, 0];
-  for (const [x, y] of [...commonRun(a, b), [a.length, b.length]]) {
-    while (j < y) add("ins", b[j++]);
-    while (i < x) add("del", a[i++]);
-    if (x < a.length) add(null, a[i++]);
-    j++;
-  }
-  return runs;
 }
 
 // ---------- merging a block both sides changed ----------

@@ -118,6 +118,9 @@ export function pushDown(cards, moved, columns = GRID.columns) {
   return settle(next, [moved.id]);
 }
 
+/** The most cells cards of these two sizes can share: the smaller one's own, where it fits in the other; fewer where the two cross (8 x 2 and 4 x 4: 4 x 2, half of either). */
+const mostShared = (a, b) => Math.min(a.w, b.w) * Math.min(a.h, b.h);
+
 /** The cells cards `a` and `b` share (0 where they share none). */
 export const shared = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
@@ -205,13 +208,15 @@ export function dropped(cards, moved, columns = GRID.columns) {
  * where the pointer has its top-left, in cells (its pixels from the board's left and top over a cell and
  * its gap: fractions, as cellAt would round them), `was` where it landed before this (its own place as the
  * drag begins; with its `swap` where it was an exchange). The whole cells nearest to `at` (held to the row)
- * where they share no cell with another card; where they cover more than half of exactly one card they
- * meet, or it covers more than half of them, and the two can exchange cleanly (`exchange`), where the
+ * where they share no cell with another card; where they are put on exactly one card they meet, the two
+ * sharing more than half of the most cells they can (more than half of the smaller, where one fits in the
+ * other; the user's word of 2026-12-26: the 8 x 2 numbers dragged down onto the 4 x 4 recent edits, which
+ * can share no more than half of either, never pushed them), and the two can exchange cleanly (`exchange`), where the
  * exchange puts the held card (for two side by side the other one's side: that card's corner where they are
  * as wide) and the exchange, the met card drawn where it goes, at the held card's side or end of the cells
- * they span; else where they cover more than half of a card they meet, or a card they meet covers
- * more than half of them: the reader puts it there, and the cards it meets give way (pushDown, as the drop
- * then writes). Where they only clip the cards they meet, half of neither: the free place nearest `at`
+ * they span; else where they are put on a card they meet by the same measure: the reader puts it there,
+ * and the cards it meets give way (pushDown, as the drop then writes). Where they only clip the cards they
+ * meet, half of that or less: the free place nearest `at`
  * among the whole cells around it (less than a cell off on each axis: the two columns and the two rows `at`
  * lies between), the top one, then the left one of two as near; and where none of those is free, where it
  * landed before (an exchange with it, where it is one still), so that a card it passes is neither pushed
@@ -231,9 +236,8 @@ export function landing(cards, held, at, was, columns = GRID.columns) {
   const spot = spotAt(Math.round(at.x), Math.round(at.y));
   const met = others.filter((card) => overlaps(spot, card));
   if (met.length === 0) return { x: spot.x, y: spot.y };
-  // More than half of either: twice what they share past the smaller of the two. Of exactly one such card, the
-  // exchange where it is clean.
-  const over = met.filter((card) => 2 * shared(spot, card) > Math.min(card.w * card.h, w * h));
+  // Put on it: twice what they share past the most they can. Of exactly one such card, the exchange where it is clean.
+  const over = met.filter((card) => 2 * shared(spot, card) > mostShared(spot, card));
   if (over.length === 1) {
     const swap = exchange(cards, held.id, over[0].id, columns);
     if (swap) return { x: swap.moved.x, y: swap.moved.y, swap: over[0].id };

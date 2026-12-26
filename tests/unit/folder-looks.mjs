@@ -14,11 +14,16 @@ import { setTimeout as sleep } from "node:timers/promises";
 //      .gitignore, a gallery.json: listed as the disk is, each record on its file, the ids kept;
 //   4. the page of an open document told, and the level shown, before the whole folder was looked over;
 //   5. a look over the folder keeps nothing waiting: a refresh, a file written and told by name meanwhile;
-//   6. nothing changed: nothing taken in; the folder itself gone, and there again.
+//   6. nothing changed: nothing taken in; the folder itself gone, and there again;
+//   7. two bursts one after the other: where something changed indeed the look comes once it is quiet, four of them at the most before it is as
+//      far apart as ever; where files were only read, as far apart as ever;
+//   8. a search while a look is owed: no document by words its file has no more, those read again, the folder read by none of it; and that something changed
+//      said, where it waited for them to be read too; where the disk does not answer, what was read, and said not to be all.
 
 const DATA = process.env.GALLERY_DATA_DIR;
 const { createPace } = await import("../../src/server/folder-look.mjs");
 const { watchFolder } = await import("../../src/server/folder-watch.mjs");
+const { endWorker } = await import("../../src/server/folder-index.mjs");
 const { readLevel } = await import("../../src/server/folder-scan.mjs");
 const { sharedFileRegistry } = await import("../../src/server/file-registry.mjs");
 
@@ -140,6 +145,17 @@ const { sharedFileRegistry } = await import("../../src/server/file-registry.mjs"
   assert.equal(live.length, 3, "closed: never made again");
 }
 
+// A folder renamed as Gallery may have a file of it open that moment (a file just written is read once more 250 ms after: src/server/asset-news.mjs),
+// which Windows refuses.
+const renamed = async (from, to) => {
+  for (const end = Date.now() + 5000; ; await sleep(10)) {
+    try {
+      return await fs.rename(from, to);
+    } catch (error) {
+      if (!["EPERM", "EACCES", "EBUSY"].includes(error.code) || Date.now() > end) throw error;
+    }
+  }
+};
 const listing = (at) => at.runtime.store().list().map((doc) => doc.path).sort();
 const onDisk = async (root) => {
   const found = [];
@@ -317,12 +333,12 @@ const looks = { quiet: 20, times: 1, most: 1000 };
     assert.deepEqual(told.filter((dirs) => dirs === null || dirs?.length), [], "nor the tree");
     const away = `${at.root}-away`;
     listening.destroy();
-    await fs.rename(at.root, away);
+    await renamed(at.root, away);
     at.runtime.unnamed();
     await at.runtime.looked();
     assert.ok(at.idOf("open/shown.md"), "a folder away gives no document up");
     assert.equal((await at.get("/__gallery/folder/tree?dir=")).body.coverage?.state, "partial");
-    await fs.rename(away, at.root);
+    await renamed(away, at.root);
     await fs.writeFile(target("open/back.md"), "# back\n");
     at.runtime.unnamed();
     await at.runtime.looked();
@@ -331,6 +347,189 @@ const looks = { quiet: 20, times: 1, most: 1000 };
   } finally {
     listening.destroy();
     await at.close();
+  }
+}
+// ---------- 7. ----------
+{
+  // By a clock of the test's own: each look takes 10 of it.
+  let clock = 0;
+  const begun = [];
+  let done = 0;
+  const pace = createPace({ quiet: 1, times: 10, most: 1e6, now: () => clock, work: async () => {
+    begun.push(clock);
+    clock += 10;
+    done = clock;
+  } });
+  // The look owed begins `apart` after the one before it ended, and not before.
+  const comes = async (apart, change) => {
+    const count = begun.length;
+    pace.told();
+    if (change) pace.changed();
+    if (apart) {
+      clock = done + apart - 3;
+      await sleep(25);
+      assert.equal(begun.length, count, `not before ${apart} are over`);
+      assert.equal(pace.behind, change, "said while it is owed");
+    }
+    clock = done + Math.max(1, apart);
+    await until(() => begun.length > count && !pace.waits, 5000);
+    assert.equal(begun.length, count + 1);
+    assert.equal(pace.behind, false);
+  };
+  await comes(0, false);
+  await comes(100, false); // (files read: ten times as long as it took, as before)
+  clock = done + 200;
+  await comes(200, true); // (nothing told for long)
+  for (const apart of [0, 10, 30, 70, 100, 100]) await comes(apart, true);
+  await comes(100, false);
+  clock = done + 101;
+  await comes(101, false);
+  await comes(0, true); // (nothing told for as long: soon again)
+  // Told first and found to be a change only then: not waited for any more.
+  pace.told();
+  clock = done + 11;
+  await sleep(25);
+  const count = begun.length;
+  assert.equal(pace.waits, true);
+  pace.changed();
+  await until(() => begun.length > count, 5000);
+  await pace.close();
+}
+{
+  const files = { "still/here.md": "# here\n\nkettle\n" };
+  for (let each = 0; each < 12; each++) files[`deep/in/note-${each}.md`] = `# note ${each}\n\nkettle ${each}\n`;
+  let passes = 0; // a folder nothing happens in is read by a pass over the whole folder alone
+  const read = (root, dir, rules, options) => {
+    if (dir === "still") passes++;
+    return readLevel(root, dir, rules, options);
+  };
+  // (The next look, where nothing changed: a hundred thousand times as long after as it took.)
+  const at = await openFolder({ files, read, looks: { quiet: 20, times: 1e5, most: 1e9 } });
+  const target = (relative) => path.join(at.root, ...relative.split("/"));
+  const looked = () => Promise.race([at.runtime.looked(), sleep(20_000).then(() => assert.fail("the look over the second burst is put off"))]);
+  const holding = async (words) => {
+    for (;;) {
+      const { results, pending } = await at.runtime.search(words, { wait: 200 });
+      if (!pending) return results.filter((each) => each.count).map((each) => each.doc.path).sort();
+    }
+  };
+  try {
+    assert.equal((await holding("kettle")).length, 13);
+    passes = 0;
+    for (const [burst, word] of ["lantern", "marble"].entries()) {
+      await fs.writeFile(target("deep/in/note-0.md"), `# note 0\n\n${word} 0\n`);
+      await fs.writeFile(target("deep/in/note-1.md"), `# note 1\n\n${word} 1\n`); // (its name lost)
+      await fs.writeFile(target(`deep/in/come-${burst}.md`), `# come ${burst}\n\n${word}\n`); // (and this one's)
+      await at.runtime.noticed(["deep/in/note-0.md"]);
+      at.runtime.unnamed();
+      assert.ok((await at.runtime.search("nowhere")).pending, "more may have changed: asked again");
+      await looked();
+      assert.equal(passes, burst + 1, "looked over once for each");
+      assert.deepEqual(await holding(word), [`deep/in/come-${burst}.md`, "deep/in/note-0.md", "deep/in/note-1.md"]);
+    }
+    assert.deepEqual(await holding("lantern"), ["deep/in/come-0.md"]);
+    // Files only read (told all the same, their times of last access moved): no look, and nothing said of it.
+    const names = Object.keys(files);
+    for (const name of names) {
+      const { mtime } = await fs.stat(target(name));
+      await fs.utimes(target(name), new Date(), mtime);
+    }
+    await at.runtime.noticed(names); // (a disk's time finer than utimes takes: as it is from here)
+    at.runtime.unnamed();
+    await looked();
+    passes = 0;
+    for (const name of names) await fs.utimes(target(name), new Date(), (await fs.stat(target(name))).mtime);
+    await at.runtime.noticed(names);
+    at.runtime.unnamed();
+    await sleep(300);
+    assert.equal(passes, 0, "as far apart as ever");
+    assert.equal((await at.runtime.search("marble")).pending, 0, "nor is it said that anything is missing");
+  } finally {
+    await at.close();
+  }
+}
+
+// ---------- 8. ----------
+{
+  const files = {};
+  for (let each = 0; each < 6; each++) files[`deep/in/note-${each}.md`] = `# note ${each}\n\nkettle ${each}\n`;
+  let reads = 0;
+  const read = (...given) => {
+    reads++;
+    return readLevel(...given);
+  };
+  const at = await openFolder({ files, read, looks: { quiet: 1e8, times: 1, most: 1e9 } }); // (no look over the folder comes in this test)
+  const target = (relative) => path.join(at.root, ...relative.split("/"));
+  const found = (answer) => answer.results.map((each) => each.doc.path).sort();
+  const paths = (...numbers) => numbers.map((each) => `deep/in/note-${each}.md`);
+  try {
+    while ((await at.runtime.search("kettle", { wait: 200 })).pending) await sleep(20);
+    assert.deepEqual(found(await at.runtime.search("kettle")), paths(0, 1, 2, 3, 4, 5));
+    await fs.writeFile(target(paths(0)[0]), "# note 0\n\nlantern\n");
+    await fs.writeFile(target(paths(1)[0]), "# note 1\n\nkettle, and lantern\n");
+    await fs.rm(target(paths(2)[0]));
+    assert.deepEqual(found(await at.runtime.search("kettle")), paths(0, 1, 2, 3, 4, 5), "nobody said anything: as it was read");
+    const [before, readBefore] = [reads, at.runtime.index().reads];
+    at.runtime.unnamed();
+    const first = await at.runtime.search("kettle"); // (none waited for: those not as they were are out at once)
+    assert.deepEqual([found(first), first.pending > 0], [paths(3, 4, 5), true]);
+    while (at.runtime.index().progress().read < 6) await at.runtime.search("nowhere", { wait: 200 });
+    assert.deepEqual(found(await at.runtime.search("kettle")), paths(1, 3, 4, 5));
+    assert.deepEqual(found(await at.runtime.search("lantern")), paths(0, 1));
+    assert.deepEqual([reads - before, at.runtime.index().reads - readBefore], [0, 2], "the two read again, the folder by none of it");
+    // One a panel asks for, read again within the time it waits.
+    await fs.writeFile(target(paths(3)[0]), "# note 3\n\nmarble\n");
+    await fs.writeFile(target(paths(4)[0]), "# note 4\n\nkettle and marble\n");
+    assert.deepEqual(found(await at.runtime.search("kettle", { wait: 20_000, asker: "panel" })), paths(1, 4, 5));
+    // The folder itself away: nothing is taken for gone.
+    const away = `${at.root}-away`;
+    await renamed(at.root, away);
+    assert.deepEqual(found(await at.runtime.search("kettle")), paths(1, 2, 4, 5));
+    await renamed(away, at.root);
+  } finally {
+    await at.close();
+  }
+}
+{
+  // The first to ask waits for what it found otherwise to be read again: something changed indeed all the same (no file named, the look owed soon).
+  const at = await openFolder({ files: { "a.md": "# a\n\nkettle\n", "b.md": "# b\n\nkettle\n" }, looks: { quiet: 20, times: 1e5, most: 1e9 } });
+  try {
+    while ((await at.runtime.search("kettle", { wait: 200 })).pending) await sleep(20);
+    at.runtime.unnamed();
+    await at.runtime.looked(); // (the one before: the next, where nothing changed, long after)
+    await fs.writeFile(path.join(at.root, "a.md"), "# a\n\nlantern\n");
+    await fs.writeFile(path.join(at.root, "come.md"), "# come\n\nlantern\n");
+    at.runtime.unnamed();
+    const answer = await at.runtime.search("kettle", { wait: 20_000, asker: "panel" });
+    assert.deepEqual([answer.results.map((each) => each.doc.path), answer.pending > 0], [["b.md"], true], "read again, and more may have changed");
+    await Promise.race([at.runtime.looked(), sleep(20_000).then(() => assert.fail("the look is put off"))]);
+    while ((await at.runtime.search("lantern", { wait: 200 })).pending) await sleep(20);
+    assert.deepEqual((await at.runtime.search("lantern")).results.map((each) => each.doc.path).sort(), ["a.md", "come.md"]);
+  } finally {
+    await at.close();
+  }
+}
+{
+  // A disk that does not say how the files found are: answered all the same, asked again until it does (the worker's checks: search-index.mjs, 10).
+  await endWorker(); // (the next one loads the fixture)
+  const preload = ["--import", new URL("../fixtures/held-stat.mjs", import.meta.url).href];
+  process.execArgv.push(...preload);
+  const at = await openFolder({ files: { "a.md": "# a\n\nkettle\n", "b.md": "# b\n\nkettle\n" }, looks: { quiet: 1e8, times: 1, most: 1e9 } });
+  const ask = () => Promise.race([at.runtime.search("kettle", { asker: "panel" }), sleep(20_000).then(() => assert.fail("a search waits for the disk"))]);
+  try {
+    while ((await at.runtime.search("kettle", { wait: 200 })).pending) await sleep(20);
+    at.runtime.unnamed();
+    await until(async () => !(await ask()).pending); // (each looked at, as it was read)
+    process.env.HELD_STAT = at.root;
+    const answer = await ask();
+    assert.deepEqual([answer.results.map((each) => each.doc.path).sort(), answer.pending > 0, answer.unlooked], [["a.md", "b.md"], true, undefined], "what was read, and said not to be all");
+    delete process.env.HELD_STAT;
+    await until(async () => !(await ask()).pending);
+  } finally {
+    delete process.env.HELD_STAT;
+    await at.close();
+    await endWorker();
+    process.execArgv.splice(-preload.length);
   }
 }
 console.log("folder-looks.mjs passed");

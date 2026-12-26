@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
 import { pathToFileURL } from "node:url";
+import { AGENT_VARIABLES } from "../../src/cli/agent-skill.mjs";
 import { addBlockIds } from "../../src/editor/source.mjs";
 import { projectRoot, viteConfigFile } from "../../src/shared/paths.mjs";
 import { SETTINGS_MARK } from "../../src/shared/places.mjs";
@@ -122,6 +123,8 @@ process.env.GALLERY_INSTALLS_HOME ||= path.join(process.env.GALLERY_DATA_DIR, "i
 // external editor included (GALLERY_NO_SYSTEM_OPEN: src/workbench/reveal.mjs).
 process.env.GALLERY_NO_BROWSER ||= "1";
 process.env.GALLERY_NO_SYSTEM_OPEN ||= "1";
+// No command a scenario runs is an Agent's, whoever runs the tests (src/cli/agent-skill.mjs: one without the skill is told so on stderr).
+for (const name of Object.values(AGENT_VARIABLES).flat()) delete process.env[name];
 // 发送给 Agent's tools: the fake one alone (src/server/agents/providers.mjs), never the user's own.
 process.env.GALLERY_AGENTS ||= "fake";
 // No Vite the studio starts keeps Node's compile cache (vite.js calls module.enableCompileCache(): an entry of about 14 MB a start,

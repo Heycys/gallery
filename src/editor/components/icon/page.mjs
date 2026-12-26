@@ -36,6 +36,9 @@ import { rememberPanel } from "../../page/new-blocks.mjs";
 // image, an icon's SVG (the kit colors it), the image where the server serves it. Its value
 // stays the element's own (data-ge-icon), which a commit writes.
 
+// How long (ms) the pointer stays on an icon before its picker's emojis are asked for: one passing over asks for nothing.
+const REST = 80;
+
 // A flowchart's node (its icon first in it, in its number's place).
 const STEP = "ol.doc-flow > li";
 
@@ -126,11 +129,12 @@ async function show(node, assetUrl) {
 
 /**
  * struct(parents, touched, mutate): the editor's undoable structural change. say: the status line.
- * isEditing(): whether the page edits. openMediaPicker({ origin, value, onPick }) (emoji-picker/).
+ * isEditing(): whether the page edits. openMediaPicker({ origin, value, onPick }) (emoji-picker/), and warmPicker(options):
+ * what it shows first asked for ahead.
  * assetUrl(path): where the server serves an image of the report's folder (assets/<file>).
  * importEmoji(id): a custom emoji of the library copied into the report's folder: its path there.
  */
-export function create({ struct, say, isEditing, openMediaPicker, assetUrl, importEmoji, sideStep = null, ownIcon = null, refreshState = () => {} }) {
+export function create({ struct, say, isEditing, openMediaPicker, warmPicker = () => {}, assetUrl, importEmoji, sideStep = null, ownIcon = null, refreshState = () => {} }) {
   addStyle(STYLE);
   // The page's icons as they come in without their picture (an Agent's write taken in, undo).
   const showAll = () => document.querySelectorAll(SELECTOR).forEach((node) => {
@@ -284,8 +288,17 @@ export function create({ struct, say, isEditing, openMediaPicker, assetUrl, impo
     event.stopImmediatePropagation();
   }, true);
   let hovered = null; // the node whose number the pointer is on (its tint)
+  let resting = null; // the holder whose icon or number it is on: what its picker shows first is asked for once it stays there
+  let rest = 0;
   document.addEventListener("mousemove", (event) => {
-    const step = isEditing() && !event.buttons ? numberAt(event.target, event.clientX, event.clientY)?.step ?? null : null;
+    const free = isEditing() && !event.buttons;
+    const step = free ? numberAt(event.target, event.clientX, event.clientY)?.step ?? null : null;
+    const holder = step ?? (free && !keptByComponent(event.target) ? event.target.closest?.(SELECTOR)?.parentElement ?? null : null);
+    if (holder !== resting) {
+      clearTimeout(rest);
+      resting = holder;
+      if (holder) rest = setTimeout(() => warmPicker(optionsFor(holder)), REST);
+    }
     if (step === hovered) return;
     hovered?.removeAttribute("data-ge-number-hover");
     hovered = step;
@@ -306,12 +319,17 @@ export function create({ struct, say, isEditing, openMediaPicker, assetUrl, impo
     else open(number.step, number.rect);
   }, true);
 
-  // The picker for a holder's icon, below `origin`: a block's emoji alone where the page writes no other (its profile's
+  // What a holder's icon may be, for its picker: a block's emoji alone where the page writes no other (its profile's
   // blockIconPictures: a Markdown page's highlight block, `> [!highlight] 💡`, md-highlight), as a Sheet tab's.
-  function open(holder, origin) {
+  function optionsFor(holder) {
     const own = iconIn(holder);
     const emojiOnly = isPanel(holder) && !allows("blockIconPictures");
-    picker = openMediaPicker({ origin, value: own ? valueOf(own) : null, isCallout: isPanel(holder), ...(emojiOnly ? { only: ["emoji"], pictures: false } : {}), onPick: (value) => { pick(value, holder); } });
+    return { value: own ? valueOf(own) : null, isCallout: isPanel(holder), ...(emojiOnly ? { only: ["emoji"], pictures: false } : {}) };
+  }
+
+  // The picker for a holder's icon, below `origin`.
+  function open(holder, origin) {
+    picker = openMediaPicker({ origin, ...optionsFor(holder), onPick: (value) => { pick(value, holder); } });
   }
 
   return {

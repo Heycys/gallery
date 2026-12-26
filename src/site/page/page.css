@@ -1,0 +1,208 @@
+/* The site's page: one dark ground, the real window on it, words over it. Depth is steps of tone and lines one point thin, nothing else: no light, no gradient, no card.
+   The gaps are from letter to letter (text-box), and what is a line or an edge lies on whole points of the screen (./browser/head.js; steps of 4px are whole at 125, 150 and 175 %). */
+:root {
+  color-scheme: dark;
+  --lit: 255 236 218;                                                      /* what is lighter than the ground is so by this warm white */
+  --ground: #0d0b0a; --near: #262422;                                      /* the page; what stands before the window: the Agent's */
+  --over: rgb(var(--lit) / .07); --down: rgb(var(--lit) / .11); --line: rgb(var(--lit) / .1);
+  --ink: #f5f2ed; --ink-2: #c9c5be; --ink-3: #98938b; --ink-4: #8a847c;    /* 17.6  11.4  6.4  5.3 : 1 */
+  --window: #191919; --window-side: #242423;                               /* the product's own page and sidebar: they stand there before it does */
+  --fill: #f1eee8; --on-fill: #171513; --focus: #6aa5ec;
+  --face: "Latin", "Han", system-ui, sans-serif; --face-mono: "Mono", "Han", ui-monospace, Consolas, monospace;
+  --face-name: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif; /* the product's word mark, as its sidebar sets it */
+  --track-head: -.026em; --track-end: -.03em;
+  --size-first: clamp(44px, 4.7svh + 25.7px, 76px); --size-act: clamp(33px, 4.7svh + 5.7px, 54px); --size-line: clamp(16.5px, 2svh, 18px); --size-end: clamp(56px, 5.9svh + 31px, 96px);
+  --under-head: clamp(21px, 2.35svh + 10.8px, 34px); --under-words: clamp(26px, 5.8svh, 56px);
+  /* The window, and with it the edges of everything: 1116 wide, a little more on a large screen, inside it is laid out at 1240. Its lower end is cut by the screen */
+  --bar: 56px;
+  --win-wide: round(clamp(1116px, min(64.6vw, 130.6svh), 1240px), 4px);
+  --win-top: round(21.2svh + 77px, 4px);
+  --cut: round(clamp(84px, 7svh + 61px, 160px), 4px);
+  --scale: clamp(.76, min(max(.9, tan(atan2(var(--win-wide), 1240px))), tan(atan2(100vw - 79px, 1100px))), 1); /* (narrower than 1100 inside, the report's diagram has no room for its words) */
+  --wide: min(var(--win-wide), round(down, 100% - 64px, 4px));
+  --edge: round((100% - var(--wide)) / 2, 4px); --edge-end: calc(100% - var(--edge) - var(--wide));
+  --round: 12px;
+  --spring: linear(0, .08, .239, .406, .555, .675, .767, .836, .886, .921, .946, .963, .975, .983, .989, .993, .995, .997, .998, .999, 1); /* without overshoot; what looks like .3 s is .533 s of it */
+  --hair: 1px; --sign: 1.5px; --sign-long: 13px;
+}
+@supports not (top: round(1px, 1px)) { :root { --win-wide: 1116px; --win-top: calc(21.2svh + 77px); --cut: clamp(84px, 7svh + 61px, 160px); --wide: min(var(--win-wide), 100% - 64px); --edge: calc((100% - var(--wide)) / 2); } } /* (Chromium before 125, which some browsers still are) */
+:root:lang(zh) { --face: "Latin", "Han", system-ui, "Microsoft YaHei", sans-serif; --track-head: -.01em; --track-end: -.012em; --gap: -.055em; } /* squares are not tightened, and the typed space beside Latin is a little narrower */
+@media (max-width: 899px) { :root { --size-first: clamp(36px, 11.2vw, 64px); --size-act: clamp(29px, 8.2vw, 46px); --size-end: clamp(37px, 11.2vw, 62px); --size-line: 17px; --under-head: 24px; --wide: min(720px, 100% - 40px); } }
+
+*, ::before, ::after { box-sizing: border-box; }
+/* The page's scrollbar as Gallery's own: a slim gray thumb with round ends, nothing round it. (Firefox has only its own thin one, in these colours; where `scrollbar-color` is set Chrome does not hear the rest) */
+html::-webkit-scrollbar { width: 12px; background: var(--ground); } html::-webkit-scrollbar-track { background: transparent; } html::-webkit-scrollbar-button { display: none; }
+html::-webkit-scrollbar-thumb { min-height: 48px; border: 3px solid transparent; border-radius: 99px; background: rgb(var(--lit) / .22) padding-box; } html::-webkit-scrollbar-thumb:hover { background-color: rgb(var(--lit) / .36); } html::-webkit-scrollbar-thumb:active { background-color: rgb(var(--lit) / .46); }
+.agent-room::-webkit-scrollbar { width: 8px; } .agent-room::-webkit-scrollbar-button { display: none; } .agent-room::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 99px; background: rgb(var(--lit) / .18) padding-box; }
+@supports not selector(::-webkit-scrollbar) { html, .agent-room { scrollbar-width: thin; scrollbar-color: #4b4743 transparent; } html { scrollbar-color: #4b4743 var(--ground); } }
+html { interpolate-size: allow-keywords; scroll-padding: calc(var(--bar) + 12px) 0 24px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 380 15px/1.6 var(--face); word-spacing: var(--gap, normal); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+.wait body { display: none; } /* until the first screen has its letters (./browser/head.js) */
+.wait-below :is(.end, .ask, .foot) { content-visibility: hidden; contain-intrinsic-block-size: 440px; } .wait-below .ask { contain-intrinsic-block-size: 556px; } .wait-below .foot { contain-intrinsic-block-size: 40px; } /* (about as high as they are) */
+h1, h2, h3, p, ul, ol, pre { margin: 0; padding: 0; font: inherit; } ul, ol { list-style: none; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-align: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+:is(a, button, summary) { touch-action: manipulation; } /* (two quick taps are two taps, not a zoom) */
+:is(a, button, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 8px; }
+::selection { background: rgb(74 129 212 / .45); }
+iframe { display: block; border: 0; }
+main { overflow-x: clip; }
+.skip { position: fixed; z-index: 30; top: 12px; left: 16px; padding: 8px 14px; border-radius: 8px; background: var(--fill); color: var(--on-fill); font-weight: 520; } .skip:not(:focus) { clip-path: inset(50%); }
+
+/* A Chinese comma or stop fills the left half of its square: at the end of a centred row it hangs outside, inside a row the space behind it gives the width back (./set.mjs) */
+.stop { margin-inline-end: calc(-.62em * var(--hang, 0)); }
+.give { font-size: 0; line-height: 0; word-spacing: calc(.62 * var(--letter, 1rem) * var(--hang, 0)); }
+.tail { white-space: nowrap; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:is(h1, h2, .ask p, .way p):lang(zh) { word-break: keep-all; overflow-wrap: anywhere; } /* a row ends between two words */
+h1, h2 { font: 540 var(--size-act)/1.1 var(--face); letter-spacing: var(--track-head); text-wrap: balance; text-box: trim-both cap alphabetic; } :is(h1, h2):lang(zh) { line-height: 1.2; }
+.line { --letter: var(--size-line); color: var(--ink-3); font-size: var(--letter); line-height: 1.55; text-wrap: balance; text-box: trim-both cap alphabetic; } .line:lang(zh) { word-break: keep-all; overflow-wrap: anywhere; }
+@supports not (text-box: trim-both cap alphabetic) { h1, h2 { margin-block: -.21em; } .line { translate: 0 -.39em; margin-bottom: -.78em; } }
+
+/* Tone only: it comes at once under the pointer and goes in .15 s */
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 14px; border-radius: 8px; background: var(--fill); color: var(--on-fill); font: 520 13.5px/20px var(--face); white-space: nowrap; transition: background-color .15s; }
+.button:active { background: color-mix(in oklab, var(--fill) 78%, var(--on-fill)); }
+:is(.quiet, .bar-links a, .foot-links a, .copy button) { transition: background-color .15s, color .15s; }
+.quiet { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); font: 450 14px/22px var(--face); white-space: nowrap; }
+:is(.button, .quiet) small { font-size: 13px; font-weight: 380; opacity: .84; } .quiet small { color: var(--ink-3); opacity: 1; }
+:is(.quiet, .bar-links a, .copy button):active { background: var(--down); color: var(--ink); }
+@media (hover: hover) {
+  .button:hover:not(:active) { background: color-mix(in oklab, var(--fill) 86%, var(--on-fill)); transition-duration: 0s; }
+  :is(.quiet, .bar-links a, .copy button):hover:not(:active) { background: var(--over); color: var(--ink); transition-duration: 0s; }
+  :is(.foot-links, .end-words) a:hover { color: var(--ink); transition-duration: 0s; }
+}
+
+/* ==========  the bar  ========== */
+.bar { position: fixed; inset: 0 0 auto; z-index: 20; height: var(--bar); padding-inline: var(--edge) var(--edge-end); display: flex; align-items: center; background: var(--ground); color: var(--ink-3); font: 450 13.5px/20px var(--face); will-change: transform; } /* (a layer of its own from the start: else its letters grow thinner with the first movement of the page) */
+.bar::after { content: ""; position: absolute; inset: auto 0 0; height: var(--hair); background: var(--line); opacity: 0; transition: opacity .2s; } [data-under] .bar::after { opacity: 1; }
+.bar-name { margin-inline-end: auto; color: var(--ink); font: 400 20px/24px var(--face-name); }
+.bar-links { display: flex; } .bar-links a { display: flex; align-items: center; height: 32px; padding: 0 11px; border-radius: 8px; }
+.bar .button { margin-inline-start: 10px; }
+@supports (animation-timeline: scroll()) { :root:not([data-pinned]) .bar::after { animation: come linear both; animation-timeline: scroll(root); animation-range: 0 24px; } }
+@keyframes come { from { opacity: 0; } to { opacity: 1; } }
+
+/* ==========  the scene: the window stands, the words over it and what is in it change  ==========
+   Without a script, on a phone or in a low window it is an ordinary page: words, picture, words, picture */
+.stage { padding: calc(var(--bar) + 44px) var(--edge-end) 0 var(--edge); }
+.words { display: grid; gap: 92px; }
+.say { text-align: center; --hang: 1; scroll-margin-top: 28px; }
+.say h1 { font-size: var(--size-first); }
+.say .line { margin-top: var(--under-head); }
+.tell, .try { display: block; } .try { color: var(--ink-3); transition: color .4s; } [data-told] .try { color: var(--ink); } :root:not(.js) .try, :root:not([data-pinned]) .try, [data-live="no"] .try { display: none; } /* (asked for only where the window is live or about to be) */
+.stage > :is(.window, .agent, .dots) { display: none; }
+.box { position: relative; overflow: clip; border-radius: inherit; background: linear-gradient(90deg, var(--window-side) calc(216px * var(--scale)), var(--window) 0); }
+.gallery-first { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; zoom: var(--scale); } /* as the live window will be (../browser/gallery.mjs), so that nothing changes when it takes the still's place */
+[data-drawn="transform"] .gallery-first { zoom: 1; inset: 0 auto auto 0; width: calc(100% / var(--scale)); height: calc(100% / var(--scale)); transform: scale(var(--scale)); transform-origin: 0 0; } /* (a browser whose zoom does not reach into a frame) */
+.gallery-first.act { z-index: 2; }
+.tap[disabled] { cursor: default; color: var(--ink-3); }
+.tap { position: absolute; z-index: 3; inset: 0; border-radius: inherit; overflow: clip; display: grid; align-items: end; justify-items: center; padding: 16px; color: var(--ink); font: 450 14px/20px var(--face); text-align: center; } .tap::before { content: ""; position: absolute; inset: auto 0 0; height: 52px; background: var(--near); } .tap { isolation: isolate; } .tap::before { z-index: -1; }
+:is(.window, .still) { position: relative; border-radius: var(--round); }
+:is(.window, .still)::after { content: ""; position: absolute; z-index: 2; inset: calc(-1 * var(--hair)); border: var(--hair) solid rgb(var(--lit) / .16); border-radius: calc(var(--round) + var(--hair)); pointer-events: none; }
+
+[data-pinned] {
+  --hold: 34svh; --act: 88svh;                       /* what the first screen keeps before the first act; one act */
+  .scene { height: calc(100svh + var(--cut) + var(--hair) + var(--hold) + 3 * var(--act)); margin-bottom: calc(-1 * var(--hair)); }
+  .stage { position: sticky; top: 0; height: calc(100svh + var(--cut) + var(--hair)); padding: 0; overflow: clip; } /* (the hair is the window's lower line, which lies outside its box: seen as it goes up) */
+  .words { display: block; position: absolute; inset: var(--bar) 0 auto; height: calc(var(--win-top) - var(--bar)); }
+  .say { position: absolute; inset: 0 var(--edge-end) 0 var(--edge); padding-bottom: var(--under-words); display: flex; flex-direction: column; justify-content: flex-end; opacity: 0; pointer-events: none; user-select: none; will-change: opacity; } /* (a layer of its own, but not by the name of transform: Chrome would keep the soft letters of the movement) */
+  .say.on { opacity: 1; pointer-events: auto; user-select: auto; }
+  :is(.still, .asked) { display: none; }
+  .stage > .window { display: block; position: absolute; z-index: 1; top: var(--win-top); left: var(--edge); width: var(--wide); bottom: var(--hair); } /* (no transform on it when it rests) */
+  .window > .box { position: absolute; inset: 0; }
+}
+
+/* The Agent's window: a program of its own in front of the lower corner of Gallery's, where the document has nothing. It hangs out of that window and stands wholly in the screen, from
+   under the document's outline down, and leaves the button for a note, right of the text, in sight */
+[data-pinned] .stage > .agent { --out: 148px; display: flex; flex-direction: column; position: absolute; z-index: 3; right: max(20px, var(--edge-end) - var(--out)); bottom: calc(var(--cut) + var(--hair) + 20px); width: min(336px, var(--edge-end) + 172px); height: clamp(176px, 100svh - var(--win-top) - 262px * var(--scale) - 20px, 304px); border-radius: 12px; background: var(--near); box-shadow: 0 0 0 var(--hair) rgb(var(--lit) / .16), 0 18px 40px -8px rgb(0 0 0 / .55), 0 4px 12px rgb(0 0 0 / .2); overflow: clip; font: 380 13px/20px var(--face); }
+@media (max-width: 1263px) { [data-pinned] .stage > .agent { --at: max(8px, var(--edge) - 24px); right: auto; left: var(--at); width: min(264px, var(--edge) + 240px * var(--scale) + 24px - var(--at)); height: clamp(176px, 100svh - var(--win-top) - 366px * var(--scale) - 20px, 304px); } } /* no room beside the document: before the sidebar's lower part, where no file stands */
+.agent:focus { outline: none; } [data-sunk], [data-sunk] * { visibility: hidden; } /* (every part by its own rule: Chrome keeps the inherited value in the style of a part that was moved, and it stays unseen) */
+.agent-top { flex: none; position: relative; display: flex; align-items: center; height: 40px; padding: 0 7px 0 14px; } .agent-top b { font-weight: 540; } .agent-top span { margin-inline-start: 9px; color: var(--ink-4); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-top::after { content: ""; position: absolute; inset: auto 0 0; height: var(--hair); background: var(--line); opacity: 0; transition: opacity .15s; } [data-scrolled] > .agent-top::after { opacity: 1; } /* (lines go under it) */
+.agent-close { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-inline-start: auto; border-radius: 7px; color: var(--ink-3); transition: background-color .15s, color .15s; } .agent-close:active { background: var(--down); color: var(--ink); }
+.agent-room { flex: 1; min-height: 0; padding: 2px 14px 10px; overflow: hidden auto; }
+.agent li:lang(zh) { word-break: keep-all; overflow-wrap: anywhere; } .agent-room li { text-wrap: pretty; } /* (Chinese rows end at a sign) */
+.agent .step { display: flex; gap: 8px; color: var(--ink-3); } .agent .step + .step { margin-top: 5px; } .agent .step .sign { width: 14px; height: 14px; margin-top: 3px; stroke-width: 1.4; color: var(--ink-4); }
+.agent-room [data-busy] .step:last-child { animation: works 1.5s ease-in-out infinite; } @keyframes works { 50% { opacity: .55; } }
+.agent .answer { margin-top: 9px; color: var(--ink); } .answer ~ .step { margin-top: 14px; } .answer ~ .step + .step { margin-top: 5px; } .answer + .unseen + .answer { margin-top: 12px; }
+.agent-asks { flex: none; display: flex; flex-wrap: wrap; gap: 8px 6px; height: 34px; padding: 0 10px 8px; overflow: hidden; } /* (one row: what has no room in it comes when the one before has been asked) */ .agent-asks:empty { display: none; }
+.agent-asks button { padding: 3px 9px; border-radius: 7px; background: rgb(var(--lit) / .07); color: var(--ink-2); font-size: 12px; line-height: 20px; transition: background-color .15s, color .15s; } .agent-asks button:active { background: rgb(var(--lit) / .16); color: var(--ink); }
+/* The box: one row, and the round button at its end, which is there to be pressed only when something stands in the row. What is typed by itself lies over the empty field, with a caret of its own */
+.agent-box { flex: none; position: relative; display: flex; align-items: center; height: 40px; margin: 0 8px 8px; padding: 0 6px 0 12px; border-radius: 11px; background: rgb(var(--lit) / .055); box-shadow: 0 0 0 var(--hair) rgb(var(--lit) / .12); transition: box-shadow .15s; } .agent-box:focus-within { box-shadow: 0 0 0 var(--hair) rgb(var(--lit) / .3); }
+.agent-box input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: none; color: var(--ink); font: inherit; caret-color: var(--ink); } .agent-box ::placeholder { color: var(--ink-4); opacity: 1; } [data-typed] input, [data-typed] ::placeholder { color: transparent; caret-color: transparent; }
+.agent-typed { position: absolute; inset: 0 42px 0 12px; display: none; align-items: center; justify-content: flex-end; overflow: hidden; white-space: pre; pointer-events: none; } [data-typed] .agent-typed { display: flex; } .agent-typed > span { flex: none; min-width: 100%; } /* (longer than the row, its end is seen) */
+.agent-typed .typing { display: inline-block; overflow: clip; } .agent-typed .typing > span { display: inline-block; }
+.agent-typed > span::after { content: ""; display: inline-block; width: 1.5px; height: 16px; margin: 0 0 -3px 1px; background: var(--ink); }
+.send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-inline-start: 8px; border-radius: 50%; background: var(--fill); color: var(--on-fill); transition: background-color .15s, color .15s; } .send .sign { stroke-width: 1.7; }
+.send:disabled { background: rgb(var(--lit) / .1); color: var(--ink-4); cursor: default; } .send:is(:active, [data-down]):not(:disabled) { background: color-mix(in oklab, var(--fill) 58%, var(--on-fill)); transition-duration: .06s; }
+@media (hover: hover) { .agent-close:hover:not(:active) { background: var(--over); color: var(--ink); transition-duration: 0s; } .agent-asks button:hover:not(:active) { background: rgb(var(--lit) / .12); color: var(--ink); transition-duration: 0s; } .send:hover:not(:active, [data-down], :disabled) { background: color-mix(in oklab, var(--fill) 86%, var(--on-fill)); transition-duration: 0s; } }
+
+/* The four screens, a dot for each at the screen's left edge, half way down. They go up with the window */
+[data-pinned] .dots { display: grid; position: absolute; z-index: 4; left: 8px; top: 50svh; translate: 0 -50%; }
+.dots a { position: relative; display: grid; place-items: center; width: 28px; height: 26px; }
+.dots a::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #57534e; transition: background-color .2s; } .dots [aria-current]::before { background: var(--ink-2); }
+.dots span { position: absolute; left: 32px; padding: 3px 9px; border-radius: 7px; background: var(--near); color: var(--ink-2); font: 400 12.5px/20px var(--face); white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .12s; } .dots a:focus-visible span { opacity: 1; }
+@media (hover: hover) { .dots a:hover::before { background: var(--ink-3); transition-duration: 0s; } .dots a[aria-current]:hover::before { background: var(--ink-2); } .dots a:hover span { opacity: 1; transition-delay: .08s; } }
+
+/* ==========  the closing: one sentence and the ways to get it, flat on the ground  ========== */
+.end { padding: clamp(104px, 17svh, 152px) var(--edge-end) 0 var(--edge); scroll-margin-top: -24px; } /* (Download leads to where the window has just gone under the bar) */
+.end-words { text-align: center; --hang: 1; } .end-words h2 { font-size: var(--size-end); letter-spacing: var(--track-end); } .end-words .line { margin-top: calc(.26 * var(--size-end) + 11px); --letter: 18px; }
+.end-words a { color: var(--ink-2); white-space: nowrap; text-decoration: underline 1px rgb(var(--lit) / .3); text-underline-offset: .32em; transition: color .15s; }
+.own { margin-top: 38px; text-align: center; } .own:empty { display: none; }
+.build.button { height: 46px; padding: 0 20px; border-radius: 10px; font-size: 15.5px; }
+.ways { display: grid; grid-template: auto auto / repeat(3, minmax(0, 1fr)); column-gap: 36px; margin-top: clamp(56px, 8.6svh, 84px); border-top: var(--hair) solid var(--line); padding-top: 26px; }
+.way { position: relative; display: grid; grid-row: span 3; grid-template-rows: subgrid; align-content: start; }
+.way::before { content: ""; position: absolute; z-index: -1; inset: -13px -18px; border-radius: 12px; background: var(--over); opacity: 0; } .way[data-led]::before { animation: led 1.8s ease-in-out; } @keyframes led { 12%, 55% { opacity: 1; } } /* (named in the closing sentence, and pressed there) */
+.way h3 { font: 540 16px/24px var(--face); }
+.do { margin-top: 10px; } :is(.builds .build, .file) { display: flex; height: 24px; padding: 0 8px; margin-inline: -8px; border-radius: 6px; } /* (the whole row is the button, its sign stands where a command's does) */
+:is(.builds .build, .file) .sign { margin-inline-start: auto; color: var(--ink-3); } .build.button .sign { display: none; }
+.about { margin-top: 14px; color: var(--ink-3); font-size: 14px; line-height: 22px; text-wrap: pretty; }
+/* A command stands on the ground as it is, and the button beside it. Both of the button's words, each with its sign, stand in one cell: nothing moves when one takes the other's place */
+.copy { display: flex; align-items: start; justify-content: space-between; gap: 12px; font: 400 14px/24px var(--face-mono); }
+.copy pre { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); } .copy code { font: inherit; display: block; }
+.row { position: relative; display: block; width: fit-content; } .row > span { position: relative; }
+.row::before { content: ""; position: absolute; inset: 2px -4px; border-radius: 4px; background: color-mix(in oklab, var(--ink) 12%, transparent); clip-path: inset(0 100% 0 0); }
+.copy button { display: none; }
+.js .copy button { display: grid; align-items: center; height: 28px; margin: -2px -9px -2px 0; padding: 0 9px; border-radius: 7px; color: var(--ink-3); font: 450 13px/20px var(--face); }
+.sign { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.state { grid-area: 1 / 1; justify-self: end; display: flex; align-items: center; gap: 7px; transition: opacity .14s .07s; } .state + .state { opacity: 0; transition: opacity .06s; }
+.tick { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0s .1s; }
+.js .copy[data-done] button { color: var(--ink); } .copy[data-done] .state { opacity: 0; transition: opacity .06s; } .copy[data-done] .state + .state { opacity: 1; transition: opacity .12s .05s; } .copy[data-done] .tick { stroke-dashoffset: 0; transition: stroke-dashoffset .26s .08s ease-out; }
+.copy[data-done] .row::before { animation: wash .9s calc(var(--i, 0) * 70ms) cubic-bezier(.2, .6, .2, 1) both; }
+@keyframes wash { 0% { clip-path: inset(0 100% 0 0); } 45%, 65% { clip-path: inset(0); opacity: 1; } 100% { clip-path: inset(0); opacity: 0; } }
+
+/* ==========  questions: one column, the whole row is the button, several may stand open, what was pressed never moves  ========== */
+.ask { padding: clamp(128px, 20svh, 192px) calc((100% - min(720px, var(--wide))) / 2) 0; padding-inline: round((100% - min(720px, var(--wide))) / 2, 4px); scroll-margin-top: -40px; }
+.ask h2 { font-size: 32px; text-align: center; margin-bottom: 52px; }
+.ask details { border-top: var(--hair) solid var(--line); } .ask details:last-child { border-bottom: var(--hair) solid var(--line); }
+.ask summary { position: relative; margin-inline: -12px; padding: 18px 52px 18px 12px; list-style: none; cursor: pointer; color: var(--ink-2); font: 450 16px/28px var(--face); border-radius: 8px; -webkit-tap-highlight-color: transparent; } .ask summary::-webkit-details-marker { display: none; }
+.ask details[open] > summary { color: var(--ink); } .ask summary:focus-visible { outline-offset: -3px; }
+.ask summary::before, .ask summary::after { content: ""; position: absolute; right: 16px; top: calc(32px - var(--sign) / 2); width: var(--sign-long); height: var(--sign); border-radius: 1px; background: var(--ink-3); transition: transform .355s var(--spring), background-color .15s; }
+.ask summary::after { transform: rotate(-90deg); } .ask details[open] > summary::after { transform: none; }
+@media (hover: hover) { .ask summary:hover { color: var(--ink); } .ask summary:hover::before, .ask summary:hover::after { background: var(--ink); transition-duration: .355s, 0s; } }
+.ask p { padding: 0 52px 26px 0; color: var(--ink-3); font-size: 15px; line-height: 26px; text-wrap: pretty; opacity: 0; transition: opacity .1s; }
+.ask details[open] p { opacity: 1; transition: opacity .24s .06s ease-out; } @starting-style { .ask details[open] p { opacity: 0; } }
+.ask details::details-content { height: 0; overflow: clip; transition: height .355s var(--spring), content-visibility .355s allow-discrete; }
+.ask details[open]::details-content { height: auto; transition-duration: .533s; }
+
+/* ==========  the footer: one row  ========== */
+.foot { display: flex; align-items: center; gap: 0 14px; margin-top: clamp(104px, 17svh, 150px); padding: 22px var(--edge-end) 26px var(--edge); color: var(--ink-3); font: 380 13px/20px var(--face); }
+.foot-name { color: var(--ink); font: 400 18px/24px var(--face-name); }
+.foot-links { display: flex; flex-wrap: wrap; gap: 0 26px; margin-inline-start: auto; } .foot-links a { display: flex; align-items: center; height: 40px; }
+
+/* ==========  a phone, a low window, no script: each act is a picture under its words  ========== */
+.still { margin: 30px auto 0; } .still .box { aspect-ratio: 1240 / 760; }
+.gallery-first.phone { display: none; }
+.asked { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; width: fit-content; max-width: 100%; margin: 28px auto -16px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--near); box-shadow: 0 0 0 var(--hair) rgb(var(--lit) / .14); color: var(--ink-2); text-align: start; font-size: 13.5px; line-height: 20px; } .asked .send { margin: 0; } /* what the picture under it is the answer to */
+@media (max-width: 899px) {
+  .bar-links a:not(.bar-language) { display: none; } /* they stand in the footer */
+  .end { padding-top: 88px; } .end-words .line { --letter: 17px; } .end-words .tell + .tell { margin-top: 12px; } .own { margin-top: 34px; } .own .build { width: 100%; max-width: 360px; }
+  .ways { display: block; margin-top: 44px; padding-top: 0; border: 0; } .way { display: block; padding: 24px 0 28px; border-top: var(--hair) solid var(--line); } :is(.builds .build, .file) { height: 36px; }
+  .ask { padding-top: 104px; } .ask h2 { font-size: 27px; text-align: start; margin-bottom: 26px; } .ask p { padding-inline-end: 24px; }
+  .still .box { --scale: tan(atan2(min(720px, 100vw - 40px), 1100px)); } /* a tablet: small, but laid out as on a screen */
+  .foot { flex-wrap: wrap; row-gap: 4px; margin-top: 72px; padding-block: 24px 36px; } .foot p > span { display: inline-block; } /* (a row ends between two sentences) */ .foot-links { flex: 1 0 100%; margin: 10px 0 0; gap: 0 22px; } .foot-links a { height: 44px; }
+}
+@media (max-width: 600px) { .still .box { aspect-ratio: 390 / 560; --scale: tan(atan2(100vw - 40px, 390px)); background: var(--window); } .gallery-first.phone { display: block; } .gallery-first.wide { display: none; } }
+@media (max-width: 359px) { .line:lang(zh) { word-break: normal; } } /* no clause fits a row */
+@media (pointer: coarse) { :is(.bar a, .builds a, .file, .copy button, .foot-name) { position: relative; } :is(.bar a, .builds a, .file, .copy button, .foot-name)::before { content: ""; position: absolute; inset: -10px 0; } .end-words a { position: relative; } .end-words a::before { content: ""; position: absolute; inset: -12px -6px; } } /* a finger needs 44px */
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after, ::details-content { animation: none !important; transition: none !important; } }
+@media (forced-colors: active) { .button, .window, .still, .agent, .send { outline: 1px solid; } .dots a::before { forced-color-adjust: none; background: GrayText; } .dots [aria-current]::before { background: CanvasText; } .ask summary::before, .ask summary::after { forced-color-adjust: none; background: CanvasText; } }

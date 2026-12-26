@@ -1,7 +1,7 @@
 import { iconKind } from "../../shared/emoji/icon-value.mjs";
 import { ICON_PICKER } from "../../shared/icon-picker.mjs";
 import { t } from "../../shared/i18n/index.mjs";
-import { openMediaPicker } from "./emoji-picker/index.mjs";
+import { openMediaPicker, warmPicker } from "./emoji-picker/index.mjs";
 import { connectPicker } from "./emoji-picker/support.mjs";
 import { failure, postAnswer } from "./post.mjs";
 
@@ -65,4 +65,5 @@ async function pick(id, value, folder) {
   send({ type: "pick", id, value });
 }
 
+warmPicker({ pictures: false });
 send({ type: "ready" });

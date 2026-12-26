@@ -46,9 +46,10 @@ import { closeSettings, formOpen, openSettings } from "./settings.mjs";
 //     and never past FASTEST px a second. prefers-reduced-motion: no glide or settling.
 //   - Moving. The card follows the pointer, and where it would go is where it lands (shared/board-places.mjs
 //     landing; the user's word of 2026-11-14, a card passed on the way flashed down and back): the whole
-//     cells nearest to it where they share no cell with another card, or cover more than half of one they
-//     meet (or one covers more than half of them), the card put there; where they only clip the cards they
-//     meet, the free place among the whole cells around it, else where it was going before, so that a card
+//     cells nearest to it where they share no cell with another card, or share with one they meet more
+//     than half of the most cells the two can (of the smaller, where it fits in the other), the card put
+//     there; where they only clip the cards they meet, the free place among the whole cells around it, else
+//     where it was going before, so that a card
 //     it passes never moves. Put on exactly one card that can take its place (the user's word of 2026-11-19:
 //     a card dragged onto its neighbour, the two change places; board-places.mjs exchange), it lands where
 //     the exchange puts it, the other's side (or end) of the cells the two span, and that card is drawn at
@@ -557,7 +558,7 @@ export function startBoard({ map, reload, hosted = false }) {
     let target;
     if (kind === "move") {
       // Where it lands (landing): the whole cells nearest to its top-left, unless they only clip the cards they
-      // meet, half of neither, when it is the free place around them, else where it landed before; put on one
+      // meet, when it is the free place around them, else where it landed before; put on one
       // card that can take its place, where the exchange puts it, the two exchanging (`swap`).
       const left = event.clientX - grab.x - rect.left;
       const top = event.clientY - grab.y - rect.top;

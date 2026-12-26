@@ -22,7 +22,8 @@ import { failure, postAnswer, postJson } from "../post.mjs";
 import { keep, local, stored } from "../storage.mjs";
 import { addStyle, fadeIn, still } from "../ui.mjs";
 import { annotatable, blockSelection, locate, pageText, textSelection, tighten, unitAfter } from "./anchors.mjs";
-import { FADE, GOING, HOT, MARK, STYLE, barNode, cardNode, coverOf, fadeGoing, fitField, layerNode, markerNode, sayStand } from "./card.mjs";
+import { fadeGoing, goesIn, tickOff } from "../note-going.mjs";
+import { GOING, HOT, MARK, STYLE, barNode, cardNode, coverOf, fitField, layerNode, markerNode, sayStand } from "./card.mjs";
 import { prepareAll } from "../later.mjs";
 
 // 批注 on the page (docs/editor.md "Annotations"; the workbench's button, docs/workbench.md): the
@@ -62,8 +63,8 @@ import { prepareAll } from "../later.mjs";
 // by a key the caret goes back to its words, or to its blocks where the keys opened it; a card of
 // blocks the pointer opened places none. Resting on a marker (or clicking it) shows its card again
 // where it was written, by its words, which light up, and it stays while the pointer goes over to it.
-// The button at a card's right deletes it (the check beside it, 标为已完成, resolves an open one: sayStand; the card and what marks it fade
-// out at once and it is put away: resolveHere), and so does emptying it, or its words or blocks going. One card shows at a time, and starting on the words of an annotation already there shows its
+// The button at a card's right deletes it (the square beside it, 标为已完成, resolves an open one: sayStand, never on one written for the
+// first time; its check is drawn, then the card and what marks it fade out and it is put away: resolveHere), and so does emptying it, or its words or blocks going. One card shows at a time, and starting on the words of an annotation already there shows its
 // card rather than a second one. The workbench's list asks for the page's annotations (rows()) and
 // goes to one (goTo()): what hides it opened, the page scrolled to put it at the middle of what shows of it (centre), its card
 // shown as resting on its marker shows it, until a press elsewhere or the words leave the window (the list stays open meanwhile). Markers stack without
@@ -168,13 +169,14 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   let changeBars = null; // where the bars of an Agent's changes stand now (fills.mjs sideBarsNow), read once a draw (barOff); null: not yet
   const stale = new Set(); // ids found again since they were measured
   // The annotation whose card shows, or stands in front: { id, focus, hover, keys, located, side, begun,
-  // opening, within }: `keys`, opened by the keys, which give the caret back; `located`, shown by
-  // the workbench's list; `side`, by its words, "below" or "above" them, kept while it is written;
+  // opening, within, late }: `keys`, opened by the keys, which give the caret back; `located`, shown by
+  // the workbench's list; `late`, resolved by someone else while it is written (take), drawn as it was till it
+  // closes; `side`, by its words, "below" or "above" them, kept while it is written;
   // `begun`, new; `opening`, opened for writing and not laid out yet in
   // the margin; `within`, what it is laid out by there instead of its anchor, which is out of the window.
   let shown = null;
   let hot = null; // the id whose words are under the pointer (or its card, or its marker): setHot
-  // id -> { faded, answer, back }: its check pressed (resolveHere), fading (FADE) and then put away until the server said (`answer`:
+  // id -> { faded, answer, back }: its 标为已完成 pressed (resolveHere), its check drawn, fading (goesIn) and then put away until the server said (`answer`:
   // true, false; `back` brings what faded back).
   const going = new Map();
   let tuckedWas = ""; // the ones put away when last drawn: a change places the bars again
@@ -275,7 +277,10 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     }
     if (placing && !next.has(placing.id)) endPlacing();
     for (const id of refused) if (!next.has(id)) refused.delete(id);
+    // The one whose card shows, resolved by someone else meanwhile (an Agent's done, another page's 标为已完成).
+    const finished = shown && !shown.late && !going.has(shown.id) && items.has(shown.id) && !resolvedOne(shown.id) && statusOf(next.get(shown.id)) === "resolved" ? shown.id : null;
     items = next;
+    if (shown?.late && statusOf(items.get(shown.id)) !== "resolved") shown.late = false; // open again (its words rewritten, reopened)
     resolved = false;
     everything = true;
     remeasure = true;
@@ -283,6 +288,10 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (items.size > 0) followText();
     wake();
     changed();
+    // Its card never grows into 已完成 where it stands (32px taller, and by its words with no room below, over them): only looked
+    // at, it goes as from its own check; being written, it stays as it was till it closes (close).
+    if (finished && !(shown.focus || focused())) fadeAway(finished);
+    else if (finished) shown.late = true;
     // An Agent removed some at the reader's word (gallery notes remove): offered back as a card's delete button's is.
     const gone = answer.commandRemoved;
     if (gone?.items?.length > 0 && gone.at !== toldAt) {
@@ -587,11 +596,15 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // A new one with no words (made on the page, not saved yet, nothing typed but white space): no
   // annotation yet: no marker, no count, no row; left so, it leaves nothing (close).
   const drafted = (id) => made.has(id) && !(items.get(id)?.text ?? "").trim();
+  // Its words rewritten here, the server not holding them yet: it is open again once it does (note-status.mjs "rewritten").
+  const rewriting = (id) => (timers.has(id) || sending.has(id)) && filed.has(id) && filed.get(id) !== items.get(id)?.text;
+  // Where it stands as the page draws it: as the server says, but open while its words are rewritten or its card is `late`.
+  const stateOf = (id) => (rewriting(id) || (shown?.id === id && shown.late) ? "open" : statusOf(items.get(id)));
   // Resolved (已完成): an Agent's done or the reader's 标为已完成.
-  const resolvedOne = (id) => statusOf(items.get(id)) === "resolved";
+  const resolvedOne = (id) => stateOf(id) === "resolved";
   // A resolved one is put away (the user's 2026-12-17, 60: none of it drawn, its card, its marker, its bar, its words' mark, and the
   // pointer over its words or blocks brings none of them): drawn only while it is in front (the workbench's list's row: goTo), the
-  // others laid out as if it were not there. One whose check was just pressed (going): drawn as it was while it fades, then put away.
+  // others laid out as if it were not there. One whose 标为已完成 was just pressed (going): drawn as it was while it fades, then put away.
   const tucked = (id) => {
     const fading = going.get(id);
     return fading ? fading.faded : resolvedOne(id) && shown?.id !== id;
@@ -633,18 +646,21 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
 
   // An annotation's card, saying what the annotation says (what is being typed in it stays as it is).
   // Where it stands (W7, as a plain page's W6: ../../../shared/note-status.mjs; the same card's sayStand): an open one 标为已完成
-  // (the check left of its delete) and what the reader added sending it back, if they did; a resolved one 已完成 with
+  // (left of its delete) and what the reader added sending it back, if they did; a resolved one 已完成 with
   // 恢复为未处理 under its words, the card quiet (an Agent's done puts it there at once since 2026-12-16); one not saved yet
-  // (no anchor in the file, or no words) neither.
+  // (no anchor in the file, or no words), or written for the first time (`begun`, till its card closes: however long it is, saved
+  // meanwhile or not, the window left and come back to), neither.
   function cardOf(id) {
     const card = cards.get(id) ?? makeCard(id);
-    if (going.has(id)) return card; // its check pressed: as it was while it fades (resolveHere)
+    // Its 标为已完成 pressed: as it was while it fades (resolveHere); resolved by someone else while it is written: as it was too (take).
+    if (going.has(id) || (card.stood && shown?.id === id && shown.late)) return card;
     const item = items.get(id);
     const text = item?.text ?? "";
-    const status = item ? statusOf(item) : "open";
+    const status = item ? stateOf(id) : "open";
     card.node.toggleAttribute("data-done", status === "resolved");
     card.node.dataset.status = status;
-    if (sayStand(card, { status: item?.anchor && !drafted(id) ? status : null, again: item?.again ?? "", resolvedAt: item?.resolvedAt ?? "", reopen: () => void ACTIONS.reopen(id) })) card.height = 0;
+    const first = shown?.id === id && Boolean(shown.begun);
+    if (sayStand(card, { status: item?.anchor && !drafted(id) && !first ? status : null, again: item?.again ?? "", resolvedAt: item?.resolvedAt ?? "", reopen: () => void ACTIONS.reopen(id) })) card.height = 0;
     if (card.field.value !== text && document.activeElement !== card.field) {
       card.field.value = text;
       card.height = 0;
@@ -683,7 +699,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       }
     });
     // A press in a card edits it, the caret where pressed (at the end of its text for a press beside the
-    // field), what it is about brought into the window. A press on a button of it (its delete, its check,
+    // field), what it is about brought into the window. A press on a button of it (its delete, 标为已完成,
     // 恢复为未处理) moves nothing: the card stays as it is until the click.
     node.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || event.target.closest?.(".ge-note-delete, .ge-note-tick, .ge-note-stand .ge-btn")) return;
@@ -702,6 +718,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       if (stands(id)) lightUp(id);
     });
     node.addEventListener("pointerleave", () => {
+      if (going.has(id)) return; // its 标为已完成 pressed (no pointer reaches it now): as it was till it is gone (fadeAway)
       if (stands(id)) lightUp(null);
       else leaveSoon();
     });
@@ -809,7 +826,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // it back itself). With room it goes back among the others.
   function close({ drop = false } = {}) {
     if (!shown) return;
-    const { id } = shown;
+    const { id, late } = shown;
     shown = null;
     const item = items.get(id);
     if (item && (drop || !item.text.trim())) {
@@ -817,6 +834,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       forget(id);
       if (back) removed([back]);
     } else if (item && (timers.has(id) || !item.anchor)) save(id);
+    else if (late && resolvedOne(id)) fadeAway(id); // resolved while it was written, nothing rewritten since
     changed();
     wake();
   }
@@ -836,23 +854,32 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (was) removed([was]);
   }
 
-  // 标为已完成 (its card's check, or the list's row while its card is drawn): the card, its marker, its bar, its blocks' fill and its
-  // words' mark fade out at once, together, over FADE (the user's 2026-12-17: “点击已完成就直接淡出消失就好，不需要有一个什么已完成的
+  // 标为已完成 (its card's button, or the list's row while its card is drawn): its check is drawn where the button shows (tickOff), then
+  // the card, its marker, its bar, its blocks' fill and its words' mark fade out together (the user's 2026-12-17: “点击已完成就直接淡出消失就好，不需要有一个什么已完成的
   // 状态显示然后光标移走才消失”), drawn as they were meanwhile (cardOf: no 已完成 said on it) and the others standing still; then it is
   // put away (tucked), those below moving up into its room as cards move. What was typed is saved first (move). The server saying no,
   // it comes back as it was, said (`quiet`: by the one that asked, the workbench's list). Returns what move() returns.
-  function resolveHere(id, { quiet = false } = {}) {
+  const resolveHere = (id, { quiet = false } = {}) => fadeAway(id, { quiet, ask: () => move(id, { resolve: [id] }) });
+
+  // The going of it, `ask` what the server is asked meanwhile: nothing for one it said resolved already (take, close).
+  function fadeAway(id, { quiet = false, ask = async () => ({ ok: true }) } = {}) {
     if (!items.has(id)) return Promise.resolve({ ok: false, reason: "missing" });
     if (going.has(id)) return going.get(id).run;
     const view = views.get(id);
     const fading = { faded: false, answer: null, back: () => {}, run: null };
     going.set(id, fading);
+    clearTimeout(leaveTimer); // (its card stays till it has gone, though no pointer reaches it now)
+    const tick = tickOff(cards.get(id));
     cards.get(id)?.node.setAttribute("data-going", "");
     marksChanged = true;
     paintMarks();
     const holder = view?.range?.commonAncestorContainer;
     const words = holder?.nodeType === 1 ? holder : holder?.parentElement ?? null;
-    fading.back = fadeGoing([cards.get(id)?.node, view?.marker, view?.bar, ...(fills.count && (shown?.id === id || hot === id) ? document.querySelectorAll(".ge-note-halo") : [])].filter((node) => node?.isConnected), { words });
+    const back = fadeGoing([cards.get(id)?.node, view?.marker, view?.bar, ...(fills.count && (shown?.id === id || hot === id) ? document.querySelectorAll(".ge-note-halo") : [])].filter((node) => node?.isConnected), { words, after: tick.after });
+    fading.back = () => {
+      tick.back();
+      back();
+    };
     const settle = () => {
       if (!fading.faded || fading.answer === null || going.get(id) !== fading) return;
       going.delete(id);
@@ -876,8 +903,8 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       marksChanged = true;
       wake();
       settle();
-    }, still() ? 0 : FADE);
-    fading.run = move(id, { resolve: [id] }).then((answer) => {
+    }, goesIn(tick.after));
+    fading.run = ask().then((answer) => {
       fading.answer = answer.ok;
       settle();
       return answer;
@@ -1465,7 +1492,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     const fading = [];
     for (const [id, view] of views) {
       if (!view.range || view.hidden || view.folded) continue;
-      // Its check pressed: its words' mark fading with its card (GOING); a resolved one put away: none (tucked).
+      // Its 标为已完成 pressed: its words' mark fading with its card (GOING); a resolved one put away: none (tucked).
       if (going.has(id)) {
         if (!going.get(id).faded) fading.push(view.range);
       } else if (!tucked(id)) (id === hotId ? strong : plain).push(view.range);
@@ -1478,7 +1505,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     for (const [id, view] of views) {
       if (going.has(id)) continue; // as it was while it fades
       // Where it stands (W7): a resolved one (已完成) quiet.
-      const status = statusOf(items.get(id));
+      const status = stateOf(id);
       view.marker?.toggleAttribute("data-hot", id === hotId);
       view.marker?.toggleAttribute("data-done", status === "resolved");
       view.bar?.toggleAttribute("data-hot", id === shown?.id || id === hot);

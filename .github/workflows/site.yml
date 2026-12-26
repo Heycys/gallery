@@ -1,0 +1,131 @@
+# Gallery's site, https://heycys.github.io/gallery/ (docs/internals.md, "The site"): the page and the live window in it, built here and put
+# on GitHub Pages. Nothing built is kept in the repository.
+#
+# What a person has to switch on once, in this repository's settings (nothing here can, and until then the build job stops at "Ask for the
+# Pages address"):
+#   1. Settings, Pages, Build and deployment, Source: GitHub Actions.
+#   2. Settings, Environments, github-pages, Deployment branches and tags: add the tag rule v* (GitHub makes that environment with the
+#      default branch alone in it, and a run from a tag is refused by it).
+#   3. The same environment, Required reviewers: the maintainer. A run then waits before its second job, with what was built and tried in the
+#      run's summary, until somebody says yes.
+#
+# How it starts: by hand only, never by itself on a push. "Use workflow from" is what the site is made of: a version's tag (v1.2.3), or main
+# for a change of the page between two versions. Before a version is tagged with src/site in it, that is main.
+#
+# What it does: builds the release package (the live window is made of it), then the site with src/site/build-all.mjs, and tries the site as
+# a visitor uses it, in the runner's own Chrome. Only what passed is handed to the second job, which runs nothing of the repository's or of
+# its dependencies' and is the only one that may write to Pages.
+#
+# Every action used here is GitHub's own and is named by the commit it was released at (the comment says which release).
+
+name: Publish the site
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+# One at a time; one that is on its way is let finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  SITE: https://heycys.github.io/gallery/
+
+jobs:
+  build:
+    name: Build and try
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - name: Check what the run is made from
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$GITHUB_REPOSITORY" = Heycys/gallery ] || fail "Only Heycys/gallery publishes the site."
+          [[ $GITHUB_REF == refs/heads/main || $GITHUB_REF =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Choose a version tag like v1.2.3, or main, in \"Use workflow from\"."
+
+      - name: Ask for the Pages address
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      # The site is built for one address: its service worker and every path in it are of that one.
+      - name: Compare it with the site's
+        env:
+          PAGES: ${{ steps.pages.outputs.base_url }}
+        run: |
+          set -euo pipefail
+          [ "${PAGES%/}/" = "$SITE" ] || { echo "::error::Pages serves this repository at $PAGES, the site is built for $SITE."; exit 1; }
+
+      - name: Check out that commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install the dependencies
+        run: npm ci --ignore-scripts
+
+      # The build draws the window's first frame in both languages, and the checks use the site, in the Chrome the runner has. Its Latin faces
+      # are as wide as Arial; Chinese ones it has none.
+      - name: Find Chrome, and give it Chinese faces
+        run: |
+          set -euo pipefail
+          chrome=$(command -v google-chrome) || { echo "::error::This runner has no Google Chrome."; exit 1; }
+          "$chrome" --version
+          echo "GALLERY_BROWSER=$chrome" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+
+      - name: Build the release package
+        run: npm run release:build
+
+      - name: Build the site and try it
+        run: node src/site/build-all.mjs --out "$RUNNER_TEMP/site" --address "$SITE" --check
+
+      - name: Say what was made, for who approves it
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          {
+            echo "### The site of Gallery $version"
+            echo
+            echo "- made of `${GITHUB_REF#refs/*/}`, commit `$GITHUB_SHA`"
+            echo "- the window is version $version, and the download links go to the files of the release v$version"
+            echo "- $(find "$RUNNER_TEMP/site" -type f | wc -l) files, $(du -sh "$RUNNER_TEMP/site" | cut -f1), tried in Chrome"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the site for the publishing job
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Put it on Pages
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

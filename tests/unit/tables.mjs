@@ -16,6 +16,8 @@ import { columnCells, columnWidths, slotsOf, tileSpans, widthHolder } from "../.
 import { inferColumnSemantics } from "../../src/render/kit/tables/cells.js";
 import { WHOLE_ROWS, shownWhole } from "../../src/render/kit/tables/whole.js";
 import { markEdges } from "../../src/render/kit/tables/edges.js";
+import { givenWidths, widthsShowing } from "../../src/render/kit/tables/given.js";
+import { columnShown, filledByLast, lastShown } from "../../src/editor/page/table/fitting.mjs";
 
 // Tables' rows and columns (components/table/: page.mjs, grid.mjs; source/table.mjs): what the
 // table's tools do on the page, committed as one operation of the table and written as its new
@@ -819,4 +821,114 @@ for (const name of [...CELL_ALIGNS, ...CELL_VALIGNS].map(([each]) => each).conca
   assert.equal(shownWhole(21, [words(0)]), false, "a long table of empty cells");
 }
 
-console.log("Checked tables' rows and columns: put in (wearing the look their column's or row's cells share), typed into, moved, taken out (never the last), copied, header row and column switched, written as one operation with what stayed as it was, the cells known where the file has them after it, undone, a conflict when someone else changed the table; merged cells made, grown and shrunk by rows and columns put in and taken out, split, the file's spans checked, and a new table written with its merged cells; lists in a cell as its text; a cell's words read as a number (the one reading of the kit and 一键优化, with its missing values); the alignments the cells' bar and a column's menu offer, and the classes of a cell's look in the table's description and styles/table.css; whether a table is plain judged once, by the server from the source, marked on its unit and only read by the page (the tags a file leaves out, a tbody before the thead, cells that tile no rectangle), the operation on a table the server does not judge plain refused, a table's operation built once per commit; a cell's start tag rewritten where it stands (a style kept as written); the slots the kit, the editor and the server share; the kit's numeric columns, none where a header says text or dates; the cells on a framed table's edges marked where a cell spans rows; a table shown whole when short or mostly words.");
+// Columns at the widths the reader gave them in a text narrower than at its full width (render/kit/tables/given.js): they
+// narrow in proportion by as much as the text lost, a table that fitted the text filling it, one wider going past it by as
+// much as it did, no column below its floor; and what the page editor writes for a column sized there
+// (editor/page/table/fitting.mjs). How wide a table comes out follows the text and the widths without a step.
+{
+  const total = (widths) => widths.reduce((sum, width) => sum + width, 0);
+  const near = (a, b, by = 0.01) => Math.abs(a - b) <= by;
+  const report = [96, 226, 130, 130, 130]; // the site's own report: 712px, the text at its full width
+  const least = [64, 150, 100, 86, 85]; // as its cells ask: 485px
+  let asked = 0;
+  const floors = (widths) => { asked += 1; return widths.map((width, c) => Math.min(width, least[c] ?? 60)); };
+  const at = (room, widths = report, full = 712) => givenWidths(widths, room, full, floors);
+  assert.equal(at(712), report, "the text at its full width: the widths as given, the same ones");
+  assert.equal(at(1200), report, "a wider room (宽表格, a full-width page) stretches nothing");
+  const past = [96, 414, 130, 130, 130]; // 900px: 188 past the text
+  assert.equal(at(712, past), past, "wider than the text at its full width: as given");
+  assert.equal(at(1000, [500, 700], 1000)[1], 700, "wider than a full-width page: as given");
+  assert.equal(asked, 0, "nothing measured for a table that shows as given");
+  const beside = at(704.77);
+  assert.ok(near(total(beside), 704.77), "beside the outline and a scrollbar (704.77px): it fills the text, nothing to scroll");
+  beside.forEach((width, c) => assert.ok(near(width, report[c] * 704.77 / 712), "every column in the same proportion"));
+  const held = at(520);
+  assert.ok(near(total(held), 520) && held.every((width, c) => width >= least[c] - 0.001) && held[2] === 100, "narrower: a column at its floor stays there, the others giving the rest");
+  assert.deepEqual([at(485), at(400)].map((widths) => widths.map(Math.round)), [least, least], "every column at its floor: the table is that wide, and scrolls");
+  for (const room of [704.77, 560, 485]) assert.ok(near(total(at(room, past)), room + 188), `${room}: one 188px wider than the text goes past it by as much`);
+  assert.ok(near(total(at(300, past)), 485 + 188), "at its floors: past them by as much");
+  assert.deepEqual(at(300, [400, 400], 712).map(Math.round), [194, 194], "two columns 88px past the text: 88px past what is left of it");
+  const wide = Array(12).fill(100);
+  assert.equal(givenWidths(wide, 340, 712, (widths) => widths.map(() => 60)), wide, "columns whose floors alone are wider than the page: as given, whatever the text");
+  // No step: as the text narrows, and as a column is given more.
+  for (const widths of [report, past]) {
+    let last = null;
+    for (let room = 720; room >= 300; room -= 0.5) {
+      const now = at(room, widths);
+      if (last) now.forEach((width, c) => assert.ok(last[c] - width > -0.001 && last[c] - width <= 0.6, `no step at ${room}px, column ${c}: ${last[c]} to ${width}`));
+      last = now;
+    }
+  }
+  for (const room of [704.77, 560, 480, 400]) for (const index of [0, 1, 2, 4]) {
+    let last = null;
+    for (let width = 40; width <= 600; width += 0.5) {
+      const now = at(room, report.map((each, c) => (c === index ? width : each)));
+      const edge = total(now.slice(0, index + 1));
+      const step = total(report) - report[index] + width - 712; // under a pixel past the page is none
+      if (last !== null) assert.ok(edge - last >= -0.001 && edge - last <= (step >= 1 && step < 1.5 ? 1.6 : 0.6), `${room}: column ${index} given ${width}px: its edge follows without a step (${last} to ${edge})`);
+      last = edge;
+    }
+  }
+  for (const [widths, full, fits] of [[[300, 412.9], 712, true], [[300, 414], 712, false], [[300, 476], 776, true], [[300, 412], 648, false]]) {
+    const shown = total(givenWidths(widths, 600, full, () => [50, 50]));
+    assert.ok(near(shown, fits ? 600 : 600 + total(widths) - full), `${widths} in a text of ${full}px at its full width ${fits ? "fills what is left of it" : "goes past it by as much"} (${shown})`);
+  }
+  assert.deepEqual(givenWidths([300, 412], 0, 712, () => assert.fail("no room: not measured")), [300, 412], "not laid out (no room): as given");
+
+  // The other way (widthsShowing): widths that show as these do, filling the text at its full width too.
+  for (const room of [704.77, 560, 485]) {
+    for (const shown of [at(room), at(room, [80, 200, 110, 110, 110]), at(room, past)]) {
+      const given = widthsShowing(shown, room, 712, floors);
+      assert.ok(at(room, given).every((width, c) => near(width, shown[c], 0.05)) && near(total(given), total(shown) < room - 0.5 ? total(shown) : 712 + Math.max(0, total(shown) - room), 0.05), `${room}: ${shown} shown by ${given}`);
+    }
+  }
+  assert.deepEqual(widthsShowing([100, 100], 560, 712, floors), [100, 100], "narrower than the text: what shows is what is given");
+
+  // A column sized while the table shows narrowed: the file gets the width that shows its edge where the pointer holds it,
+  // the others as the file has them, never far from the way the pointer went; no step on the way.
+  const sizing = (room, full = 712) => ({ room, full, shown: (widths) => givenWidths(widths, room, full, floors), showing: (shown) => widthsShowing(shown, room, full, floors) });
+  const edge = (widths, index) => total(widths.slice(0, index + 1));
+  for (const room of [704.77, 620, 560, 485, 420]) {
+    const text = sizing(room);
+    for (const index of [0, 1, 2]) {
+      const start = edge(text.shown(report), index);
+      let last = text.shown(report);
+      for (let by = 0; by <= 200; by += 4) {
+        const given = columnShown(text, report, index, start + by);
+        const shown = text.shown(given);
+        assert.ok(near(edge(shown, index), start + by, 0.1), `${room}, column ${index}: the edge ${by}px on: under the pointer (${edge(shown, index) - start})`);
+        assert.ok(given.every((width, c) => c === index || width === report[c]), "the other columns' widths as the file has them");
+        assert.ok(given[index] - report[index] >= by - 1 && given[index] - report[index] <= by * 1.45 + 25, `${room}, column ${index}, ${by}px: given ${given[index] - report[index]}px more, not far from the pointer's way`);
+        assert.ok(shown.every((width, c) => c === index || Math.abs(width - last[c]) <= 6), `${room}, column ${index}, ${by}px: no other column jumps (${last} to ${shown})`);
+        last = shown;
+      }
+      if (room >= 620) for (const by of [-1, -12.3, -30]) {
+        const given = columnShown(text, report, index, start + by);
+        assert.ok(near(edge(text.shown(given), index), start + by, 0.51) && given.every((width, c) => c === index || width === report[c]), `${room}, column ${index}, ${by}px: narrower alike (whole pixels once it fits the text)`);
+      }
+    }
+    assert.ok(near(columnShown(text, report, 1, edge(text.shown(report), 1))[1], 226, 0.1), "not moved: the width it has");
+    // The right edge: from the text's edge out, as far past it as the pointer, at once.
+    const filled = filledByLast(text, text.shown(report), report);
+    assert.deepEqual(filled, report, "a table that fills the page fills it by its last column as it is");
+    const shows = total(text.shown(report));
+    for (const by of [7, 30, 90]) {
+      const given = lastShown(text, filled, shows + by);
+      assert.ok(near(total(text.shown(given)), shows + by, 0.1) && near(total(given), 712 + by, 0.1) && given.slice(0, 4).every((width, c) => width === report[c]), `${room}: the right edge ${by}px out: the table that much wider, here and at the text's full width`);
+    }
+  }
+  const narrow = sizing(620);
+  const shorter = lastShown(narrow, report, 580);
+  assert.ok(near(total(shorter), 580, 0.51) && shorter.slice(0, 4).every((width, c) => near(width, narrow.shown(report)[c], 0.01)), "the right edge 40px in: the other columns as they show, the table that wide at every width");
+  // A table narrower than the text brought out to its edge: what shows stays, and it fills the text at its full width too.
+  const small = [120, 120, 120, 120, 100];
+  const out = filledByLast(narrow, small, small);
+  assert.ok(near(total(out), 712, 0.05) && narrow.shown(out).every((width, c) => near(width, c === 4 ? 140 : 120, 0.1)), `a table of 580px brought to the text's edge at 620: ${out}`);
+  assert.equal(filledByLast(narrow, [700, 620], [700, 620]), null, "others that leave the last no room: nothing to fill");
+  assert.ok(near(text(480).shown(columnShown(text(480), report, 2, 200, "width"))[2], 200, 0.1), "a width asked for (按内容调整): shown that wide");
+  function text(room) { return sizing(room); }
+  assert.deepEqual(columnShown(sizing(712), report, 1, 300), [96, 204, 130, 130, 130], "the text at its full width: whole pixels, as ever");
+  assert.deepEqual(columnShown(null, report, 1, 300), [96, 204, 130, 130, 130], "no layout to ask: the same");
+  assert.deepEqual(lastShown(sizing(712), report, 760), [96, 226, 130, 130, 178]);
+}
+console.log("Checked tables' rows and columns: put in (wearing the look their column's or row's cells share), typed into, moved, taken out (never the last), copied, header row and column switched, written as one operation with what stayed as it was, the cells known where the file has them after it, undone, a conflict when someone else changed the table; merged cells made, grown and shrunk by rows and columns put in and taken out, split, the file's spans checked, and a new table written with its merged cells; lists in a cell as its text; a cell's words read as a number (the one reading of the kit and 一键优化, with its missing values); the alignments the cells' bar and a column's menu offer, and the classes of a cell's look in the table's description and styles/table.css; whether a table is plain judged once, by the server from the source, marked on its unit and only read by the page (the tags a file leaves out, a tbody before the thead, cells that tile no rectangle), the operation on a table the server does not judge plain refused, a table's operation built once per commit; a cell's start tag rewritten where it stands (a style kept as written); the slots the kit, the editor and the server share; the kit's numeric columns, none where a header says text or dates; the cells on a framed table's edges marked where a cell spans rows; a table shown whole when short or mostly words; columns narrowed with the text, their floors, one past the text as far past it, no step on the way, and the width a column sized there is written.");

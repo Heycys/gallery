@@ -5,13 +5,15 @@ import { CODE_RUN, cellText, codeRuns, footRows, tableRows, wrapperOf } from "./
 import { drawScrollbars, measureScrollbars, placeScrollbars, setStyle } from "./scrollbars.js";
 import { WHOLE_ROWS, shownWhole } from "./whole.js";
 import { ACROSS, acrossPlace, acrossRoom, clearAcross, placeAcross, wideTable, writeAcross } from "./across.js";
+import { floorsOf, fullRoom, givenWidths, widthsShowing } from "./given.js";
 
 // Column widths (docs/render.md, "Table layout internals"): each cell's text measured in its own
 // font, the widths allocated over the frame's inner width (auto-column-widths.ts), written as one
 // colgroup, and the frame's width; again whenever the table's container, frame or content changes
 // (queueLayout, at most once a frame; index.js watches the page). A table whose columns the reader
 // sized (--doc-column-width on a cell of the column, the page editor's table tools) is laid out
-// at those widths instead (manualLayout). Where the document's look lets wide tables past the text
+// at those widths instead (manualLayout), narrowed with the text where it is narrower than its full
+// width (given.js). Where the document's look lets wide tables past the text
 // (宽表格, across.js), a table wider than the text in the body takes the room past it.
 
 // The narrowest a column gets while its table fits the reading width (a new column's width), the
@@ -514,31 +516,71 @@ export function manualWidths(table) {
   return widths.some(width => width !== null) ? widths : null;
 }
 
-// Columns at the reader's widths (a column without one as wide as its widest cell, COLUMN_FLOOR to
-// COLUMN_NATURAL_MAX px), their text wrapping inside them; the frame as wide as the
-// table up to the reading width, scrolling past it. A frame with a width of its own keeps it, and
-// the columns grow or shrink in proportion to fill it. Returns the room it measured (px), or null.
+// The reader's widths of a table's columns, a column without one as wide as its widest cell (COLUMN_FLOOR to
+// COLUMN_NATURAL_MAX px).
+const naturalWidths = (slots, widths, measureCell) => widths.map((width, index) => width ?? Math.min(COLUMN_NATURAL_MAX, Math.max(COLUMN_FLOOR, ...columnCells(slots, index).map(measureCell))));
+
+// The rule a table's columns take at widths the reader gives them in a text of `room` px, `full` px at its full width
+// (given.js): shown(widths) → the widths they are shown at, showing(shown) → the widths that show so. What the cells hold
+// is read once, and only for a table that narrows.
+function givenRule(table, slots, room, full, measureCell) {
+  let floors = null;
+  const read = widths => {
+    if (!floors) {
+      const {font, family} = measureCell.style(tableRows(table)[0]?.cells[0] || table);
+      floors = floorsOf(slots, room, measureCell, measurerFor(font, family));
+    }
+    return floors(widths);
+  };
+  return {shown: widths => givenWidths(widths, room, full, read), showing: shown => widthsShowing(shown, room, full, read)};
+}
+
+/**
+ * For the page editor's tools that size a table's columns (src/editor/page/table/widths.mjs): the room its columns have in the
+ * text (px, its frame as wide as it may be), that room once the text has its full width (`full`), the reader's widths as they
+ * are given (`natural`: null for a table the kit lays out, or one with a width of its own) and the rule they are shown by
+ * (`shown(widths)` and the other way `showing(shown)`, which lay nothing out). Null for a table without a frame, or whose
+ * cells tile no rectangle.
+ */
+export function sizingOf(table) {
+  const frame = frameOf(table);
+  const slots = tableSlots(table);
+  const room = frame.wrapper && slots ? roomOf(frame.wrapper, '100%') : 0;
+  if (!(room > 0)) return null;
+  const measureCell = createCellMeasurer(table);
+  const widths = frame.sized ? null : manualWidths(table);
+  const full = fullRoom(frame.wrapper, room);
+  return {room, full, natural: widths && naturalWidths(slots, widths, measureCell), ...givenRule(table, slots, room, full, measureCell)};
+}
+
+// Columns at the reader's widths, their text wrapping inside them; the frame as wide as the table up to
+// the text's width. Where the text is narrower than at its full width its columns narrow with it (given.js); a table
+// at its floors there, or made wider than the text, scrolls in its frame. A frame with a width of its own keeps it,
+// and the columns grow or shrink in proportion to fill it. Returns the room it measured (px), or null.
 function manualLayout(table, frame, widths, measureCell) {
   const {wrapper} = frame;
   const slots = tableSlots(table);
-  const natural = widths.map((width, index) => width ?? Math.min(COLUMN_NATURAL_MAX, Math.max(COLUMN_FLOOR, ...columnCells(slots, index).map(measureCell))));
+  const natural = naturalWidths(slots, widths, measureCell);
   const frameSize = sizedInside(frame);
-  const scale = frameSize ? (frameSize.inner * frameSize.wider) / natural.reduce((sum, width) => sum + width, 0) : 1;
-  const sizes = natural.map(width => width * scale);
-  const total = sizes.reduce((sum, width) => sum + width, 0);
+  const room = frameSize?.inner ?? (wrapper ? roomOf(wrapper, '100%') : null);
+  const added = list => list.reduce((sum, width) => sum + width, 0);
+  const given = added(natural);
+  const sizes = frameSize ? natural.map(width => width * (frameSize.inner * frameSize.wider) / given)
+    : room > 0 && given > room ? givenRule(table, slots, room, fullRoom(wrapper, room), measureCell).shown(natural) : natural;
+  // Narrowed to the room: that width exactly (the sum of the shares is a hair off it).
+  const narrowed = !frameSize && sizes !== natural;
+  const total = narrowed && Math.abs(added(sizes) - room) < 0.01 ? room : added(sizes);
   table.classList.add('doc-table--auto');
   table.style.width = `${total}px`;
   clearColumnMarks(table);
-  let room = frameSize?.inner ?? null;
   if (wrapper) {
     const edges = frameEdges(wrapper);
     setAttribute(wrapper, 'data-doc-min-width', String(Math.min(total, COLUMN_FLOOR) + edges));
-    if (!frameSize) room = roomOf(wrapper, '100%');
     // Wider than the text: past it where the look lets it (across.js), else in the frame at the text's width.
-    if (!placeFrame(wrapper, total, frameSize?.inner ?? room) && !frameSize) setStyle(wrapper, 'width', total < room ? `${total + edges}px` : '100%');
+    if (!placeFrame(wrapper, total, room) && !frameSize) setStyle(wrapper, 'width', total < room ? `${total + edges}px` : '100%');
   }
   writeColgroup(table, sizes.map((width, index) => ({width: `${width}px`, key: String(index)})));
-  layouts.set(table, sizes.map((width, index) => ({key: String(index), kind: 'compact', preferredWidth: width, softMinWidth: width, hardMinWidth: width, width, ratio: width / total})));
+  layouts.set(table, sizes.map((width, index) => ({key: String(index), kind: 'compact', preferredWidth: frameSize ? width : natural[index], softMinWidth: width, hardMinWidth: width, width, ratio: width / total})));
   // A cell as wide as the columns it stands in.
   for (const [cell, {c, cols}] of slots?.places ?? []) markRunWrap(cell, sizes.slice(c, c + cols).reduce((sum, width) => sum + width, 0), measureCell);
   return room;

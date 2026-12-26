@@ -219,6 +219,7 @@ export async function quickOpen(t, { openHome, waitFor, workbenchPost }) {
   t.check(await waitFor(t, async () => (await rows()).length > 0, 5000), "no words: a list of recent files");
   list = await rows();
   t.check(list[0]?.path === "journal/weekly-report.md" && !list.some((row) => row.path === "journal/plan-2026.md"), "…the file left first, the one shown not listed", JSON.stringify(list));
+  t.check(list[0]?.active, "…and chosen: Enter goes back to it", JSON.stringify(list));
   await shoot("recent");
   await t.page.keyboard.down("Control");
   await t.page.keyboard.press("Enter");
@@ -226,6 +227,20 @@ export async function quickOpen(t, { openHome, waitFor, workbenchPost }) {
   t.check(await waitFor(t, async () => (await tabs()).count === 2, 15000), "Ctrl+Enter opens a new tab", JSON.stringify(await tabs()));
   t.check((await current()).rel === "journal/weekly-report.md" && (await tabs()).strip === 2, "…the file there, the strip of two tabs", JSON.stringify([await current(), await tabs()]));
   await t.sleep(800);
+
+  // 搜索 with nothing typed lists the files left last too, none of them chosen until ↓ comes to one; with words the first row is.
+  await chord("k", "Control");
+  t.check(await waitFor(t, async () => (await panel())?.label === "搜索文档" && (await rows()).length > 0, 5000), "Ctrl+K: the search, the recent files listed", JSON.stringify(await panel()));
+  list = await rows();
+  t.check(list[0].head === "最近打开" && !list.some((row) => row.active) && !(await t.page.$(".search-bar input[aria-activedescendant]")), "…none of them chosen", JSON.stringify(list));
+  await t.page.keyboard.press("Enter");
+  t.check((await panel())?.label === "搜索文档", "…Enter opens nothing");
+  await t.page.keyboard.press("ArrowDown");
+  t.check(await waitFor(t, async () => (await rows()).findIndex((row) => row.active) === 0, 2000), "…↓ chooses the first");
+  await ask("weekly");
+  t.check(await waitFor(t, async () => (await rows()).findIndex((row) => row.active) === 0, 2000), "…and with words the first row is chosen by itself", JSON.stringify(await rows()));
+  await t.page.keyboard.press("Escape");
+  t.check(await waitFor(t, async () => !(await panel()), 3000), "Escape closes it");
 
   // The menu's new-tab (Ctrl/⌘+T): the same panel, what is picked in a new tab; one open already is gone to.
   t.check(await fire("new-tab"), "new-tab pressed");

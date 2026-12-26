@@ -57,7 +57,7 @@ import { mediaAddress, mediaUrl } from "../../src/shared/media.mjs";
   assert.equal(kept.agent, path.join("/data", "documents", "abc", "agent.json"), "发送给 Agent's binding and deliveries (0.5.2): kept with the file id");
   assert.ok(Object.values(documents.STATE_KINDS).every((kind) => kind.kept), "every kind of a document's state is kept: the caches are apart");
   assert.equal(documents.cachePath("/data", "search"), path.join("/data", "cache", "search"));
-  assert.deepEqual(documents.CACHE_NAMES, ["tree", "search", "formats", "links", "facts"], "the backlinks' index (0.5.2) and the cards' facts (0.5.4) caches of their own");
+  assert.deepEqual(documents.CACHE_NAMES, ["tree", "search", "formats", "links", "facts", "mentions"], "the backlinks' index (0.5.2), the cards' facts (0.5.4) and which notes name a file caches of their own");
   assert.equal(documents.cachePath("/data", "links"), path.join("/data", "cache", "links"));
   assert.throws(() => documents.cachePath("/data", "history"), /no cache history/);
   const version = documents.makeVersion({ source: "s", interpretation: "i", location: "l", grant: "g" });

@@ -6,7 +6,8 @@
 // for no look, and a look made while something still changes costs a look too many at the most: what changes after it is told after it.
 // Its parts are pure but for the reads they are given; the runtime makes them (`unnamed`).
 
-/** The whole folder is looked at this long after the last such news (ms), LOOK_TIMES as long as the last look took after that one's end … */
+/** The whole folder is looked at this long after the last such news (ms), LOOK_TIMES as long as the last look took after that one's end (sooner
+ *  where something changed indeed since that one began: createPace's `changed`) … */
 export const LOOK_QUIET = 2000;
 export const LOOK_TIMES = 10;
 /** … and this long after the first of them not looked for yet at the latest, however long it goes on. */
@@ -24,16 +25,23 @@ export const CLOCK_SLACK = 2000;
  * waited for before it begins (a whole read under way, which answers it too: `answered`). What `work` resolves to is waited for before
  * another begins, and counts for none of how long this one took (what a look found taken in by the batches' turn, behind whatever is in
  * it). `now`: the clock (the tests').
+ * `times` is for programs that only read the files, or write all the time. Where something changed indeed since the last one began
+ * (`changed()`: two bursts of changes one after the other), the next begins once it is quiet, the ones after it 1, 3 and 7 times as long as
+ * the last one took after its end, then `times` again: so a program that goes on writing has four of them more at the most, until nothing
+ * was told for `times` as long.
  */
 export function createPace({ work, free = async () => {}, quiet = LOOK_QUIET, times = LOOK_TIMES, most = LOOK_MOST, warn = () => {}, now = () => performance.now() }) {
   let first = null; // when the first not answered was told
   let last = 0;
   let end = -Infinity;
   let cost = 0;
+  let truly = false; // whether something changed indeed since the last one began
+  let early = 0; // how many began before `times` was over, since it last went by with nothing told
+  let behind = false; // whether the one under way answers a change
   let timer = null;
   let running = null;
   let closed = false;
-  const due = () => Math.min(Math.max(last + quiet, end + times * cost), first + Math.max(most, MOST_TIMES * cost));
+  const due = () => Math.min(Math.max(last + quiet, end + (truly ? Math.min(times, 2 ** early - 1) : times) * cost), first + Math.max(most, MOST_TIMES * cost));
   const plan = () => {
     if (closed || running || timer || first === null) return;
     timer = setTimeout(() => {
@@ -50,6 +58,9 @@ export function createPace({ work, free = async () => {}, quiet = LOOK_QUIET, ti
       if (closed || first === null) return;
       first = null;
       const began = now();
+      if (began < end + times * cost) early += 1;
+      behind = truly;
+      truly = false;
       let taken = null;
       try {
         taken = await work();
@@ -66,16 +77,28 @@ export function createPace({ work, free = async () => {}, quiet = LOOK_QUIET, ti
   return {
     told() {
       last = now();
+      if (first === null && !running && last >= end + times * cost) early = 0;
       first ??= last;
+      plan();
+    },
+    /** Something changed indeed (a file named meanwhile is not as Gallery had it, one came or went): what is told answered soon. */
+    changed() {
+      if (truly) return;
+      truly = true;
+      clearTimeout(timer);
+      timer = null;
       plan();
     },
     /** All told so far is answered (the whole folder is read again from here on). */
     answered() {
       first = null;
+      truly = false;
     },
     /** Whether something told is not answered yet, or being answered; `again`: told since the one under way began. */
     get waits() { return first !== null || running !== null; },
     get again() { return first !== null; },
+    /** Whether something changed that is not answered yet, or being answered: what Gallery has of the folder is not all as it is now. */
+    get behind() { return (first !== null && truly) || (running !== null && behind); },
     /** Resolves once nothing told waits any more (the tests'). */
     async settled() {
       while (!closed && (first !== null || running)) await (running ?? new Promise((resolve) => setTimeout(resolve, 5)));

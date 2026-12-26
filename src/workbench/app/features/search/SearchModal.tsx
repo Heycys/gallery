@@ -161,7 +161,7 @@ const openFile = (file: FileEntry, intent: OpenIntent) => {
 function SearchPanel({ mode, opening }: Opened) {
   const ws = useStore(workspaceStore);
   const [q, setQ] = useState('');
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState<number | null>(null); // 读者走到、指到的那一行；null：还没挑
   const [found, setFound] = useState<(Omit<api.SearchAnswer, 'pending'> & { words: string; pending?: boolean; failed?: boolean }) | null>(null);
   const [by] = useState(() => Math.random().toString(36).slice(2)); // 问搜索的是这个面板：又问了别的字，服务就不再找上一次的
   const [named, setNamed] = useState<{ words: string; results: api.NameResult[]; pending?: boolean; cut?: boolean; partial?: boolean; roots?: api.NameRoot[]; failed?: boolean } | null>(null);
@@ -269,7 +269,9 @@ function SearchPanel({ mode, opening }: Opened) {
     if (fileEntries.length && later.length) later[0] = { ...later[0], head: t('文档') };
     return [...fileEntries, ...later];
   }, [ws, words, found, light, named, files, recents]);
-  const idx = clamp(active, 0, Math.max(0, entries.length - 1));
+  // 没挑时：有字、或是快速打开（Ctrl+P 再 Enter 回到上一个文件），第一行选着，Enter 就打开它；搜索里还没打字，列的只是最近打开的，一行也不选着
+  // （用户 2026-12-26：点击搜索，最近打开的那一个一直是高亮选中状态），按 ↓ 或指到才选
+  const idx = active === null ? (words || files ? 0 : -1) : clamp(active, 0, Math.max(0, entries.length - 1));
   // 它在哪里：文件夹的名字和它所在的子文件夹
   const placeOf = (folder: string, path: string) => [ws.folders[folder]?.name, ...path.split('/').slice(0, -1)].filter(Boolean).join(' / ');
   const path = (slug: string) => {
@@ -283,12 +285,12 @@ function SearchPanel({ mode, opening }: Opened) {
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    if (!idx) list.scrollTop = 0;
+    if (idx <= 0) list.scrollTop = 0;
     else list.querySelector('.search-item.active')?.scrollIntoView({ block: 'nearest' });
   }, [idx, words, entries[idx]?.slug]);
 
   // 键盘走到的那一项（第一项是一直选着的，不算）：停下来就请服务先把它做好（state/ahead.ts，和光标停在上面一样）
-  const picked = idx && !entries[idx]?.page && !light.has(entries[idx]?.slug ?? '') ? entries[idx]?.file ? entries[idx].file?.slug : entries[idx]?.slug : undefined;
+  const picked = idx > 0 && !entries[idx]?.page && !light.has(entries[idx]?.slug ?? '') ? entries[idx]?.file ? entries[idx].file?.slug : entries[idx]?.slug : undefined;
   useEffect(() => {
     restOnEntry(picked ?? null);
     return () => restOnEntry(null);
@@ -347,11 +349,11 @@ function SearchPanel({ mode, opening }: Opened) {
             aria-controls={listId}
             aria-expanded="true"
             aria-autocomplete="list"
-            aria-activedescendant={entries.length ? optionId(idx) : undefined}
+            aria-activedescendant={entries.length && idx >= 0 ? optionId(idx) : undefined}
             autoComplete="off"
             placeholder={hint}
             value={q}
-            onChange={e => { setQ(e.target.value); setActive(0); }}
+            onChange={e => { setQ(e.target.value); setActive(null); }}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing) return;
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -369,7 +371,7 @@ function SearchPanel({ mode, opening }: Opened) {
           {!waiting && !incomplete && looking && <span key={`${words}:looking`} className="search-wait" role="status">{t('正在搜索…')}</span>}
           {!waiting && incomplete && <span key={`${words}:pending`} className="search-wait" role="status">{reading.length ? t('“{0}” 还在读取，结果可能不全', reading.join(t('、'))) : t('结果不完整，正在读取本地文件夹…')}</span>}
           {q && <button type="button" className="icon-btn search-clear" aria-label={t('清除搜索')}
-            onClick={() => { setQ(''); setActive(0); input.current?.focus(); }}><Icon name="close" /></button>}
+            onClick={() => { setQ(''); setActive(null); input.current?.focus(); }}><Icon name="close" /></button>}
           {!q && <button type="button" className="icon-btn search-escape" aria-label={t('关闭')} aria-keyshortcuts="Escape" onClick={closeSearch}><Icon name="close" /></button>}
         </div>
         {error && <div className="search-error">

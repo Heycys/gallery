@@ -253,6 +253,12 @@ const BASE = page(BODY);
   const led = goneMark(" 结尾", document, { before: "戊" });
   assert.ok(led.hasAttribute("data-ge-gone-lead") && !led.hasAttribute("data-ge-gone-tail"));
   assert.ok(!goneMark(" 词 ", document, { before: " ", after: " " }).hasAttribute("data-ge-gone-lead"), "none where the text beside has its own");
+  // A place for a line to break before them: against words added in their stead, or after a space drawn apart; never in Chinese,
+  // nor before what no line begins with.
+  const breaks = (words, before, instead = true) => goneMark(words, document, { before, after: " ", instead }).hasAttribute("data-ge-gone-break");
+  assert.ok(breaks("Forbidden City", "n") && breaks("1,250.00", "0") && breaks("(old)", "w") && breaks(" that were removed", "s", false));
+  assert.ok(!breaks("Forbidden City", "n", false) && !breaks("Forbidden City", " ") && !breaks("Forbidden City", undefined), "none where they stand against nothing added");
+  assert.ok(!breaks("故宫", "坛") && !breaks("Forbidden City", "坛") && !breaks("故宫", "n") && !breaks("，再说", "n") && !breaks(", it", "n") && !breaks("%", "0"));
 }
 
 // ---------- isNewDocument ----------

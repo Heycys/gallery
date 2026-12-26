@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="gallery:format" content="1">
+  <meta name="gallery:id" content="b0c4e9d7-18a2-4f6b-9d35-71e8a6c2f043">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Product plan</title>
+  <meta name="gallery:look" content="spacing=compact">
+</head>
+<body>
+  <main class="doc-page" data-doc-id="b0c4e9d7-18a2-4f6b-9d35-71e8a6c2f043">
+    <header class="doc-header">
+      <h1 class="doc-title">Product plan</h1>
+    </header>
+    <div class="doc-database" data-block-id="cards001">
+      <script type="application/json">{
+  "columns": [
+    {
+      "id": "title",
+      "name": "Task",
+      "type": "title",
+      "width": 260
+    },
+    {
+      "id": "state",
+      "name": "Status",
+      "type": "select",
+      "options": [
+        {
+          "name": "Not started",
+          "color": "gray"
+        },
+        {
+          "name": "In progress",
+          "color": "yellow"
+        },
+        {
+          "name": "Done",
+          "color": "green",
+          "done": true
+        }
+      ]
+    },
+    {
+      "id": "tag",
+      "name": "Type",
+      "type": "select",
+      "options": [
+        {
+          "name": "Feature",
+          "color": "blue"
+        },
+        {
+          "name": "Improvement",
+          "color": "purple"
+        },
+        {
+          "name": "Fix",
+          "color": "red"
+        }
+      ],
+      "width": 140
+    },
+    {
+      "id": "when",
+      "name": "When",
+      "type": "text",
+      "width": 160
+    },
+    {
+      "id": "notes",
+      "name": "Notes",
+      "type": "text",
+      "notes": true
+    }
+  ],
+  "views": [
+    {
+      "id": "board",
+      "name": "Board",
+      "layout": "board",
+      "boardBy": "state",
+      "cardSize": "s",
+      "hidden": [
+        "state"
+      ]
+    },
+    {
+      "id": "table",
+      "name": "Table",
+      "layout": "table",
+      "groupBy": "state",
+      "hidden": [
+        "state"
+      ]
+    }
+  ]
+}</script>
+      <table>
+        <thead><tr><th data-column="title">Task</th><th data-column="state">Status</th><th data-column="tag">Type</th><th data-column="when">When</th><th data-column="notes">Notes</th></tr></thead>
+        <tbody>
+          <tr><td>Clear the backlog at night</td><td>Not started</td><td>Feature</td><td>Dec 14</td><td></td></tr>
+          <tr><td>Support mobile repos</td><td>Not started</td><td>Feature</td><td>Dec 21</td><td></td></tr>
+          <tr><td>Write a report every week</td><td>Not started</td><td>Feature</td><td>Dec 28</td><td></td></tr>
+          <tr><td>Search with a small model</td><td>In progress</td><td>Improvement</td><td>Nov 23</td><td></td></tr>
+          <tr><td>Compare screenshots</td><td>In progress</td><td>Feature</td><td>Nov 27</td><td></td></tr>
+          <tr><td>Go from 4 repos to 12</td><td>In progress</td><td>Improvement</td><td>Nov 30</td><td></td></tr>
+          <tr><td>Fix the exported dates</td><td>Done</td><td>Fix</td><td>Nov 12</td><td></td></tr>
+          <tr><td>Ask before risky changes</td><td>Done</td><td>Feature</td><td>Nov 9</td><td></td></tr>
+          <tr><td>Read AGENT.md by itself</td><td>Done</td><td>Improvement</td><td>Nov 6</td><td></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+</body>
+</html>

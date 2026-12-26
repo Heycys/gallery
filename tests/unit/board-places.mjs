@@ -81,6 +81,14 @@ assert.deepEqual(moved(board, pushDown(board, card("c", 0, 0, 4, 2))).map(({ id 
   assert.deepEqual(was, { x: 4, y: 2 }, "narrow: in the room beside r");
   assert.deepEqual(landing(narrow, note, { x: 6.5, y: 2 }, { x: 0, y: 6 }, NARROW), { x: 4, y: 2 }, "narrow: held to its 8 columns");
   assert.deepEqual(landing(narrow, note, { x: 0.4, y: 2.6 }, { x: 0, y: 6 }, NARROW), { x: 0, y: 2, swap: "r" }, "narrow: onto r, three quarters of it: r's place, the two exchanging");
+  // Two that cross, neither fitting in the other (the user's word of 2026-12-26, of the home page: the 8 x 2 numbers dragged
+  // down onto recent edits, 4 x 4 under them, which never gave way): more than half of the cells the two can share (4 x 2).
+  const cross = [card("stats", 4, 2, 8, 2), card("todos", 0, 4, 4, 4), card("recent", 4, 4, 4, 4)];
+  const stats = { id: "stats", w: 8, h: 2 };
+  assert.deepEqual(landing(cross, stats, { x: 4, y: 3.2 }, { x: 4, y: 2 }), { x: 4, y: 2 }, "one of the two rows over recent edits: a clip, where it was");
+  assert.deepEqual(landing(cross, stats, { x: 4.1, y: 3.7 }, { x: 4, y: 2 }), { x: 4, y: 4 }, "both its rows over it: put there");
+  assert.deepEqual(at(dropped(cross, { ...stats, x: 4, y: 4 })), { stats: "4,4 8x2", todos: "0,4 4x4", recent: "4,6 4x4" }, "and recent edits go down under it, the to-dos beside them where they stood");
+  assert.deepEqual(landing(cross, { id: "recent", w: 4, h: 4 }, { x: 5.8, y: 2.1 }, { x: 4, y: 4 }), { x: 4, y: 2, swap: "stats" }, "recent edits up onto the numbers: the two exchange");
   // Put on a card that cannot exchange (the upper card onto the lower one, which would go up): there, the lower one pushed down.
   assert.deepEqual(landing(take, { id: "d", w: 4, h: 2 }, { x: 0.2, y: 4.6 }, { x: 0, y: 2 }), { x: 0, y: 5 }, "d onto r from above: three quarters of d over r, put there, r pushed (no exchange moves r up)");
 }

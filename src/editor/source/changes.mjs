@@ -195,7 +195,7 @@ export function align(xs, ys) {
 
 // A text block's words as the page reads them: a list item holding blocks, its own text alone.
 const blockText = (text, block) => (block.nested ? treeText(parseFragment(text.slice(block.innerStart, block.innerEnd))) : treeText(block.node));
-// Its words as the page's word diff reads them (page/merge.mjs wordDiff: spaces too).
+// Its words as the page's word diff reads them (page/word-diff.mjs, before it joins them into phrases: spaces too).
 const wordCount = (text) => text.match(/[A-Za-z0-9]+|\s+|[^A-Za-z0-9\s]/gu)?.length ?? 0;
 // A row's own text blocks, in the file's order.
 const textBlocks = ({ scanned }, row) => (row.title ? scanned.blocks.filter((block) => block.kind === "title")

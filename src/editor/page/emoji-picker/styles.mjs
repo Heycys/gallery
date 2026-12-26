@@ -149,8 +149,10 @@ export const PICKER_CSS = `
 .ge-picker [role="button"]:focus-visible, .ge-picker-custom-emoji-popup [role="button"]:focus-visible { outline: none; background: var(--ge-hover); }
 .ge-picker-upload-checkbox:focus-visible { outline: 1px solid var(--ge-ico3); outline-offset: 2px; }
 
-/* Icons: the editor's own line drawings (icons.mjs), in the color --ge-picker-icon gives where they are (the media menu's are in this layer too) */
-.ge-popup-layer svg:not(.ge-glyph) { fill: none; stroke: var(--ge-picker-icon, currentColor); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+/* Icons: the editor's own line drawings (icons.mjs), in the color --ge-picker-icon gives where they are (the media menu's are
+   popups too). Told by the popup, never by the layer it is in: the picture of a popup that closes stands by itself (ui.mjs
+   fadeAway), and a drawing whose rule named the layer was filled black in it. */
+.ge-popup svg:not(.ge-glyph) { fill: none; stroke: var(--ge-picker-icon, currentColor); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .ge-picker-upload-checkbox { --ge-picker-icon: #fff; }
 .ge-picker-upload-checkbox svg { stroke-width: 2; }
 `;

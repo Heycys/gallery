@@ -785,6 +785,41 @@ env.dom.window.close();
   sized.dom.window.close();
 }
 {
+  // A table the reader sized to the text's full width (712px) in a text a little narrower (704.77px: beside the outline, with
+  // a scrollbar) fills it, nothing to scroll; it scrolls with its columns at their floors; one wider goes past it by as much.
+  // (src/render/kit/tables/given.js.) What the page editor asks of it (doc-table-sizing) is the same rule.
+  const given = (widths) => `<div class="doc-table-wrap"><table class="doc-table" id="given"><thead><tr>${widths.map((width, c) => `<th style="--doc-column-width: ${width}px">列${c + 1}</th>`).join('')}</tr></thead><tbody><tr>${widths.map((_, c) => `<td>${c === 1 ? '把测试提到前面，失败的先看日志再改，最后自己跑一遍' : '71.0%'}</td>`).join('')}</tr></tbody></table></div>`;
+  const shownAt = async (widths, room) => {
+    const page = environment(given(widths));
+    page.w.HTMLCanvasElement.prototype.getContext = () => ({font:'', measureText(text) { return {width:Array.from(text).reduce((sum, c) => sum + (/[^\x00-\xff]/.test(c) ? 15 : 8), 0)}; }});
+    page.load('tables'); await started(page);
+    const table = page.w.document.querySelector('#given');
+    table.parentElement.getBoundingClientRect = () => ({width: room});
+    const columns = plain(page.w.DocTables.layout(table));
+    const question = new page.w.CustomEvent('doc-table-sizing', {bubbles: true, detail: {}});
+    table.dispatchEvent(question);
+    const { sizing } = question.detail;
+    const answer = {columns, table: parseFloat(table.style.width), html: table.querySelector('thead').innerHTML, sizing: {room: sizing.room, full: sizing.full, natural: plain(sizing.natural), shown: plain(sizing.shown(widths)), back: plain(sizing.showing(sizing.shown(widths)))}};
+    page.dom.window.close();
+    return answer;
+  };
+  const report = [96, 226, 130, 130, 130];
+  const full = await shownAt(report, 712);
+  assert.deepEqual(full.columns.map((column) => column.width), report, 'the text at its full width: as given');
+  const beside = await shownAt(report, 704.77);
+  assert.ok(beside.table <= 704.77 && beside.table > 704.7 && Math.abs(sumWidths(beside.columns) - 704.77) < 0.01, `704.77px of text: the table fills it, nothing to scroll (${beside.table})`);
+  assert.ok(beside.columns.every((column, c) => Math.abs(column.width - report[c] * 704.77 / 712) < 0.01), 'every column in proportion');
+  assert.equal(beside.html, full.html, 'the widths given stay as written');
+  assert.deepEqual([beside.sizing.room, beside.sizing.full, beside.sizing.natural], [704.77, 712, report], 'the page editor is told of the text now and at its full width');
+  assert.deepEqual(beside.sizing.shown, beside.columns.map((column) => column.width), 'of what shows');
+  assert.ok(beside.sizing.back.every((width, c) => Math.abs(width - report[c]) < 0.01), 'and of the widths that show so');
+  const phone = await shownAt(report, 200);
+  assert.ok(phone.table > 200 && phone.table < 500 && phone.columns.filter((_, c) => c !== 1).every((column) => column.width >= 5*8), `200px: the columns at their floors, the rest scrolls, the numbers whole (${phone.table})`);
+  const wide = await shownAt([96, 400, 130, 130, 130], 704.77);
+  assert.ok(Math.abs(wide.table - (704.77 + 174)) < 0.01, `174px wider than the text at its full width: as much past it now, and it scrolls (${wide.table})`);
+  assert.deepEqual((await shownAt([96, 400, 130, 130, 130], 712)).columns.map((column) => column.width), [96, 400, 130, 130, 130], 'the text at its full width: as given');
+}
+{
   // Columns are read by the slots the page editor and the server read too (src/shared/table-slots.mjs):
   // a rowspan past the header row tiles no rectangle there either, so the width on its cell is not
   // read and the browser lays the table out (the kit once let a span cross the thead's end).

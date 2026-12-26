@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { release, skillDirectory } from "../shared/paths.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
+import { callerOf } from "./agent-skill.mjs";
 import { commandArguments, UsageError } from "./arguments.mjs";
 import { AGENTS } from "./skill-record.mjs";
 import { kindOf, moveFolder, movedFolder, rememberSkillFolders, sizeOf, writeSkill } from "./skill-write.mjs";
@@ -13,8 +14,8 @@ import { skillListFile } from "./updates.mjs";
 // skill that matches this gallery command (the release's skill/, which npm run release:build made
 // with package-skill.mjs buildSkill; in a source checkout, buildSkill run into a temporary folder)
 // written where an Agent reads skills: Claude Code's <home>/skills/gallery (its home CLAUDE_CONFIG_DIR,
-// else ~/.claude), Codex's (CODEX_HOME, else ~/.codex), for each agent whose home is there (neither:
-// Claude Code's), or --agent's; --project: <cwd>/.claude/skills/gallery or <cwd>/.codex/skills/gallery
+// else ~/.claude), Codex's (CODEX_HOME, else ~/.codex), for each agent whose home is there and the one that
+// runs the command (./agent-skill.mjs callerOf; none of these: Claude Code's), or --agent's; --project: <cwd>/.claude/skills/gallery or <cwd>/.codex/skills/gallery
 // (each agent whose folder is in <cwd>, else Claude Code's); --dir: that folder itself. What a target
 // holds decides what is done (kindOf): nothing → the skill copied in; a Gallery skill (SKILL.md named
 // gallery, no tools) → replaced, swapped in by renames (nothing when it holds the same files; one with
@@ -29,7 +30,9 @@ import { skillListFile } from "./updates.mjs";
 // refusal changes nothing. Exits 1 on a refusal (a target holding something else, an old skill whose
 // server runs, a move that could not be made), 2 for a wrong command line. Each folder written goes on
 // the list of skill folders in the user's data folder (./skill-record.mjs SKILL_LIST), so that gallery --version finds a skill written anywhere (--dir, for another agent) and
-// keeps it up to date as it does the agents' own (./updates.mjs).
+// keeps it up to date as it does the agents' own (./updates.mjs). The last line is for the Agent that ran it: the SKILL.md to read
+// now, since a session under way may not load a skill written after it began; where its sandbox lets nothing be written there, the
+// package's own copy to read meanwhile.
 
 /** The agents a skill is written for (./skill-record.mjs, which gallery --version reads too), and what a folder holds (./skill-write.mjs, which writes the skill for both). */
 export { AGENTS, kindOf };
@@ -39,12 +42,13 @@ const isFolder = (target) => statSync(target, { throwIfNoEntry: false })?.isDire
 /**
  * Where the skill goes: [{ agent (a key of AGENTS, or null for --dir), target (the skill's folder),
  * skills (the folder of skills it stands in, whose other old skills are moved out; null for --dir) }].
+ * `caller`: the agent that runs the command, written for whether its folder is there or not.
  */
-export function targetsOf({ agent = null, project = false, dir = null, cwd = process.cwd(), env = process.env } = {}) {
+export function targetsOf({ agent = null, project = false, dir = null, cwd = process.cwd(), env = process.env, caller = callerOf(env) } = {}) {
   if (dir) return [{ agent: null, target: path.resolve(cwd, dir), skills: null }];
   const keys = agent ? [agent] : Object.keys(AGENTS);
   const homeOf = (key) => (project ? path.join(path.resolve(cwd), AGENTS[key].project) : path.resolve(AGENTS[key].home(env) ?? path.join(os.homedir(), AGENTS[key].project)));
-  const present = keys.filter((key) => isFolder(homeOf(key)));
+  const present = keys.filter((key) => key === caller || isFolder(homeOf(key)));
   return (agent || present.length ? (agent ? keys : present) : ["claude"]).map((key) => {
     const skills = path.join(homeOf(key), "skills");
     return { agent: key, target: path.join(skills, "gallery"), skills };
@@ -78,6 +82,9 @@ function serversOf(folder) {
     }
   });
 }
+
+// What a sandbox or a folder of another user's answers a write with.
+const DENIED = new Set(["EACCES", "EPERM", "EROFS"]);
 
 const megabytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
@@ -138,7 +145,16 @@ export async function run(argv, { version }) {
     for (const { agent: key, target } of plans) {
       const kind = kindOf(target).kind; // the old skill there moved out: absent now
       let old = null;
-      const done = await writeSkill(source, target, kind, { data: dataDirectory(), moved: (to) => { old = to; } });
+      let done;
+      try {
+        done = await writeSkill(source, target, kind, { data: dataDirectory(), moved: (to) => { old = to; } });
+      } catch (error) {
+        if (!DENIED.has(error?.code)) throw error;
+        console.error(`问题：${target} cannot be written (${error.code}).`);
+        console.error(`下一步：ask the user to allow it, then run this command again${made ? "" : `; meanwhile read ${path.join(source, "SKILL.md")} and work by it`}.`);
+        process.exitCode = 1;
+        return;
+      }
       const whose = key ? ` for ${AGENTS[key].name}` : "";
       if (done.kept) {
         console.log(`Kept the newer Gallery skill ${done.kept}${whose}: ${target}. This CLI is ${version}. Use Gallery ${done.kept} or newer.`);
@@ -152,7 +168,10 @@ export async function run(argv, { version }) {
     // Every folder written (or found holding this skill already) on the list in the user's data folder, which gallery
     // --version looks at too (./updates.mjs skillFolders); a list that cannot be written is let be.
     await rememberSkillFolders(skillListFile(), plans.map(({ target }) => ({ folder: target, project: options.has("--project") }))).catch(() => {});
-    if (changed) console.log("下一步：open a new Agent session to use it.");
+    const caller = callerOf();
+    const read = path.join((plans.find(({ agent: key }) => key && key === caller) ?? plans[0]).target, "SKILL.md");
+    if (caller) console.log(`下一步：read ${read} now and work by it in this session (new sessions load it by themselves).`);
+    else if (changed) console.log(`下一步：open a new Agent session to use it, or have the one at work read ${read}.`);
   } finally {
     if (made) await fs.rm(made, { recursive: true, force: true });
   }

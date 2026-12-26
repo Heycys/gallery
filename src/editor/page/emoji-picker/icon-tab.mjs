@@ -17,7 +17,8 @@
  *   随机: an icon of any category in the set shown, in the color set or else any; picked without closing the picker.
  * An icon picked is kept among the recent (by pair, for both sets); its value is `/icons/<name>_<color>.svg` (MingCute) or
  * `/icons/tabler/<name>_<color>.svg` (Tabler, a number always).
- * createIconTab(env) → { el, left, right, load(), render(filter), move(key), activateFocused(), random() }
+ * createIconTab(env) → { el, left, right, load(update), render(filter, { keep }), move(key), activateFocused(), random() }
+ *   (load and keep: ./emoji-tab.mjs)
  */
 import { esc } from './support.mjs';
 import { hoverTooltip, hideTooltip } from './support.mjs';
@@ -27,7 +28,7 @@ import {
   getIconColor, setIconColor, recentGlyphs, recordGlyphUse, ICON_COLOR_NAMES, ICON_COLOR_BY_THEME,
 } from '../../../shared/emoji/glyphs.mjs';
 import { GLYPH_SETS, ICON_COLORS } from '../../../shared/emoji/icon-value.mjs';
-import { createGridFocus } from './grid.mjs';
+import { createGridFocus, drawSections } from './grid.mjs';
 import { PER_ROW } from './emoji-tab.mjs';
 import { language, t } from "../../../shared/i18n/index.mjs";
 
@@ -67,7 +68,7 @@ export function createIconTab(env) {
   el.className = 'ge-picker-body';
   el.innerHTML = `<div class="ge-picker-scroller ge-picker-icon-scroller vertical"><div role="grid" class="ge-picker-grid ge-picker-icon-grid"></div></div>`;
   const grid = el.querySelector('.ge-picker-grid'), scroller = el.querySelector('.ge-picker-scroller');
-  let rows = [];
+  let rows = [], drawn = [];   // drawn: the groups on the page (grid.mjs drawSections)
   const focus = createGridFocus({ scroller, grid, rows: () => rows.map(r => r.length) });
 
   // Its value in the set shown, or in the one set it has (a number: Tabler's, whichever is shown).
@@ -85,8 +86,8 @@ export function createIconTab(env) {
     return `<div role="gridcell" class="ge-picker-cell ge-picker-icon-cell" data-icon="${esc(key)}" data-r="${r}" data-c="${c}" aria-label="${esc(`${tip(pair, set)} ${color}`)}" data-tip="${esc(tip(pair, set))}">${glyphHTML(pair, set, color, { size: 24 })}</div>`;
   };
 
-  function render(filter) {
-    if (!glyphsLoaded()) { grid.innerHTML = ''; rows = []; return; }
+  function render(filter, { keep = false } = {}) {
+    if (!glyphsLoaded()) return;   // 数据加载完再画
     const color = getIconColor() ?? 'gray';
     const q = filter.trim() ? filter : '';
     const sections = q
@@ -96,18 +97,21 @@ export function createIconTab(env) {
         ...glyphCategories().map((name, at) => ({ id: String(at), title: CATEGORY_TITLES[name] ?? name, keys: allPairs().filter(p => p.category === name).map(p => p.key), bySeries: true })),
       ];
     rows = [];
-    let html = '';
+    const htmls = [];
     for (const s of sections) {
       if (!s.keys.length) continue;
-      html += `<div class="ge-picker-section"${s.id ? ` data-section="${s.id}"` : ''}>${s.title ? `<div class="ge-picker-section-title"><div class="ge-picker-section-title-text">${esc(s.title)}</div></div>` : ''}<div class="ge-picker-rows">`;
+      let html = `<div class="ge-picker-section"${s.id ? ` data-section="${s.id}"` : ''}>${s.title ? `<div class="ge-picker-section-title"><div class="ge-picker-section-title-text">${esc(s.title)}</div></div>` : ''}<div class="ge-picker-rows">`;
       for (const row of rowsOf(s.keys, s.bySeries)) {
         const r = rows.length;
         rows.push(row);
         html += `<div role="row" class="ge-picker-row">${row.map((k, c) => cellHTML(k, color, r, c)).join('')}</div>`;
       }
-      html += '</div></div>';
+      htmls.push(html + '</div></div>');
     }
-    grid.innerHTML = html || `<div class="ge-picker-empty"><div class="ge-picker-empty-caption"><div>${t("无结果")}</div></div></div>`;
+    if (!htmls.length) htmls.push(`<div class="ge-picker-empty"><div class="ge-picker-empty-caption"><div>${t("无结果")}</div></div></div>`);
+    const again = keep && drawn.length > 0;
+    drawn = drawSections(grid, drawn, htmls);
+    if (again) return focus.refresh();
     scroller.scrollTop = 0;
     focus.reset();
   }
@@ -207,7 +211,7 @@ export function createIconTab(env) {
 
   return {
     el, left, right,
-    load: loadGlyphs,
+    async load(update) { if (!glyphsLoaded()) { await loadGlyphs(); update(); } },
     render,
     move: key => focus.move(key),
     activateFocused() { const cell = focus.focused(); if (cell) activate(cell); },

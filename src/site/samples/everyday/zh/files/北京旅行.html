@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="gallery:format" content="1">
+  <meta name="gallery:id" content="2f8b6a94-d15c-4730-9e82-c6a1f07b3d5e">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>北京旅行</title>
+  <meta name="gallery:look" content="spacing=compact">
+  <style>
+    /* 四张画：白天一片米色的天，夜里一片深蓝的天，楼里点着灯 */
+    .places { display: block; width: 100%; }
+    .places path { fill: currentColor; stroke: currentColor; stroke-width: .3; }
+    .places :is(.row, .row-side, .hip, .post, .rail, .gilt, .word, .line, .step, .track, .ripple) { fill: none; stroke-width: .5; }
+    .places :is(.shade, .panel) { stroke: none; }
+
+    /* 天、山、水 */
+    .places .sky { color: light-dark(#f6eedf, #1f2a45); }
+    .places .far { color: light-dark(#d6dfd9, #26375a); }
+    .places .pagoda { color: light-dark(#b9c8c6, #30436a); }
+    .places .near { color: light-dark(#a8c4b2, #1f3b4c); }
+    .places .hill { color: light-dark(#93b89f, #1f3b4c); }
+    .places .hill-mid { color: light-dark(#86ae96, #1d3748); }
+    .places .hill-side { color: light-dark(#6f9f88, #1a3343); }
+    .places .slope { color: light-dark(#3f7462, #12272f); }
+    .places .slope-side { color: light-dark(#356655, #0f2128); }
+    .places .water { color: light-dark(#7db7bc, #1f3f5c); }
+    .places :is(.image, .ripple) { color: light-dark(#a5d0d2, #37577a); }
+    .places .ripple { stroke-width: 1; stroke-linecap: round; }
+
+    /* 黄瓦、红墙、青绿的彩画 */
+    .places .roof { color: light-dark(#f0b645, #a57b40); }
+    .places .roof-side { color: light-dark(#d08c33, #6b5236); }
+    .places .row { color: light-dark(#d99a35, #866338); }
+    .places .row-side { color: light-dark(#c28430, #57432d); }
+    .places :is(.edge, .hip) { color: light-dark(#fbd98c, #f0bd68); }
+    .places .edge-side { color: light-dark(#e3a94f, #c08a48); }
+    .places .hip { stroke-width: 1.1; }
+    .places .beast { color: light-dark(#c98329, #f0bd68); }
+    .places .under { color: light-dark(#1f474e, #8a5a34); }
+    .places .under-side { color: light-dark(#183a41, #6f482b); }
+    .places .paint { color: light-dark(#3f807c, #c98a44); }
+    .places .paint-side { color: light-dark(#2c6163, #8f6038); }
+    .places .gilt { color: light-dark(#eebc5e, #f3c978); stroke-width: .6; }
+    .places .red { color: light-dark(#d4503d, #b0583a); }
+    .places .red-side { color: light-dark(#a93732, #7e3d31); }
+    .places .porch { color: light-dark(#8a2b2a, #f3ba62); }
+    .places .shade { color: light-dark(#4a151859, transparent); }
+
+    /* 汉白玉 */
+    .places .floor { color: light-dark(#e3e6e4, #4c5677); }
+    .places :is(.marble, .post, .rail) { color: light-dark(#fdfaf3, #98a3bf); }
+    .places .marble-side { color: light-dark(#d3dce0, #59658a); }
+    .places .panel { color: light-dark(#dfe5e7, #7985a6); }
+    .places .post { stroke-width: 1.3; stroke-linecap: round; }
+    .places .rail { stroke-width: 2.4; }
+
+    /* 天坛：蓝瓦 */
+    .places .tiles { color: light-dark(#3b6eb9, #2f5699); }
+    .places .tiles-side { color: light-dark(#28508f, #213f76); }
+    .temple .row { color: light-dark(#ffffff2e, #ffffff1a); }
+    .temple .edge { color: light-dark(#6f9ad6, #f0bd68); }
+    .temple .edge-side { color: light-dark(#3f6bae, #c08a48); }
+    .temple .under { color: light-dark(#17305c, #8a5a34); }
+    .places .gold { color: light-dark(#edb549, #f3c66e); }
+    .places .word { color: light-dark(#f3c566, #f3c66e); stroke-width: 1.6; stroke-dasharray: 1.4 1; }
+
+    /* 长城：石头 */
+    .places .stone { color: light-dark(#ede3d1, #857b98); }
+    .places .stone-side { color: light-dark(#bfb09a, #57506d); }
+    .places .outer-side { color: light-dark(#aa9a83, #443f5a); }
+    .places .way { color: light-dark(#dccfb9, #716885); }
+    .places .step { color: light-dark(#cbbca4, #655c79); stroke-width: .8; }
+    .places .line { color: light-dark(#cbbca4, #6b6284); stroke-width: .8; }
+    .places .dark { color: light-dark(#5a4a40, #f3b75e); }
+    .places .track { color: light-dark(#f5eee0, #857b98); stroke-width: 1.8; }
+
+    /* 颐和园：黄瓦绿剪边，石台，白桥 */
+    .lake .tiles { color: light-dark(#f0b645, #a57b40); }
+    .lake .tiles-side { color: light-dark(#d08c33, #6b5236); }
+    .lake .edge { color: light-dark(#3f807c, #f0bd68); }
+    .lake .edge-side { color: light-dark(#2c6163, #c08a48); }
+    .lake .red { color: light-dark(#d4503d, #d98f4c); }
+    .lake .red-side { color: light-dark(#a93732, #9c5f39); }
+    .lake .line { color: light-dark(#cbbca4, #7482a3); }
+    .places .base { color: light-dark(#ecdfc8, #56627f); }
+    .places .bridge { color: light-dark(#fdfaf3, #8f9bb8); }
+    .places .vault { color: light-dark(#86a9ae, #243553); }
+
+    /* 手机上四天也排得下 */
+    @media (max-width: 480px) { .doc-table tr > * { padding-inline: 3px; font-size: 14px; } }
+  </style>
+</head>
+<body>
+  <main class="doc-page" data-doc-id="2f8b6a94-d15c-4730-9e82-c6a1f07b3d5e">
+    <header class="doc-header">
+      <h1 class="doc-title">北京旅行</h1>
+    </header>
+    <p data-block-id="lead0002">四天三晚，和爸妈一起去，每天只排一个大景点。</p>
+    <h2>出发前</h2>
+    <ul class="doc-todo">
+      <li><input type="checkbox" checked> 订高铁票</li>
+      <li><input type="checkbox"> 预约故宫第一天的门票</li>
+      <li><input type="checkbox"> 订去长城的车</li>
+      <li><input type="checkbox"> 带上爸妈的身份证</li>
+    </ul>
+    <h2>四天的安排</h2>
+    <figure class="doc-figure doc-figure--plain">
+      <div data-doc-chart="places" data-doc-chart-data="days"></div>
+    </figure>
+    <table data-block-id="daytable" style="--doc-span: 1" data-doc-chart-source="days" data-doc-table-static>
+      <thead>
+        <tr>
+          <th class="doc-align-center" style="--doc-column-width: 178px">第一天</th><th class="doc-align-center" style="--doc-column-width: 178px">第二天</th><th class="doc-align-center" style="--doc-column-width: 178px">第三天</th><th class="doc-align-center" style="--doc-column-width: 178px">第四天</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="doc-align-center">故宫</td><td class="doc-align-center">天坛</td><td class="doc-align-center">长城</td><td class="doc-align-center">颐和园</td>
+        </tr>
+        <tr>
+          <td class="doc-align-center">景山公园</td><td class="doc-align-center">前门大街</td><td class="doc-align-center">滑道下山</td><td class="doc-align-center">圆明园</td>
+        </tr>
+        <tr>
+          <td class="doc-align-center">炸酱面</td><td class="doc-align-center">烤鸭</td><td class="doc-align-center">虹鳟鱼</td><td class="doc-align-center">涮羊肉</td>
+        </tr>
+      </tbody>
+    </table>
+    <h2>每天都一样的</h2>
+    <ul>
+      <li>早上八点半出门，中午找一家能坐下来歇一会儿的店。</li>
+      <li>晚饭订在酒店附近，不用再赶路。</li>
+    </ul>
+  </main>
+  <script>
+    // 每天一张画，照着下面表格的第一行挑
+    // 建筑照真实的尺寸（米）搭好，从远处看过去；平涂，光从左边来
+    const WIDE = 134, TALL = 112, GAP = 10; // 一张画多大，两张之间空多少
+    const { range } = d3, steps = (n) => range(n + 1).map((i) => i / n);
+    const mix = (a, b, t) => a + (b - a) * t;
+    const between = (one, two) => [...one, ...[...two].reverse()]; // 两条线之间的一块
+    const RAD = Math.PI / 180, cos = (a) => Math.cos(a * RAD), sin = (a) => Math.sin(a * RAD);
+
+    /** 站在 eye、朝 turn 度看：米变成画上的位置，at 这一点落在 on。 */
+    function stand({ eye: [ex, ey, ez], turn = 0, zoom, at, on }) {
+      const see = ([x, y, z]) => {
+        const far = (x - ex) * sin(turn) + (y - ey) * cos(turn);
+        return [zoom * ((x - ex) * cos(turn) - (y - ey) * sin(turn)) / far, zoom * (ez - z) / far];
+      };
+      const from = see(at);
+      return (point) => see(point).map((v, i) => v - from[i] + on[i]);
+    }
+
+    /** 石栏：望柱和中间的栏板。at(k, h) 是第 k 根柱子离地 h 米的地方。 */
+    function fence(put, at, ks) {
+      const bar = (a, b, low, high) => (k) => [at(k + a, low), at(k + b, low), at(k + b, high), at(k + a, high)];
+      put("marble", ...ks.map(bar(0, 1, -0.1, 1)));
+      put("panel", ...ks.map(bar(0.15, 0.85, 0.1, 0.7)));
+      put("post", ...ks.map((k) => [at(k, 0), at(k, 1.45)]));
+    }
+
+    /** 圆的和八角的楼：离眼睛 away 米，light 度往右是暗面，檐角翘起 up。 */
+    function round(put, sides, away, light, up = 0) {
+      const half = 180 / sides, end = 90 - half; // 看得见的最后一个角
+      const spot = (r, z, a, lift = 0) => {
+        const rim = Math.acos(r / away) / RAD, b = Math.max(-rim, Math.min(rim, a));
+        const turn = (b + half + 360) % (2 * half) - half, out = r * cos(half) / cos(turn);
+        return [out * sin(b), -out * cos(b), z + lift * (turn / half) ** 4];
+      };
+      const ring = (r, z, from = -end, to = end, lift) => steps(60).map((t) => spot(r, z, mix(from, to, t), lift));
+      const belt = (name, r, low, high, from, to, lift) => put(name, between(ring(r, low, from, to, lift), ring(r, high, from, to, lift)));
+      const drum = (name, r, low, high) => { belt(name, r, low, high); belt(name + "-side", r, low, high, light); };
+      // 一层檐：坡的上沿，檐口，坡有多凹，檐下的墙
+      const roof = ([r0, z0], [r, z], sag, r1) => {
+        const down = (a) => steps(10).map((t) => spot(mix(r0, r, t), z + (z0 - z) * mix(1 - t, (1 - t) ** 3, sag), a, up * t ** 3));
+        put("under", between(ring(r, z, -end, end, up), ring(r1, z - 1.5)));
+        for (const [name, from] of [["", -end], ["-side", light]]) {
+          put("tiles" + name, between([...down(from), ...ring(r, z, from, end, up)], [...ring(r0, z0, from), ...down(end)]));
+          belt("edge" + name, r, z - 0.75, z + 0.1, from, end, up);
+        }
+        if (!up) put("row", ...range(-64, 65, 8).map(down));
+      };
+      return { spot, ring, belt, drum, roof };
+    }
+
+    /** 太和殿，从东南边看：重檐庑殿顶。 */
+    function palace(paint, plain) {
+      const see = stand({ eye: [90, -190, 12], turn: -23, zoom: 620, at: [30.4, 18, 18.6], on: [118, 45] }), put = paint(see);
+      const across = (name, x0, x1, low, high, y = -17) => put(name, [[x0, y, low], [x1, y, low], [x1, y, high], [x0, y, high]]);
+      const BEAST = [-1.3, 0.9, -0.1, -1.6, 0.9, -1.5, 0.1, -1.5, 0.35, -0.7, 0.35, 0.6, 1, 0.5, -0.2, 0.6, -0.7, 0.2, 0.5, 1.3, 0.1, 2.1];
+      // 一层檐：坡的上沿，檐口，檐下的墙，小兽从哪儿坐起
+      const roof = ([a0, b0, z0], [a, b, z], [a1, b1, z1], from) => {
+        const face = (name, l0, l, l1, d0, d, d1, at) => {
+          // 坡上的一点：顺着檐 x，离脊 t，角上往外、往上 w
+          const spot = (x, t, w) => at(x + w * Math.sign(x), mix(d0, d, t) + w, z + (z0 - z) * (1 - t) * (1 - 0.36 * t) + 1.8 * w);
+          const lift = (u) => (Math.max(0, Math.abs(u) - 0.35) / 0.65) ** 2.2;
+          const eave = steps(60).map((k) => spot((2 * k - 1) * l, 1, lift(2 * k - 1)));
+          const hip = (t, end = 1) => spot(end * mix(l0, l, t), t, t ** 4), hips = (end) => steps(20).map((t) => hip(t, end));
+          const wall = (h) => [at(-l1, d1, h), at(l1, d1, h)];
+          if (name) { // 檐角的脊上坐着十只小兽，后面一只大的
+            const seat = (t, k) => "M" + see(hip(t)) + "m" + BEAST.map((v) => v * k) + "z";
+            plain("beast", seat(from - 0.09, 1.7) + steps(9).map((i) => seat(mix(from, 0.97, i), 1)).join(""));
+          }
+          put("roof" + name, between([...hips(-1), ...eave], hips(1)));
+          put("row" + name, ...range(-0.97, 1, name ? 0.12 : 0.067).map((u) => steps(6).map((k) => { // 一垄垄瓦
+            const t = mix(Math.max(0, (Math.abs(u) * l - l0) / (l - l0)), 1, k);
+            return spot(u * l, t, lift(u) * t ** 4);
+          })));
+          put("under" + name, between(wall(z - 1.5), eave));
+          put("paint" + name, between(wall(z1), wall(z - 1.5)));
+          put("gilt", wall(z1 + 0.6));
+          if (!name) put("hip", hips(1));
+          put("edge" + name, between(...[0.1, -0.75].map((up) => eave.map(([x, y, h]) => [x, y, h + up]))));
+        };
+        face("-side", b0, b, b1, a0, a, a1, (x, y, h) => [y, x, h]);
+        face("", a0, a, a1, b0, b, b1, (x, y, h) => [x, -y, h]);
+      };
+      const ground = (h) => [[-40, -25, h], [40, -25, h], [40, 60, h]];
+      put("floor", ground(0));
+      put("marble-side", between(ground(-9), ground(0)));
+      put("red-side", [[30, -17, 0], [30, 17, 0], [30, 17, 9], [30, -17, 9]]);
+      across("porch", -30, 30, 0, 7);
+      for (const i of range(12)) across("red", -30.55 + i * 60 / 11, -29.45 + i * 60 / 11, 0, 7);
+      across("shade", -31, 30.6, 5.2, 7);
+      roof([26, 13.4, 12.8], [33.4, 21, 9.4], [30, 17, 6.8], 0.28);
+      roof([14.5, 0, 26], [29.4, 17, 16.8], [26, 13.4, 12.6], 0.56);
+      across("roof", -15, 15, 25.4, 27, 0);
+      across("edge", -15, 15, 26.6, 27.3, 0);
+      // 正脊头上的吻兽：咬着脊，尾巴朝里卷，背上插着剑把
+      plain("beast", "M4,0V10L38,18L42,27L32,35L-12,38Q-20,40 -19,47L-8,54L6,57Q14,68 4,86C-10,114 6,148 34,146C58,144 64,118 48,108C38,102 24,110 28,120C30,127 38,127 40,122Q44,132 33,133C18,133 14,112 26,102C38,92 54,92 64,96L60,120L56,130Q70,140 88,130L84,120L80,94Q112,86 116,60V46L130,50Q138,46 134,37L117,30L104,14V0ZM28,66l5,-5l7,7l-5,5Z")
+        .attr("transform", `translate(${see([12.6, 0, 25.4])}) scale(.122,-.122)`);
+      fence(put, (k, h) => [40, k * 3 - 25, h], range(28));
+      fence(put, (k, h) => [40 - k * 3, -25, h], range(28));
+    }
+
+    /** 祈年殿：三层圆檐，站在三层圆台基上。 */
+    function temple(paint, plain) {
+      plain("slope", "M-9,87Q16,81 40,84T96,83T143,86V98H-9Z");
+      const away = 170, face = 17; // 正门朝右偏多少度
+      const put = paint(stand({ eye: [0, -away, -1], zoom: 462, at: [0, 0, 32], on: [61, 6] }));
+      const { spot, ring, belt, drum, roof } = round(put, 360, away, 30);
+      for (const [r, z] of [[34, 0], [40, -2.4], [45.5, -4.8]]) {
+        belt("marble-side", r, z - 4, z);
+        fence(put, (k, h) => spot(r, z + h, k * 5), range(-17, 17));
+      }
+      // 台阶
+      const stair = (x, t, h = 0) => { const r = mix(34, 50, t); return [r * sin(face) + x * cos(face), x * sin(face) - r * cos(face), h - 7.2 * t]; };
+      put("marble-side", [stair(-3.4, 0), stair(3.4, 0), stair(3.4, 1), stair(-3.4, 1)]);
+      put("post", ...steps(11).map((t) => [stair(-3.2, t), stair(3.2, t)]));
+      put("rail", ...[-3.6, 3.6].map((x) => [stair(x, 0.03, 0.5), stair(x, 1, 0.5)]));
+      drum("red", 13.4, 0, 5.2);
+      for (const a of range(face - 90, 80, 30)) belt("porch", 13.5, 0.7, 4.4, a - 11, a + 11);
+      // 三层，都是半径和高：墙脚，檐口，坡的上沿；最后是坡有多凹
+      for (const [r, z, r1, z1, r0, z0, sag] of [[13.4, 4.7, 16.4, 7.2, 11.3, 10.8, 0.25], [11.1, 10.7, 13.9, 14, 7.4, 17.4, 0.25], [7.2, 17.3, 10.3, 21.2, 1.3, 27.6, 0.5]]) {
+        drum("paint", r, z, z1);
+        put("gilt", ring(r, z + 0.8));
+        roof([r0, z0], [r1, z1], sag, r);
+      }
+      belt("gold", 7.7, 17.6, 20.9, face - 8, face + 8); // 匾
+      belt("under", 7.8, 18, 20.5, face - 5, face + 5);
+      put("word", [spot(7.9, 20.3, face), spot(7.9, 18, face)]);
+      drum("tiles", 1.25, 27.4, 28.9);
+      plain("gold", "M59.2,12.2a3.9,3.5 0 1 1 3.6,0Q64.3,13.5 64,14.7H58Q57.7,13.5 59.2,12.2Z"); // 宝顶
+    }
+
+    /** 慕田峪：墙沿着山脊往上走，一座座敌楼越来越小。 */
+    function wall(paint, plain) {
+      plain("far", "M-6,52C6,44 12,38 20,38C30,38 36,48 46,44C54,40 58,32 66,32C76,32 84,44 96,44V80H-6Z");
+      // 后面的大山：左边亮、右边暗，墙走在分界的山脊上
+      const left = "M-6,76C14,66 34,58 48,48C62,38 72,30 82,21Q92,12 97,14", spine = "C99,22 108,24 110,31C112,38 108,41 114,46C120,51 128,51 127,59C126,67 112,70 100,74";
+      plain("hill-side", left + "C106,17 112,24 120,30S134,36 146,37V121H-6Z");
+      plain("hill", left + spine + "V121H-6Z");
+      plain("hill-mid", "M94,14C90,26 80,31 74,41C69,50 60,55 54,68L84,72C80,58 92,48 95,38C97,30 97,22 94,14Z");
+      plain("track", "M97,14" + spine);
+      plain("stone", "M95.5,17v-4.5h.8v.7h.8v-.7h.8v.7h.8v-.7h.8V17ZM108,40v-7h1.2v1h1.2v-1h1.2v1h1.2v-1h1.2V40ZM122.3,62.3v-9.5h1.7v1.5h1.7v-1.5h1.7v1.5h1.7v-1.5h1.7v9.5Z");
+      plain("stone-side", "M99.5,17v-4.5l.8,-.2V17ZM114,40v-7l1.2,-.3V40ZM130.8,62.3v-9.5l1.7,-.4v9.9Z");
+      // 近处的敌楼：一门三窗，顶上一圈垛口
+      plain("stone", "M65,91V38.5h3.1v4.7h3.1v-4.7h3.1v4.7h3.1v-4.7h3.1v4.8h3.1v-4.8h3.1v4.8h3.2v-4.8h3.2v4.8h3.2v-4.8h3.4V91Z");
+      plain("stone-side", "M99.4,91V38.8l.9,-.1v4.7l.9,-.1v-4.7l1,-.1v4.7l.9,-.1v-4.7l1,-.1v4.7l.9,-.2v-4.7l.9,-.1V91Z");
+      plain("line", "M65,45.2L99.4,45.7L105.9,44.3");
+      plain("dark", "M75.1,63v-5a2.85,2.85 0 0 1 5.7,0v5zM68,56v-2.4a1.7,1.7 0 0 1 3.4,0v2.4zM84.8,56.4v-2.4a1.7,1.7 0 0 1 3.4,0v2.4zM92.4,56.6v-2.4a1.7,1.7 0 0 1 3.4,0v2.4zM100.4,56.5v-3.4l.9,-1v4.1zM102.4,55.7v-3.4l.8,-.9v4zM104.3,54.9v-3.3l.7,-.9v3.9z");
+      // 墙走的路，每一点往右、往前、往上各多少米；5.5 米宽，两边是垛口
+      const [px, py, pz] = d3.transpose([[-21.2, 58, -10.5], [-16.9, 62, -12.8], [-12.8, 67, -14.9], [-9.5, 74, -15.5], [-3.6, 89, -14.6], [0.6, 99, -12.1], [3.7, 108.4, -11.1]]).map((list) => d3.interpolateBasis(list));
+      const put = paint(([x, y, z]) => [67 + 320 * x / y, 30 - 320 * z / y]);
+      const beside = (off, up, part = steps(160)) => part.map((t) => {
+        const dx = px(t + 0.002) - px(t - 0.002), dy = py(t + 0.002) - py(t - 0.002), l = Math.hypot(dx, dy) / off;
+        return [px(t) + dy / l, py(t) - dx / l, pz(t) + up];
+      });
+      const teeth = (off) => range(47).flatMap((i) => beside(off, i % 2 ? 1.1 : 1.9, [i / 47, (i + 1) / 47]));
+      put("outer-side", between(beside(3, -9), beside(3, 0)));
+      put("stone-side", between(beside(-2.5, 0), teeth(-2.5)));
+      put("way", between(beside(-2.5, 0), beside(3, 0)));
+      put("step", ...range(0.02, 1, 0.022).map((t) => [...beside(-2.5, 0, [t]), ...beside(3, 0, [t])])); // 台阶
+      put("stone", between(beside(3, 0), teeth(3)));
+      plain("slope", "M26,121C32,106 42,98 56,92C70,86 78,78 90,76C106,73 116,66 128,64S140,62 146,61V121Z");
+      plain("slope-side", "M54,121C66,108 84,102 104,98S132,88 146,84V121Z");
+    }
+
+    /** 昆明湖：前面是十七孔桥，后面万寿山上是佛香阁。 */
+    function lake(paint, plain) {
+      plain("far", "M-6,58C4,54 10,48 20,48S38,54 48,50S70,42 90,44V90H-6Z");
+      plain("pagoda", "M17.9,49h3.2v-5h.6l-.8,-1v-2.4h.5l-.7,-1v-2h.4l-.6,-1v-1.6l-1,-3l-1,3v1.6l-.6,1h.4v2l-.7,1h.5v2.4l-.8,1h.6Z"); // 玉泉山上的塔
+      plain("hill", "M-6,72C12,68 26,64 38,57S58,47 72,46H116C126,48 134,54 146,56V90H-6Z");
+      // 高台，台上一圈廊子，台阶是个八字
+      plain("base", "M53,50H127V75H53Z");
+      plain("line", "M55,65.5L90,51L125,65.5");
+      plain("red-side", "M52.5,46.9H127.5V50H52.5Z");
+      plain("tiles-side", "M51.5,45.6H128.5V46.9H51.5Z");
+      // 佛香阁：八角三层楼，四重檐，黄瓦绿剪边
+      const { belt, drum, roof } = round(paint(stand({ eye: [0, -1200, -60], zoom: 1320, at: [0, 0, 0], on: [90, 51] })), 8, 1200, 22.5, 1.3);
+      for (const [r, z, top] of [[18.6, 0, 7], [17, 9.2, 15.4], [15.2, 17.6, 23], [14, 25, 28.6]]) {
+        drum("red", r - 3.2, z, top);
+        if (top < 28) for (const a of range(-60, 61, 15)) belt("porch", r - 3.1, z + 0.7, top - 1.9, a - 4.6, a + 4.6);
+        roof(top < 28 ? [r - 4.8, top + 2.6] : [1.6, 35], [r, top], 0.2, r - 3.2);
+      }
+      plain("gold", "M88.6,12.9L88.4,11.2C88,9.2 88.8,8 90,6.6C91.2,8 92,9.2 91.6,11.2L91.4,12.9Z");
+      plain("tiles", "M74,65Q79,63.4 81,59.8H99Q101,63.4 106,65Z"); // 山脚的排云殿
+      plain("edge", "M73,64Q90,66.6 107,64V65.2Q90,67.8 73,65.2Z");
+      plain("slope", "M-6,84C14,81 30,77 44,71C52,67 58,64 68,64.5C84,66 100,68 116,66C126,64 134,62 146,63V90H-6Z");
+      plain("water", "M-9,84H143V121H-9Z");
+      const put = paint(stand({ eye: [170, -106, 5], turn: -57, zoom: 330, at: [0, 0, 0], on: [50, 87] }));
+      const deck = (x) => 7.8 - 3.8 * (x / 75) ** 2, along = (z) => range(-80, 76, 2.5).map((x) => [x, 0, z(x)]);
+      put("image", between(along(() => 0), along((x) => -0.75 * deck(x) - 0.8)));
+      put("bridge", between(along(() => 0), along((x) => deck(x) + 0.3)));
+      put("vault", ...range(-8, 9).map((i) => { // 十七孔，中间的最大
+        const r = 4.2 - 0.21 * Math.abs(i), x = i * (6.2 + r), top = deck(x) - 1.35 - r;
+        return [[x - r, 0, 0], ...steps(14).map((t) => [x - r * cos(180 * t), 0, top + r * sin(180 * t)]), [x + r, 0, 0]];
+      }));
+      fence(put, (k, h) => [k * 4, 0, deck(k * 4) + 0.2 + h], range(-20, 20));
+      plain("ripple", "M8,99H40M52,103H92M20,107H34M104,100H124M70,109H82");
+    }
+
+    /** 不认识的地方：安静的两道山。 */
+    function quiet(paint, plain) {
+      plain("far", "M-6,80C16,64 34,58 52,66S96,54 146,64V121H-6Z");
+      plain("near", "M-6,94C20,82 40,80 66,88S120,76 146,80V121H-6Z");
+    }
+
+    /** @type {[RegExp, Function][]} */
+    const PLACES = [
+      [/故宫|紫禁城|Forbidden\s+City/, palace],
+      [/天坛|Temple\s+of\s+Heaven/, temple],
+      [/长城|慕田峪|Great\s+Wall/, wall],
+      [/颐和园|^(?!.*Old).*Summer\s+Palace/, lake],
+    ];
+
+    DocCharts.define("places", ({ host, data }) => {
+      /** @type {DocTableRows} */
+      const rows = data;
+      const days = rows.columns, places = rows[0] ?? {};
+      // 表格每天一样宽，每张画站在自己那一天上面
+      const svg = d3.select(host).append("svg").attr("class", "places").attr("viewBox", [0, 0, (WIDE + GAP) * days.length - GAP, TALL]).attr("role", "img").attr("aria-label", "四天要去的四个地方");
+      svg.append("clipPath").attr("id", "places-tile").append("rect").attr("width", WIDE).attr("height", TALL).attr("rx", 8);
+      days.forEach((column, at) => {
+        const scene = PLACES.find(([words]) => words.test(String(places[column])))?.[1] ?? quiet;
+        const tile = svg.append("g").attr("class", scene.name).attr("clip-path", "url(#places-tile)").attr("transform", `translate(${(WIDE + GAP) * at})`);
+        const plain = (part, d) => tile.append("path").attr("class", part).attr("d", d);
+        plain("sky", "M-9,-9H143V121H-9Z");
+        scene((see) => (part, ...lines) => plain(part, lines.map((line) => d3.line()(line.map(see))).join("")), plain);
+      });
+    });
+  </script>
+</body>
+</html>

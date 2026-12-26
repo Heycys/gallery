@@ -151,7 +151,12 @@ export interface PageSpot { x: number; y: number; [field: string]: unknown }
 
 /** 报告页要告诉读者的一句话，用工作台的提示条显示；text 为空表示收起；room：这时页面底部的面板占到离框底多高（noticeRoom） */
 /** download：可以存成文件的字（提示条带「下载成文件」；分屏 split-live 里没等到编辑权、没写进去的字，src/editor/page/split-follow.mjs） */
-export interface Notice { text: string; tone?: 'info' | 'error'; hold?: number; room?: number; download?: { text: string; name: string } }
+/**
+ * unsaved：这句话说的是有修改没保存、在页面左下方的卡片上选。读者已经去了别的文档时，那张卡片不在眼前，工作台改说是哪一篇（ReportView.tsx sayUnsaved）：
+ * count 是几处，clash 是因为文件里的同一处也改了，words 是里面有读者写的字（再打开那一篇时列在右下方）
+ */
+export interface Notice { text: string; tone?: 'info' | 'error'; hold?: number; room?: number; download?: { text: string; name: string }; unsaved?: Unsaved }
+export interface Unsaved { count: number; clash: boolean; words: boolean }
 
 export const isReportMessage = (data: unknown): data is ReportMessage =>
   !!data && typeof data === 'object' && (PROTOCOLS as string[]).includes((data as ReportMessage).protocol) && (data as ReportMessage).v === VERSION

@@ -135,7 +135,7 @@ export function typeItems(those, run, query = "", { blocks = false } = {}) {
  * closed (its hint, 输入以筛选…, goes: typing/ updatePlaceholder). over(): the menu closed, however
  * it was opened, before a row chosen does what it does (typing/spaces.mjs settles a "、" after both).
  */
-export function createSlashMenu({ convert, insertBelow, inline, composing = () => false, closed = () => {}, over = () => {} }) {
+export function createSlashMenu({ convert, insertBelow, inline, composing = () => false, closed = () => {}, over = () => {}, stands = () => {} }) {
   const menu = createMenu();
   const typedField = createTypedField("ge-slash", "slash field");
   let slash = null; // { host, at, char, quiet, missed }: the block, where the "/" is (a character offset), which
@@ -249,10 +249,12 @@ export function createSlashMenu({ convert, insertBelow, inline, composing = () =
         field.wake();
         if (added) closed(added);
         over();
+        stands();
       },
     });
     paint();
     field.wake();
+    stands();
   }
 
   // The rows follow what is typed after the "/", and the menu its block.
@@ -359,6 +361,8 @@ export function createSlashMenu({ convert, insertBelow, inline, composing = () =
     },
     /** The block the menu is open for, or null. */
     get host() { return slash?.host ?? null; },
+    /** Whether that block holds nothing but the "/…" typed (after the "+": nothing but what is searched by). */
+    get bare() { const typed = slash && menu.isOpen ? typedRange(slash) : null; return Boolean(typed) && alone(slash.host, typed); },
     contains: (node) => menu.contains(node),
     get nodes() { return [...menu.nodes, ...typedField.nodes]; },
   };

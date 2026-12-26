@@ -56,6 +56,7 @@ import { jsonLook, textLook, workspaceLook, writeGlobalJsonLook, writeGlobalLook
 import { jsonLevelOf } from "../shared/json-level.mjs";
 import { addressFrom, attachmentPlace, linkFrom, obsidianApp, readObsidianApp, stemOfTitle } from "./folder-attachments.mjs";
 import { createFolderIndex } from "./folder-index.mjs";
+import { createMentionIndex } from "./mention-index.mjs";
 import { createLinkMenu } from "./folder-link-menu.mjs";
 import { createPeek } from "./folder-peek.mjs";
 import { createBacklinks, placeholderStat } from "./folder-backlinks.mjs";
@@ -702,11 +703,11 @@ const defaultLooks = (state) => Object.freeze({
  * or a test's), `budget` how many levels its background reads (MOST_FOLDERS), `midway` the first read's takes part way ({ gap, times }:
  * MIDWAY_GAP, MIDWAY_TIMES; the tests' 0 for one after each level). `watching`: the watcher's ({ platform, folders, watch, recheckEvery }:
  * ./folder-watch.mjs watchFolder's; the tests' "linux" on Windows, a watch that throws ENOSPC). `unsaidAfter`: when a file the disk said
- * nothing of is looked at again (./folder-unsaid.mjs AGAIN_AFTER; the tests' own). `looks`: how far apart the folder is looked over after
- * news with no name ({ quiet, times, most, near, folders }: ./folder-look.mjs createPace's, `near` the most of the levels shown, `folders`
+ * nothing of is looked at again (./folder-unsaid.mjs AGAIN_AFTER; the tests' own). `mentionsFrom`: how many documents its index of names begins
+ * at (./mention-index.mjs FEWEST; the tests' fewer). `looks`: how far apart the folder is looked over after news with no name ({ quiet, times, most, near, folders }: ./folder-look.mjs createPace's, `near` the most of the levels shown, `folders`
  * how many of a folder come are read in the batch that tells of it: BATCH_FOLDERS; the tests' own).
  */
-export function createFolderRuntime({ id, root, logger = console, onTree = () => {}, onEntries = () => {}, onUpdated = () => {}, onReplaced = () => {}, watch = true, state = folderStateDirectory(id), data = dataDirectory(), registry = null, token = null, emojiLibrary = null, charts = null, documents = null, single = null, lifecycle: givenLifecycle = null, library: documentsLibrary = null, reviews = true, settling: engineSettling = {}, recordEdits = true, scanLeftFor = SCAN_LEFT_FOR, read: readWith = readLevel, gate = null, budget = MOST_FOLDERS, midway: midwayPace = {}, hurryAfter = HURRY_AFTER, entries: entryLimits = {}, watching: watchOptions = {}, unsaidAfter = undefined, looks: lookPace = {}, light: lightLimits }) {
+export function createFolderRuntime({ id, root, logger = console, onTree = () => {}, onEntries = () => {}, onUpdated = () => {}, onReplaced = () => {}, watch = true, state = folderStateDirectory(id), data = dataDirectory(), registry = null, token = null, emojiLibrary = null, charts = null, documents = null, single = null, lifecycle: givenLifecycle = null, library: documentsLibrary = null, reviews = true, settling: engineSettling = {}, recordEdits = true, scanLeftFor = SCAN_LEFT_FOR, read: readWith = readLevel, gate = null, budget = MOST_FOLDERS, midway: midwayPace = {}, hurryAfter = HURRY_AFTER, entries: entryLimits = {}, watching: watchOptions = {}, unsaidAfter = undefined, looks: lookPace = {}, light: lightLimits, mentionsFrom = undefined }) {
   // A file opened by itself (2b, ./loose-files.mjs: `single` its { fileId, name }, the runtime's id fp-<its file id>, `registry`
   // the loose view of the FileRegistry): the folder it is in is `root`, but that one file alone is listed and watched (never a
   // scan of its folder), and the references it may read are its assets/ beside it alone (its places' resource root).
@@ -1940,6 +1941,8 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   let linkMenu = null;
   let peek = null;
   let backlinks = null;
+  // Which of its documents may name what is renamed, moved or deleted (docs/folders.md "Which notes are read"), asked by the lifecycle (side()).
+  const mentioned = createMentionIndex({ root, file: path.join(states.cache("mentions"), `${folderId}.db`), logger, fewest: mentionsFrom });
   function toldBacklinks(tell) {
     const warn = (error) => logger.warn?.(`[gallery] ${root}: the backlinks not told: ${error?.message ?? error}`);
     try {
@@ -2363,7 +2366,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
         },
         // (One a page shows is looked at whatever the news of it says.)
         known: (relative, seen) => {
-          const has = evidenceNow(relative) ?? store.light?.evidenceOf(relative);
+          const has = evidenceHeld(relative);
           return Boolean(has?.ino && !differs(has, { ...seen, dev: has.dev })) && ![...listeners].some((listener) => store.recordOf(listener.slug)?.path === relative);
         },
         whole: () => !scanEnded || rest !== null || refreshing !== null,
@@ -2597,6 +2600,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     let moved = [];
     const partial = [];
     const unsaid = new Set(); // what the disk says nothing of now: left as the folder had it, looked at again (take)
+    const had = new Map(); // the files of the batch as Gallery had them before it
     if (batch.has(null) || [...batch].some((relative) => relative === ".gitignore" || relative.endsWith("/.gitignore") || nameOf(relative).toLowerCase() === "gallery.json")) {
       moved = await rescan().finally(listenAgain);
       whole = true;
@@ -2704,6 +2708,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
       }
       await madeAsListed(batch, listings);
       const waited = leftOut.length > 0;
+      if (fresh && !looked) for (const relative of batch) had.set(relative, evidenceHeld(relative));
       if (fresh) moved = await take(batch, { partial, unsaid });
       if (waited || leftOut.length) levelNames.taken(leftOut);
       const breath = breather();
@@ -2727,6 +2732,8 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     const listedNow = docs.changedSince(docsBefore);
     const indexNow = ensureIndex().version; // taken in now, whatever the listing says (dirsSince reads its marks)
     const ownChanged = customVersion !== ownBefore; // 0.5.2: what it lists of the files of the folder's own formats (whole: a read again)
+    // Something changed indeed, and not only read (told all the same: the time of its last access moved): the look owed for names lost comes soon.
+    if (!looked && !whole && (moved.length || ownChanged || !listedNow || listedNow.size || [...had].some(([relative, before]) => otherwise(before, evidenceHeld(relative))))) far.changed();
     const treeChanged = listedNow === null || listedNow.size > 0 || indexNow !== indexBefore || moved.length > 0 || ownChanged;
     const extrasChanged = extrasNow() !== extrasBefore; // 1.3: whether 全部文件 lists more than the column (the first level's answer says)
     // The levels it changed told (the workbench reads again only those of them it has read), every one where the folder was read
@@ -2796,6 +2803,8 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     return stat?.isFile() ? { ...statEvidence(stat), ctimeMs: Number(stat.ctimeNs) / 1e6 } : null;
   };
   const evidenceNow = (relative) => files.at(folderId, relative)?.evidence ?? null;
+  const evidenceHeld = (relative) => evidenceNow(relative) ?? store.light?.evidenceOf(relative) ?? null; // (one with no record too)
+  const otherwise = (before, now) => (before && now ? differs(before, now) : before !== now);
   // Paths `paths`, found by a look, taken in by the batches' turn (settle's `options`), `then` after. (Where a look ends: ./folder-look.mjs
   // createPace waits for `done`.)
   const takenIn = (paths, then = () => {}, options = {}) => ({ done: (settling = settling.then(() => settle(paths, options)).catch(warned)).then(() => { if (!closed) then(); }) });
@@ -5698,7 +5707,10 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     const view = gallery ? gallery.view(text).text : text;
     const inner = /<h1\b[^>]*class="[^"]*\bdoc-title\b[^"]*"[^>]*>([\s\S]*?)<\/h1>/i.exec(view)?.[1];
     const title = inner === undefined ? "" : wordsOf(inner);
-    const element = /<div\b[^>]*class="[^"]*\bdoc-icon\b[^"]*"[^>]*>[\s\S]*?<\/div>/i.exec(view)?.[0] ?? null;
+    // The header's alone: the same markup leads a highlight block and a flowchart's node (its icon is not the page's: a document whose first highlight block had one
+    // showed that in the sidebar, the lists and the browser's tab).
+    const header = /<header\b[^>]*class="[^"]*\bdoc-header\b[^"]*"[^>]*>([\s\S]*?)<\/header>/i.exec(view)?.[1] ?? "";
+    const element = /<div\b[^>]*class="[^"]*\bdoc-icon\b[^"]*"[^>]*>[\s\S]*?<\/div>/i.exec(header)?.[0] ?? null;
     const said = element ? /^<div\b[^>]*\sdata-ge-icon="([^"]*)"/i.exec(element)?.[1] ?? null : null;
     const icon = said && iconKind(said) ? said : element ? iconValueOf(element) : null;
     return { title, icon: icon && iconKind(icon) ? icon : null };
@@ -6535,7 +6547,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   // cell's `![alt](src)` (never an embed, nor a path from a vault's root). An icon's (kind "icon", or a
   // custom emoji): kept in the state folder's assets/ (icon-<hash>.<extension>), never in the user's folder; answers
   // { ok, path: "assets/icon-…" }. A file or an embed (052-md-links): cardUpload, below.
-  // A Gallery document's (2a, 6.4): every kind (an image, a file, an embed, an icon) kept beside it in assets/, named by its
+  // A Gallery document's (2a, 6.4): every kind (an image, a file, an embed, an icon, a custom emoji's too) kept beside it in assets/, named by its
   // content (src/core/resources.mjs uploadRef, through the ResourceResolver: a junction out of the folder no place to write),
   // as a workspace's document keeps them (src/editor/media-store.mjs); answers { ok, path: "assets/<file>", name?, size? }.
   let galleryMedia = null;
@@ -6545,7 +6557,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     if (!known(slug)) return failure(404, "missing", "找不到这份文档");
     // A3: a file in .git (one opened by its path) takes no picture: nothing of it is written, nothing put beside it (the review of A3).
     if (readOnlyOf(slug) === "vcs") return failure(409, "readonly", "这个文件在版本库自己的文件夹里（例如 .git），Gallery 只能看、不改它");
-    if (isGallery(slug) && !body.library) return galleryMediaOf().upload(body);
+    if (isGallery(slug)) return galleryMediaOf().upload(body);
     if (isWeb(slug) && body.kind === "image") return webUpload(body, request);
     const kind = body.library ? "icon" : body.kind ?? "icon";
     const picture = kind === "image";
@@ -6674,6 +6686,25 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   const side = (more = {}) => ({
     id, folderId, root, store, mount,
     textOf: (docId, options) => textOf(docId, options),
+    // Which of `docs` ([{ id, format }]) are to be read by who looks for those whose text may name one of `names` (./mention-index.mjs): a
+    // byte each, null for all of them. Each asked about where its file is now, as textOf finds it, whatever path the caller has of it;
+    // one whose file is on its way elsewhere, or that came to another place while this was asked, is read.
+    mentions: async (names, docs) => {
+      if (docs.length < mentioned.fewest) return null;
+      await new Promise((resolve) => setImmediate(resolve)); // (what waits on the server first: the lifecycle just went through them)
+      const placed = () => {
+        const paths = new Map(store.list({ light: true }).map((doc) => [doc.id, doc.path]));
+        return docs.map(({ id: docId }) => (isAway(docId) ? undefined : paths.get(docId)));
+      };
+      const version = () => (goneLater.size || deciding.size || store.structure() === null ? null : `${store.structure()} ${store.light?.version ?? 0}`);
+      const then = version();
+      const paths = placed();
+      const wanted = await mentioned.wanted(names, docs.map(({ format }, at) => ({ path: paths[at], format })));
+      const same = then !== null && then === version(); // (no record, no file with none changed: each is where it was)
+      const now = wanted && !same ? placed() : paths;
+      wanted?.forEach((said, at) => { if (now[at] === undefined || now[at] !== paths[at]) wanted[at] = 1; });
+      return wanted;
+    },
     unread: () => unreadSaid(),
     readFirst: (dirs, levels) => readFirst(dirs, levels),
     waiting: (paths) => stillWaiting(paths),
@@ -8160,6 +8191,13 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   linkMenu = createLinkMenu(linkDeps);
   peek = createPeek(linkDeps);
   backlinks = createBacklinks(linkDeps);
+  // Which notes name a file made ready behind everything else, once: when 「N 个引用」 of an open page has gone through the folder too.
+  let mentionsPrepared = false;
+  function prepareMentions() {
+    if (mentionsPrepared || closed || !store) return;
+    mentionsPrepared = true;
+    void mentioned.prepare(store.list({ light: true }).filter(({ format }) => format === "markdown" || format === "gallery-html" || format === "web-html"));
+  }
   // GET of LINK_ROUTES: refused as a read of one document is (sheetGet, source-raw: another site's or another port's page, an Origin
   // not this server's), then answered by its module's routes[name](query, { params, signal }): `query` the first value of each
   // parameter, `params` all of them, `signal` aborted once the page went away; [status, body], 404 `route` for a name it has none of.
@@ -8184,7 +8222,9 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     response.on("close", () => { if (!response.writableEnded) gone.abort(); });
     const query = Object.freeze(Object.fromEntries([...new Set(params.keys())].map((key) => [key, params.get(key)])));
     try {
-      return await route(query, { params, signal: gone.signal });
+      const answer = await route(query, { params, signal: gone.signal });
+      if (name === "backlinks" && answer[1]?.pending === false) prepareMentions();
+      return answer;
     } catch (error) {
       logger.warn?.(`[gallery] ${root}: ${pathname} not answered: ${error.message}`);
       return [500, { ok: false, reason: "read" }];
@@ -8959,13 +8999,17 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
       // says so (`partial`: its documents there are found by no search).
       const scanning = !scanned && !scanEnded;
       if (scanning) early = true;
-      const read = await index.search(words, options);
+      // (Names lost, the whole folder not looked over yet: each file found is looked at before it is answered, `changed` those not as they were read.)
+      const read = await index.search(words, { ...options, unsure: far.waits });
+      if (read.changed) far.changed();
+      // (Asked again until that look is over: what changed may be anywhere; and where the disk was too slow to say how the files found are.)
+      const behind = far.behind || read.unlooked > 0;
       // (and a document of the registry's its index could not read: no access to it now, its records kept)
       const partial = !scanning && (gapsNow().size > 0 || read.unread > 0);
-      const { results, pending, unread, ...said } = read;
+      const { results, pending, unread, changed, unlooked, ...said } = read;
       const meta = await metaOf(results.map((result) => result.doc.id));
       // None of a format the settings hide (MF-1: listedFormat, by what it is shown as).
-      return { ...said, pending: scanning ? Math.max(1, pending) : pending, ...(scanning ? { scanning: true } : {}), ...(partial ? { partial: true } : {}), results: results.map((result) => ({ ...result, doc: factsHere(result.doc, meta) })).filter((result) => result.doc && listedFormat(result.doc.format) && !leftover(result.doc.path)) };
+      return { ...said, pending: scanning || behind ? Math.max(1, pending) : pending, ...(scanning ? { scanning: true } : {}), ...(partial ? { partial: true } : {}), results: results.map((result) => ({ ...result, doc: factsHere(result.doc, meta) })).filter((result) => result.doc && listedFormat(result.doc.format) && !leftover(result.doc.path)) };
     },
     /**
      * 快速打开 (A8, docs/folders.md "Quick open"): the folder's files whose name or path answers `words` (one or more words, each
@@ -9050,6 +9094,8 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     content: () => content,
     /** 0.5.2: how the folder is watched (the tests'): { mode ("recursive", "polling", "dirs", "degraded", "none"), dirs (the folders watched one by one) }. */
     get watching() { return { mode: watcher?.mode ?? "none", dirs: watcher?.dirs ?? [] }; },
+    /** Which of its notes name a file: asked by the lifecycle, its reads counted (the tests'). */
+    mentions: mentioned,
     /** 0.5.2: a folder watched in part has the levels it keeps looked at again now (the tests'). */
     recheck: () => watcher?.recheck() ?? Promise.resolve(),
     /** A3: how many watches of files opened by their path are open now (the tests': none once no page listens, none after close). */
@@ -9096,6 +9142,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
       await detection.flush().catch(() => {});
       if (mount) service.unmount?.(mount);
       await index?.close();
+      await mentioned.close();
       await folderFacts.close().catch(() => {});
       for (const part of [linkMenu, peek, backlinks]) await (async () => part?.close?.())().catch(() => {}); // 0.5.2 双链's modules
       await activity?.flush();

@@ -29,7 +29,7 @@ Without those variables, commands from the checkout also work in your real folde
 
 ## Finding your way
 
-Read [docs/internals.md](../docs/internals.md) ("Where things live") first, then the document of the system you are changing: [render.md](../docs/render.md), [editor.md](../docs/editor.md), [workbench.md](../docs/workbench.md) or [testing.md](../docs/testing.md). They are long; search them rather than reading them through (most topics are list items that start with a bold phrase). The user manual, [docs/manual.zh-CN.md](../docs/manual.zh-CN.md), is in Chinese for now; `gallery help` is in English.
+Read [docs/internals.md](../docs/internals.md) ("Where things live") first, then the document of the system you are changing: [render.md](../docs/render.md), [editor.md](../docs/editor.md), [workbench.md](../docs/workbench.md) or [testing.md](../docs/testing.md). They are long; search them rather than reading them through (most topics are list items that start with a bold phrase). The user manual is in English, [docs/manual.md](../docs/manual.md), and in Chinese, [docs/manual.zh-CN.md](../docs/manual.zh-CN.md): change both together. The complete reference, [docs/manual-reference.zh-CN.md](../docs/manual-reference.zh-CN.md), is in Chinese for now; `gallery help` is in English.
 
 ## Before you open a pull request
 

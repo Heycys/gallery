@@ -7,12 +7,13 @@ import { emojiDataFailed, emojiDataLoaded, emojiInfo, emojiSvgUrl, hasEmojiSvg, 
 // scrolls near (the picker draws over a thousand of them), its codepoints kept in data-svg until
 // then (lazySrc).
 
-const BLANK_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==";
+/** What a lazily shown image shows until it scrolls near. */
+export const BLANK_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==";
 const px = (size) => (typeof size === "number" ? `${size}px` : size);
 const esc = (text) => escapeMarkup(String(text));
 
-/** The address a lazily shown image takes. */
-export const lazySrc = (img) => svgUrlOf(img.dataset.svg) || BLANK_GIF;
+/** The address a lazily shown image takes: its own, held in data-src (a custom emoji's), or its emoji's in the pack. */
+export const lazySrc = (img) => img.dataset.src || svgUrlOf(img.dataset.svg) || BLANK_GIF;
 
 /**
  * An emoji in the system's emoji font.

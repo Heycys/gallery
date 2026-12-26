@@ -73,3 +73,9 @@ export const columnWidths = (slots, widthOf) => Array.from({ length: slots.colum
   }
   return null;
 });
+
+/**
+ * The question the page editor's tools that size columns ask of the kit, an event on the table that bubbles: the kit
+ * answers in its detail's `sizing` (render/kit/tables/layout.js sizingOf: { room, full, natural, shown, showing }, or null).
+ */
+export const TABLE_SIZING = "doc-table-sizing";

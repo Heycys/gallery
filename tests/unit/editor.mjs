@@ -3752,9 +3752,11 @@ const WIRED = `<main>
   try {
     const html = (nodes) => nodes.map((node) => (node.nodeType === 1 ? node.outerHTML : node.data)).join("");
     const [mine, theirs] = markedVersions("验证 loss 是 2.30。代码和数学两项评测各涨了 2 分以上。", "验证 loss 是 2.29。代码和数学两项评测各涨了 2 分以上。");
-    assert.equal(html(mine), "验证 loss 是 2.<del>30</del>。代码和数学两项评测各涨了 2 分以上。", "the reader's version, its own words marked");
-    assert.equal(html(theirs), "验证 loss 是 2.<ins>29</ins>。代码和数学两项评测各涨了 2 分以上。", "the file's, its own");
+    assert.equal(html(mine), "验证 loss 是 <del>2.30</del>。代码和数学两项评测各涨了 2 分以上。", "the reader's version, its own words marked, a number whole");
+    assert.equal(html(theirs), "验证 loss 是 <ins>2.29</ins>。代码和数学两项评测各涨了 2 分以上。", "the file's, its own");
     assert.equal(markedVersions("我们先理解材料", "完全换了一句话"), null, "a rewrite: both plain");
+    const [milk, bread] = markedVersions("Buy milk and eggs today", "Buy bread and butter today");
+    assert.deepEqual([html(milk), html(bread)], ["Buy <del>milk and eggs</del> today", "Buy <ins>bread and butter</ins> today"], "a phrase is one mark, and joined it is no rewrite: less than half of either is its own");
     assert.equal(markedVersions(long, `${long} tail`), null, "past what the diff reads: both plain, never cut short");
     const [same] = markedVersions("一样的话", "一样的话");
     assert.equal(html(same), "一样的话", "the same text: nothing marked");

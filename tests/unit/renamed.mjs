@@ -171,8 +171,9 @@ const walk = (directory) => {
 };
 walk(source);
 // The format's own meta names (`<meta name="gallery:format">`, `gallery:id`, `gallery:look`: a single-file Gallery
-// document's head, unify plan 6.7) are no storage key: a message or a check naming them is not one.
-const keyLiteral = /["'`](?:html-report-studio(?::|\/workbench:)|report-studio:|gallery:(?!(?:format|id|look)\b)|gallery\/workbench:|html-report-studio-workbench|gallery-workbench)/;
+// document's head, unify plan 6.7) are no storage key: a message or a check naming them is not one. Nor is a
+// selector for all of them, `meta[name^='gallery:']`.
+const keyLiteral = /(?<!name\^=)["'`](?:html-report-studio(?::|\/workbench:)|report-studio:|gallery:(?!(?:format|id|look)\b)|gallery\/workbench:|html-report-studio-workbench|gallery-workbench)/;
 const OWN = ["src/shared/renamed-storage.mjs", "src/render/kit/state.js"]; // the table, and the kit's own state keys
 for (const file of files) {
   const shown = path.relative(projectRoot, file).split(path.sep).join("/");

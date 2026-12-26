@@ -64,6 +64,8 @@ const write = (file, text) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 };
+/** The last line of a skill written, run by no Agent known by a variable (tests/unit/agent-skill.mjs: by one). */
+const nextOf = (folder) => `下一步：open a new Agent session to use it, or have the one at work read ${path.join(folder, "SKILL.md")}.`;
 const skillMd = (name) => `---\nname: ${name}\ndescription: "x"\n---\n\n# ${name}\n`;
 /** An older Gallery skill, the whole tools, in `folder`: its SKILL.md named `name`, its documents `slugs`. */
 function fatSkill(folder, { name = "gallery", slugs = ["a"], exports = [] } = {}) {
@@ -111,7 +113,7 @@ try {
     const target = path.join(base, "elsewhere", "gallery");
     const first = gallery(["skill", "install", "--dir", target], { env });
     assert.equal(first.code, 0, first.stderr);
-    assert.deepEqual(first.lines, [`Installed the Gallery skill ${version}: ${target}`, "下一步：open a new Agent session to use it."]);
+    assert.deepEqual(first.lines, [`Installed the Gallery skill ${version}: ${target}`, nextOf(target)]);
     assert.deepEqual(digest(target), digest(expected), "the skill as buildSkill makes it");
     const again = gallery(["skill", "install", "--dir", target], { env });
     assert.deepEqual([again.code, again.lines], [0, [`The Gallery skill ${version} is installed already, unchanged: ${target}`]]);
@@ -131,7 +133,7 @@ try {
     const updated = gallery(["skill", "install", "--dir", target], { env });
     const aside = path.join(env.GALLERY_DATA_DIR, "old-skills");
     const [moved] = fs.readdirSync(aside);
-    assert.deepEqual([updated.code, updated.lines], [0, [`Updated the Gallery skill ${version}: ${target}`, `  The folder there held files that are not Gallery's: it is kept whole, ${path.join(aside, moved)}.`, "下一步：open a new Agent session to use it."]], updated.stderr);
+    assert.deepEqual([updated.code, updated.lines], [0, [`Updated the Gallery skill ${version}: ${target}`, `  The folder there held files that are not Gallery's: it is kept whole, ${path.join(aside, moved)}.`, nextOf(target)]], updated.stderr);
     assert.equal(fs.readFileSync(path.join(aside, moved, "references", "gone.md"), "utf8"), "an older reference\n");
     assert.deepEqual(digest(target), digest(expected), "replaced whole");
     assert.deepEqual(fs.readdirSync(path.dirname(target)), ["gallery"], "no folder of the swap left beside it");
@@ -202,7 +204,7 @@ try {
       for (const said of [
         `  Its documents are in ${path.join(moved, "reports")}, of an old layout: gallery migrate "${path.join(moved, "reports")}" makes them Gallery documents of one .html each.`,
         `Installed the Gallery skill ${version} for Claude Code: ${old}`,
-        "下一步：open a new Agent session to use it.",
+        nextOf(old),
       ]) assert.ok(done.lines.includes(said), `says: ${said}\n${done.stdout}`);
       const out = done.stdout;
       assert.ok(done.lines.some((line) => line.startsWith(`An older Gallery skill (the whole tools) was in ${old}: moved to ${moved} (`) && line.includes("its node_modules/") && line.includes("may be deleted")), out);
@@ -225,7 +227,7 @@ try {
     assert.deepEqual(targetsOf({ env: both.env, cwd }).map(({ target }) => target), [path.join(both.claude, "skills", "gallery"), path.join(both.codex, "skills", "gallery")], "every agent whose home is there");
     const done = gallery(["skill", "install"], { env: both.env });
     assert.equal(done.code, 0, done.stderr);
-    assert.deepEqual(done.lines, [`Installed the Gallery skill ${version} for Claude Code: ${path.join(both.claude, "skills", "gallery")}`, `Installed the Gallery skill ${version} for Codex: ${path.join(both.codex, "skills", "gallery")}`, "下一步：open a new Agent session to use it."]);
+    assert.deepEqual(done.lines, [`Installed the Gallery skill ${version} for Claude Code: ${path.join(both.claude, "skills", "gallery")}`, `Installed the Gallery skill ${version} for Codex: ${path.join(both.codex, "skills", "gallery")}`, nextOf(path.join(both.claude, "skills", "gallery"))]);
     // gallery --version (the registry's check off) says nothing of the skills it wrote: they say this
     // version made them. Of one that says an older version, a line whose command brings it to this one.
     const versionLines = (env, at = temp) => gallery(["--version"], { env: { ...env, GALLERY_NO_UPDATE_CHECK: "1" }, cwd: at }).lines;

@@ -1,0 +1,17 @@
+Repo,Version,Status,Tasks,First pass,Minutes,Cost ($)
+orders,v1.2+,On target,140,113,3.0,0.17
+orders,v1.2,On target,70,55,3.3,0.18
+orders,v1.1,Watching,70,52,4.2,0.23
+orders,v1.0,Below target,70,43,5.3,0.27
+payments,v1.2+,On target,130,101,3.4,0.19
+payments,v1.2,Watching,60,45,3.7,0.20
+payments,v1.1,Watching,60,42,4.6,0.25
+payments,v1.0,Below target,60,35,5.7,0.29
+gateway,v1.2+,Watching,110,82,3.4,0.19
+gateway,v1.2,Watching,50,36,3.8,0.20
+gateway,v1.1,Below target,60,41,4.7,0.25
+gateway,v1.0,Below target,60,33,5.8,0.29
+search,v1.2+,On target,120,96,3.0,0.17
+search,v1.2,On target,60,46,3.3,0.18
+search,v1.1,Watching,60,44,4.1,0.23
+search,v1.0,Below target,60,37,5.2,0.27

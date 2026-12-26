@@ -178,7 +178,7 @@ export function fadeOut(node, ms = 100, done = null) {
 // alone, so that nothing they are about to type into moves.
 const APPEAR = 140;
 const LEAVE = 90;
-// Marks put away fading out: 确认's (changes/), and a 批注 marked resolved with its card (annotate/card.mjs FADE).
+// Marks put away fading out: 确认's (changes/), and a 批注 marked resolved with its card (note-going.mjs FADE).
 export const MARKS_OUT = 160;
 const EASE_OUT = "cubic-bezier(.23, 1, .32, 1)";
 // What the reader did last, in each window the editor draws in: a key, or the pointer (pressed, or moved).
@@ -266,10 +266,11 @@ export function fadeAway(node, ms = LEAVE) {
   const copy = node.cloneNode(true);
   copy.removeAttribute("id");
   root.append(copy);
-  const scrolled = node.scrollTop;
+  // Where it and each list in it is scrolled to, which a copy does not carry: else the picture shows each from its top.
+  const scrolled = [node, ...node.querySelectorAll("*")].map((each) => (each.scrollTop || each.scrollLeft ? [each.scrollTop, each.scrollLeft] : null));
   node.remove();
   parent.append(host);
-  copy.scrollTop = scrolled;
+  [copy, ...copy.querySelectorAll("*")].forEach((each, at) => { if (scrolled[at]) [each.scrollTop, each.scrollLeft] = scrolled[at]; });
   const gone = () => host.remove();
   const animation = host.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: "ease-out", fill: "forwards" });
   if (animation) animation.onfinish = gone;

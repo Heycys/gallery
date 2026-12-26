@@ -7,6 +7,8 @@ import { cropLineMoved, pictureLineMoved } from "../formats/markdown/table-looks
 import { escapeAttribute } from "../shared/escape.mjs";
 import { wikiLabel, wikiParts } from "../shared/wikilinks.mjs";
 import { inVault, linkTarget, wikiTarget } from "./folder-links.mjs";
+import { decodeEntities, escapesRead, unescaped } from "./mentions.mjs";
+export { mentionsOf, saysName } from "./mentions.mjs";
 
 // A local folder's links rewritten as files move (docs/folders.md "Renaming and moving"; 2.8 and 2.9 of the plan): when a
 // document or a folder is renamed (stage P4b) or moved by a drag (stage P6), the links of the folder's Markdown files that
@@ -25,10 +27,8 @@ import { inVault, linkTarget, wikiTarget } from "./folder-links.mjs";
 //                                           the references of the file to paths of the folder: [{ kind, start, end, written,
 //                                           target, … }] (`start`, `end`: the part a rewrite replaces); `html`: its pieces of
 //                                           HTML too ({ kind: "html", start, end, source }, read by relinkHtml)
-//   mentionsOf(names)                       (text, { html }) => whether a document's text may name one of the files `names`,
-//                                           however its writer escaped the name: what is asked before a file is parsed
-//   saysName(text, { html })                (name) => the same of one text and many names, one after another (a page kept out of
-//                                           sight, whose text waits for news of the folder's files: ./page-rest.mjs)
+//   mentionsOf(names), saysName(text, { html })   whether a document's text may name a file at all, however its writer escaped the
+//                                           name: what is asked before a file is parsed (./mentions.mjs)
 //   beyondRoots(root, roots)                what `beyond` the three take for a folder at `root` (3e): whether a path out of it
 //                                           (its leading ".."s kept) leads into one of the other registered folders `roots`
 //   relinkAcross(file, { format, was, now, moved, roots, read, write, only, html })
@@ -94,58 +94,6 @@ export function movesOf(list, { platform = process.platform } = {}) {
       if (key.startsWith(`${entry.key}/`)) return `${entry.to}/${plain.split("/").slice(entry.key.split("/").length).join("/")}`;
     }
     return null;
-  };
-}
-
-// ---------- whether a text names a file at all ----------
-
-const ESCAPED_RUN = /(?:%[0-9a-f]{2})+/gi;
-// The %-escapes of `text` undone, each run of them by itself: one that is no UTF-8 (a character cut short, another encoding's
-// bytes) stays as written, the others read all the same.
-const escapesRead = (text) => text.replace(ESCAPED_RUN, (run) => {
-  try {
-    return decodeURIComponent(run);
-  } catch {
-    return run;
-  }
-});
-const fold = (value) => value.normalize("NFC").toLowerCase();
-// What `text` is looked at as, folded: as written, then as an address of it is read (mentionsOf says how), where that is another.
-function* readingsOf(text, { html = false } = {}) {
-  yield fold(text);
-  const read = escapesRead(html ? decodeEntities(text) : unescaped(text));
-  if (read !== text) yield fold(read);
-}
-/**
- * Whether a document's text may hold a reference to one of the files or folders named `names` (names alone, no path):
- * (text, { html }) => boolean, what a move or a delete asks before it parses a document (relinkMarkdown and relinkHtml then say
- * for sure: a name in a sentence is a yes here too). The text is looked at as written, and as those two read an address: a
- * Markdown file's backslash escapes undone, a Gallery document's (`html`) character references, then the %-escapes. Never a list of
- * the name's spellings: which of its characters are escaped is the writer's choice (Typora and Obsidian write
- * 屏幕截图%202026.png, the space alone; neither encodeURI's spelling nor the name itself). Compared as movesOf compares names, NFC
- * and in any case.
- */
-export function mentionsOf(names) {
-  const keys = [...new Set(names.filter(Boolean).map(fold))];
-  return (text, options) => {
-    if (!keys.length) return false;
-    for (const reading of readingsOf(text, options)) if (keys.some((key) => reading.includes(key))) return true;
-    return false;
-  };
-}
-/** The same of one `text`, asked of one name after another: (name) => boolean. Its readings are made when a name first needs them, once. */
-export function saysName(text, options) {
-  const more = readingsOf(text, options);
-  const made = [];
-  return (name) => {
-    const key = fold(String(name ?? ""));
-    if (!key) return false;
-    if (made.some((reading) => reading.includes(key))) return true;
-    for (let next = more.next(); !next.done; next = more.next()) {
-      made.push(next.value);
-      if (next.value.includes(key)) return true;
-    }
-    return false;
   };
 }
 
@@ -231,10 +179,6 @@ function definitionDestination(source) {
   if (source[at + 1] !== ":") return null;
   return destinationAt(source, skipSpace(source, at + 2));
 }
-
-// What a written address reads as: its backslash escapes and character references undone as CommonMark does (mdast's url),
-// its %-escapes kept (linkTarget undoes them).
-const unescaped = (written) => written.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
 // The parts of an address as written: its path, and what follows it (`?query`, `#anchor`), kept as they are.
 function addressParts(written) {
@@ -1011,12 +955,6 @@ export function relinkHtml(file, { from, to = from, moved = () => null, beyond =
   }
   return { text: text + file.slice(at), changes };
 }
-// An attribute's text as a browser reads its character references (the common named ones, decimal and hex).
-const decodeEntities = (value) => value.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi, (written, dec, hex, name) => {
-  if (name) return { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[name.toLowerCase()];
-  const code = dec ? Number(dec) : parseInt(hex, 16);
-  return code <= 0x10ffff ? String.fromCodePoint(code) : written; // past Unicode: no character, left as written
-});
 // `relative` (a path with "/" between its parts) read from folder `dir` of the folder ("" its root): a path of the folder, or
 // null for one that leaves it.
 function joinPlain(dir, relative) {

@@ -16,12 +16,15 @@
  *   only: these tabs alone (["emoji"]: a Sheet tab's icon); pictures false: the icon may be no picture (a custom page in the
  *   sidebar, a web link, a page of another workspace): no 上传 tab, no 自定义 group in 表情符号; onClose: told as the picker
  *   closes (picked, Esc, a press outside), which the sidebar's frame (src/editor/page/icon-frame.mjs) needs.
+ * What a tab shows is drawn once: before what it is drawn from is in, the list is empty; from then on nothing that stands
+ *   in it is made anew by what comes later (grid.mjs drawSections). warmPicker(the same options) asks for it ahead.
  */
 import { openPopup, closePopup } from './support.mjs';
 import { icon } from './support.mjs';
 import { hoverTooltip, hideTooltip } from './support.mjs';
 import { iconKind } from '../../../shared/emoji/icon-value.mjs';
-import { createEmojiTab } from './emoji-tab.mjs';
+import { createEmojiTab, warmEmojiTab } from './emoji-tab.mjs';
+import { loadGlyphs } from '../../../shared/emoji/glyphs.mjs';
 import { createIconTab } from './icon-tab.mjs';
 import { createUploadForm } from './upload.mjs';
 import { t } from "../../../shared/i18n/index.mjs";
@@ -39,12 +42,21 @@ function createUploadTab(env) {
   });
   return {
     el: form.el, right: null, noFilter: true,
-    load: () => Promise.resolve(),
+    load() {},
     render() {}, move() {}, activateFocused() {}, random() {}, destroy() {},
     focus: form.focus,
     paste: form.paste,
   };
 }
+
+// What a tab is drawn from, asked for before it is shown (it asks again itself, so a failure here says nothing)
+const AHEAD = { icon: loadGlyphs, emoji: warmEmojiTab };
+const ask = (tab, options) => { AHEAD[tab]?.(options).catch(() => {}); };
+// The tab a picker opens on, by the icon there is
+const tabOf = value => (iconKind(value) === 'glyph' ? 'icon' : 'emoji');
+
+/** What a picker opened with these options shows first, asked for ahead: as the pointer rests on what opens it. */
+export const warmPicker = ({ value = null, isCallout = false, pictures = true } = {}) => ask(tabOf(value), { isCallout, pictures });
 
 export function openMediaPicker({ origin, value, isCallout = false, onPick, only = null, pictures = true, onClose = null }) {
   if (current && !current.popup.closed) closePopup(current.popup);
@@ -119,7 +131,7 @@ export function openMediaPicker({ origin, value, isCallout = false, onPick, only
     tabLeft.replaceChildren(...(active.left ? [active.left] : [])); // the 图标 tab's set (icon-tab.mjs)
     hideTooltip();
     active.render(input.value);
-    active.load().then(() => { if (!popup.closed && active === tabs[name]) active.render(input.value); });
+    active.load(() => { if (!popup.closed && active === tabs[name]) active.render(input.value, { keep: true }); });
     if (popup) popup.place();
     if (active.noFilter) active.focus(); else input.focus({ preventScroll: true });
   }
@@ -151,6 +163,7 @@ export function openMediaPicker({ origin, value, isCallout = false, onPick, only
     else if (act === 'clear') { input.value = ''; onInput(); input.focus(); }
     else if (act === 'random') active.random();
   });
+  el.querySelector('.ge-picker-tabs').addEventListener('mouseover', e => ask(e.target.closest('.ge-picker-tab')?.dataset.tab, { isCallout, pictures }));
   hoverTooltip(el.querySelector('.ge-picker-random'), t("随机"), { placement: 'bottom' });
 
   let popup = null;
@@ -165,6 +178,6 @@ export function openMediaPicker({ origin, value, isCallout = false, onPick, only
     },
   });
   current = { popup };
-  show(iconKind(value) === 'glyph' ? 'icon' : 'emoji');
+  show(tabOf(value));
   return popup;
 }

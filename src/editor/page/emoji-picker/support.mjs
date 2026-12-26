@@ -54,7 +54,7 @@ export function style() {
     .ge-popup-layer { ${TOKENS} }
     .ge-popup-layer { position: fixed; inset: 0; pointer-events: none; z-index: ${Z.menu}; font: 14px/1.2 ${FONT}; color: var(--c-texPri); }
     .ge-popup { position: fixed; pointer-events: auto; }
-    .ge-popup-layer .ge-picker-scroller { scrollbar-width: thin; scrollbar-color: var(--ge-edge) transparent; }
+    .ge-popup .ge-picker-scroller { scrollbar-width: thin; scrollbar-color: var(--ge-edge) transparent; }
     ${PICKER_CSS}
   `);
 }

@@ -137,6 +137,6 @@ Git を使っていなくても、前の状態に戻せます。一度 Gallery �
 
 ### その他
 
-- [ユーザーマニュアル](../manual.zh-CN.md)（今のところ中国語です。コマンドの一覧は `gallery help` で見られます） · [メンテナー向けドキュメント](../internals.md)（英語） · [問題を報告する](https://github.com/Heycys/gallery/issues) · [開発に参加する](../../.github/CONTRIBUTING.md)（英語）
+- [ユーザーマニュアル](../manual.md)（英語。コマンドの一覧は `gallery help` で見られます） · [メンテナー向けドキュメント](../internals.md)（英語） · [問題を報告する](https://github.com/Heycys/gallery/issues) · [開発に参加する](../../.github/CONTRIBUTING.md)（英語）
 - **エージェント向け。** この文章を読んでいるエージェントは、[クイックスタート](#クイックスタート)のコマンドで Gallery をインストールし、[`SKILL.md`](../../skills/gallery/SKILL.md) を読んで、その指示に従ってください。
 - **ライセンス。** [MIT](../../LICENSE)。リポジトリに含まれる第三者の成果物とそれぞれのライセンスは [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)（英語）にまとめています。

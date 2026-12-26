@@ -27,7 +27,10 @@ import { removedAtExit } from "./workspace-env.mjs";
 //   7. a worker that dies over a document: that one by its name alone, the others as ever;
 //   8. the worker ended as nobody searches: the next search goes on from what was kept, only what was told meanwhile read;
 // 1 and 3 once more with the database made without the index of words, as where SQLite has no FTS5 (Node 22's).
-//   9. a long Markdown file read as the server's page of it, one too costly to read by its words as written, no question held by it.
+//   9. a long Markdown file read as the server's page of it, one too costly to read by its words as written, no question held by it;
+//   10. a folder on a disk that does not answer, any of its files maybe changed (`unsure`): its question answered all the same with what was
+//      read, and said (`unlooked`), no question of another folder held, two files of it asked for at once however many questions come; once the
+//      disk answers, as it is.
 
 const temporary = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-search-index-")));
 const quiet = { warn() {}, info() {} };
@@ -464,6 +467,53 @@ for (const more of hasIndex() ? [{}, PLAIN] : [{}]) {
   delete process.env.GALLERY_MARKDOWN_LIMIT;
 }
 
+// ---------- 10. a disk that does not answer ----------
+{
+  await endWorker(); // (the next worker loads the fixture)
+  const preload = ["--import", new URL("../fixtures/held-stat.mjs", import.meta.url).href];
+  process.execArgv.push(...preload);
+  const [away, here] = [folder("away"), folder("here")];
+  for (let n = 0; n < 30; n++) await away.write(`${n}.txt`, `草莓 樱桃 ${n}`);
+  await here.write("a.txt", "草莓 樱桃");
+  const [far, near] = [away.open({ limits: { check: 1500 } }), here.open()];
+  const soon = (question, why) => Promise.race([question, new Promise((resolve, reject) => setTimeout(() => reject(new Error(`not answered: ${why}`)), 20_000).unref())]);
+  try {
+    assert.equal((await whole(far, "草莓", { unsure: true })).results.length, 30);
+    assert.equal((await whole(near, "草莓", { unsure: true })).results.length, 1);
+    await away.write("0.txt", "只有荔枝了");
+    process.env.HELD_STAT = away.root;
+    let over = false;
+    const asked = far.search("草莓", { unsure: true, asker: "p" }).finally(() => { over = true; });
+    const other = await soon(near.search("草莓", { unsure: true, asker: "p" }), "another folder's");
+    assert.deepEqual([names(other), other.unlooked, over], [["a.txt"], undefined, false], "another folder's answered first");
+    let answer = await soon(asked, "the folder's own");
+    assert.deepEqual([answer.results.length, answer.unlooked], [30, 30], "as they were read, and said");
+    // Many questions, a panel's older ones given up, and one of nobody's: no more files asked for at once.
+    const many = ["樱桃", "草", "莓", "樱", "桃", "草莓"].map((words) => far.search(words, { unsure: true, asker: "p" }));
+    assert.equal((await soon(Promise.all([...many, far.search("草莓 樱桃", { unsure: true })]), "many")).at(-1).unlooked, 30);
+    assert.equal(process.env.HELD_STAT_ASKED, "2", "files of it asked for at once");
+    // The disk answers again: the one changed is out, then found by what it holds now.
+    delete process.env.HELD_STAT;
+    assert.equal(await until(async () => {
+      answer = await far.search("草莓", { unsure: true, asker: "p", wait: 400 });
+      return !answer.unlooked && !answer.pending;
+    }), true, "every file looked at, and said no more");
+    assert.deepEqual([answer.results.length, names(await whole(far, "荔枝", { unsure: true }))], [29, ["0.txt"]]);
+    // Let go of while its files are waited for.
+    process.env.HELD_STAT = away.root;
+    const last = far.search("草莓", { unsure: true });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await soon(far.close(), "closed");
+    await soon(last, "closed meanwhile");
+    assert.equal((await soon(near.search("草莓", { unsure: true }), "after")).results.length, 1);
+  } finally {
+    delete process.env.HELD_STAT;
+    await Promise.all([far.close(), near.close()]);
+    await endWorker();
+    process.execArgv.splice(-preload.length);
+  }
+}
+
 // ---------- the database apart: a document's words written again, one of no id ----------
 {
   const base = openSearchBase(path.join(temporary, "cache", "apart.db"));
@@ -480,4 +530,4 @@ for (const more of hasIndex() ? [{}, PLAIN] : [{}]) {
   base.close();
 }
 
-console.log(`Checked the search's index: ${asked} random questions (${held} of words there are) answered as reading every file answers them, as first read, after changes and at the next start; the process ended while it writes; a database broken, of another version, not to be made; the room and what stays in it; a full disk; more documents than an answer has and a panel's questions; a worker that dies over a document; one ended as nobody searches; a long Markdown file, and one too costly to read.`);
+console.log(`Checked the search's index: ${asked} random questions (${held} of words there are) answered as reading every file answers them, as first read, after changes and at the next start; the process ended while it writes; a database broken, of another version, not to be made; the room and what stays in it; a full disk; more documents than an answer has and a panel's questions; a worker that dies over a document; one ended as nobody searches; a long Markdown file, and one too costly to read; a disk that does not answer.`);

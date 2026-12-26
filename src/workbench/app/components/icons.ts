@@ -140,6 +140,8 @@ export const ICONS = {
   smile: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.75"/><path d="M7.5 11.75c.6.8 1.5 1.25 2.5 1.25s1.9-.45 2.5-1.25"/><path d="M7.75 8.25v.5M12.25 8.25v.5"/></svg>',
   search: svgOf("search"),
   check: svgOf("check"),
+  // 标为已完成（批注列表的一行，和页面上批注卡片的按钮同一枚）：空的圆角矩形，点下去勾才画上（shared/mark-done.mjs）
+  markDone: svgOf("markDone"),
   collapseAll: '<svg viewBox="0 0 20 20"><path d="M6.5 4.5 10 8l3.5-3.5M6.5 15.5 10 12l3.5 3.5"/></svg>',
   expandAll: '<svg viewBox="0 0 20 20"><path d="M6.5 7.5 10 4l3.5 3.5M6.5 12.5 10 16l3.5-3.5"/></svg>',
   tri: '<svg viewBox="0 0 12 12" class="fill"><path d="M4 2.2 9 6l-5 3.8z"/></svg>',

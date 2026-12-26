@@ -3,14 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { linkedFolder } from "../linked-folder.mjs";
+import { linkedFolder, oneByOne, wouldWrite } from "../linked-folder.mjs";
 import { newFolderId } from "../../src/core/ids.mjs";
 import { createDocumentLifecycle } from "../../src/server/document-lifecycle.mjs";
 import { createDocumentStates } from "../../src/server/document-states.mjs";
 import { reachedPlainly } from "../../src/server/document-writes.mjs";
 import { sharedFileRegistry } from "../../src/server/file-registry.mjs";
 import { linksOf } from "../../src/server/folder-batch-across.mjs";
-import { beyondRoots, mentionsOf, movesOf, relinkHtml, relinkMarkdown } from "../../src/server/folder-relink.mjs";
 import { createFolderRuntime } from "../../src/server/folder-runtime.mjs";
 import { READ_AT_ONCE, eachAtOnce, eachText } from "../../src/server/texts-read.mjs";
 
@@ -19,6 +18,7 @@ import { READ_AT_ONCE, eachAtOnce, eachText } from "../../src/server/texts-read.
 // the same order: on made-up folders with every kind of link (../linked-folder.mjs), plain and vaults, the plan of each move compared
 // with the loop as 0.5.3 had it, and each question across two folders with the same question whose reads are one after another.
 
+const nameOf = (relative) => relative.slice(relative.lastIndexOf("/") + 1);
 const temporary = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-asked-")));
 const quiet = { warn() {}, info() {}, log() {}, error() {} };
 const files = sharedFileRegistry();
@@ -33,41 +33,6 @@ async function folder(options) {
   runtimes.push(runtime);
   return { root, runtime, ...holds };
 }
-
-// relinkPlan as 0.5.3 had it: each document read after the one before it.
-const nameOf = (relative) => relative.slice(relative.lastIndexOf("/") + 1);
-async function oneByOne(side, moves, { own = null } = {}) {
-  const moved = movesOf(moves);
-  const before = side.store.list();
-  const after = before.map((doc) => ({ ...doc, path: moved(doc.path) ?? doc.path }));
-  const there = new Set(await fs.readdir(side.root, { recursive: true }).then((names) => names.map((name) => name.split(path.sep).join("/").toLowerCase())));
-  const on = (relative) => relative === "" || there.has(path.posix.normalize(relative).toLowerCase());
-  const exists = (relative) => on(relative) || Boolean(moved(relative) && on(moved(relative)));
-  const linking = side.linking();
-  const beyond = beyondRoots(side.root, []);
-  const mentioned = mentionsOf(moves.map(({ from }) => nameOf(from).replace(/\.(?:md|markdown)$/i, "")));
-  const plan = [];
-  for (const doc of before) {
-    const page = doc.format === "web-html";
-    if (doc.format !== "markdown" && doc.format !== "gallery-html" && !page) continue;
-    const mine = Boolean(own?.has(doc.id));
-    if (page && (mine || moved(doc.path) !== null)) continue;
-    const got = await side.textOf(doc.id);
-    if (!got || got.problem) continue;
-    if (!mine && !mentioned(got.text, { html: doc.format !== "markdown" })) continue;
-    const to = moved(doc.path) ?? doc.path;
-    const out = doc.format !== "markdown"
-      ? relinkHtml(got.text, { from: doc.path, to, moved, beyond })
-      : relinkMarkdown(got.text, { from: doc.path, to, moved, dialect: linking, docsBefore: before, docsAfter: after, exists, beyond });
-    const left = out.kept?.length ?? 0;
-    if (out.changes.length || left) plan.push({ docId: doc.id, from: doc.path, to, own: mine, page, left, leftOnly: Boolean(left && !out.changes.length), text: out.changes.length ? out.text : null });
-  }
-  return plan;
-}
-const seen = async (side, plan) => Promise.all(plan.map(async (entry) => ({
-  docId: entry.docId, from: entry.from, to: entry.to, own: entry.own, page: Boolean(entry.page), left: entry.left ?? 0, leftOnly: Boolean(entry.leftOnly),
-  text: entry.change((await side.textOf(entry.docId)).text)?.file ?? null,
-})));
 
 let compared = 0;
 let entries = 0;
@@ -87,7 +52,7 @@ try {
     ];
     for (const { list, own } of moves) {
       const plan = await lifecycle.relinkPlan(side, list, { own });
-      const said = await seen(side, plan);
+      const said = await wouldWrite(side, plan);
       assert.deepEqual(said, await oneByOne(side, list, { own }), `seed ${seed}: ${list[0].from} -> ${list[0].to}`);
       compared++;
       entries += said.length;

@@ -612,7 +612,8 @@ try {
     const unknown = await galleryOn(["bogus"]);
     assert.deepEqual([unknown.code, linesOf(unknown.stderr)], [2, [`No such command: bogus (${COMMANDS.join(", ")}).`, `${OVERVIEW.split("\n")[0]}   (gallery help says more)`]]);
     const overview = await galleryOn([]);
-    assert.deepEqual([overview.code, overview.stdout], [0, `${OVERVIEW}\n`]);
+    // Above it, while no Gallery skill is installed, the line for an Agent (tests/unit/agent-skill.mjs).
+    assert.deepEqual([overview.code, linesOf(overview.stdout)[0].startsWith("下一步：an Agent without the Gallery skill runs "), overview.stdout.endsWith(`\n\n${OVERVIEW}\n`)], [0, true, true], overview.stdout.slice(0, 300));
     assert.equal(await exists(path.join(data, "workspace")), false, "no <data>/workspace made by any of them (G9)");
     assert.deepEqual((await fs.readdir(root)).filter((name) => /^(fresh|notes)/.test(name)), [], "no document made by a mistaken command");
 

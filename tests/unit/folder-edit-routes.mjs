@@ -20,7 +20,7 @@ import { createFolderRuntime } from "../../src/server/folder-runtime.mjs";
 //      pictures where the folder serves them; the same document told as such, another one as another;
 //   5. POST /__gallery/edit/emoji-library (pageIcon): a custom emoji added to the asset folder's library from a page of the
 //      folder, its picture copied from where the page's upload kept it (a Gallery document's assets/ beside it, a Markdown
-//      page's icon in the state folder), the edit service's checks, a reference out of the document never read; and two
+//      page's icon in the state folder), one picked copied beside the Gallery document, the edit service's checks, a reference out of the document never read; and two
 //      adds to one library by two stores at once (the app host's, a folder runtime's) both kept;
 //   6. 批注 changed (annotateDone, annotateList, annotateOutline): the document's open pages told "notes <version>" (the file's
 //      hash, as a workspace's watch tells it) after the page's POST, a command's ask, a removal; a read that wrote nothing:
@@ -187,6 +187,13 @@ try {
     assert.deepEqual([shown.status, shown.body.list.map((entry) => entry.name)], [200, ["logo1"]], "and listed by the GET, as before");
     const image = await fetch(`${origin}${shown.body.list[0].url}`);
     assert.equal(image.status, 200, "its image served");
+    // Picked as an icon there: copied beside the document (docs/editor.md 上传), where its page and an export look for it.
+    const beside = path.join(root, "memos", kept.body.path);
+    await fs.rm(beside);
+    const picked = await ask("/__gallery/edit/upload", { slug: docId, library: first[0].id });
+    assert.deepEqual([picked.status, picked.body.path], [200, kept.body.path], JSON.stringify(picked.body));
+    assert.deepEqual(await fs.readFile(beside), PNG, "a custom emoji picked: its picture beside the document");
+    assert.equal((await ask("/__gallery/edit/upload", { slug: docId, library: "gone" })).body.reason, "library", "one no longer in the library: said");
     // A Markdown page's: its icon's upload in the state folder's assets/, copied from there.
     const mdKept = await ask("/__gallery/edit/upload", { slug: mdId, kind: "icon", name: "md.png", data: PNG.toString("base64") });
     assert.match(mdKept.body?.path ?? "", /^assets\/icon-[0-9a-f]{12}\.png$/, JSON.stringify(mdKept.body));

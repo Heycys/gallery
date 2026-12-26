@@ -27,8 +27,13 @@
  *   随机: one of 旅行与地点, 活动 or 物品, picked without closing the picker.
  *   添加自定义表情: the plus, the bar's button or the 无结果 button opens ./upload.mjs's form below it; saved, the new emoji
  *     goes to env.uploaded (picked, the picker closed).
- * Not a virtual list: every cell is drawn, each picture loaded as it scrolls near (grid.mjs).
- * createEmojiTab(env) → { el, right, load(), render(filter), move(key), activateFocused(), random(), destroy() }
+ * Not a virtual list: every cell is drawn. The pictures of the first rows are in before the list is drawn, and are kept from
+ *   then on (firstPictures), so that a picker shows its emojis in the frame it comes in; each other one is loaded as it
+ *   scrolls near (grid.mjs). The workspace's emojis, which the server is asked for, come into 自定义 and 最近 alone: what the
+ *   list shows already stays as it is.
+ * createEmojiTab(env) → { el, right, load(update), render(filter, { keep }), move(key), activateFocused(), random(), destroy() }
+ *   load(update): asks for what the list is drawn from; `update()` each time more of it has come. render's `keep`: the list
+ *     drawn again for that, where it is scrolled to and its focus staying.
  *   env: { isCallout, pictures, submit(value), keepOpenPick(value), uploaded(value), refocus(), openSub(anchor, el, onKey), closeSub() }
  */
 import { esc } from './support.mjs';
@@ -37,16 +42,17 @@ import { hoverTooltip, hideTooltip } from './support.mjs';
 import { openPopup, closePopup } from './support.mjs';
 import {
   loadEmojiData, emojiDataLoaded, emojiInfo, emojisInCategory, emojiName, emojiVariations, normalizeFilter, randomEmoji,
-  getSkinTone, setSkinTone, withSkinTone, SKIN_TONE_HANDS, SKIN_TONE_VARIATIONS, recordEmojiUse, recentEmojis,
+  getSkinTone, setSkinTone, withSkinTone, SKIN_TONE_HANDS, SKIN_TONE_VARIATIONS, recordEmojiUse, recentEmojis, emojiSvgUrl,
 } from '../../../shared/emoji/data.mjs';
-import { emojiHTML } from '../../../shared/emoji/emoji.mjs';
-import { loadCustomEmojis, customEmojiStrings, customEmojiOf, isCustomEmojiString } from '../../../shared/emoji/custom.mjs';
+import { BLANK_GIF, emojiHTML } from '../../../shared/emoji/emoji.mjs';
+import { loadCustomEmojis, customEmojisLoaded, customEmojiStrings, customEmojiOf, isCustomEmojiString } from '../../../shared/emoji/custom.mjs';
 import { rank } from './emoji-search.mjs';
-import { createGridFocus } from './grid.mjs';
+import { createGridFocus, drawSections } from './grid.mjs';
 import { createUploadForm } from './upload.mjs';
 import { t } from "../../../shared/i18n/index.mjs";
 
 export const PER_ROW = 12;                                     // (408 − 24) / 32
+const FIRST_ROWS = 9;                                          // the rows the list shows before it is scrolled
 const SHOW_CATEGORIES_THRESHOLD = Math.floor(PER_ROW * 12 / 2);   // 72: more results than this stay in their groups
 const ADD = '__ADD_CUSTOM_EMOJI__';                             // the plus cell
 const ADD_LABEL = t("添加自定义表情");
@@ -101,6 +107,33 @@ function buildRows(rawFilter, isCallout, recent, pictures = true) {
   return { categorized: false, rows: out };
 }
 
+/* The frequently used the data still knows (a flag taken out since no longer shows), and custom ones */
+const readRecent = () => recentEmojis(PER_ROW, e => isCustomEmojiString(e) || Boolean(emojiInfo(e)));
+
+/* The pictures a list opens with (its first rows' and the hand's) loaded, and kept until another list opens with others: an
+   <img> of an address whose picture the page holds is drawn in the frame it is made, any other stays empty for a frame or
+   more. Resolves once those of the pack are in (or failed), a custom emoji's in its own time; null when they are in already. */
+let kept = new Map();   // address -> its Image
+function firstPictures(rows) {
+  const own = [], coming = [];
+  for (const emoji of [SKIN_TONE_HANDS[getSkinTone() ?? 0], ...rows.slice(0, FIRST_ROWS).flatMap(row => row.emojis)]) {
+    const custom = isCustomEmojiString(emoji);
+    const url = custom ? customEmojiOf(emoji)?.url : emojiSvgUrl(emojiInfo(emoji));
+    if (!url) continue;   // the plus, one the pack lacks
+    const img = kept.get(url) ?? Object.assign(new Image(), { src: url });
+    own.push([url, img]);
+    if (!custom && !img.complete) coming.push(new Promise(done => { img.addEventListener('load', done); img.addEventListener('error', done); }));
+  }
+  kept = new Map(own);
+  return coming.length ? Promise.all(coming) : null;
+}
+
+/** What the tab shows first asked for before it is opened (index.mjs warmPicker). */
+export async function warmEmojiTab({ isCallout = false, pictures = true } = {}) {
+  await loadEmojiData();
+  if (emojiDataLoaded()) await firstPictures(buildRows('', isCallout, readRecent(), pictures).rows);
+}
+
 /* 一排表情的小浮层（肤色变体、选肤色；padding 4，横向，←→ / 回车 / Esc） */
 function emojiRow(env, anchor, emojis, initial, onChoose) {
   const row = document.createElement('div');
@@ -145,6 +178,7 @@ export function createEmojiTab(env) {
   const grid = el.querySelector('.ge-picker-grid'), scroller = el.querySelector('.ge-picker-scroller'), bar = el.querySelector('.ge-picker-categories');
   let recent = null;   // read once, when the data is in (render): not reordered while the picker is open
   let view = { categorized: true, rows: [] }, lastFilter = '', addPopup = null;
+  let drawn = [], barDrawn = '', gone = false;   // the groups on the page (grid.mjs drawSections), the bar's markup, the picker closed
   const focus = createGridFocus({ scroller, grid, rows: () => view.rows.map(r => r.emojis.length) });
 
   /* An emoji picked: counted among the frequently used, handed on (the picker closes) */
@@ -156,21 +190,22 @@ export function createEmojiTab(env) {
     }
     if (isCustomEmojiString(emoji)) {
       const custom = customEmojiOf(emoji);
-      const img = custom ? `<img class="ge-custom-emoji" alt="${esc(custom.name)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" data-src="${esc(custom.url)}" draggable="false" style="width:24px;height:24px">` : '';
+      const img = custom ? `<img class="ge-custom-emoji" alt="${esc(custom.name)}" ${r < FIRST_ROWS ? '' : `src="${BLANK_GIF}" data-`}src="${esc(custom.url)}" draggable="false" style="width:24px;height:24px">` : '';
       return `<div role="gridcell" class="ge-picker-cell" data-emoji="${esc(emoji)}" data-r="${r}" data-c="${c}" aria-label="${esc(custom?.name || '')}">${img}</div>`;
     }
-    return `<div role="gridcell" class="ge-picker-cell" data-emoji="${esc(emoji)}" data-r="${r}" data-c="${c}" aria-label="${esc(emojiName(emoji) || '')}">${emojiHTML(emoji, { size: 24, lazy: true })}</div>`;
+    return `<div role="gridcell" class="ge-picker-cell" data-emoji="${esc(emoji)}" data-r="${r}" data-c="${c}" aria-label="${esc(emojiName(emoji) || '')}">${emojiHTML(emoji, { size: 24, lazy: r >= FIRST_ROWS })}</div>`;
   }
 
-  function render(filter) {
+  function render(filter, { keep = false } = {}) {
     lastFilter = filter;
-    if (!emojiDataLoaded()) { grid.innerHTML = ''; bar.hidden = true; view = { categorized: true, rows: [] }; return; }   // 数据加载完再画
-    if (recent === null) {   // 数据到了：最近（只要还认得的，去掉的旗不再出现）读一次，选肤色的手画成 Twemoji 图
-      recent = recentEmojis(PER_ROW, e => isCustomEmojiString(e) || Boolean(emojiInfo(e)));
-      paintSkin();
-    }
+    if (!emojiDataLoaded()) { bar.hidden = true; return; }   // 数据加载完再画
+    recent ??= readRecent();   // 最近：数据到了读一次
     view = buildRows(filter, env.isCallout, recent, env.pictures !== false);
     const { rows } = view;
+    // The first drawing waits for the pictures it shows, a few frames at most: the list comes whole, once.
+    const coming = filter ? null : firstPictures(rows);
+    if (coming && !drawn.length) { bar.hidden = true; coming.then(() => { if (!gone) render(lastFilter, { keep: true }); }); return; }
+    const htmls = [];
     let html = '';
     if (!view.categorized && rows.length === 1 && rows[0].emojis.length === 1 && rows[0].emojis[0] === ADD) {
       // Only the plus left: 无结果 and a 添加自定义表情 button (the one cell the keys reach)
@@ -181,15 +216,20 @@ export function createEmojiTab(env) {
       html = `<div class="ge-picker-section"><div class="ge-picker-rows">${rows.map((row, r) => `<div role="row" class="ge-picker-row">${row.emojis.map((e, c) => cellHTML(e, r, c)).join('')}</div>`).join('')}</div></div>`;
     } else {
       rows.forEach((row, r) => {
-        if (row.title) html += `${r ? '</div></div>' : ''}<div class="ge-picker-section" data-section="${row.id}"><div class="ge-picker-section-title"><div class="ge-picker-section-title-text">${esc(row.title)}</div></div><div class="ge-picker-rows">`;
+        if (row.title) {
+          if (html) htmls.push(html + '</div></div>');
+          html = `<div class="ge-picker-section" data-section="${row.id}"><div class="ge-picker-section-title"><div class="ge-picker-section-title-text">${esc(row.title)}</div></div><div class="ge-picker-rows">`;
+        }
         html += `<div role="row" class="ge-picker-row">${row.emojis.map((e, c) => cellHTML(e, r, c)).join('')}</div>`;
       });
       html += '</div></div>';
     }
-    grid.innerHTML = html;
-    scroller.scrollTop = 0;
+    if (!hand) paintSkin();
+    const again = keep && drawn.length > 0;
+    drawn = drawSections(grid, drawn, [...htmls, html]);
+    if (!again) scroller.scrollTop = 0;
     renderBar();
-    focus.reset(!grid.querySelector('.ge-picker-empty'));
+    if (again) focus.refresh(); else focus.reset(!grid.querySelector('.ge-picker-empty'));
     focus.observeImages();
   }
 
@@ -199,8 +239,10 @@ export function createEmojiTab(env) {
     if (bar.hidden) return;
     const present = new Set(view.rows.map(r => r.id));
     const enabled = c => c.id === 'custom' || c.id === 'add' || present.has(c.id);
-    bar.innerHTML = CATEGORIES.filter(c => c.id !== 'callout' && (env.pictures !== false || (c.id !== 'custom' && c.id !== 'add'))).map(c =>
+    const html = CATEGORIES.filter(c => c.id !== 'callout' && (env.pictures !== false || (c.id !== 'custom' && c.id !== 'add'))).map(c =>
       `<div role="button" tabindex="-1" class="ge-picker-category${enabled(c) ? '' : ' disabled'}" data-category="${c.id}" aria-label="${esc(c.id === 'add' ? c.title : t("转到{0}", c.title))}" aria-pressed="false"${enabled(c) ? '' : ' aria-disabled="true"'}>${icon(c.icon, 18)}</div>`).join('');
+    if (html === barDrawn) return updateBarFocus();
+    bar.innerHTML = barDrawn = html;
     for (const b of bar.children) hoverTooltip(b, CATEGORY[b.dataset.category].title, { placement: 'bottom', align: 'start' });
     updateBarFocus();
   }
@@ -253,8 +295,9 @@ export function createEmojiTab(env) {
   right.className = 'ge-picker-skin-wrap';
   right.innerHTML = `<div role="button" tabindex="0" class="ge-picker-skin" data-act="skin"></div>`;
   const skinBtn = right.firstElementChild;
-  // The hand as a Twemoji picture (a placeholder of its size until the data is in: render paints it again then).
-  function paintSkin() { skinBtn.innerHTML = emojiHTML(SKIN_TONE_HANDS[getSkinTone() ?? 0], { size: 18 }); }
+  // The hand as a Twemoji picture (a placeholder of its size until the data is in: render paints it then).
+  let hand = false;   // it is the picture
+  function paintSkin() { skinBtn.innerHTML = emojiHTML(SKIN_TONE_HANDS[getSkinTone() ?? 0], { size: 18 }); hand = emojiDataLoaded(); }
   paintSkin();
   hoverTooltip(skinBtn, t("选择肤色"), { placement: 'bottom' });
   skinBtn.addEventListener('click', () => {
@@ -264,11 +307,14 @@ export function createEmojiTab(env) {
 
   return {
     el, right,
-    load: () => Promise.all([loadEmojiData(), loadCustomEmojis()]),
+    async load(update) {
+      if (!emojiDataLoaded()) { await loadEmojiData(); update(); }
+      if (!customEmojisLoaded()) { await loadCustomEmojis(); update(); }
+    },
     render,
     move: key => focus.move(key),
     activateFocused() { const cell = focus.focused(); if (cell) activate(cell); },
     random: () => env.keepOpenPick(randomEmoji()),   // picked without closing the picker, not counted among the frequently used
-    destroy: () => { focus.destroy(); if (addPopup && !addPopup.closed) closePopup(addPopup); },
+    destroy: () => { gone = true; focus.destroy(); if (addPopup && !addPopup.closed) closePopup(addPopup); },
   };
 }

@@ -1,0 +1,11 @@
+{
+  "open": "Launch event.md",
+  "steps": [
+    [
+      { "row": "Stage", "from": "TBD", "to": "$4,200" },
+      { "row": "Sound", "from": "TBD", "to": "$2,600" },
+      { "row": "Coffee", "from": "TBD", "to": "$1,800" },
+      { "after": "Coffee", "to": "$8,600 in total. The stage quote is only good for 7 days.", "where": [["Stage", "$4,200"], ["Sound", "$2,600"], ["Coffee", "$1,800"]], "else": "The stage quote is only good for 7 days." }
+    ]
+  ]
+}

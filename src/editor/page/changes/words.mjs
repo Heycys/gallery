@@ -1,9 +1,9 @@
-import { wordDiff } from "../merge.mjs";
+import { wordDiff } from "../word-diff.mjs";
 
 // The words an Agent changed in a text block, as the page marks them (docs/editor.md "Agent's
 // changes"): the word diff of the block's text in the baseline against its text on the page
-// (merge.mjs wordDiff), as places in the page's text. 历史版本's view of a version marks what it changed
-// of the one before it the same way (version.mjs).
+// (word-diff.mjs: a phrase replaced is one run added and one taken out), as places in the page's text.
+// 历史版本's view of a version marks what it changed of the one before it the same way (version.mjs).
 //   A formula in the words (its TeX in its delimiters, as the file writes it and annotate/anchors.mjs
 // readText reads a drawn one) is one word: compared whole, never by its TeX's pieces, so a formula changed
 // is the whole formula added, and the marks of the words around it stay theirs (the feedback of 2026-12-04 on
@@ -23,6 +23,7 @@ export const WORDS_STYLE = `
   ::highlight(ge-diff-add) { background-color: var(--ge-diff-add); text-decoration: underline 2px var(--ge-diff-add-line); }
   .ge-diff-del { user-select: none; pointer-events: none; }
   .ge-diff-del::before { content: attr(data-ge-gone-words); border-radius: 3px; background: var(--ge-diff-del); color: var(--ge-diff-del-text); text-decoration: line-through; text-decoration-color: var(--ge-diff-del-text); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .ge-diff-del[data-ge-gone-break]::before { content: "\\200B" attr(data-ge-gone-words); }
   .ge-diff-del[data-ge-gone-lead]::before { margin-left: .28em; }
   .ge-diff-del[data-ge-gone-tail]::after { content: " "; }
   .ge-diff-formula { background: var(--ge-diff-add); pointer-events: none; }

@@ -6,9 +6,12 @@
 // (another encoding, too large). The same `seed` makes the same folder.
 //
 //   linkedFolder(root, { seed, notes, vault })   written at `root`: resolves to { files, dirs } (posix paths)
+//   oneByOne(side, moves, { own })               what the lifecycle's relinkPlan answers, worked out as 0.5.3 did: every document read, one after another
+//   wouldWrite(side, plan)                       a plan of relinkPlan's as oneByOne says it: what each entry would write
 
 import fs from "node:fs/promises";
 import path from "node:path";
+import { beyondRoots, mentionsOf, movesOf, relinkHtml, relinkMarkdown } from "../src/server/folder-relink.mjs";
 
 const gallery = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><meta name="gallery:format" content="1"><title>${title}</title></head><body><main class="doc-page"><h1 class="doc-title">${title}</h1>${body}</main></body></html>`;
 
@@ -77,3 +80,38 @@ export async function linkedFolder(root, { seed = 1, notes = 120, vault = false 
   if (vault) await put(".obsidian/app.json", JSON.stringify({ newLinkFormat: any(["shortest", "relative", "absolute"]) }));
   return { files: all, dirs: dirs.filter(Boolean) };
 }
+
+// relinkPlan as 0.5.3 had it: each document read after the one before it.
+const nameOf = (relative) => relative.slice(relative.lastIndexOf("/") + 1);
+export async function oneByOne(side, moves, { own = null } = {}) {
+  const moved = movesOf(moves);
+  const before = side.store.list();
+  const after = before.map((doc) => ({ ...doc, path: moved(doc.path) ?? doc.path }));
+  const there = new Set(await fs.readdir(side.root, { recursive: true }).then((names) => names.map((name) => name.split(path.sep).join("/").toLowerCase())));
+  const on = (relative) => relative === "" || there.has(path.posix.normalize(relative).toLowerCase());
+  const exists = (relative) => on(relative) || Boolean(moved(relative) && on(moved(relative)));
+  const linking = side.linking();
+  const beyond = beyondRoots(side.root, []);
+  const mentioned = mentionsOf(moves.map(({ from }) => nameOf(from).replace(/\.(?:md|markdown)$/i, "")));
+  const plan = [];
+  for (const doc of before) {
+    const page = doc.format === "web-html";
+    if (doc.format !== "markdown" && doc.format !== "gallery-html" && !page) continue;
+    const mine = Boolean(own?.has(doc.id));
+    if (page && (mine || moved(doc.path) !== null)) continue;
+    const got = await side.textOf(doc.id);
+    if (!got || got.problem) continue;
+    if (!mine && !mentioned(got.text, { html: doc.format !== "markdown" })) continue;
+    const to = moved(doc.path) ?? doc.path;
+    const out = doc.format !== "markdown"
+      ? relinkHtml(got.text, { from: doc.path, to, moved, beyond })
+      : relinkMarkdown(got.text, { from: doc.path, to, moved, dialect: linking, docsBefore: before, docsAfter: after, exists, beyond });
+    const left = out.kept?.length ?? 0;
+    if (out.changes.length || left) plan.push({ docId: doc.id, from: doc.path, to, own: mine, page, left, leftOnly: Boolean(left && !out.changes.length), text: out.changes.length ? out.text : null });
+  }
+  return plan;
+}
+export const wouldWrite = async (side, plan) => Promise.all(plan.map(async (entry) => ({
+  docId: entry.docId, from: entry.from, to: entry.to, own: entry.own, page: Boolean(entry.page), left: entry.left ?? 0, leftOnly: Boolean(entry.leftOnly),
+  text: entry.change((await side.textOf(entry.docId)).text)?.file ?? null,
+})));

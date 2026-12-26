@@ -1,8 +1,8 @@
 import { SPAN } from "../../../shared/media.mjs";
 import { COLUMN_WIDTH, MIN_COLUMN_WIDTH, widthOf } from "../../components/table/index.mjs";
-import { relayout, tableParts, tableState } from "../../components/table/page.mjs";
+import { relayout, tableParts, tableSizing, tableState } from "../../components/table/page.mjs";
 import { widthHolder } from "../../../shared/table-slots.mjs";
-import { ACROSS } from "../../../shared/table-across.mjs";
+import { ACROSS, contentBox } from "../../../shared/table-across.mjs";
 import { GONE_WORDS } from "../core.mjs";
 import { gestureLock } from "../gesture.mjs";
 import { drawBox } from "../overlay-layer.mjs";
@@ -10,6 +10,7 @@ import { hideTooltip, tooltip } from "../tooltip.mjs";
 import { addStyle, element } from "../ui.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { allows } from "../profile.mjs";
+import { columnShown, filledByLast, lastShown } from "./fitting.mjs";
 
 // A table's column widths (a 3px line on each column's right edge; decided 2026-10-18:
 // the kit's own widths until the reader sizes a column; the line is drawn 3px, the strip that takes a press is wider: GRAB
@@ -19,7 +20,10 @@ import { allows } from "../profile.mjs";
 // step: every column's width on the topmost cell of that column alone (--doc-column-width,
 // index.mjs COLUMN_WIDTH; shared/table-slots.mjs widthHolder: a merged cell holds none), the kit laying the table
 // out at them (tables/layout.js manualLayout); the first
-// drag of a table the kit lays out gives every column the width it has then. A double click fits
+// drag of a table the kit lays out gives every column the width it has then. In a text narrower than its full width
+// (the outline, a scrollbar, a small window) the columns show narrower than given (tables/given.js): what is written then
+// is the width at the text's full width that shows the column's edge where the pointer holds it (fitting.mjs), the other
+// columns' as the file has them, and a table that fills the text there fills it at every width. A double click fits
 // the column to its widest cell, unwrapped. The menus' 自动调整列宽 takes the widths off (the kit's
 // again) or gives each column its width as it is; 均分列宽 shares the columns' room out equally.
 // Sizing columns takes the table's own width off (--doc-span: the table is as wide as its
@@ -65,10 +69,12 @@ const GRAB = 4; // a column's strip reaches this far each side of its line (the 
 const GRAB_BELOW = 5; // the bottom edge's strip reaches this far below the table (it was EDGE, 8; 1.5 above the edge too)
 const ARROWS = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h9M3.5 4 1.5 6l2 2M8.5 4l2 2-2 2"/></svg>';
 
+const total = (widths) => widths.reduce((sum, width) => sum + width, 0);
+
 /** t: the table tools (index.mjs); t.resizeTable(event, unit, axis) starts a drag of the table's width ("x") or height ("y") (resize/). */
 export function createColumnWidths(tools) {
   addStyle(STYLE);
-  let drag = null; // { unit, index, x, last, start: [px], before: Map(cell -> width), widths }
+  let drag = null; // { unit, index, x, edge, last, across, now, given, sizing (sizesOf), filled (filledByLast), before: Map(cell -> width), widths }
   let pressed = null; // the last press on a strip: { unit, index, time } (a second one soon after is a double click)
   let armed = null; // an edge clicked: { unit, axis: "x" (right) | "y" (bottom), at: when, shown }, the next drag of it the table's size
   let quick = null; // the armed right edge pressed soon after its click: { unit, index, x } (let go there, a double click)
@@ -96,6 +102,16 @@ export function createColumnWidths(tools) {
     }
     return widths.map((width) => Math.round((width ?? 0) * 100) / 100);
   };
+  // What the tools size a table by: { now: its columns' widths as shown (px), given: as the file is to keep them, sizing:
+  // the kit's rule between the two (null without one) }. The two differ where the text is narrower than at its full width:
+  // the reader's widths are the file's, any others (the kit's, 铺满正文) those that show as these do.
+  function sizesOf(unit) {
+    const now = shown(unit);
+    const sizing = tableSizing(unit);
+    if (!sizing) return { now, given: now, sizing };
+    const { natural } = sizing;
+    return { now, given: !natural ? sizing.showing(now) : sizing.shown(natural) === natural ? now : natural, sizing };
+  }
   /** The cells holding the columns' widths: per column, its topmost cell alone, or null. */
   const holders = (unit) => {
     const { slots } = tableState(unit);
@@ -181,31 +197,14 @@ export function createColumnWidths(tools) {
     relayout(unit);
   }
 
-  // The columns' widths together (px) at which the table is exactly as wide as the text (or the
-  // column it stands in): the room its frame has, as the kit lays a table out at the reader's widths
-  // (tables/layout.js manualLayout: a table of that width or more has the frame at 100%, one less
-  // a frame as wide as it). Null where the frame has none.
-  function fillOf(unit) {
-    const parent = unit.parentElement;
-    if (!parent) return null;
-    const sides = (node) => {
-      const style = getComputedStyle(node);
-      return ["borderLeftWidth", "borderRightWidth", "paddingLeft", "paddingRight"].reduce((sum, name) => sum + (parseFloat(style[name]) || 0), 0);
-    };
-    const room = parent.getBoundingClientRect().width - sides(parent) - sides(unit);
-    return room > 0 ? room : null;
-  }
-
-  // The last column's right edge is the table's: within SNAP of the width that fills the text, the
-  // last column takes what the others leave of it (rounded down: never a hair past the frame).
-  // True when it did. `widths` is changed in place.
-  function snapFull({ last, fill, start, index }, widths) {
-    if (!last || fill === null) return false;
-    const rest = start.reduce((sum, width, c) => (c === index ? sum : sum + width), 0);
-    const wanted = Math.floor((fill - rest) * 100) / 100;
-    if (wanted < MIN_COLUMN_WIDTH || Math.abs(rest + widths[index] - fill) > SNAP) return false;
-    widths[index] = wanted;
-    return true;
+  // The widths a drag is at with the column's right edge `edge` px from the table's left one, and whether they are snapped:
+  // the last column's right edge is the table's, and held within SNAP of the text's the table fills the text exactly
+  // (`filled`, filledByLast; a table that filled it when it was pressed: as it was). One whose columns are all at their
+  // least there is wider than the text still: nothing to snap to.
+  function widthsAt({ index, now, given, filled, sizing }, edge) {
+    if (!filled) return { widths: columnShown(sizing, given, index, edge), snapped: false };
+    if (Math.abs(edge - sizing.room) > SNAP || total(sizing.shown(filled)) > sizing.room + 1) return { widths: lastShown(sizing, filled, edge), snapped: false };
+    return { widths: Math.abs(total(now) - sizing.room) < 1 ? given : filled, snapped: true };
   }
   const FULL = () => [t("表格"), t("宽度"), t("铺满正文")];
 
@@ -227,9 +226,8 @@ export function createColumnWidths(tools) {
       for (const mark of gone) mark.hidden = false;
       return width;
     }));
-    const widths = shown(unit);
-    widths[index] = Math.ceil(widest) + 1;
-    set(unit, widths, t("已按内容调整列宽"));
+    const { given, sizing } = sizesOf(unit);
+    set(unit, columnShown(sizing, given, index, Math.ceil(widest) + 1, "width"), t("已按内容调整列宽"));
   }
 
   // ---------- the strips ----------
@@ -335,7 +333,8 @@ export function createColumnWidths(tools) {
             return fit(unit, index);
           }
           const { rows } = tableParts(unit);
-          drag = { unit, index, x: event.clientX, edge: edgeAt(unit, index) ?? event.clientX, last, fill: last ? fillOf(unit) : null, told: false, fresh: true, start: shown(unit), before: new Map(rows.flatMap((row) => [...row.cells]).map((cell) => [cell, widthOf(cell)])) };
+          const sizes = sizesOf(unit);
+          drag = { unit, index, x: event.clientX, edge: edgeAt(unit, index) ?? event.clientX, last, across: unit.hasAttribute(ACROSS), told: false, fresh: true, ...sizes, filled: last && sizes.sizing ? filledByLast(sizes.sizing, sizes.now, sizes.given) : null, before: new Map(rows.flatMap((row) => [...row.cells]).map((cell) => [cell, widthOf(cell)])) };
           document.documentElement.setAttribute("data-ge-tresize", "");
           document.documentElement.setPointerCapture?.(event.pointerId);
         });
@@ -375,14 +374,19 @@ export function createColumnWidths(tools) {
     // A press is a click until it moves (the last strip clicked arms the right edge).
     if (!drag.moved && Math.abs(event.clientX - drag.x) < 2) return;
     drag.moved = true;
-    const widths = [...drag.start];
-    widths[drag.index] = Math.max(MIN_COLUMN_WIDTH, Math.round(drag.start[drag.index] + event.clientX - drag.x));
+    const by = event.clientX - drag.x;
+    const start = total(drag.now.slice(0, drag.index + 1));
     // The last column's edge snaps to the table that fills the text; the bottom notice says so while it holds.
-    const snapped = snapFull(drag, widths);
-    drag.widths = widths;
-    drag.snapped = snapped;
+    let { widths, snapped } = drag.across ? { widths: columnShown(drag.sizing, drag.given, drag.index, start + by), snapped: false } : widthsAt(drag, start + by);
     preview(drag, widths);
     if (!snapped) follow(drag, widths, event.clientX);
+    // A table that stood past the text, brought back into it (or its right edge to the text's): its edge from the text's left one.
+    if (drag.across && drag.sizing && total(shown(drag.unit)) <= drag.sizing.room + (drag.last ? 2 * SNAP : 0)) {
+      ({ widths, snapped } = widthsAt(drag, drag.edge + by - contentBox(drag.unit.parentElement).left));
+      preview(drag, widths);
+    }
+    drag.widths = widths;
+    drag.snapped = snapped;
     if (snapped !== drag.told) {
       drag.told = snapped;
       if (snapped) tools.say(t("{0}{1}：{2}", ...FULL()), "note", LIVE);
@@ -399,7 +403,7 @@ export function createColumnWidths(tools) {
     putBack(done);
     if (done.told) tools.settle(); // the notice of the table filling the text: the result's follows, or nothing
     // Back at the widths it had, snapped to a table that was full already (or dragged out and back): nothing to write.
-    const unchanged = done.widths?.every((width, c) => Math.abs(width - done.start[c]) < 0.5);
+    const unchanged = done.widths?.every((width, c) => Math.abs(width - done.given[c]) < 0.5);
     if (!cancel && done.widths) {
       if (!unchanged && set(done.unit, done.widths) && done.snapped) tools.say(t("已调整{0}{1}：{2} · Ctrl+Z 撤销", ...FULL()));
     // The last strip clicked (pressed, not moved): the table's right edge armed.
@@ -432,7 +436,7 @@ export function createColumnWidths(tools) {
     },
     /** 均分列宽: columns `from` … `to` (every column without them) share their room equally. */
     even(unit, from = 0, to = tableState(unit).columns - 1) {
-      const widths = shown(unit);
+      const widths = [...sizesOf(unit).given];
       const share = widths.slice(from, to + 1).reduce((sum, width) => sum + width, 0) / (to - from + 1);
       for (let c = from; c <= to; c++) widths[c] = share;
       return set(unit, widths, t("已均分列宽"));

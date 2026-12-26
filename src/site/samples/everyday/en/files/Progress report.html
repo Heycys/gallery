@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="gallery:format" content="1">
+  <meta name="gallery:id" content="6d1f7b20-4c3e-4a95-8e17-2b9c50d3fa61">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Coding assistant: progress report</title>
+  <meta name="gallery:look" content="spacing=compact">
+  <style>
+    .arch { display: grid; grid-template-columns: 92px minmax(0, 1fr) 128px; gap: 0 30px; align-items: center; margin: 14px 0 18px; font-size: 14px; line-height: 20px; --line: light-dark(#a9b4c0, #6b7683); }
+    .arch p { margin: 0; }
+    .arch-node { position: relative; padding: 10px 8px; border-radius: 8px; background: light-dark(#f3f2f0, #2a2a29); text-align: center; }
+    .arch-node p:first-child { font-weight: 600; }
+    .arch-node p + p { color: var(--doc-muted); font-size: 12.5px; line-height: 18px; }
+    .arch-core { position: relative; padding: 10px 14px 12px; border-radius: 10px; background: light-dark(#e9f1fa, #1f2a36); }
+    .arch-title { color: light-dark(#2f6cab, #8dbcf0); font-size: 12.5px; font-weight: 600; line-height: 18px; }
+    .arch-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 22px; margin-top: 6px; }
+    .arch-step { position: relative; padding: 8px 0; border-radius: 6px; background: light-dark(#fff, #2d3b4b); text-align: center; font-weight: 600; }
+    .arch-step:not(:last-child)::before, .arch-core::before, .arch-out::before { content: ""; position: absolute; top: 50%; height: 1.5px; margin-top: -.75px; background: var(--line); }
+    .arch-step:not(:last-child)::after, .arch-core::after, .arch-out::after { content: ""; position: absolute; top: 50%; width: 5px; height: 5px; margin-top: -3.5px; border: solid var(--line); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+    .arch-step:not(:last-child)::before { left: calc(100% + 4px); width: 13px; }
+    .arch-step:not(:last-child)::after { left: calc(100% + 11px); }
+    .arch-core::before, .arch-out::before { right: calc(100% + 6px); width: 18px; }
+    .arch-core::after, .arch-out::after { right: calc(100% + 6px); }
+    .arch-loop { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); height: 36px; margin-top: 4px; }
+    .arch-back { position: relative; grid-column: 6 / 9; display: grid; justify-content: center; height: 16px; box-sizing: border-box; margin: 0 calc(100% / 6 - 4px) 0 0; border: solid var(--line); border-width: 0 1.5px 1.5px; border-radius: 0 0 8px 8px; }
+    .arch-back::before { content: ""; position: absolute; left: -4px; top: 0; width: 5px; height: 5px; border: solid var(--line); border-width: 1.5px 0 0 1.5px; transform: rotate(45deg); }
+    .arch-back p { margin-top: 17px; color: var(--doc-muted); font-size: 12.5px; line-height: 18px; white-space: nowrap; }
+    .arch-uses { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .arch-uses p { padding: 1px 8px; border-radius: 5px; background: light-dark(#d7e5f5, #2b3a4b); color: light-dark(#35597f, #b4cde8); font-size: 12.5px; }
+    .arch-out { position: relative; display: grid; gap: 10px; }
+    .arch-ask { background: light-dark(#fbf0dc, #3a3122); }
+    .arch-pr { background: light-dark(#e2f1e7, #22352a); }
+    @media (max-width: 640px) {
+      .arch { grid-template-columns: minmax(0, 1fr); gap: 30px; }
+      .arch-out { grid-template-columns: 1fr 1fr; }
+      .arch-steps { gap: 0 16px; }
+      .arch-step:not(:last-child)::before { width: 7px; }
+      .arch-step:not(:last-child)::after { left: calc(100% + 5px); }
+      .arch-core::before, .arch-out::before { right: auto; left: 50%; top: -24px; width: 1.5px; height: 18px; margin: 0 0 0 -.75px; }
+      .arch-core::after, .arch-out::after { right: auto; left: 50%; top: -12px; margin: 0 0 0 -3.25px; transform: rotate(135deg); }
+    }
+    .doc-figure > h3 { font-size: 14px; line-height: 20px; }
+    .bar { fill: light-dark(#a9c7ea, #41658f); }
+    .bar.is-last { fill: light-dark(#4084cf, #5b9be0); }
+    .bar-none { fill: none; stroke: light-dark(#c3cbd3, #525b65); stroke-dasharray: 4 3; }
+    .bar-word.is-none { fill: var(--doc-muted); font-weight: 400; }
+    .bar-word { fill: var(--doc-text); font-size: 13px; font-weight: 600; text-anchor: end; }
+    .bar-name { fill: var(--doc-text); font-size: 13px; }
+    .goal { stroke: light-dark(#8d99a6, #8a95a1); stroke-dasharray: 3 3; }
+    .goal-word { fill: var(--doc-muted); font-size: 12px; text-anchor: middle; }
+  </style>
+</head>
+<body>
+  <main class="doc-page" data-doc-id="6d1f7b20-4c3e-4a95-8e17-2b9c50d3fa61">
+    <header class="doc-header">
+      <h1 class="doc-title">Coding assistant: progress report</h1>
+    </header>
+    <aside>
+      <div class="doc-icon">📌</div>
+      <p>It takes a bug from report to PR on its own. The goal is <strong>a first-pass rate above 75%</strong>.</p>
+      <p>It runs in four repos today. The first-pass rate of <code>v1.2+</code> is TBD.</p>
+    </aside>
+    <h3>1. How it works</h3>
+    <p>Each task gets its own sandbox. The <strong>unit tests</strong> run first, and a PR opens once they pass.</p>
+    <div class="arch">
+      <div class="arch-node"><p>Issue</p><p>assigned</p></div>
+      <div class="arch-core">
+        <p class="arch-title">Coding assistant</p>
+        <div class="arch-steps"><p class="arch-step">Search</p><p class="arch-step">Plan</p><p class="arch-step">Edit</p><p class="arch-step">Test</p></div>
+        <div class="arch-loop"><div class="arch-back"><p>retry on failure</p></div></div>
+        <div class="arch-uses"><p>Code index</p><p>Folded logs</p><p>Sandbox</p><p>AGENT.md</p></div>
+      </div>
+      <div class="arch-out">
+        <div class="arch-node arch-ask"><p>Review</p><p>weekly</p></div>
+        <div class="arch-node arch-pr"><p>Open PR</p><p>with the test log</p></div>
+      </div>
+    </div>
+    <h4>What each step does</h4>
+    <ul>
+      <li><strong>Search</strong>: finds the files to change by symbol and folder.
+        <ul>
+          <li>Reads <code>AGENT.md</code> first, for the build commands and the conventions.</li>
+          <li>Folds long errors and build logs down to the lines that matter.</li>
+        </ul>
+      </li>
+      <li><strong>Test</strong>: runs in a sandbox, away from production.
+        <ul>
+          <li>If a test fails, it edits again with the log, up to three rounds.</li>
+          <li>After three rounds, a person takes over.</li>
+        </ul>
+      </li>
+      <li><strong>Open PR</strong>: says what changed and attaches the test log.
+        <ul>
+          <li>A person decides on the merge.</li>
+        </ul>
+      </li>
+    </ul>
+    <h3>2. Results so far</h3>
+    <p>The four repos ran <strong>740</strong> tasks, and each version is faster and cheaper than the last.</p>
+    <figure class="doc-figure">
+      <h3>First-pass rate by version</h3>
+      <div data-doc-chart="versions" data-doc-chart-data="versions"></div>
+    </figure>
+    <table data-doc-chart-source="versions">
+      <thead>
+        <tr><th style="--doc-column-width: 96px">Version</th><th style="--doc-column-width: 226px">What changed</th><th style="--doc-column-width: 130px">First pass</th><th style="--doc-column-width: 130px">Time</th><th style="--doc-column-width: 130px">Cost</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>v1.0</code></td><td>First usable version</td><td>59.2%</td><td>5.5 min</td><td>$0.28</td></tr>
+        <tr><td><code>v1.1</code></td><td>Tests before it opens a PR</td><td>71.6%</td><td>4.4 min</td><td>$0.24</td></tr>
+        <tr><td><code>v1.2</code></td><td>Folds long logs</td><td>75.8%</td><td>3.5 min</td><td>$0.19</td></tr>
+        <tr><td><code>v1.2+</code></td><td>Asks before risky changes</td><td>TBD</td><td>TBD</td><td>TBD</td></tr>
+      </tbody>
+    </table>
+    <h4>Still open</h4>
+    <ul>
+      <li><strong>Front-end changes</strong>: unit tests miss a broken layout.
+        <ul>
+          <li>They need 9.4 points more rework than the back end. Comparing screenshots comes next.</li>
+        </ul>
+      </li>
+      <li><strong>One model for everything</strong>: search uses the same large model as the edits.
+        <ul>
+          <li>A small model for search should cut the cost by another quarter.</li>
+        </ul>
+      </li>
+    </ul>
+    <h3>3. Next week</h3>
+    <ul class="doc-todo">
+      <li><input type="checkbox" checked> Sign-off for high-risk folders</li>
+      <li><input type="checkbox"> Compare screenshots for front-end tasks</li>
+      <li><input type="checkbox"> A small model for search and log summaries</li>
+    </ul>
+  </main>
+  <script>
+    // One bar for each version, from the table's column “First pass”; one with no number yet is a dashed box
+    DocCharts.define("versions", ({ host, data, width }) => {
+      /** @type {DocTableRows} */
+      const rows = data;
+      const [name, , rate] = rows.columns;
+      const items = rows.map((row) => ({ name: String(row[name]), words: String(row[rate]), value: Number.parseFloat(String(row[rate])) || null }));
+      const left = 52, right = 58, top = 22, step = 26, thick = 16, tall = top + items.length * step;
+      const x = d3.scaleLinear([0, 80], [left, width - right]);
+      const svg = d3.select(host).append("svg").attr("width", width).attr("height", tall).attr("role", "img").attr("aria-label", "The first-pass rate of each version, the goal at 75%");
+      items.forEach((item, at) => {
+        const y = top + at * step + (step - thick) / 2, end = x(item.value ?? 0);
+        svg.append("text").attr("class", "bar-name").attr("x", 0).attr("y", y + 12.5).text(item.name);
+        const none = item.value === null;
+        if (none) svg.append("rect").attr("class", "bar-none").attr("x", left + .5).attr("y", y + .5).attr("width", x(75) - left).attr("height", thick - 1).attr("rx", 3.5);
+        else svg.append("path").attr("class", `bar${at === items.length - 1 ? " is-last" : ""}`).attr("d", `M${left},${y}H${end - 4}q4,0 4,4v${thick - 8}q0,4 -4,4H${left}z`);
+        svg.append("text").attr("class", `bar-word${none ? " is-none" : ""}`).attr("x", width).attr("y", y + 12.5).text(none ? item.words : `${item.value.toFixed(1)}%`);
+      });
+      svg.append("line").attr("class", "goal").attr("x1", x(75)).attr("x2", x(75)).attr("y1", top - 4).attr("y2", tall);
+      svg.append("text").attr("class", "goal-word").attr("x", x(75)).attr("y", 12).text("Goal 75%");
+    });
+  </script>
+</body>
+</html>

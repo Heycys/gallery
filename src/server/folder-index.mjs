@@ -285,10 +285,12 @@ export function createFolderIndex({ store, file, options, targets = async () => 
      * search keeps of a folder; `named`, those whose words cannot be written (a full disk) — each how many. `more`: more documents hold
      * them than are answered (the worker's LIMITS.most, the best by title, then by how often). `asker`: who asks (a search panel): its
      * question before, of other words, is given up, and one that takes long is answered with what was found so far (`looking`: it goes on,
-     * and is asked again). Without one the answer is whole.
+     * and is asked again). Without one the answer is whole. `unsure`: files may have changed that nobody named (./folder-look.mjs): each file
+     * found is looked at before it is answered, one not as it was read left out and read again (`changed`: how many), those a slow disk
+     * said nothing of in time (the worker's LIMITS.check) answered as they were read (`unlooked`: how many; asked again, it goes on with them).
      */
-    async search(words, { wait = 0, asker = null } = {}) {
-      const answer = await ask({ type: "ask", words, wait, asker });
+    async search(words, { wait = 0, asker = null, unsure = false } = {}) {
+      const answer = await ask({ type: "ask", words, wait, asker, unsure });
       if (answer) {
         const { documents, reads, ...rest } = answer.facts;
         return { results: answer.results.map(([id, relative, format, title, titled, count, hits]) => ({ doc: { id, path: relative, format }, title, titled, count, hits })), pending: 0, ...rest };

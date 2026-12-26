@@ -41,6 +41,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import zlib from "node:zlib";
+import { AGENT_VARIABLES } from "../../src/cli/agent-skill.mjs";
 import { createZip } from "../../src/transfer/zip.mjs";
 import { findBrowser } from "../../src/transfer/browser.mjs";
 import { TEXT_LANGUAGE_NAMES } from "../../src/shared/surface-languages.mjs";
@@ -159,6 +160,7 @@ try {
   // Where the user's global things are: custom blocks, pages and extensions in the asset folder.
   const assets = env.GALLERY_ASSETS_DIR;
   delete env.GALLERY_NO_PREVIEW;
+  for (const name of Object.values(AGENT_VARIABLES).flat()) delete env[name]; // no Agent's, whoever runs this
   // A command as the user runs it (node and the package's bin: the shim is checked once below), timed.
   const gallery = (args, { expect = [0], name = `gallery ${args.join(" ")}` } = {}) => {
     const started = Date.now();

@@ -172,6 +172,33 @@ $o['RegisteredApplications'] = Tree 'Software\\RegisteredApplications'
 $o['HeycysGallery'] = Tree 'Software\\HeycysGallery'
 $c = $hkcu.OpenSubKey('Software\\Classes'); $o['identifiers'] = @($c.GetSubKeyNames() | Where-Object { $_ -like 'HeycysGallery*' }); $c.Close()
 $o | ConvertTo-Json -Depth 8 -Compress`);
+/**
+ * What of the person's registrations is not as it was, each by its name: { others, windows }. Windows registers the apps it carries
+ * and the Store's by itself, on a new machine minutes after the sign-in and again at each update, under names of its own (AppX and 32
+ * letters and digits; Gallery's helper writes none such). Those are `windows`: told, and no fault of the installer's.
+ */
+const associationChanges = (before, after) => {
+  const flat = (text) => {
+    const all = new Map();
+    for (const [name, tree] of Object.entries(JSON.parse(text))) {
+      if (Array.isArray(tree) || typeof tree === "string") { for (const id of [tree].flat()) all.set(`Classes\\${id}`, "a key"); continue; }
+      for (const [below, values] of Object.entries(tree ?? {})) {
+        const key = below ? `${name}\\${below}` : name;
+        if (!Object.keys(values ?? {}).length) all.set(key, "a key");
+        for (const [value, data] of Object.entries(values ?? {})) all.set(`${key} : ${value || "(default)"}`, JSON.stringify(data));
+      }
+    }
+    return all;
+  };
+  const [was, is] = [flat(before), flat(after)];
+  const names = [...new Set([...was.keys(), ...is.keys()])].filter((name) => was.get(name) !== is.get(name));
+  const packaged = names.filter((name) => / : AppX[0-9a-z]{32}$/.test(name));
+  // A key with nothing in it that is there, or gone, only because of what Windows put below it.
+  const holder = (name) => !name.includes(" : ") && !/HeycysGallery/.test(name) && packaged.some((one) => one.startsWith(`${name} : `) || one.startsWith(`${name}\\`));
+  const told = (name) => `${!was.has(name) ? "new" : !is.has(name) ? "gone" : "changed"}: ${name}`;
+  const windows = names.filter((name) => packaged.includes(name) || holder(name));
+  return { others: names.filter((name) => !windows.includes(name)).map(told), windows: windows.map(told) };
+};
 /** The launcher the file types' commands run, beside the app (desktop/launcher/). */
 const openerOf = (exe) => path.win32.join(path.win32.dirname(exe), "GalleryOpen.exe");
 /** What of `tree` (the run's own key) is not as AssocAdd makes it for the list with the app at `exe`: empty when all is. */
@@ -700,9 +727,15 @@ try {
   } else if (firstSoftware.added.length || firstSoftware.gone.length) {
     say(`  ok   HKCU\\Software holds what it held before (once its difference had settled: ${softwareNames(firstSoftware)})`);
   } else say("  ok   HKCU\\Software holds what it held before");
-  if (realAssociations() !== associationsBefore) {
-    failures.push("the person's own file type registrations are not as they were");
-    say("  FAIL the person's own file type registrations (HKCU\\Software\\Classes\\<each listed extension>, RegisteredApplications, HeycysGallery, the HeycysGallery.<ext> identifiers) are not as they were");
+  // Named, as above: 0.5.4's release run once failed here without saying which, the same installer having passed twice.
+  const associationsAfter = realAssociations();
+  const { others, windows } = associationsAfter === associationsBefore ? { others: [], windows: [] } : associationChanges(associationsBefore, associationsAfter);
+  if (others.length || (associationsAfter !== associationsBefore && !windows.length)) {
+    const names = others.join("; ") || "in their order alone";
+    failures.push(`the person's own file type registrations are not as they were (${names})`);
+    say(`  FAIL the person's own file type registrations (HKCU\\Software\\Classes\\<each listed extension>, RegisteredApplications, HeycysGallery, the HeycysGallery.<ext> identifiers) are not as they were (${names})`);
+  } else if (windows.length) {
+    say(`  ok   the person's own file type registrations are as they were but for apps Windows registered meanwhile (${windows.join("; ")})`);
   } else say("  ok   the person's own file type registrations (each listed extension's key, RegisteredApplications, HeycysGallery, the identifiers) are exactly as they were");
   for (const file of shortcuts()) if (!lnksBefore.includes(file) && fs.existsSync(file)) fs.rmSync(file, { force: true });
   if (!flag("keep")) {

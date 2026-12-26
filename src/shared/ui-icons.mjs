@@ -11,6 +11,8 @@ export const UI_ICONS = {
   trash: { box: 20, body: '<path d="M3.75 5.75h12.5M8 5.75V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.25M5.25 5.75l.7 9.6a1.5 1.5 0 0 0 1.5 1.4h5.1a1.5 1.5 0 0 0 1.5-1.4l.7-9.6"/>' },
   rename: { box: 20, body: '<path d="M11.75 4.75l3.5 3.5"/><path d="M13.25 3.25a1.5 1.5 0 0 1 2.12 0l1.38 1.38a1.5 1.5 0 0 1 0 2.12L7.5 16H4v-3.5z"/>' },
   check: { box: 16, body: '<path d="m3.5 8.5 3 3 6-7"/>' },
+  // 标为已完成 (a 批注's card, the list's row): an empty rounded square, the check drawn in it once it is pressed (mark-done.mjs).
+  markDone: { box: 20, body: '<rect x="3.75" y="3.75" width="12.5" height="12.5" rx="3"/>' },
   chevron: { box: 16, body: '<path d="m6.25 4.25 3.75 3.75-3.75 3.75"/>' },
   chevronLeft: { box: 16, body: '<path d="m9.75 4.25-3.75 3.75 3.75 3.75"/>' },
   chevronDown: { box: 16, body: '<path d="m4.25 6.25 3.75 3.75 3.75-3.75"/>' },

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="gallery:format" content="1">
+  <meta name="gallery:id" content="6d1f7b20-4c3e-4a95-8e17-2b9c50d3fa61">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>代码助手工作汇报</title>
+  <meta name="gallery:look" content="spacing=compact">
+  <style>
+    /* 整体块：代码助手的架构图 */
+    .arch { display: grid; grid-template-columns: 92px minmax(0, 1fr) 128px; gap: 0 30px; align-items: center; margin: 14px 0 18px; font-size: 14px; line-height: 20px; --line: light-dark(#a9b4c0, #6b7683); }
+    .arch p { margin: 0; }
+    .arch-node { position: relative; padding: 10px 8px; border-radius: 8px; background: light-dark(#f3f2f0, #2a2a29); text-align: center; }
+    .arch-node p:first-child { font-weight: 600; }
+    .arch-node p + p { color: var(--doc-muted); font-size: 12.5px; line-height: 18px; }
+    .arch-core { position: relative; padding: 10px 14px 12px; border-radius: 10px; background: light-dark(#e9f1fa, #1f2a36); }
+    .arch-title { color: light-dark(#2f6cab, #8dbcf0); font-size: 12.5px; font-weight: 600; line-height: 18px; }
+    .arch-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 22px; margin-top: 6px; }
+    .arch-step { position: relative; padding: 8px 0; border-radius: 6px; background: light-dark(#fff, #2d3b4b); text-align: center; font-weight: 600; }
+    /* 箭头：一条线，末端一个尖 */
+    .arch-step:not(:last-child)::before, .arch-core::before, .arch-out::before { content: ""; position: absolute; top: 50%; height: 1.5px; margin-top: -.75px; background: var(--line); }
+    .arch-step:not(:last-child)::after, .arch-core::after, .arch-out::after { content: ""; position: absolute; top: 50%; width: 5px; height: 5px; margin-top: -3.5px; border: solid var(--line); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+    .arch-step:not(:last-child)::before { left: calc(100% + 4px); width: 13px; }
+    .arch-step:not(:last-child)::after { left: calc(100% + 11px); }
+    .arch-core::before, .arch-out::before { right: calc(100% + 6px); width: 18px; }
+    .arch-core::after, .arch-out::after { right: calc(100% + 6px); }
+    /* 没通过就回去重改：从最后一步绕回第三步 */
+    .arch-loop { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); height: 36px; margin-top: 4px; }
+    .arch-back { position: relative; grid-column: 6 / 9; display: grid; justify-content: center; height: 16px; box-sizing: border-box; margin: 0 calc(100% / 6 - 4px) 0 0; border: solid var(--line); border-width: 0 1.5px 1.5px; border-radius: 0 0 8px 8px; }
+    .arch-back::before { content: ""; position: absolute; left: -4px; top: 0; width: 5px; height: 5px; border: solid var(--line); border-width: 1.5px 0 0 1.5px; transform: rotate(45deg); }
+    .arch-back p { margin-top: 17px; color: var(--doc-muted); font-size: 12.5px; line-height: 18px; white-space: nowrap; }
+    .arch-uses { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .arch-uses p { padding: 1px 8px; border-radius: 5px; background: light-dark(#d7e5f5, #2b3a4b); color: light-dark(#35597f, #b4cde8); font-size: 12.5px; }
+    .arch-out { position: relative; display: grid; gap: 10px; }
+    .arch-ask { background: light-dark(#fbf0dc, #3a3122); }
+    .arch-pr { background: light-dark(#e2f1e7, #22352a); }
+    @media (max-width: 640px) {
+      .arch { grid-template-columns: minmax(0, 1fr); gap: 30px; }
+      .arch-out { grid-template-columns: 1fr 1fr; }
+      .arch-steps { gap: 0 16px; }
+      .arch-step:not(:last-child)::before { width: 7px; }
+      .arch-step:not(:last-child)::after { left: calc(100% + 5px); }
+      .arch-core::before, .arch-out::before { right: auto; left: 50%; top: -24px; width: 1.5px; height: 18px; margin: 0 0 0 -.75px; }
+      .arch-core::after, .arch-out::after { right: auto; left: 50%; top: -12px; margin: 0 0 0 -3.25px; transform: rotate(135deg); }
+    }
+    /* 图形块：各版本的一次通过率 */
+    .doc-figure > h3 { font-size: 14px; line-height: 20px; }
+    .bar { fill: light-dark(#a9c7ea, #41658f); }
+    .bar.is-last { fill: light-dark(#4084cf, #5b9be0); }
+    .bar-none { fill: none; stroke: light-dark(#c3cbd3, #525b65); stroke-dasharray: 4 3; }
+    .bar-word.is-none { fill: var(--doc-muted); font-weight: 400; }
+    .bar-word { fill: var(--doc-text); font-size: 13px; font-weight: 600; text-anchor: end; }
+    .bar-name { fill: var(--doc-text); font-size: 13px; }
+    .goal { stroke: light-dark(#8d99a6, #8a95a1); stroke-dasharray: 3 3; }
+    .goal-word { fill: var(--doc-muted); font-size: 12px; text-anchor: middle; }
+  </style>
+</head>
+<body>
+  <main class="doc-page" data-doc-id="6d1f7b20-4c3e-4a95-8e17-2b9c50d3fa61">
+    <header class="doc-header">
+      <h1 class="doc-title">代码助手工作汇报</h1>
+    </header>
+    <aside>
+      <div class="doc-icon">📌</div>
+      <p>让代码助手独立完成“查 Bug → 改代码 → 跑单测 → 提 PR”，目标是<strong>一次通过率 75% 以上</strong>。</p>
+      <p>目前在 4 个仓库灰度，<code>v1.2+</code> 的数据还没有补。</p>
+    </aside>
+    <h3>1. 它是怎么工作的</h3>
+    <p>每个任务都在隔离的沙箱里完成，改完先自己跑一遍<strong>单元测试</strong>，通过了再提 PR。</p>
+    <div class="arch">
+      <div class="arch-node"><p>Issue</p><p>从看板领取</p></div>
+      <div class="arch-core">
+        <p class="arch-title">代码助手</p>
+        <div class="arch-steps"><p class="arch-step">查代码</p><p class="arch-step">定方案</p><p class="arch-step">改代码</p><p class="arch-step">跑单测</p></div>
+        <div class="arch-loop"><div class="arch-back"><p>没通过就重改</p></div></div>
+        <div class="arch-uses"><p>代码索引</p><p>日志折叠</p><p>隔离容器</p><p>AGENT.md</p></div>
+      </div>
+      <div class="arch-out">
+        <div class="arch-node arch-ask"><p>人工抽检</p><p>每周一次</p></div>
+        <div class="arch-node arch-pr"><p>提 PR</p><p>附单测记录</p></div>
+      </div>
+    </div>
+    <h4>每一步做什么</h4>
+    <ul>
+      <li><strong>查代码</strong>：按符号和目录找到要改的文件。
+        <ul>
+          <li>先读仓库根目录的 <code>AGENT.md</code>，里面写着构建命令和代码约定。</li>
+          <li>过长的报错和构建日志会折叠，只留下有用的几行。</li>
+        </ul>
+      </li>
+      <li><strong>跑单测</strong>：在隔离的容器里跑，不会碰到线上环境。
+        <ul>
+          <li>没通过就带着日志重改，最多三轮。</li>
+          <li>三轮以后还没通过，就转给人处理。</li>
+        </ul>
+      </li>
+      <li><strong>提 PR</strong>：写清楚改了什么，附上单测记录。
+        <ul>
+          <li>合入由人决定。</li>
+        </ul>
+      </li>
+    </ul>
+    <h3>2. 灰度结果</h3>
+    <p>四个仓库一共跑了 <strong>740</strong> 次任务，每个版本都比上一版更快、更省。</p>
+    <figure class="doc-figure">
+      <h3>各版本的一次通过率</h3>
+      <div data-doc-chart="versions" data-doc-chart-data="versions"></div>
+    </figure>
+    <table data-doc-chart-source="versions">
+      <thead>
+        <tr><th style="--doc-column-width: 96px">版本</th><th style="--doc-column-width: 226px">改了什么</th><th style="--doc-column-width: 130px">一次通过率</th><th style="--doc-column-width: 130px">平均耗时</th><th style="--doc-column-width: 130px">单次成本</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>v1.0</code></td><td>第一个能用的版本</td><td>59.2%</td><td>5.5 分钟</td><td>$0.28</td></tr>
+        <tr><td><code>v1.1</code></td><td>提 PR 以前先跑单测</td><td>71.6%</td><td>4.4 分钟</td><td>$0.24</td></tr>
+        <tr><td><code>v1.2</code></td><td>折叠过长的日志</td><td>75.8%</td><td>3.5 分钟</td><td>$0.19</td></tr>
+        <tr><td><code>v1.2+</code></td><td>高危改动先问人</td><td>待补</td><td>待补</td><td>待补</td></tr>
+      </tbody>
+    </table>
+    <h4>还没解决的</h4>
+    <ul>
+      <li><strong>前端改动难自检</strong>：单元测试测不出布局错位。
+        <ul>
+          <li>返工率比后端高 9.4 个百分点，打算接入截图比对。</li>
+        </ul>
+      </li>
+      <li><strong>小查询也用大模型</strong>：检索和写代码用的是同一个模型。
+        <ul>
+          <li>换成轻量模型以后，单次成本预计再降四分之一。</li>
+        </ul>
+      </li>
+    </ul>
+    <h3>3. 下周要做的</h3>
+    <ul class="doc-todo">
+      <li><input type="checkbox" checked> 高危目录加上人工确认</li>
+      <li><input type="checkbox"> 前端任务接入截图比对</li>
+      <li><input type="checkbox"> 检索和日志摘要换成轻量模型</li>
+    </ul>
+  </main>
+  <script>
+    // 每个版本一根柱子，照着下面表格的「一次通过率」画；还没有数字的画成虚线框
+    DocCharts.define("versions", ({ host, data, width }) => {
+      /** @type {DocTableRows} */
+      const rows = data;
+      const [name, , rate] = rows.columns;
+      const items = rows.map((row) => ({ name: String(row[name]), words: String(row[rate]), value: Number.parseFloat(String(row[rate])) || null }));
+      const left = 52, right = 58, top = 22, step = 26, thick = 16, tall = top + items.length * step;
+      const x = d3.scaleLinear([0, 80], [left, width - right]);
+      const svg = d3.select(host).append("svg").attr("width", width).attr("height", tall).attr("role", "img").attr("aria-label", "各版本的一次通过率，目标是 75%");
+      items.forEach((item, at) => {
+        const y = top + at * step + (step - thick) / 2, end = x(item.value ?? 0);
+        svg.append("text").attr("class", "bar-name").attr("x", 0).attr("y", y + 12.5).text(item.name);
+        const none = item.value === null;
+        if (none) svg.append("rect").attr("class", "bar-none").attr("x", left + .5).attr("y", y + .5).attr("width", x(75) - left).attr("height", thick - 1).attr("rx", 3.5);
+        else svg.append("path").attr("class", `bar${at === items.length - 1 ? " is-last" : ""}`).attr("d", `M${left},${y}H${end - 4}q4,0 4,4v${thick - 8}q0,4 -4,4H${left}z`);
+        svg.append("text").attr("class", `bar-word${none ? " is-none" : ""}`).attr("x", width).attr("y", y + 12.5).text(none ? item.words : `${item.value.toFixed(1)}%`);
+      });
+      svg.append("line").attr("class", "goal").attr("x1", x(75)).attr("x2", x(75)).attr("y1", top - 4).attr("y2", tall);
+      svg.append("text").attr("class", "goal-word").attr("x", x(75)).attr("y", 12).text("目标 75%");
+    });
+  </script>
+</body>
+</html>

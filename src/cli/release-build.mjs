@@ -13,6 +13,7 @@
 //              the one an Excel workbook is read in (dist/sheet-worker.mjs: src/server/sheet-worker.mjs, which sheet-pool.mjs starts),
 //              the one the files' records are moved, written in number and backed up in (dist/registry-store-worker.mjs: src/server/registry-store-worker.mjs),
 //              the one the folders' search runs in (dist/search-worker.mjs: src/server/search-worker.mjs, which folder-index.mjs starts),
+//              the one that knows which of a folder's notes name a file (dist/mention-worker.mjs: src/server/mention-worker.mjs, which mention-index.mjs starts),
 //              the one the folders are watched in on Windows (dist/watch-worker.mjs: src/server/watch-worker.mjs, which watch-thread.mjs starts),
 //              bundled by esbuild with their shared
 //              chunks beside them (one folder: the worker and the check are found beside the chunk that
@@ -196,6 +197,8 @@ const bundled = await esbuild.build({
     "registry-store-worker": "src/server/registry-store-worker.mjs",
     // The search of the local folders (0.5.4): the worker src/server/folder-index.mjs starts beside its chunk.
     "search-worker": "src/server/search-worker.mjs",
+    // Which notes name what is renamed, moved or deleted: the worker src/server/mention-index.mjs starts beside its chunk.
+    "mention-worker": "src/server/mention-worker.mjs",
     // The folders watched on Windows (0.5.4): the worker src/server/watch-thread.mjs starts beside its chunk.
     "watch-worker": "src/server/watch-worker.mjs" },
   bundle: true, platform: "node", format: "esm", target: "node22", minify: true, splitting: true,
@@ -392,7 +395,8 @@ npm i -g ${metadata.name}
 gallery skill install      # the skill, for Claude Code and/or Codex (--agent, --project, --dir <folder>)
 \`\`\`
 
-An agent given only the skill runs \`gallery --version\` first and asks you before it installs the command. On
+An agent given only the skill runs \`gallery --version\` first and asks you before it installs the command; one that has
+only the command is told by it to install the skill first. On
 macOS or Linux, if \`npm i -g\` says EACCES, give npm a folder of your own (\`npm config set prefix ~/.npm-global\`,
 then add \`~/.npm-global/bin\` to PATH) rather than using sudo.
 

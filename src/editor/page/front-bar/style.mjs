@@ -117,6 +117,7 @@ button.doc-md-check:not([data-on]):not(:disabled):hover { border-color: var(--do
 .doc-md-ins { border-radius: 3px; background: var(--ge-diff-add); text-decoration: underline 2px var(--ge-diff-add-line); text-decoration-skip-ink: none; }
 .doc-md-del { user-select: none; pointer-events: none; }
 .doc-md-del::before { content: attr(data-gone); border-radius: 3px; background: var(--ge-diff-del); color: var(--ge-diff-del-text); text-decoration: line-through; text-decoration-color: var(--ge-diff-del-text); }
+.doc-md-del[data-break]::before { content: "\\200B" attr(data-gone); }
 .doc-md-tag[data-diff="added"] { background: var(--ge-diff-add); text-decoration: underline 2px var(--ge-diff-add-line); text-decoration-skip-ink: none; }
 .doc-md-tag[data-gone] { background: var(--ge-diff-del); color: var(--ge-diff-del-text); text-decoration: line-through; pointer-events: none; user-select: none; }
 .doc-md-cell[data-diff="changed"] { background: var(--ge-diff-add); }

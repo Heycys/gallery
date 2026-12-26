@@ -347,8 +347,24 @@ const randomOf = (seed) => () => {
   });
   const counted = (await at.runtime.everyFacts()).sort((a, b) => (a.title < b.title ? -1 : 1)).map(({ title, icon, words, todos }) => [title, icon, words, todos.map(({ text, done, path: under, nth }) => [text, done, under, nth])]);
   await at.close();
-  const COUNTED = { version: 1, says: "01a3948976cdbe65" };
+  const COUNTED = { version: 2, says: "01a3948976cdbe65" };
   assert.deepEqual({ version: FACTS_VERSION, says: fileVersion(JSON.stringify(counted)) }, COUNTED, `the same text is counted otherwise than by version ${COUNTED.version}: raise FACTS_VERSION (src/server/folder-facts.mjs) and write what it says here, or what was kept before keeps its old numbers (${JSON.stringify(counted)})`);
+}
+
+// ---------- a document's icon is its header's: a highlight block's or a flowchart node's, written the same way, is that block's ----------
+{
+  const icon = (value) => `<div class="doc-icon">${value}</div>`;
+  const panel = `<aside class="doc-panel">${icon("📌")}<p>一句话</p></aside>\n<ol class="doc-flow"><li>${icon("🚀")}<p>一步</p></li></ol>`;
+  const withIcon = (text) => text.replace(/(?=<h1\b)/, icon("📘"));
+  const at = await openFolder({
+    files: {
+      "没有.html": await galleryText("没有", { nativeId: "3e3e3e3e-0000-4000-8000-00000000000c", body: panel }),
+      "有.html": withIcon(await galleryText("有", { nativeId: "3e3e3e3e-0000-4000-8000-00000000000d", body: panel })),
+    },
+  });
+  const icons = Object.fromEntries((await at.runtime.everyFacts()).map(({ title, icon: own }) => [title, own ?? null]));
+  await at.close();
+  assert.deepEqual(icons, { 没有: null, 有: "📘" });
 }
 
 // ---------- the answers against a plain reckoning, over random changes ----------

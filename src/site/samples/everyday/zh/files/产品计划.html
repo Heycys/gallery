@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="gallery:format" content="1">
+  <meta name="gallery:id" content="b0c4e9d7-18a2-4f6b-9d35-71e8a6c2f043">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>产品计划</title>
+  <meta name="gallery:look" content="spacing=compact">
+</head>
+<body>
+  <main class="doc-page" data-doc-id="b0c4e9d7-18a2-4f6b-9d35-71e8a6c2f043">
+    <header class="doc-header">
+      <h1 class="doc-title">产品计划</h1>
+    </header>
+    <div class="doc-database" data-block-id="cards001">
+      <script type="application/json">{
+  "columns": [
+    {
+      "id": "title",
+      "name": "事情",
+      "type": "title",
+      "width": 260
+    },
+    {
+      "id": "state",
+      "name": "进度",
+      "type": "select",
+      "options": [
+        {
+          "name": "还没开始",
+          "color": "gray"
+        },
+        {
+          "name": "进行中",
+          "color": "yellow"
+        },
+        {
+          "name": "已完成",
+          "color": "green",
+          "done": true
+        }
+      ]
+    },
+    {
+      "id": "tag",
+      "name": "类型",
+      "type": "select",
+      "options": [
+        {
+          "name": "新功能",
+          "color": "blue"
+        },
+        {
+          "name": "改进",
+          "color": "purple"
+        },
+        {
+          "name": "修复",
+          "color": "red"
+        }
+      ],
+      "width": 140
+    },
+    {
+      "id": "when",
+      "name": "什么时候",
+      "type": "text",
+      "width": 160
+    },
+    {
+      "id": "notes",
+      "name": "备注",
+      "type": "text",
+      "notes": true
+    }
+  ],
+  "views": [
+    {
+      "id": "board",
+      "name": "看板",
+      "layout": "board",
+      "boardBy": "state",
+      "cardSize": "s",
+      "hidden": [
+        "state"
+      ]
+    },
+    {
+      "id": "table",
+      "name": "表格",
+      "layout": "table",
+      "groupBy": "state",
+      "hidden": [
+        "state"
+      ]
+    }
+  ]
+}</script>
+      <table>
+        <thead><tr><th data-column="title">事情</th><th data-column="state">进度</th><th data-column="tag">类型</th><th data-column="when">什么时候</th><th data-column="notes">备注</th></tr></thead>
+        <tbody>
+          <tr><td>夜里自动处理积压任务</td><td>还没开始</td><td>新功能</td><td>12 月 14 日</td><td></td></tr>
+          <tr><td>支持移动端仓库</td><td>还没开始</td><td>新功能</td><td>12 月 21 日</td><td></td></tr>
+          <tr><td>每周自动出一份汇报</td><td>还没开始</td><td>新功能</td><td>12 月 28 日</td><td></td></tr>
+          <tr><td>检索换成轻量模型</td><td>进行中</td><td>改进</td><td>11 月 23 日</td><td></td></tr>
+          <tr><td>前端任务接入截图比对</td><td>进行中</td><td>新功能</td><td>11 月 27 日</td><td></td></tr>
+          <tr><td>扩大到 12 个仓库</td><td>进行中</td><td>改进</td><td>11 月 30 日</td><td></td></tr>
+          <tr><td>修好导出的日期</td><td>已完成</td><td>修复</td><td>11 月 12 日</td><td></td></tr>
+          <tr><td>高危改动转给人确认</td><td>已完成</td><td>新功能</td><td>11 月 9 日</td><td></td></tr>
+          <tr><td>自动读取 AGENT.md</td><td>已完成</td><td>改进</td><td>11 月 6 日</td><td></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+</body>
+</html>

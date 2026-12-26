@@ -3,7 +3,8 @@
 import type { ColumnInput, ColumnKind, ColumnLayout, ColumnWidthOptions } from "../../../../skills/gallery/sdk/column-widths.js";
 import { numberValue } from "../../../shared/number-reading.mjs";
 export type { ColumnInput, ColumnKind, ColumnLayout, ColumnWidthOptions };
-const defaults = {percentile:0.9, hardMinWidth:48, narrativeMinWidth:160, maxReadableFloor:Infinity, tokenHeavyMinWidth:140,
+/** What the allocator takes where its caller says nothing: its readable floors too (given.js reads them for the widths a reader gave). */
+export const READABLE = {percentile:0.9, hardMinWidth:48, narrativeMinWidth:160, maxReadableFloor:Infinity, tokenHeavyMinWidth:140,
   compactMaxProtectedWidth:160, longWordMaxWidth:640, keepLongWords:false, cellPadding:24, columnOverhead:0, font:'14px system-ui'};
 const kinds: ColumnKind[] = ['token-heavy', 'narrative', 'compact'];
 const total = (columns: ColumnLayout[]) => columns.reduce((sum, column) => sum + column.width, 0);
@@ -205,7 +206,7 @@ function linesOf(text: string, room: number, breaks: RegExp, measure: (text: str
  * out again does not measure its words again; a measurer of its own, made for the call, without one.
  */
 export function allocateColumnWidths(columns: ColumnInput[], options: ColumnWidthOptions, measureText?: (text: string) => number): ColumnLayout[] {
-  const config = {...defaults, ...options};
+  const config = {...READABLE, ...options};
   if (!Number.isFinite(config.totalWidth) || config.totalWidth <= 0) throw new Error('totalWidth must be positive and finite.');
   for (const key of ['percentile', 'hardMinWidth', 'narrativeMinWidth', 'tokenHeavyMinWidth', 'compactMaxProtectedWidth', 'cellPadding', 'columnOverhead'] as const) {
     if (!Number.isFinite(config[key]) || config[key] < 0) throw new Error(`${key} must be finite and nonnegative.`);

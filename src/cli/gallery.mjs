@@ -24,6 +24,9 @@ import { ALIASES, COMMANDS, OVERVIEW, RETIRED, RETIRED_NEXT, USAGE, WORKSPACE_RE
 // attentionNotes, cheap, files only, nothing under GALLERY_NO_UPDATE_CHECK; a newer Gallery on npm is
 // gallery --version's and gallery doctor's to say), one more line follows: `需要处理：…（运行 gallery doctor）`, on stdout, or on
 // stderr when the command failed. A command that ends the process itself (process.exit) says none.
+// Run by an Agent that has not the Gallery skill (someone installed the desktop app alone), every command first says on stderr to
+// install it and what to read, and gallery help says so above the commands whoever runs it (./agent-skill.mjs missingSkillLine);
+// nothing once it is there.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -182,6 +185,8 @@ export async function attentionLine(command, argv, version = versionOf()) {
   }
 }
 
+const missingSkill = (argv, overview) => import("./agent-skill.mjs").then(({ missingSkillLine }) => missingSkillLine({ argv, version: versionOf(), overview }), () => null);
+
 /** Run the gallery command line `argv`. */
 export async function main(argv = process.argv.slice(2)) {
   // A reader that stops reading (gallery list | head): the command ends quietly, not with a stack.
@@ -190,6 +195,8 @@ export async function main(argv = process.argv.slice(2)) {
     throw error;
   });
   const read = readCommandLine(argv);
+  // An Agent without the skill told to install it (./agent-skill.mjs), or null.
+  const missing = await missingSkill(argv, read.help === OVERVIEW);
   if (read.version) {
     // The version first, alone on its line (scripts read it); then the skills it brought to its version and what is newer, when anything is (./updates.mjs).
     const version = versionOf();
@@ -198,8 +205,11 @@ export async function main(argv = process.argv.slice(2)) {
       const { versionNotes } = await import("./updates.mjs");
       for (const line of await versionNotes(version)) console.log(line);
     } catch {}
+    if (missing) console.error(missing);
     return;
   }
+  if (read.help === OVERVIEW) return void console.log(missing ? `${missing}\n\n${OVERVIEW}` : OVERVIEW);
+  if (missing) console.error(missing);
   if (read.help) return void console.log(read.help);
   if (read.error) {
     console.error(`${read.error}\n${HELP_LINE(read.usage, read.command)}`);

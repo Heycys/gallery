@@ -29,6 +29,14 @@ The emoji picker's groups, skin tones, names, keywords and short codes (`categor
 
 The text surface a local folder's plain text files are shown and edited on (`src/editor/surface/`) is built of **CodeMirror 6** into `kit/surface/` (`src/render/surface-build.mjs`): `@codemirror/state`, `view`, `commands`, `search`, `language`, `lint`, `autocomplete`, `@lezer/highlight`, `@lezer/lr` and `@lezer/common`, and the languages of `src/shared/surface-languages.mjs`, each a chunk of its own loaded only for a file of it: `@codemirror/lang-json`, `lang-yaml`, `lang-markdown`, `lang-html`, `lang-css`, `lang-javascript`, `lang-python`, `lang-sql`, `lang-xml` and `@codemirror/legacy-modes` (its shell and Dockerfile modes, read by `@codemirror/streamparser`), with the Lezer parsers they read (`@lezer/json`, `yaml`, `markdown`, `html`, `css`, `javascript`, `python`, `xml`). All MIT License, © Marijn Haverbeke and others (https://codemirror.net, https://lezer.codemirror.net). They are npm packages of the repository's `package.json`; the npm package's `THIRD-PARTY-NOTICES.md` carries each one's licence text, as its build finds them in the bundle.
 
+## The site's page: its three faces
+
+The site's page (`src/site/page/`) is set in three faces, each cut to the letters its words use by `src/site/page/fonts/make.py`. The page serves each with its licence (SIL Open Font License 1.1, all three).
+
+- `latin.woff2` is cut from **Inter** 4.001 (© 2016 The Inter Project Authors; `src/site/page/fonts/LICENSE-inter.txt`; https://github.com/rsms/inter).
+- `han.woff2`, `han-first.woff2` and `han-other.woff2` are cut from **Noto Sans SC** 2.004 (© 2014–2021 Adobe, with Reserved Font Name 'Source'; `src/site/page/fonts/LICENSE-noto-sans-sc.txt`; https://github.com/notofonts/noto-cjk).
+- `mono.woff2` is cut from **Geist Mono** 1.701 (© 2024 The Geist Project Authors; `src/site/page/fonts/LICENSE-geist-mono.txt`; https://github.com/vercel/geist-font).
+
 ## Small pieces in the source
 
 - `src/shared/math-marks.mjs` draws the TeX logo from the outlines of KaTeX's `KaTeX_Main` font (Computer Modern, which KaTeX ships under the SIL Open Font License 1.1; https://github.com/KaTeX/KaTeX).

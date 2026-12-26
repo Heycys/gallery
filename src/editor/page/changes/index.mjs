@@ -452,7 +452,7 @@ export function createChanges({ slug, token, commits, autosave, flush, say, sess
     for (const { at, text: words } of [...cuts].reverse()) {
       const where = placeOf(text, at);
       if (!where) continue;
-      const node = goneMark(words, document, { before: text.text[at - 1], after: text.text[at] });
+      const node = goneMark(words, document, { before: text.text[at - 1], after: text.text[at], instead: ins.some(([, end]) => end === at) });
       const entry = { node, block };
       own(node, "changes", { owner: block, alive: () => block.contains(node) && dels.includes(entry) });
       putMark(node, where);

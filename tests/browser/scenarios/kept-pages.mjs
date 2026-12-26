@@ -12,6 +12,9 @@
 // - a page holding someone else's (an embed), a table's page: not kept; a split window keeps none.
 // keptPagesNot: words that could not be saved (the server refusing them) and a conflict's card: not kept, and nothing lost, the words
 //   back in the page loaded anew, or listed there as not saved; the workbench's own trash and its folder removed: the page let go.
+// leftUnsavedNotice: what the window says of words that met a conflict as the page was left: the document's name and where they are
+//   kept, with 打开, over the document gone to; the page's own words (at the lower left) only while the reader is on it
+//   (back before the swap: those again); nothing once its card is settled; its side of a split view closed: named too.
 // openedAhead:
 // - the pointer resting on a row has the server make its page: no frame, no opening, nothing of the file or of gallery status; a sweep
 //   over the rows asks for none; none while the reader's words wait to be saved; the keyboard on a row as the pointer;
@@ -415,6 +418,137 @@ export async function keptPagesNot(t, { openHome, waitFor, workbenchPost }) {
   const removed = await workbenchPost(t, "folder-remove", { id: made.folder.id });
   t.check(removed.status === 200, "the folder removed from the sidebar", JSON.stringify(removed).slice(0, 200));
   t.check(await waitFor(t, async () => !(await keptOf(t, ids["丁.md"])), 10000), "its page let go", JSON.stringify(await framesNow(t)));
+}
+
+export async function leftUnsavedNotice(t, { openHome, waitFor, workbenchPost }) {
+  await t.page.setViewport({ width: 1280, height: 800 });
+  const made = await sourceFolder(t, { openHome, workbenchPost }, "left-unsaved", { "上线计划.md": long("上线计划"), "丙.md": "# 丙\n\n短的一篇。\n" });
+  const ids = {};
+  for (const name of ["上线计划.md", "丙.md"]) await waitFor(t, async () => (ids[name] = await made.idOf(name)), 8000);
+  const file = path.join(made.root, "上线计划.md");
+  const shown = async (name) => {
+    const frame = await shownFrame(t, waitFor, ids[name]);
+    t.check(Boolean(frame), `${name} shown`);
+    if (frame) await waitFor(t, () => frame.evaluate(() => document.documentElement.hasAttribute("data-ge-editing")).catch(() => false), 8000);
+    return frame;
+  };
+  const go = async (name) => {
+    await made.click(name);
+    const frame = await shown(name);
+    await t.sleep(800);
+    return frame;
+  };
+  // Every notice of the window as it showed, a notice replaced a moment later among them.
+  await t.page.evaluate(() => {
+    window.__said = [];
+    const look = () => {
+      const node = document.querySelector(".toast.show");
+      const text = node ? [...node.children].map((child) => child.innerText.replace(/\s+/g, " ").trim()).join(" | ") : "";
+      if (text && text !== window.__said.at(-1)) window.__said.push(text);
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  const said = () => t.page.evaluate(() => window.__said);
+  const forget = () => t.page.evaluate(() => { window.__said = []; });
+  const client = await t.page.createCDPSession();
+  await client.send("Network.enable");
+  const refuse = (on) => client.send("Network.setBlockedURLs", { urls: on ? ["*__gallery/edit/commit*"] : [] });
+  const HERE = "在左下方选择怎么处理";
+  const LEFT = "「上线计划」里有 1 处修改没有保存";
+  const isLeft = (text) => text.startsWith(LEFT) && text.includes("会列在右下方") && text.endsWith("| 打开");
+  // Words typed in a paragraph someone else then rewrites, no commit heard until `refuse(false)`.
+  const clash = async (doc, number, words) => {
+    await refuse(true);
+    t.check(await caretAtEnd(doc, `上线计划的段落 ${number}：`), `the caret in 段落 ${number}`);
+    await t.page.keyboard.type(words);
+    await t.sleep(900);
+    const was = await fs.readFile(file, "utf8");
+    await fs.writeFile(file, was.replace(`上线计划的段落 ${number}：一些字，再写几句话，好让它长一点。`, `上线计划的段落 ${number}：Agent 整段换掉了。`));
+    await t.sleep(900);
+    await forget();
+  };
+  const listed = (doc, words) => waitFor(t, () => doc.evaluate((words) => {
+    const panel = document.querySelector(".ge-panel");
+    const rect = panel?.getBoundingClientRect();
+    return Boolean(rect && panel.textContent.includes(words) && rect.left > innerWidth / 2 && rect.bottom > innerHeight / 2);
+  }, words).catch(() => false), 10000);
+
+  // ---------- the conflict comes as the page is left ----------
+  let doc = await go("上线计划.md");
+  if (!doc) return;
+  await clash(doc, 3, "离开前打的字");
+  await refuse(false);
+  await made.click("丙.md");
+  await shown("丙.md");
+  t.check(await waitFor(t, async () => (await said()).some(isLeft), 6000), "the document left named, where its words are kept, 打开", JSON.stringify(await said()));
+  t.check(!(await said()).some((text) => text.includes(HERE)), "nothing sends the reader to the lower left of the other document", JSON.stringify(await said()));
+  if (process.env.GALLERY_LEFT_SHOT) await t.page.screenshot({ path: process.env.GALLERY_LEFT_SHOT });
+  await t.page.evaluate(() => [...document.querySelectorAll(".toast.show button")].find((node) => node.textContent === "打开")?.click());
+  doc = await shown("上线计划.md");
+  t.check(await listed(doc, "离开前打的字"), "打开 goes back to it, the words listed at the lower right");
+  t.check((await fs.readFile(file, "utf8")).includes("段落 3：Agent 整段换掉了。"), "…the Agent's in the file");
+
+  // ---------- met on the page: its own words, until the reader leaves ----------
+  await t.sleep(800);
+  await clash(doc, 6, "留在这一页");
+  await refuse(false);
+  t.check(await waitFor(t, async () => (await said()).some((text) => text.includes(HERE)), 12000), "met without leaving: the page's own words", JSON.stringify(await said()));
+  t.check(!(await said()).some((text) => text.startsWith(LEFT)), "…and not the other's", JSON.stringify(await said()));
+  await forget();
+  await made.click("丙.md");
+  t.check(await waitFor(t, async () => (await said()).some(isLeft), 2000), "left while it stands: said again for a reader elsewhere", JSON.stringify(await said()));
+  await shown("丙.md");
+  await t.sleep(400);
+  t.check(((await said()).at(-1) ?? "").startsWith(LEFT), "…and it stays over the other document", JSON.stringify(await said()));
+
+  // ---------- left and back before the page is swapped; its card settled, then left ----------
+  doc = await go("上线计划.md");
+  if (!doc) return;
+  await clash(doc, 9, "点错了又回来");
+  await refuse(false);
+  t.check(await waitFor(t, async () => (await said()).some((text) => text.includes(HERE)), 12000), "a third met on the page", JSON.stringify(await said()));
+  const rows = ["丙.md", "上线计划.md"].map((name) => `.section[data-folder="${made.folder.id}"] .row[data-path="${name}"]`);
+  await t.page.evaluate(async ([away, back]) => {
+    document.querySelector(away).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    document.querySelector(back).click();
+  }, rows);
+  t.check(await waitFor(t, async () => (await said()).some(isLeft) && (await said()).at(-1).includes(HERE), 3000), "left and back at once: the page's own words again", JSON.stringify(await said()));
+  t.check(await doc.evaluate(() => document.querySelectorAll(".ge-conflicts:not([hidden]) .ge-conflict").length === 1).catch(() => false), "…its card at the lower left");
+  await doc.evaluate(() => document.querySelector(".ge-conflict .ge-btn").click());
+  t.check(await waitFor(t, () => doc.evaluate(() => !document.querySelector(".ge-conflict")).catch(() => false), 4000), "the card settled");
+  await t.sleep(600);
+  await forget();
+  await made.click("丙.md");
+  await shown("丙.md");
+  await t.sleep(800);
+  t.check(!(await said()).some((text) => text.startsWith(LEFT)), "…before leaving: nothing said of it", JSON.stringify(await said()));
+
+  // ---------- the side of a split view closed ----------
+  await t.page.evaluate((row) => document.querySelector(row).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true })), rows[1]);
+  const split = () => t.page.evaluate(async () => Boolean((await import("/src/workbench/app/state/split.ts")).splitStore.get().other));
+  t.check(await waitFor(t, split, 5000), "上线计划 opened at the right");
+  let right = null;
+  await waitFor(t, async () => {
+    for (const handle of await t.page.$$("iframe.report-frame:not([data-pending])")) {
+      if (!(await handle.evaluate((node) => node.src)).includes(`/generated/${ids["上线计划.md"]}.html`)) continue;
+      const frame = await handle.contentFrame();
+      if (await frame?.evaluate(() => document.documentElement.hasAttribute("data-ge-editing")).catch(() => false)) right = frame;
+    }
+    return Boolean(right);
+  }, 15000);
+  t.check(Boolean(right), "…and edited there");
+  if (!right) return;
+  await t.sleep(800);
+  await clash(right, 12, "右边打的字");
+  await refuse(false);
+  await t.page.evaluate(async () => {
+    const { closeSide } = await import("/src/workbench/app/state/splitNav.ts");
+    const { splitStore } = await import("/src/workbench/app/state/split.ts");
+    await closeSide(splitStore.get().focus);
+  });
+  await t.sleep(400);
+  t.check(!(await split()) && isLeft((await said()).at(-1) ?? ""), "its side closed with the conflict: the document named, 打开", JSON.stringify(await said()));
 }
 
 export async function openedAhead(t, { openHome, waitFor, workbenchPost }) {

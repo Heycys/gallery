@@ -14,7 +14,8 @@ import path from "node:path";
 //   cache     cache/...                 what is worked out again from the files: the folders' tree index, the search
 //                                       index, what a lazy look at an .html said its format is, the backlinks' index
 //                                       (0.5.2 双链: which document links to which), the words and the to-dos of each document
-//                                       as the cards read them (0.5.4: src/server/folder-facts.mjs). 清除缓存 removes it all
+//                                       as the cards read them (0.5.4: src/server/folder-facts.mjs), what tells which of them may name
+//                                       a file (0.5.5: src/server/mention-worker.mjs). 清除缓存 removes it all
 //
 // The interface (1b):
 //   for(fileId)        -> DocumentState: each kind's absolute path (below), nothing made on disk until written
@@ -56,7 +57,7 @@ export const STATE_KINDS = Object.freeze({
 export const ORIGIN_FILE = "origin.json";
 
 /** The caches under cache/, each a folder that may be removed whole. */
-export const CACHE_NAMES = Object.freeze(["tree", "search", "formats", "links", "facts"]);
+export const CACHE_NAMES = Object.freeze(["tree", "search", "formats", "links", "facts", "mentions"]);
 
 /** @typedef {{ [kind in keyof typeof STATE_KINDS]: string }} DocumentState */
 

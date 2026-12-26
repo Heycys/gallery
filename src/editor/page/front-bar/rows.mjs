@@ -1,6 +1,6 @@
 import { t } from "../../../shared/i18n/index.mjs";
 import { isGroup, isTitle, nodeAt, nodesOf, pathKey, placeOf, shortOf, summaryOf } from "../../../shared/front-matter.mjs";
-import { wordDiff } from "../merge.mjs";
+import { breaksBefore, wordDiff } from "../word-diff.mjs";
 
 // The property table's rows drawn from the front matter's model (docs/folders.md "The properties"; properties-spec.md
 // 第二节, the markup): one row a key, a plain item of a list, or a key with rows under it, in the file's order (the
@@ -99,11 +99,13 @@ export function tableRows(model, ui) {
 // ---------- under review: what someone else changed (stage P2f) ----------
 
 // Words compared as the blocks' are: those added in .doc-md-ins (green), those taken out an empty .doc-md-del (red,
-// drawn by CSS); the cell's own text the words of `now` alone. A diff that does not give `now` back whole: unmarked.
+// drawn by CSS, a line free to break before them where words added in their stead end there); the cell's own text the words
+// of `now` alone. A diff that does not give `now` back whole: unmarked.
 function wordsHTML(was, now, marks) {
   const runs = wordDiff(was, now);
   if (runs.filter(({ tag }) => tag !== "del").map((run) => run.text).join("") !== now) return esc(now);
-  return runs.map(({ tag, text }) => (tag === "ins" ? (marks.green ? `<span class="doc-md-ins">${esc(text)}</span>` : esc(text)) : tag === "del" ? (marks.red ? `<span class="doc-md-del" data-gone="${esc(text)}"></span>` : "") : esc(text))).join("");
+  const breaks = (index) => (runs[index - 1]?.tag === "ins" && breaksBefore(runs[index - 1].text, runs[index].text) ? " data-break" : "");
+  return runs.map(({ tag, text }, index) => (tag === "ins" ? (marks.green ? `<span class="doc-md-ins">${esc(text)}</span>` : esc(text)) : tag === "del" ? (marks.red ? `<span class="doc-md-del" data-gone="${esc(text)}"${breaks(index)}></span>` : "") : esc(text))).join("");
 }
 const markOf = (marks, node) => marks?.marks.get(pathKey(node)) ?? null;
 // A changed leaf's mark on what it shows: its words (`text` the value as the cell writes it).

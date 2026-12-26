@@ -2,6 +2,7 @@ import { NOTE_ICON } from "../../components/icons.mjs";
 import { TEXT_MOST, newAnnotationId, tidy } from "../../../shared/annotations.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { statusOf } from "../../../shared/note-status.mjs";
+import { fadeGoing, goesIn, tickOff } from "../note-going.mjs";
 import { closeCard, openCard } from "../data-view/cards.mjs";
 import { el } from "../data-view/tree.mjs";
 import { ICONS } from "../menu.mjs";
@@ -28,7 +29,9 @@ import { addTextMenuRows, keySaid } from "./line-ref.mjs";
 //     the reader's typing written first (the saver flushed and settled: the offsets are of a text the file holds); refused
 //     "none" (no block's words there: the front matter, a blank line), said in the card, the words kept in it; "moved" (the file
 //     changed meanwhile) tried once more once its text is in the editor;
-//   - a note's card from its dot or the list (its words rewritten, its 删除批注, where it stands said: 已完成);
+//   - a note's card from its dot or the list (its words rewritten, its 删除批注 and, while it is open, its 标为已完成: the same button as
+//     on a document's card, note-going.mjs, its check drawn and the card gone; where it stands said: 已完成). A new note's card has
+//     neither: written for the first time, it is closed by whatever takes the keys from it;
 //   - 重新指定位置 (the list's place): the next selection's 批注 puts it there, its words and status kept;
 //   - a file shown as its text (`raw`: past 2 MB, not UTF-8, too slow or heavy to read; md-notes-raw, D6): those it has listed,
 //     copied, located (one whose lines may be out of date, `stale`, shown there all the same, said so), marked where the server
@@ -53,10 +56,14 @@ const STYLE = `
   .tvn-card .lr-field { height: auto; min-height: 44px; max-height: 220px; }
   .tvn-head { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
   .tvn-head .lr-where { flex: 1 1 auto; min-width: 0; margin: 0; }
-  .tvn-delete { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: -2px -4px -2px 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ge-ico3); cursor: pointer; }
-  .tvn-delete:hover { background: var(--ge-hover); color: var(--ge-ico); }
-  .tvn-delete:active { background: var(--ge-press); }
-  .tvn-delete svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  :is(.tvn-delete, .tvn-tick) { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: -2px -4px -2px 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ge-ico3); cursor: pointer; }
+  .tvn-tick[hidden] { display: none; }
+  :is(.tvn-delete, .tvn-tick):hover { background: var(--ge-hover); color: var(--ge-ico); }
+  :is(.tvn-delete, .tvn-tick):active { background: var(--ge-press); }
+  /* 标为已完成 pressed: no pointer reaches the card while its check is drawn and it fades. */
+  .tvn-card[data-going] { pointer-events: none; }
+  .tvn-card[data-ticked] .tvn-tick { color: var(--ge-ico); }
+  :is(.tvn-delete, .tvn-tick) svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
   .tvn-said { margin: 6px 0 0; color: var(--ge-tx3); font-size: 12px; line-height: 18px; }
   .tvn-said[data-bad] { color: var(--ge-red); }
   .tvn-said[hidden] { display: none; }
@@ -321,9 +328,10 @@ export function createSourceNotes({ config, slug, post, view, surface, state, se
     return status === "resolved" ? t("已完成") : item?.again ? t("你上次补充：{0}", item.again) : "";
   }
   function redrawCard() {
-    if (!card?.id) return;
+    if (!card?.id || card.going) return; // (one going says nothing new meanwhile: resolveHere)
     const item = itemOf(card.id);
     if (!item) return void closeCard();
+    if (card.tick) card.tick.hidden = statusOf(item) !== "open"; // (none on a card just kept, first written)
     if (!card.bad) said(card.said, standing(item), { status: statusOf(item) });
   }
   function fit(field) {
@@ -351,7 +359,18 @@ export function createSourceNotes({ config, slug, post, view, surface, state, se
       node.setAttribute("aria-label", t("批注"));
       const head = el("div", "tvn-head");
       head.append(el("p", "lr-where", where));
+      let tick = null;
       if (id) {
+        tick = el("button", "tvn-tick");
+        tick.type = "button";
+        tick.dataset.tvNoteDone = "";
+        tick.setAttribute("aria-label", t("标为已完成"));
+        tick.innerHTML = ICONS.markDone;
+        tick.hidden = true;
+        tooltip(tick, t("标为已完成"));
+        tick.addEventListener("mousedown", (event) => event.preventDefault());
+        tick.addEventListener("click", () => void resolveHere(made));
+        head.append(tick);
         const erase = el("button", "tvn-delete");
         erase.type = "button";
         erase.dataset.tvNoteDelete = "";
@@ -386,7 +405,7 @@ export function createSourceNotes({ config, slug, post, view, surface, state, se
       const foot = el("div", "lr-foot");
       foot.append(el("span", "lr-hint", t("Enter 保存，Shift+Enter 换行，Esc 收起")));
       node.append(head, field, line, foot);
-      made = { id, fresh: null, field, said: line, range: at, saved: text, bad: false, node, keeping: null, placing: null, done: false };
+      made = { id, fresh: null, field, said: line, range: at, saved: text, bad: false, node, tick, keeping: null, placing: null, done: false, going: null };
       card = made;
       if (id) redrawCard();
       requestAnimationFrame(() => fit(field));
@@ -421,6 +440,38 @@ export function createSourceNotes({ config, slug, post, view, surface, state, se
     if (!done) return;
     made.done = true;
     if (card === made) closeCard();
+  }
+  /**
+   * 标为已完成 on the card `made` (its button, or the list's row while it is open), as on a document's (annotate/index.mjs resolveHere):
+   * its check drawn, it fades out and is closed, while the server is asked (what was typed kept first); refused, it is back as it
+   * was, saying so. Returns what move() returns.
+   */
+  function resolveHere(made) {
+    made.going ??= (async () => {
+      const tick = tickOff(made);
+      made.node.setAttribute("data-going", "");
+      hideTooltip();
+      const unfade = fadeGoing([made.node], { after: tick.after });
+      const gone = new Promise((resolve) => setTimeout(resolve, goesIn(tick.after)));
+      const kept = !made.field.value.trim() || made.field.value === made.saved || (await save(made));
+      const done = kept ? await move(made.id, { resolve: [made.id] }) : { ok: false, reason: "error" };
+      await gone;
+      made.going = null;
+      if (done.ok) {
+        made.done = true;
+        if (card === made) closeCard();
+        return done;
+      }
+      made.node.removeAttribute("data-going");
+      tick.back();
+      unfade();
+      if (kept) {
+        made.bad = true;
+        said(made.said, t("批注的状态没有改成"), { bad: true });
+      }
+      return done;
+    })();
+    return made.going;
   }
   // Why a note was not kept, in the reader's words.
   const refusedSaid = (reason) => reason === "none" ? t("这里没有可以批注的字")
@@ -616,7 +667,8 @@ export function createSourceNotes({ config, slug, post, view, surface, state, se
     },
     copy: () => copied(null),
     copyOne: (id) => (typeof id === "string" ? copied(id) : { ok: false, reason: "missing" }),
-    resolve: (id) => move(id, { resolve: [id] }),
+    // (Its card open: it goes as from its own button.)
+    resolve: (id) => (card?.id === id ? resolveHere(card) : move(id, { resolve: [id] })),
     reopen: (id, message = {}) => move(id, { reopen: [id], again: typeof message.again === "string" ? message.again : "" }),
     async review(id) {
       if (typeof id !== "string") return { ok: false, reason: "missing" };

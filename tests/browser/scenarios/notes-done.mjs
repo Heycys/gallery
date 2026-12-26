@@ -8,7 +8,8 @@ import { WITH_BODIES } from "../database-bodies.mjs";
 // what is resolved is gone (the user's 2026-12-17, 58–61: “如果有两行及以上的话就放到删除按钮的下面”, “点击已完成就直接淡出消失就好”,
 // “已完成的，光标停在对应的原文也不要再出现什么已完成卡片或什么高亮的任何提示”, “点击哪一个项就自动滚动到哪一个，然后列表选项卡不消失”;
 // docs/editor.md "Cards in the margin", "Where each stands"; docs/folders.md "Where each stands"; docs/workbench.md the list).
-// notesDoneCards  a Gallery document and a Markdown page: an open card's 标为已完成 (the check) left of its delete while its words are
+// (标为已完成 on a card is called the check here: an empty square since 2026-12-26, its check drawn as it is pressed, notes-first.mjs)
+// notesDoneCards  a Gallery document and a Markdown page: an open card's 标为已完成 left of its delete while its words are
 //                 one line, to the pixel at deviceScaleFactor 1.25, 1.5 and 2 and the same on both pages, its tooltip; pressed, the
 //                 card and its words' mark fade out together (frame by frame: its opacity only down, the other cards still, no
 //                 已完成 said on it, its words in ge-note-going then in no mark) and it is resolved; the card below up into its room;
@@ -25,6 +26,12 @@ import { WITH_BODIES } from "../database-bodies.mjs";
 // notesDoneWeb    a plain page: the check where it stood; pressed, the card and its marks fade out together, its marker gone; a press on
 //                 its words opens nothing; its row in 已完成 opens its card with its marker, the list open; Esc closing the list
 //                 closes the card; 恢复为未处理: open, its marker back.
+// notesDoneMeanwhile an Agent's done (gallery notes done's request) while the note's card is open, a Gallery document and a Markdown page:
+//                 the card is never taller than it was and never moves (until 2026-12-25 it grew by 已完成 and 恢复为未处理 where it stood,
+//                 32px, and by its words near the window's bottom went over them). Only looked at (its words pressed in the margin,
+//                 its marker under the pointer with no room), it fades out as from its own check; being written, it stays as it
+//                 was, its check on it, and goes as it closes; its words written on meanwhile, it is open again and stays.
+// notesDoneWebMeanwhile the same on a plain page: the card a bubble's hover opened, one a press on its words opened, one written in.
 // notesListCentre the list's row (open or resolved; words or blocks): the list stays open, its words at the middle of what shows of
 //                 the page (the frame's window: the workbench's top bar is outside it), measured to the pixel on a Gallery document, a
 //                 Markdown page, a plain page and in a database record's details; near the page's start or end as far as it goes.
@@ -167,7 +174,7 @@ async function hoverWords(t, frame, words, steps = 4) {
 }
 
 // Frame by frame (requestAnimationFrame, for `ms`), the card whose words start `value` (`selector` the cards'): whether it is drawn,
-// its opacity, what is said under its field, whether it says 已完成; the other cards' tops; the marks of `words`. Read by traced().
+// its opacity, its box, what is said under its field, whether it says 已完成; the other cards' tops; the marks of `words`. Read by traced().
 const trace = (frame, { value, words = "", ms = 1500, selector = ".ge-note-card" }) => frame.evaluate(({ value, words, ms, selector }) => {
   const card = [...document.querySelectorAll(selector)].find((node) => node.querySelector("textarea")?.value.startsWith(value));
   const others = [...document.querySelectorAll(selector)].filter((node) => node !== card && node.getClientRects().length);
@@ -179,7 +186,8 @@ const trace = (frame, { value, words = "", ms = 1500, selector = ".ge-note-card"
   const step = () => {
     const shown = Boolean(card?.isConnected && card.getClientRects().length && !card.hidden);
     const stand = card?.querySelector(".ge-note-stand");
-    frames.push({ t: Math.round(performance.now() - start), shown, opacity: shown ? Number(getComputedStyle(card).opacity) : null, said: stand && !stand.hidden ? stand.textContent : "",
+    const rect = shown ? card.getBoundingClientRect() : null;
+    frames.push({ t: Math.round(performance.now() - start), shown, opacity: shown ? Number(getComputedStyle(card).opacity) : null, box: rect && [rect.left, rect.top, rect.width, rect.height].map((value) => Math.round(value * 10) / 10).join(), said: stand && !stand.hidden ? stand.textContent : "",
       done: Boolean(card?.hasAttribute("data-done")), others: others.map((node) => (node.isConnected ? Math.round(node.getBoundingClientRect().top * 100) / 100 : null)), marks: words ? marksOf() : [] });
     if (performance.now() - start < ms) requestAnimationFrame(step);
     else window.__fadeTraceDone = true;
@@ -212,6 +220,7 @@ function fadeOf(frames, by = 400) {
     gone: Boolean(gone) && gone.t - began.t <= by && frames.slice(frames.indexOf(gone)).every((each) => !each.shown),
     still,
     quiet: drawn.every((each) => each.said === "" && !each.done),
+    boxes: [...new Set(drawn.map((each) => each.box))], // one: it neither grew nor moved
     steps: drawn.map((each) => `${each.t}:${each.opacity.toFixed(2)}`).join(" "),
   };
 }
@@ -501,6 +510,104 @@ export async function notesDoneCards(t, context) {
   await t.page.evaluate(() => localStorage.removeItem("gallery:language"));
 }
 
+// ---------- resolved by an Agent while its card is open ----------
+
+// The window's height that leaves a card of one line room under B's words, none for one with 已完成 under its field.
+const LOW = { width: 1180, height: 296 };
+
+async function meanwhileOf(t, context, at, kind) {
+  const { waitFor } = context;
+  await t.page.setViewport(WIDE);
+  const frame = await at.open(kind);
+  if (!frame) return;
+  for (const [, words, text] of NOTES) await noteOn(t, context, at, kind, frame, { words, text });
+  const id = (await at.byText(kind, textOf("B")))?.id;
+  const standsAt = async () => (await at.items(kind)).find((item) => item.id === id)?.status;
+  const done = async () => t.check((await at.route(kind, "POST", { body: { done: [id] } })).ok !== false && (await standsAt()) === "resolved", `${kind}: an Agent says B is done`);
+  const cardB = async () => (await looksOf(frame)).cards.B ?? null;
+  const same = (was, now) => Boolean(was && now) && ["left", "top", "width", "height"].every((side) => near(was[side], now[side], 0.5));
+  // Open again and at rest, the pointer away.
+  const again = async () => {
+    await at.route(kind, "POST", { body: { reopen: [id] } });
+    await caretIn(t, frame, "第一段");
+    await away(t);
+  };
+  const press = async (rect, dx = null) => {
+    const spot = await pointAt(frame, rect, dx);
+    await t.page.mouse.move(spot.x, spot.y, { steps: 2 });
+    await t.page.mouse.click(spot.x, spot.y);
+    await t.sleep(400);
+  };
+  // Looked at: one box from the Agent's word till it is gone, its opacity down, nothing said on it.
+  const goes = async (label) => {
+    const was = await cardB();
+    t.check(Boolean(was) && was.stand === "", `${kind}, ${label}: B's card open`, JSON.stringify(await looksOf(frame)));
+    await trace(frame, { value: textOf("B"), words: "登录超时", ms: 3000 });
+    await done();
+    const fade = fadeOf(await traced(frame));
+    t.check(fade.boxes.length === 1, `${kind}, ${label}: neither taller nor moved (${fade.boxes.join(" then ")})`);
+    t.check(fade.fades && fade.gone && fade.quiet, `${kind}, ${label}: it fades out as from its check (${fade.steps})`, JSON.stringify(fade));
+    await t.sleep(300);
+    const now = await looksOf(frame);
+    t.check(!now.cards.B && !marked(now, "登录超时") && !now.markers.some((marker) => marker.id === id), `${kind}, ${label}: gone, its marker and its words' mark with it`, JSON.stringify(now));
+    await again();
+  };
+  // Written: the box, the check and the keys as they were for all of a second and a half after the Agent's word; gone as it closes.
+  const stays = async (label) => {
+    const was = await cardB();
+    const typing = () => frame.evaluate(() => Boolean(document.activeElement?.closest(".ge-note-card")));
+    t.check(Boolean(was?.tick?.shown) && (await typing()), `${kind}, ${label}: B's card open to write in`, JSON.stringify(was));
+    await trace(frame, { value: textOf("B"), ms: 1500 });
+    await done();
+    const written = fadeOf(await traced(frame));
+    const now = await cardB();
+    t.check(written.boxes.length === 1 && written.quiet && !Number.isFinite(written.goneBy) && same(was, now) && now.tick?.shown && !now.done && (await typing()), `${kind}, ${label}: it stays as it was, the keys in it (${written.boxes.join(" then ")})`, JSON.stringify({ was, now }));
+    await t.page.keyboard.press("Escape");
+    t.check(await waitFor(t, async () => { const each = await looksOf(frame); return !each.cards.B && !each.markers.some((marker) => marker.id === id) && !marked(each, "登录超时"); }, 3000), `${kind}, ${label}: closed, it goes`, JSON.stringify(await looksOf(frame)));
+    t.check((await standsAt()) === "resolved", `${kind}, ${label}: still resolved`);
+    await again();
+  };
+
+  // In the margin.
+  await caretIn(t, frame, "第一段");
+  await away(t);
+  const words = await wordsAt(frame, "登录超时");
+  await t.page.mouse.click((words.left + words.right) / 2, words.top);
+  await t.sleep(400);
+  await goes("in the margin, looked at");
+  await press((await cardB()).field, 40);
+  await stays("in the margin, written");
+  // Its words written on after the Agent's word, closed before they are saved: open again (note-status.mjs), its card there all along.
+  await press((await cardB()).field, 40);
+  await t.page.keyboard.press("End");
+  await done();
+  await t.sleep(500);
+  await trace(frame, { value: textOf("B"), ms: 2000 });
+  await t.page.keyboard.type("长");
+  await t.page.keyboard.press("Enter");
+  const kept = fadeOf(await traced(frame));
+  t.check(!Number.isFinite(kept.goneBy) && kept.quiet, `${kind}: words written on it meanwhile: its card stays, nothing of 已完成 on it`, JSON.stringify(kept));
+  t.check(await waitFor(t, async () => { const item = (await at.items(kind)).find((each) => each.id === id); return item?.status === "open" && item.text === `${textOf("B")}长`; }, 3000), `${kind}: and it is open again with those words`, JSON.stringify(await at.items(kind)));
+
+  // With no room, its words near the window's bottom.
+  await t.page.setViewport(LOW);
+  await waitFor(t, async () => { const each = await looksOf(frame); return !each.margin && each.markers.some((marker) => marker.id === id); }, 6000);
+  await away(t);
+  const markerB = async () => (await looksOf(frame)).markers.find((marker) => marker.id === id);
+  await moveTo(t, frame, await markerB(), { steps: 6 });
+  await waitFor(t, async () => Boolean(await cardB()), 3000);
+  await t.sleep(300);
+  t.check((await cardB())?.top > (await looksOf(frame)).anchors.B, `${kind}: with no room, its card under its words`, JSON.stringify(await looksOf(frame)));
+  await goes("with no room, looked at");
+  await press(await markerB());
+  await stays("with no room, written");
+}
+
+export async function notesDoneMeanwhile(t, context) {
+  const at = await openBoth(t, context, "notes-done-meanwhile", { [NAMES.md]: MD, [NAMES.html]: HTML });
+  for (const kind of KINDS) await meanwhileOf(t, context, at, kind);
+}
+
 // ---------- a resolved block anchor ----------
 
 // [name, the block it is on (its words), what it says]: C on 第三段's words, D on 第四段 (a block), E on 第五段 (a block).
@@ -705,8 +812,9 @@ export async function notesDoneWeb(t, helpers) {
   const hotMarks = now.marks.filter((mark) => mark.hot).length;
   await trace(frames.host, { value: "写清持平的原因", ms: 2500, selector: ".web-note-float .ge-note-card" });
   if (tickNow) await t.page.mouse.click(hostNow.x + tickNow.left + 12, hostNow.y + tickNow.top + 12);
-  await t.sleep(40);
-  const fading = await webNow(t, frames);
+  // Its check drawn first (240ms), its bubble there meanwhile; then both fade.
+  let fading = null;
+  await waitFor(t, async () => { fading = await webNow(t, frames); return !fading.card || fading.all.some((marker) => marker.para === "two" && !marker.shown); }, 1500);
   t.check(await waitFor(t, async () => (await notesOnDisk(t, doc)).find((item) => item.id === two)?.status === "resolved", 5000), "the check pressed: resolved");
   await t.sleep(1000);
   const fade = fadeOf(await traced(frames.host));
@@ -747,6 +855,71 @@ export async function notesDoneWeb(t, helpers) {
   await t.page.mouse.move(200, 860);
   t.check(await waitFor(t, async () => (await webNow(t, frames)).markers.length === 3, 3000), "its marker at rest again", JSON.stringify(await webNow(t, frames)));
   expectedErrors(t, "notesDoneWeb");
+}
+
+export async function notesDoneWebMeanwhile(t, helpers) {
+  const { waitFor } = helpers;
+  await t.page.setViewport(WIDE);
+  const site = await makeSite(t, "noted-meanwhile");
+  await write(path.join(site.root, "report.html"), WEB_PAGE);
+  const doc = await openSite(t, helpers, site);
+  const frames = await webFrames(t, waitFor, site, doc);
+  t.check(Boolean(frames), "opened");
+  if (!frames) return;
+  frames.doc = doc;
+  const text = "写清持平的原因";
+  t.check(await webNote(t, waitFor, frames, ["#one", 5, 8], "写成具体金额"), "a note on 销售额");
+  t.check(await webNote(t, waitFor, frames, ["#two", 0, 3], text), "a note on 第二季");
+  await frames.inner.evaluate(() => getSelection().removeAllRanges());
+  const itemOf = async () => (await notesOnDisk(t, doc)).find((item) => item.text.startsWith(text));
+  const { id } = await itemOf();
+  // What gallery notes done asks the server, and the reader's 恢复为未处理 after it.
+  const says = (body) => frames.host.evaluate(async (body) => {
+    const config = JSON.parse(document.getElementById("gallery-web").textContent);
+    const base = location.pathname.slice(0, location.pathname.indexOf("/generated/"));
+    return (await fetch(`${base}/__gallery/edit/annotations`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gallery-Token": config.edit.token }, body: JSON.stringify({ slug: config.slug, ...body }) })).json();
+  }, body);
+  const done = async () => t.check((await says({ done: [id] })).ok && (await itemOf()).status === "resolved", "an Agent says it is done");
+  const bubble = async () => (await webNow(t, frames)).markers.find((marker) => marker.para === "two");
+  const open = () => waitFor(t, async () => (await webNow(t, frames)).card?.id === id, 4000);
+  const again = async () => {
+    await says({ reopen: [id] });
+    await t.page.mouse.move(200, 860);
+    t.check(await waitFor(t, async () => Boolean(await bubble()) && !(await webNow(t, frames)).card, 4000), "open again, its card away", JSON.stringify(await webNow(t, frames)));
+    await t.sleep(300);
+  };
+  const at = async (rect) => { const host = await (await frames.host.frameElement()).boundingBox(); return [host.x + rect.left + rect.width / 2, host.y + rect.top + rect.height / 2]; };
+  const goes = async (label) => {
+    t.check(await open(), `${label}: its card`, JSON.stringify(await webNow(t, frames)));
+    await t.sleep(300);
+    await trace(frames.host, { value: text, ms: 3000, selector: ".web-note-float .ge-note-card" });
+    await done();
+    const fade = fadeOf(await traced(frames.host));
+    t.check(fade.boxes.length === 1, `${label}: neither taller nor moved (${fade.boxes.join(" then ")})`);
+    t.check(fade.fades && fade.gone && fade.quiet, `${label}: it fades out as from its check (${fade.steps})`, JSON.stringify(fade));
+    t.check(await waitFor(t, async () => { const now = await webNow(t, frames); return !now.card && !now.markers.some((marker) => marker.para === "two"); }, 3000), `${label}: gone, its bubble with it`, JSON.stringify(await webNow(t, frames)));
+    await again();
+  };
+  await t.page.mouse.move(...(await at(await bubble())), { steps: 6 });
+  await goes("its bubble under the pointer");
+  const words = await frames.inner.evaluate(() => { const range = document.createRange(); const node = document.querySelector("#two").firstChild; range.setStart(node, 0); range.setEnd(node, 3); const rect = range.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; });
+  const inner = await (await frames.inner.frameElement()).boundingBox();
+  await t.page.mouse.click(inner.x + words.x, inner.y + words.y);
+  await goes("its words pressed");
+  // Written in: as it was, its bubble with its number too, till Esc.
+  await t.page.mouse.click(...(await at(await bubble())));
+  t.check((await open()) && (await waitFor(t, () => cardTyping(frames.host), 3000)), "its bubble pressed: its card, the keys in it");
+  await t.sleep(300);
+  const was = await webNow(t, frames);
+  await trace(frames.host, { value: text, ms: 1500, selector: ".web-note-float .ge-note-card" });
+  await done();
+  const written = fadeOf(await traced(frames.host));
+  const now = await webNow(t, frames);
+  t.check(written.boxes.length === 1 && written.quiet && !Number.isFinite(written.goneBy) && now.card?.tick && (await cardTyping(frames.host)), `written in, it stays as it was, the keys in it (${written.boxes.join(" then ")})`, JSON.stringify(now));
+  t.check(JSON.stringify(now.markers) === JSON.stringify(was.markers), "and its bubble", JSON.stringify({ was: was.markers, now: now.markers }));
+  await t.press("Escape");
+  t.check(await waitFor(t, async () => { const each = await webNow(t, frames); return !each.card && !each.markers.some((marker) => marker.para === "two"); }, 3000), "Esc: it goes, its bubble with it", JSON.stringify(await webNow(t, frames)));
+  expectedErrors(t, "notesDoneWebMeanwhile");
 }
 
 // A plain page's card of two lines and of three (58, as a document's: the 2026-12-17 visual check found a plain page's check left of

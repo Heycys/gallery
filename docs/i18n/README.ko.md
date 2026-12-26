@@ -137,6 +137,6 @@ Git을 쓰지 않아도 예전 상태로 돌아갈 수 있습니다. Gallery에�
 
 ### 더 보기
 
-- [사용자 매뉴얼](../manual.zh-CN.md)(현재는 중국어, 전체 명령은 `gallery help`로 볼 수 있습니다) · [유지 관리자 문서](../internals.md)(영어) · [문제 알리기](https://github.com/Heycys/gallery/issues) · [개발에 참여하기](../../.github/CONTRIBUTING.md)(영어)
+- [사용자 매뉴얼](../manual.md)(영어, 전체 명령은 `gallery help`로 볼 수 있습니다) · [유지 관리자 문서](../internals.md)(영어) · [문제 알리기](https://github.com/Heycys/gallery/issues) · [개발에 참여하기](../../.github/CONTRIBUTING.md)(영어)
 - **에이전트에게.** 이 글을 읽고 있는 에이전트라면, [빠른 시작](#빠른-시작)의 명령으로 Gallery를 설치한 다음 [`SKILL.md`](../../skills/gallery/SKILL.md)를 읽고 그대로 따르세요.
 - **라이선스.** [MIT](../../LICENSE). 저장소에 들어 있는 다른 사람의 저작물과 각각의 라이선스는 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)(영어)에 정리되어 있습니다.

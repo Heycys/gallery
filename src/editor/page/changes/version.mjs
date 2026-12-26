@@ -120,7 +120,7 @@ function draw() {
     for (const { at, text: words } of [...cuts].reverse()) {
       const where = placeOf(text, at);
       if (!where) continue;
-      const node = goneMark(words, document, { before: text.text[at - 1], after: text.text[at] });
+      const node = goneMark(words, document, { before: text.text[at - 1], after: text.text[at], instead: ins.some(([, end]) => end === at) });
       putMark(node, where);
       dels.push(node);
     }

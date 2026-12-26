@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { AGENT_VARIABLES } from "../../src/cli/agent-skill.mjs";
 // A test's own temporary folder taken away as its process ends, a failed assertion or process.exit too
 // (`const temporary = removedAtExit(await fs.mkdtemp(…))`, ../sweep-temp.mjs).
 export { removedAtExit } from "../sweep-temp.mjs";
@@ -25,6 +26,9 @@ process.env.GALLERY_NO_PACKS ||= "1";
 // a test asks of a server (src/workbench/reveal.mjs: GALLERY_NO_BROWSER alone no longer holds those back). The tests of what would
 // start say their own env (tests/unit/reveal.mjs, external-editor.mjs).
 process.env.GALLERY_NO_SYSTEM_OPEN ||= "1";
+// No command a test runs is an Agent's, whoever runs the tests: an Agent without the skill has a line of its own on stderr
+// (src/cli/agent-skill.mjs; tests/unit/agent-skill.mjs sets the variables it asks for).
+for (const name of Object.values(AGENT_VARIABLES).flat()) delete process.env[name];
 // 发送给 Agent's tools are the fake one alone (src/server/agents/providers.mjs): no test reaches the user's own Codex or Claude Code.
 process.env.GALLERY_AGENTS ||= "fake";
 // The data folder (src/shared/gallery-paths.mjs dataDirectory: the registries of folders and files, what Gallery keeps of each

@@ -1,9 +1,10 @@
 // Usage: node tests/probes/folder-storm.mjs --at <a folder for its samples and data, outside this repository> [--case <a,b>] [--from <another checkout>]
-//          [--shape project|notes|none] [--scale 1] [--runs 1]
+//          [--shape project|notes|none|desktop] [--scale 1] [--runs 1] [--looks <the runtime's own, JSON: how far apart the folder is looked over>]
 //
 // What bursts of changes cost a folder's runtime (docs/folders.md "Bursts"; the large folders' plan, H), its watch a real one: the runtime runs in a
 // process of its own (heap 1500 MB), this one makes the changes. The samples are made once below --at and kept (every name and word made up);
-// what a case makes in them it takes away again. Each line: the case, `madeMs` (the changes themselves), `quietMs` (from the first change until
+// what a case makes in them it takes away again. `passes`: when the whole folder was gone through (ms from the case's beginning).
+// Each line: the case, `madeMs` (the changes themselves), `quietMs` (from the first change until
 // the server's processor stands still), `mainMs` (how long its main thread was busy, that quiet apart), `cpuMs` (all of its threads), `blockMs`
 // (the longest time the main thread gave nobody a turn), `answerMs` (the slowest answer to a plain request), and what it asked of the disk.
 //   idle        nothing: what the measure itself costs
@@ -13,6 +14,9 @@
 //   git         3,000 notes written anew as git does (deleted, then made), one of them open: `toldMs` until its page is told, `wrong` how many
 //               records are not at their file's inode after
 //   gitwide     the same, spread over 1,500 folders
+//   twice       those 3,000 (`--spread git|gitwide`) written anew as git does, and --gap (5000) ms after that once more: `staleMs` from the end of it
+//               until the search finds none by the words of the first any more, `stale` how many it still found (200: that many or more)
+//               when, `saidMs` until it says besides that nothing is to be read any more, `missing` how many it does not find by their new words then
 //   touched     every note's time of last access moved (as a program that reads them all): nothing of them changed
 //   search      the first search of the folder, its files not read for three days (first or alone: `refresh` reads them all)
 //   refresh     a refresh while another program reads every file, not read for three days: `refreshMs`
@@ -36,13 +40,20 @@ else await main();
 
 // ---------- the runtime's process ----------
 async function server() {
-  const { from, root, data } = JSON.parse(process.env.STORM_ASK);
+  const { from, root, data, looks } = JSON.parse(process.env.STORM_ASK);
   const src = (file) => import(pathToFileURL(path.join(from, "src", file)).href);
   const counts = {};
+  const passes = []; // when a folder no case touches was read: each pass over the whole folder reads it once
+  let gone = 0; // how many of them in all
+  const still = path.join(root, "notes-0", "part-0");
   for (const name of ["lstat", "stat", "readdir", "readFile"]) {
     const own = fs[name];
     fs[name] = (...given) => {
       counts[name] = (counts[name] ?? 0) + 1;
+      if (name === "readdir" && path.resolve(String(given[0])) === still) {
+        passes.push(performance.now());
+        gone += 1;
+      }
       return own.apply(fs, given);
     };
   }
@@ -55,7 +66,7 @@ async function server() {
   const registry = createFileRegistry({ data, states, logger });
   await registry.load();
   const id = `fp-${"a".repeat(26)}`;
-  const runtime = createFolderRuntime({ id, root, state: path.join(data, "folders", id.slice(3)), data, watch: true, token: "f".repeat(32), logger, registry });
+  const runtime = createFolderRuntime({ id, root, state: path.join(data, "folders", id.slice(3)), data, watch: true, token: "f".repeat(32), logger, registry, looks });
   await runtime.ready;
   const web = http.createServer((request, response) => (request.url === "/plain" ? response.end("yes") : runtime.handle(request, response, () => response.writeHead(404).end())));
   await new Promise((resolve) => web.listen(0, "127.0.0.1", resolve));
@@ -64,17 +75,20 @@ async function server() {
   let began = null;
   const asked = {
     mark() {
-      began = { cpu: process.cpuUsage(), elu: performance.eventLoopUtilization(), counts: { ...counts } };
+      began = { at: performance.now(), cpu: process.cpuUsage(), elu: performance.eventLoopUtilization(), counts: { ...counts } };
+      passes.length = 0;
       block.reset();
     },
     cpu: () => { const { user, system } = process.cpuUsage(began.cpu); return (user + system) / 1000; },
     spent() {
       const elu = performance.eventLoopUtilization(began.elu);
       const reads = Object.fromEntries(Object.entries(counts).map(([name, count]) => [name, count - (began.counts[name] ?? 0)]).filter(([, count]) => count));
-      return { mainMs: Math.round(elu.active), cpuMs: Math.round(asked.cpu()), blockMs: Math.round(block.max / 1e6), rssMB: Math.round(process.memoryUsage().rss / 1048576), ...reads, said: said.splice(0) };
+      return { mainMs: Math.round(elu.active), cpuMs: Math.round(asked.cpu()), blockMs: Math.round(block.max / 1e6), rssMB: Math.round(process.memoryUsage().rss / 1048576), ...reads, passes: passes.map((at) => Math.round(at - began.at)), said: said.splice(0) };
     },
+    all: () => ({ passes: gone, ...counts, cpuMs: Math.round((process.cpuUsage().user + process.cpuUsage().system) / 1000) }),
     async refresh() { await runtime.refresh(); },
     async search() { while ((await runtime.search("line", { wait: 1000 })).pending) await sleep(100); },
+    async found(words) { const { results, pending } = await runtime.search(words); return { count: results.filter((each) => each.count).length, pending }; },
     async looked() { await runtime.looked?.(); },
     async wrong() {
       let wrong = 0;
@@ -146,7 +160,7 @@ async function round({ at, from, sample, cases }) {
     await sleep(3000); // (written before the folder is watched, by the disk's own times)
   }
   const env = {
-    ...process.env, STORM_ROLE: "server", STORM_ASK: JSON.stringify({ from, root: sample, data: path.join(data, "data") }),
+    ...process.env, STORM_ROLE: "server", STORM_ASK: JSON.stringify({ from, root: sample, data: path.join(data, "data"), looks: JSON.parse(arg("looks", "{}")) }),
     GALLERY_DATA_DIR: path.join(data, "data"), GALLERY_ASSETS_DIR: path.join(data, "assets"), GALLERY_DEFAULT_WORKSPACE: path.join(data, "home"), GALLERY_CACHE_DIR: path.join(data, "cache"),
     CLAUDE_CONFIG_DIR: path.join(data, "claude"), CODEX_HOME: path.join(data, "codex"), GALLERY_SYSTEM_TRASH: path.join(data, "trash"), GALLERY_INSTALLS_HOME: path.join(data, "installs"),
     GALLERY_NO_BROWSER: "1", GALLERY_NO_SYSTEM_OPEN: "1", GALLERY_NO_UPDATE_CHECK: "1", GALLERY_NO_AUTOSTART: "1", GALLERY_NO_PACKS: "1", GALLERY_NO_DEFAULT_HOME: "1", GALLERY_AGENTS: "fake", GALLERY_LANGUAGE: "zh",
@@ -294,6 +308,48 @@ async function round({ at, from, sample, cases }) {
     },
     git: () => noteStorm("git", 3, 1000),
     gitwide: () => noteStorm("gitwide", 1500, 2),
+    async twice() {
+      const [dirs, each] = arg("spread", "gitwide") === "git" ? [3, 1000] : [1500, 2];
+      const notes = [];
+      for (let dir = 0; dir < dirs; dir++) for (let at = 0; at < each; at++) notes.push(path.join(made, `set-${dir}`, `note-${dir}-${at}.md`));
+      for (let dir = 0; dir < dirs; dir++) await fs.mkdir(path.join(made, `set-${dir}`), { recursive: true });
+      const part = (at) => `part${String(Math.floor(at / 100)).padStart(3, "0")}`; // (of a hundred: an answer has 200 at most)
+      const words = (word, at) => `# ${path.basename(notes[at])}\n\nWords ${word} ${part(at)}.\n`;
+      await eachOf(notes.keys().toArray(), (at) => fs.writeFile(notes[at], words("before", at)));
+      while (!(await ask("idOf", path.relative(sample, notes.at(-1)).split(path.sep).join("/")))) await sleep(200);
+      await ask("search");
+      await ask("looked");
+      await sleep(Number(arg("rest", "30000"))); // (the look over what was just made paid for)
+      const burst = async (word) => {
+        for (const [at, file] of notes.entries()) {
+          await fs.unlink(file);
+          await fs.writeFile(file, words(word, at));
+        }
+      };
+      await measured("twice", async () => {
+        const began = performance.now();
+        await burst("first");
+        const firstMs = Math.round(performance.now() - began);
+        await sleep(Number(arg("gap", "5000")));
+        await burst("second");
+        const end = performance.now();
+        const stale = [];
+        let saidMs = 0;
+        for (;;) {
+          const { count, pending } = await ask("found", "words first");
+          const at = Math.round(performance.now() - end);
+          if (stale.at(-1)?.[1] !== count) stale.push([at, count]);
+          saidMs = at;
+          if ((!count && !pending) || at > 300_000) break;
+          await sleep(500);
+        }
+        let missing = notes.length;
+        for (let at = 0; at < notes.length; at += 100) missing -= (await ask("found", `words second ${part(at)}`)).count;
+        return { firstMs, endMs: Math.round(end - began), staleMs: stale.at(-1)[0], saidMs, stale, missing };
+      });
+      await fs.rm(made, { recursive: true, force: true, maxRetries: 5 });
+      await sleep(4000);
+    },
     async touched() {
       const notes = (await filesUnder(sample)).filter((file) => file.endsWith(".md"));
       const stats = new Map();
@@ -369,6 +425,7 @@ async function round({ at, from, sample, cases }) {
   };
   try {
     for (const each of cases) await DO[each]();
+    console.log(JSON.stringify({ case: "all of it", ...(await ask("all")) })); // (what a case has made ready beforehand counted too)
   } finally {
     over = true;
     await pinging;

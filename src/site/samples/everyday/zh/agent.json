@@ -1,0 +1,71 @@
+{
+  "open": "工作汇报.html",
+  "outline": true,
+  "formats": [{ "id": "f-typescript", "name": "TypeScript", "extensions": [".ts"] }],
+  "recent": ["math", "code", "table"],
+  "tables": {
+    "灰度数据.csv": {
+      "columns": {
+        "仓库": { "type": "text", "width": 116 },
+        "版本": { "type": "text", "width": 84 },
+        "状态": { "type": "select", "width": 108, "options": [{ "name": "达标", "color": "green" }, { "name": "观察中", "color": "yellow" }, { "name": "没达标", "color": "red" }] },
+        "任务数": { "type": "number", "width": 108 },
+        "一次通过": { "type": "number", "width": 120 },
+        "平均耗时（分钟）": { "type": "number", "width": 184 },
+        "单次成本（美元）": { "type": "number", "width": 184 }
+      },
+      "sums": ["任务数", "一次通过"]
+    }
+  },
+  "acts": {
+    "agent": {
+      "file": "工作汇报.html",
+      "edits": [
+        { "beat": "lead", "edit": [{ "find": "数据还没有补。", "to": "一次通过率升到了 78.4%。" }] },
+        { "beat": "diagram", "edit": [{ "find": "<p>人工抽检</p><p>每周一次</p>", "to": "<p>高危确认</p><p>涉及支付</p>" }] }
+      ],
+      "gone": "找不到这份文档，它可能在回收区里。",
+      "already": "已经改过了，就在文档里。",
+      "asks": [
+        {
+          "id": "rounds",
+          "words": "架构图里写上最多改几轮",
+          "says": "写上了：没通过就重改，最多三轮。",
+          "edit": [
+            {
+              "find": "<p>没通过就重改</p>",
+              "to": "<p>没通过就重改，最多三轮</p>"
+            }
+          ]
+        },
+        {
+          "id": "results",
+          "words": "灰度结果的表格也补上",
+          "says": "补好了。柱状图是照着表格画的，最后一根也跟着补上了。",
+          "edit": [
+            {
+              "find": "<strong>740</strong>",
+              "to": "<strong>1240</strong>"
+            },
+            {
+              "find": "<td>高危改动先问人</td><td>待补</td><td>待补</td><td>待补</td>",
+              "to": "<td>高危改动先问人</td><td>78.4%</td><td>3.2 分钟</td><td>$0.18</td>"
+            }
+          ]
+        }
+      ]
+    },
+    "write": {
+      "file": "会议记录.md",
+      "after": "会后要做的",
+      "type": "下周扩大到 12 个仓库，分工如下：",
+      "row": "表格"
+    },
+    "formats": {
+      "files": ["export-csv.ts", "任务记录.jsonl", "灰度数据.csv"],
+      "sort": "平均耗时（分钟）",
+      "cell": { "row": ["payments", "v1.2+"], "column": "状态" }
+    },
+    "more": { "file": "北京旅行.html", "beside": "旅行预算.xlsx", "on": "预约故宫第一天的门票" }
+  }
+}

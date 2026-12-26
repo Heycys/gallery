@@ -79,7 +79,7 @@ import { onceOpened, tellOpened } from "./ahead.mjs";
 import { createChanges as createAgentChanges } from "./changes/index.mjs";
 import { BLOCK_TYPES, HOSTS, PLAIN_TEXT, TYPE_INFO, accepts, blankSaysOf, boxOwner, texOnly, textFilters } from "../components/registry.mjs";
 import { createPages } from "../components/pages.mjs";
-import { openMediaPicker } from "./emoji-picker/index.mjs";
+import { openMediaPicker, warmPicker } from "./emoji-picker/index.mjs";
 import { connectPicker, popupOpen } from "./emoji-picker/support.mjs";
 import { createMenu, menuOpen } from "./menu.mjs";
 import { DEFAULT_TAB_ICON, iconKind, iconUrl } from "../../shared/emoji/icon-value.mjs";
@@ -454,7 +454,7 @@ connectPages(createPages({
   unfurl: (url) => readPage(url),
   frameable: (url) => post("/__gallery/edit/frameable", { slug: MAP.slug, url }),
   // tools of the page's: the icon picker, a link's 显示为 › rows (links/views.mjs), KaTeX
-  openMediaPicker, showAs: (figure, link) => bookmarkItems(figure, link), loadKatex,
+  openMediaPicker, warmPicker, showAs: (figure, link) => bookmarkItems(figure, link), loadKatex,
 })); // what the engines ask of a component (page-objects.mjs)
 
 const typing = createTyping({
@@ -785,7 +785,11 @@ function committed({ conflicts: held, merged, outdated, forced = [], rekeyed = [
     conflicts.add(held);
     const conflicted = held.filter((entry) => !unfit(entry) && !packageChanged(entry)).length;
     const packaged = held.filter(packageChanged).length;
-    say(conflicted > 0 ? t("{0} 处修改和文件的最新版本冲突，没有保存：在左下方选择怎么处理。", conflicted) : packaged > 0 ? t("自定义块刚刚变了，{0} 处修改没有保存：在左下方选择怎么处理。", packaged) : t("{0} 处内容文档存不下，没有保存：在左下方选择怎么处理。", held.length), "error");
+    say(conflicted > 0 ? t("{0} 处修改和文件的最新版本冲突，没有保存：在左下方选择怎么处理。", conflicted) : packaged > 0 ? t("自定义块刚刚变了，{0} 处修改没有保存：在左下方选择怎么处理。", packaged) : t("{0} 处内容文档存不下，没有保存：在左下方选择怎么处理。", held.length), "error", undefined, {
+      // Where the reader has left for another document meanwhile (the answer of the last commit, as the page goes), "at the lower left"
+      // is nowhere: the workbench says which document it was and, where there are words to list (`mine`: recover, showLost), that they are kept.
+      unsaved: { count: held.length, clash: conflicted > 0, words: held.some((entry) => Boolean(entry.mine)) },
+    });
   }
   // (A block the file read the reader's own words of otherwise, `own`: no one's change but theirs, and nothing said of it: a vault's
   // #tag of words typed, `#新标签` the pill.)
@@ -1858,10 +1862,12 @@ function chooseCandidate(candidates, { block, anchor }) {
 // This page, as the list of pages takes it (links/pages.mjs).
 const thisPage = () => ({ slug: MAP.slug, title: currentTitle() });
 
-// What the page tells the workbench of its state (session.mjs).
+// What the page tells the workbench of its state (session.mjs). A block with nothing in it but the "/…" the reader looks for a block by
+// holds no words of theirs (the menu takes that out again), and nothing is written while the menu stands (`blocked`): where that block
+// alone waits nothing is pending, or 已保存 would become 待保存 for as long as they read the menu.
 const sessionState = () => {
   const state = view();
-  return { editing, pending: state.waiting > 0 || state.syncing, saving: state.syncing, offline: state.offline, conflicts: state.held, unfit: unfitCount(), changed: state.foreign };
+  return { editing, pending: state.waiting > (slash?.bare ? 1 : 0) || state.syncing, saving: state.syncing, offline: state.offline, conflicts: state.held, unfit: unfitCount(), changed: state.foreign };
 };
 
 // The page put away by the workbench once the reader left it, shown again as it stands (./resting.mjs; docs/workbench.md "Kept
@@ -2849,6 +2855,7 @@ function boot() {
     // The "+"'s menu closed: its block's hint is its own again (where it still shows one).
     closed: (host) => { if (host.hasAttribute("data-ge-placeholder")) typing.updatePlaceholder(host); },
     over: () => setTimeout(settleMenu), // after what a row chosen does with the "、" and its query
+    stands: () => workbench?.update(), // (what waits is told otherwise while it stands: sessionState)
   });
   atMenu = createAtMenu({
     composing: () => composing, page: thisPage, recordText, recordStep, over: () => setTimeout(settleMenu), say,

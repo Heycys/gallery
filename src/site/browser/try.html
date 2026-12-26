@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- A plain page to try the live window on (src/site/browser/gallery.mjs); the site's own page is another. In its address: lang, theme, size=1240x700 (the window's), scale, below, start. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gallery, live</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 16px/1.6 system-ui, sans-serif; background: #08090a; color: #f7f8f8; }
+  main { max-width: 1240px; margin: 0 auto; padding: 24px; }
+  a { color: inherit; }
+  #gallery { position: relative; height: 640px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px #ffffff1f; }
+  #gallery > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  button { padding: 4px 10px; border: 0; border-radius: 6px; font: inherit; color: inherit; background: #ffffff14; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .after { height: 1400px; }
+  .phone { display: none; }
+  @media (max-width: 700px) { .wide { display: none; } .phone { display: block; } main { padding: 0; } #gallery { height: 560px; border-radius: 0; } }
+</style>
+</head>
+<body>
+<main>
+  <p>A plain page to try the live window on. <a href="https://github.com/Heycys/gallery" id="out">A link before it</a></p>
+  <div id="gallery"><iframe class="gallery-first wide" src="%ROOT%first.en.wide.html" title="Gallery" loading="lazy"></iframe><iframe class="gallery-first phone" src="%ROOT%first.en.phone.html" title="Gallery" loading="lazy"></iframe></div>
+  <noscript><p>%NOSCRIPT%</p></noscript>
+  <nav id="acts"></nav>
+  <nav>
+    <button data-do="reset">Start over</button><button data-do="light">Light</button><button data-do="dark">Dark</button><button data-do="system">System</button><button data-do="zh">中文</button><button data-do="en">English</button>
+  </nav>
+  <pre id="log"></pre>
+  <div class="after">The page goes on.</div>
+</main>
+<script type="module">
+  import { mount } from "%ROOT%gallery.js";
+  const asked = new URLSearchParams(location.search);
+  const box = document.querySelector("#gallery");
+  if ((asked.get("lang") ?? "en") !== "en" || asked.has("size")) box.replaceChildren();
+  if (asked.has("size")) { const [width, height] = asked.get("size").split("x"); Object.assign(box.style, { width: `${width}px`, height: `${height}px`, boxShadow: "none" }); }
+  const gallery = window.gallery = mount(box, { language: asked.get("lang") ?? "en", theme: asked.get("theme"), start: asked.get("start") ?? "auto", scale: Number(asked.get("scale") ?? 1), below: Number(asked.get("below") ?? 0) });
+  const log = document.querySelector("#log");
+  window.told = [];
+  for (const name of ["ready", "typed", "opened", "changed", "renamed", "waiting", "accepted", "reverted", "conflicts", "absent", "active", "hand", "beat", "failed"]) gallery.on(name, (said) => { window.told.push([name, said]); log.textContent = `${name} ${JSON.stringify(said)}\n${log.textContent}`.slice(0, 2000); });
+  const DO = { reset: () => gallery.reset(), light: () => gallery.theme("light"), dark: () => gallery.theme("dark"), system: () => gallery.theme(null), zh: () => gallery.language("zh"), en: () => gallery.language("en") };
+  const button = (words, run) => { const each = Object.assign(document.createElement("button"), { textContent: words }); each.dataset.do = words; each.addEventListener("click", run); document.querySelector("#acts").append(each); };
+  for (const act of gallery.acts.names) { button(act, () => gallery.acts.enter(act)); button(`${act}, its end`, () => gallery.acts.enter(act, { play: false })); }
+  button("leave", () => { for (const act of gallery.acts.names) void gallery.acts.leave(act); });
+  for (const { id, words } of gallery.acts.asks()) button(words, () => gallery.acts.ask(id));
+  document.querySelector("nav:not(#acts)").addEventListener("click", ({ target }) => DO[target.dataset.do]?.());
+</script>
+</body>
+</html>

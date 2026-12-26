@@ -4,7 +4,7 @@ import { BLOCK_COLORS } from "../colors.mjs";
 import { capsFor } from "../registry.mjs";
 import { tableOf } from "./grid.mjs";
 import { CELL_LOOKS, COLUMN_WIDTH, GRID, HEADER_LOOK, NUMBERS, TABLE_HEIGHT, cellNodes, lookOf, rowNames, scrollHeight, tableTiling, widthOf } from "./index.mjs";
-import { columnWidths as widthsOf, slotsOf, widthHolder } from "../../../shared/table-slots.mjs";
+import { TABLE_SIZING, columnWidths as widthsOf, slotsOf, widthHolder } from "../../../shared/table-slots.mjs";
 import { CHART_SOURCE } from "../../../shared/table-chart.mjs";
 import { WIDE } from "../../../shared/table-across.mjs";
 import { cellFrom, cellsIn, closeRect, setSpan } from "./slots.mjs";
@@ -227,6 +227,12 @@ export function tableState(unit) {
  * dragged, the table after 一键优化.
  */
 export const relayout = (unit) => globalThis.DocTables?.layout?.(tableOf(unit));
+/** How the kit shows widths given to the table's columns (tables/layout.js sizingOf: { room, full, natural, shown, showing }), or null. */
+export function tableSizing(unit) {
+  const asked = { sizing: null };
+  tableOf(unit)?.dispatchEvent(new CustomEvent(TABLE_SIZING, { bubbles: true, detail: asked }));
+  return asked.sizing;
+}
 
 /** Rows `from` … `to` grown so that no merged cell is cut: [first, last]. */
 export function rowRange(unit, from, to = from) {
