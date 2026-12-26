@@ -104,7 +104,7 @@ jobs:
           {
             echo "### The site of Gallery $version"
             echo
-            echo "- made of `${GITHUB_REF#refs/*/}`, commit `$GITHUB_SHA`"
+            echo "- made of \`${GITHUB_REF#refs/*/}\`, commit \`$GITHUB_SHA\`"
             echo "- the window is version $version, and the download links go to the files of the release v$version"
             echo "- $(find "$RUNNER_TEMP/site" -type f | wc -l) files, $(du -sh "$RUNNER_TEMP/site" | cut -f1), tried in Chrome"
           } | tee -a "$GITHUB_STEP_SUMMARY"

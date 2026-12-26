@@ -197,13 +197,15 @@ const WAYS = {
     return seen;
   }]),
 
-  gives: [["1536x730", "zh"], ["1440x900", "en"]].map(([size, language]) => [`${size}.${language}`, { size, language }, async ({ page, url, said, browser }) => {
+  // As a visitor on Windows, and as one on Linux, whom no build is offered first: whatever this runs on.
+  gives: [["1536x730", "zh", "Windows"], ["1440x900", "en", "Windows"], ["1440x900", "zh", "Linux"]].map(([size, language, platform]) => [`${size}.${language}${platform === "Windows" ? "" : ".linux"}`, { size, language }, async ({ page, url, said, browser }) => {
     const words = LANGUAGES[language];
+    await page.setUserAgent((await browser.userAgent()).replace("Headless", "").replace(/\([^)]*\)/, platform === "Linux" ? "(X11; Linux x86_64)" : "(Windows NT 10.0; Win64; x64)"), { platform, platformVersion: "", architecture: "x86", model: "", mobile: false });
     await browser.defaultBrowserContext().overridePermissions(new URL(url).origin, ["clipboard-read", "clipboard-write"]);
     await page.goto(address(url, language), { waitUntil: "load" });
     await until(() => page.evaluate(() => document.documentElement.dataset.system), "whose system it is");
     const system = await page.evaluate(() => [document.documentElement.dataset.system, document.querySelector(".own .build")?.dataset.system ?? "none", document.querySelectorAll(".build").length]);
-    must(system[0] === system[1] && system[2] === 3, `the visitor's system is ${system[0]}, the button for ${system[1]}, ${system[2]} builds in all`);
+    must(system[0] === (platform === "Windows" ? "windows" : "none") && system[0] === system[1] && system[2] === 3, `the visitor's system is ${system[0]}, the button for ${system[1]}, ${system[2]} builds in all`);
     await live(page); await go(page, "download"); await wait(1200);
     const led = await page.evaluate(() => scrollY);
     for (const [name, rows] of [["command", words.command.code], ["skill", words.skill.code]]) {
@@ -229,7 +231,7 @@ const WAYS = {
     await page.focus(".agent input"); await page.keyboard.press("Tab");
     must(await page.evaluate(() => document.activeElement?.closest(".end-words") !== null), "the next stop after the Agent's box is not the closing's link to the skill");
     await page.keyboard.press("Tab");
-    must(await page.evaluate(() => document.activeElement?.closest(".own") !== null), "the stop after that is not the download");
+    must(await page.evaluate(() => document.activeElement === document.querySelector(".own .build, .builds .build")), "the stop after that is not the first download");
     await until(() => page.evaluate((led) => Math.abs(scrollY - led) < 2, led), "the closing where a press on Download leads", 3000);
     // Two presses in a row, the first still on its way: the second counts.
     await go(page, "start"); await until(() => page.evaluate(() => scrollY < 2), "the page at its top again");
