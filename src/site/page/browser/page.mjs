@@ -1,7 +1,7 @@
 // The page's script. Without it the page is whole, only quieter: words, pictures, links (../html.mjs).
 import { createAgent } from "./agent.mjs";
 import { createScene } from "./scene.mjs";
-import { createStills, createWindow } from "./window.mjs";
+import { createEarly, createStills, createWindow } from "./window.mjs";
 
 await window.galleryShown; // (./head.js: until then nothing has a place)
 const root = document.documentElement;
@@ -12,27 +12,30 @@ const agent = createAgent(data);
 const still = createStills(data.stills);
 const dots = [...document.querySelectorAll(".dots a")];
 let inside = null; // the live window, once its engine is there
+let early = null; // the visitor's hand in it before it is live
 const scene = createScene({
   changed(i, how) {
     const name = scene.says[i].id;
     dots.forEach((each, at) => { if (at === i) each.setAttribute("aria-current", "true"); else each.removeAttribute("aria-current"); });
+    early?.forget();
     agent.to(name, { ...how, behind: inside?.behind(name) });
     if (inside) inside.to(name, how); else still(name);
   },
-  left(away) { inside?.left(away); },
+  left(away) { early?.forget(); inside?.left(away); },
 });
 scene.begin();
+if (scene.pinned) early = createEarly(data);
 if (scene.pinned && !scene.now) void agent.begin();
 /** The window is not live, and will not be by itself: the first screen shows the end of its act all the same, once the request has been sent. */
 const stand = () => void agent.asked.then(() => { if (!scene.now) still("start"); void agent.beat("end"); });
-const failed = () => { root.dataset.live = "no"; stand(); };
+const failed = () => { root.dataset.live = "no"; early?.failed(); stand(); };
 const nap = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PATIENCE = 4000; // ms the Agent may well take to read a file
 const STEP = 900; // ms from one of its lines to the next
 /** On a slow line the live window is far off yet as the request is sent. The visitor is not kept waiting for it: the Agent goes on, and the act's end stands there as a picture, whose
- * place the window takes when it comes (./window.mjs). Not while he is in the picture himself: his words go into the live window with him. */
+ * place the window takes when it comes (./window.mjs). That its changes can be accepted there the Agent says only then. */
 async function meanwhile() {
-  const over = () => root.dataset.live || scene.now || document.activeElement?.matches(".window iframe");
+  const over = () => root.dataset.live || scene.now;
   await agent.asked;
   for (const from = performance.now(); performance.now() - from < PATIENCE && (inside?.gallery.coming ?? 0) < PATIENCE; await nap(100)) if (over()) return;
   if (data.stills.agent.wide) void fetch(data.stills.agent.wide).catch(() => {}); // (at hand when it is shown)
@@ -49,7 +52,7 @@ const told = (name) => scene.says.find((each) => each.id === name)?.toggleAttrib
 const load = async () => {
   try {
     const { mount } = await import(data.engine);
-    inside = createWindow({ data, mount, still, scene, agent, told, failed });
+    inside = createWindow({ data, mount, still, early, scene, agent, told, failed });
     if (scene.now || agent.whole) inside.to(scene.says[scene.now].id, { still: true, way: 1 });
     const box = document.querySelector(scene.pinned ? ".window > .box" : ".still > .box");
     const look = () => tap(box, box.dataset.state);

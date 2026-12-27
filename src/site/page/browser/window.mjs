@@ -3,7 +3,7 @@
 //
 // The visitor's hand comes first: a press or a letter in the window ends what is being shown (the window sees to that itself, ../../browser/acts.mjs), and while words of his
 // wait to be saved the window stays with him; only the words above it change.
-import { calm } from "./move.mjs";
+import { calm, move } from "./move.mjs";
 import { drawn } from "./scene.mjs";
 
 const RESTED = 110; // ms after the page's last movement an act begins …
@@ -34,8 +34,41 @@ export function createStills(stills) {
   };
 }
 
-/** `mount`: the window's own (gallery.js); `still`: the stills; `told(screen)`: its act has been shown, the rest is the visitor's; `failed()`: it will never be live. */
-export function createWindow({ data, mount, still, scene, agent, told, failed }) {
+/** The visitor's hand in the window before that is live. What stands there then is a picture, and no part of it can be pressed: a sheet over it takes the press, a line beside the pointer says that
+ * the window is opening, and the press is done in it once it is. `failed()`: it will not be, which the line says from then on; `forget()`: the page has gone on, and nothing is kept;
+ * `end()`: the window is live, and has the picture's place: the press it is to be given ({ x, y } in px of the box; null: none). */
+export function createEarly({ opening, failed }) {
+  const [box, stage] = [frame.querySelector(".box"), frame.parentElement];
+  const sheet = Object.assign(document.createElement("div"), { className: "sheet" });
+  const line = Object.assign(document.createElement("p"), { className: "early" });
+  line.setAttribute("role", "status");
+  box.append(sheet);
+  stage.append(line);
+  let words = opening;
+  let at = null;
+  const forget = () => {
+    at = null;
+    if (line.textContent) void move(line, { o: 0 }, { time: 0.12 }).then((gone) => { if (gone) line.textContent = ""; });
+  };
+  sheet.addEventListener("click", ({ clientX: x, clientY: y }) => {
+    const [here, around] = [box.getBoundingClientRect(), stage.getBoundingClientRect()];
+    at = { x: x - here.left, y: y - here.top };
+    line.textContent = words;
+    const [half, high] = [line.offsetWidth / 2 + 8, line.offsetHeight];
+    line.style.left = `${Math.max(here.left + half, Math.min(here.right - half, x)) - around.left}px`;
+    line.style.top = `${(at.y > high + 20 ? y - high - 12 : y + 22) - around.top}px`;
+    void move(line, { y: 0, o: 1 }, { from: { y: 4, o: 0 }, time: 0.24, times: { o: 0.14 } });
+  });
+  return {
+    get at() { return at; },
+    forget,
+    failed() { words = failed; if (line.textContent) line.textContent = words; },
+    end() { const last = at; sheet.remove(); forget(); return last; },
+  };
+}
+
+/** `mount`: the window's own (gallery.js); `still`: the stills; `early`: the visitor's hand until then (null: nothing is pinned); `told(screen)`: its act has been shown, the rest is the visitor's; `failed()`: it will never be live. */
+export function createWindow({ data, mount, still, early, scene, agent, told, failed }) {
   const pinned = scene.pinned; // (decided once: a window that is live stays where it is)
   const box = pinned ? frame.querySelector(".box") : scene.says[0].querySelector(".box");
   const gallery = mount(box, { language: data.language, theme: "dark", start: pinned ? "auto" : "tap", scale: drawn(box), below: pinned ? cut() : 0, say: () => {} });
@@ -81,14 +114,22 @@ export function createWindow({ data, mount, still, scene, agent, told, failed })
   gallery.ready.then(async () => {
     live = true;
     document.documentElement.dataset.live = "yes";
-    agent.live(gallery);
-    if (pinned && wanted() === "agent" && !agent.whole) return begin();
+    if (pinned && wanted() === "agent" && !agent.whole) {
+      if (!early?.at) { agent.live(gallery); early?.end(); return begin(); }
+      // Something has been pressed: nothing is played before that is done.
+      plain = true;
+      agent.hasten();
+      await agent.asked;
+    }
     // Tapped on a phone, or scrolled on before it was live: the window comes in where the visitor is, at the end that the still shows.
     await enter(screen(), true);
     if (act === "agent") await marked();
     await painted();
     still(null);
     box.querySelector(".cover")?.remove();
+    agent.live(gallery);
+    const pressed = early?.end();
+    if (pressed) void gallery.press(pressed);
     begin();
   }, failed);
 

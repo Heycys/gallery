@@ -1,3 +1,4 @@
+import "../no-agent.mjs";
 import { asGallery, documentsWith, openFolder, openedDoc } from "./folder-env.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";

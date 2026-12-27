@@ -26,7 +26,7 @@ const storeOf = (address) => { const [, kind, id] = BUILT.exec(address); return 
 const bare = ({ body, status, headers }) => new Response(body, { status, headers });
 self.addEventListener("message", (event) => {
   const { data, ports: [port] } = event;
-  if (data?.type === "gallery-keep") return event.waitUntil(keep(data));
+  if (data?.type === "gallery-visited") return event.waitUntil(keep(data)); // (an earlier worker of the site's, which may still be asked, had another word for it, and took away what other tabs need)
   if (data?.type === "gallery-coming") { for (const file of data.files) { let come; const there = new Promise((resolve) => { come = resolve; }); coming.set(file, { by: event.source.id, there, come }); } return; }
   if (data?.type === "gallery-come") { for (const file of data.files) { coming.get(file)?.come(); coming.delete(file); } return; }
   if (data?.type !== "gallery-port") return;
@@ -39,10 +39,19 @@ self.addEventListener("message", (event) => {
   for (const sid of [data.sid, "any"]) { for (const resolve of wanted.get(sid) ?? []) resolve(held); wanted.delete(sid); }
 });
 
-/** A visit is up: what it fetched kept for the next one, and what an earlier build of the site left taken away. */
+const USED = `${BASE}used`; // in the cache of each build: when a page of it last came up
+const LONG = 30 * 24 * 60 * 60 * 1000; // ms
+/** A visit is up: what it fetched kept for the next one. What another build of the site left goes only when no page of it has come up for a month (some 14 MB each): one that was opened before the
+ * site was published anew, in another tab or shown again by Back, asks for its files as its acts are shown, and nobody has them but this. */
 async function keep({ files }) {
   const mine = new Set(files.map(storeOf));
-  for (const name of await caches.keys()) if (name.startsWith("gallery-") && !mine.has(name)) await caches.delete(name);
+  for (const name of await caches.keys()) {
+    if (!name.startsWith("gallery-")) continue;
+    const cache = await caches.open(name);
+    const used = mine.has(name) ? null : await cache.match(USED);
+    if (!used) await cache.put(USED, new Response(String(Date.now()))).catch(() => {}); // (of a build from before this was noted: seen today)
+    else if (Date.now() - Number(await used.text()) > LONG) await caches.delete(name);
+  }
   for (const file of files) await (await built(file).catch(() => null))?.body?.cancel();
 }
 /** A file of a build: as it was kept (one that a page is unpacking just now is waited for), else as the site gives it (kept then). */

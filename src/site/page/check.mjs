@@ -9,6 +9,8 @@
 //   plays    the Agent's request is typed and sent by itself, and it does what is asked of it; then act by act with the keys: each is shown once and then asks the visitor, its
 //            words sharp; the wheel over the window scrolls the page; back again, by the dots too; the Agent's window closed stays away; then the window goes up with the page
 //   gives    the visitor's own system under the closing sentence, the skill's file, both commands copied, the questions, the other language at the same place
+//   early    what is pressed in the picture before the window is live is answered at once and done as soon as it can be, on a slow line, where the Agent is done long before; and
+//            where the window never will be live that is said
 //   calm     with reduced motion each act stands there at its end, and nothing moves
 //   silent   without a script it is a page to read, pictures with it
 //   phone    nothing is pinned, nothing is wider than the screen, and a tap starts the window at the end that the picture showed
@@ -119,7 +121,7 @@ const WAYS = {
       must(Boolean(agent) === (place === "start"), `the Agent's window in "${place}": ${agent ? "there" : "gone"}`);
       if (agent) must(agent.x >= 0 && agent.right <= first.wide && agent.y > here.y + 40 && agent.bottom <= first.high - 8, `the Agent's window is not whole in the screen: ${JSON.stringify(agent)}`);
       if (agent && first.wide >= 1264) await noteClear(page, agent);
-      if (place === "start") must(plain(await page.$eval(".agent", (el) => el.textContent)).includes(plain(words.agent.end)), "the Agent does not say that it is done");
+      if (place === "start") must(plain(await page.$eval(".agent", (el) => el.textContent)).includes(plain(words.agent.end.join(""))), "the Agent does not say that it is done");
       await snap(page, `${size}.${language}.${place}`);
     }
     await go(page, "download"); await until(() => page.evaluate(() => document.querySelector(".window").getBoundingClientRect().bottom < 60), "the window gone up", 4000); await wait(700);
@@ -157,7 +159,7 @@ const WAYS = {
     await until(async () => (await box()) === "" && (await lines()).length, "the request sent, and the Agent at work", 3000);
     await live(page);
     const offered = await until(() => page.$$eval(".agent-asks button", (all) => all.length > 1 && all.map((each) => each.textContent)), "what else can be asked");
-    must(plain((await lines()).at(-1).words) === plain(words.agent.end) && (await lines()).filter(({ who }) => who === "step").length === 2, `the Agent said ${JSON.stringify(await lines())}`);
+    must(plain((await lines()).at(-1).words) === plain(words.agent.end.join("")) && (await lines()).filter(({ who }) => who === "step").length === 2, `the Agent said ${JSON.stringify(await lines())}`);
     await wait(300); await still(page);
     await page.click(".agent-asks button");
     await until(async () => (await lines()).filter(({ who }) => who === "answer").length === 2, "the Agent's answer to what was pressed");
@@ -175,7 +177,7 @@ const WAYS = {
     // Back, act by act, and no act is shown a second time; where the Agent has spoken all of it stands there, and what it can be asked for anew.
     const visible = () => page.evaluate(() => [...document.querySelectorAll(".agent, .agent li")].every((each) => getComputedStyle(each).visibility === "visible"));
     for (const [press, name] of [["PageUp", ACTS.at(-2)], ["PageUp", ACTS.at(-3)], ["Home", "start"]]) { await page.keyboard.press(press); await at(page, name); await wait(400); }
-    await until(async () => plain((await lines()).at(-1)?.words ?? "") === plain(words.agent.end) && (await page.$$(".agent-asks button")).length === offered.length && visible(), "the Agent's window as its act ends, back on the first screen", 3000);
+    await until(async () => plain((await lines()).at(-1)?.words ?? "") === plain(words.agent.end.join("")) && (await page.$$(".agent-asks button")).length === offered.length && visible(), "the Agent's window as its act ends, back on the first screen", 3000);
     // Closed, it stays away; the dots lead anywhere.
     await still(page); await page.click(".agent-close"); await until(() => page.$(".agent[data-sunk]"), "the Agent's window gone", 2000);
     for (const [i, name] of [[3, ACTS.at(-1)], [0, "start"]]) {
@@ -257,11 +259,55 @@ const WAYS = {
     return [`${system[0]} first`];
   }]),
 
+  early: [["1536x730", "zh", "accept"], ["1440x900", "en", "file"], ["1536x730", "zh", "note"], ["1440x900", "zh", "blocked"]].map(([size, language, what]) => [`${size}.${language}.${what}`, { size, language, ...(what === "blocked" ? {} : { line: { mbit: 1.6, latency: 300 } }) }, async ({ page, url, said }) => {
+    const words = LANGUAGES[language];
+    if (what === "blocked") await page.evaluateOnNewDocument(() => { Object.defineProperty(Navigator.prototype, "serviceWorker", { get: () => undefined }); });
+    await page.goto(address(url, language), { waitUntil: "domcontentloaded" });
+    const last = () => page.evaluate(() => [...document.querySelectorAll(".agent-room li:not(.unseen)")].at(-1)?.textContent ?? "");
+    const [finished, possible] = words.agent.end;
+    if (what === "note") { await wait(1200); await page.click('.dots a[href="#more"]'); }
+    else await until(async () => (await last()) && plain(await last()) === plain(finished + possible.at(-1)), "the Agent done, and nothing said yet of what only a live window can do", 30000);
+    must((await page.evaluate(() => document.documentElement.dataset.live)) === (what === "blocked" ? "no" : undefined), "the window is live already: this was not tried");
+    /** Where a part of the window is on the page: `of` in the document's page (`doc`) or in the workbench's; the text of what is found. */
+    const part = (frame, of, doc) => page.evaluate((frame, of, doc) => {
+      const outer = [...document.querySelectorAll(`.window ${frame}`)].find((each) => getComputedStyle(each).visibility === "visible");
+      const inner = doc ? outer?.contentDocument.querySelector("iframe[data-first-page], .report-pane iframe.report-frame:not([data-pending]):not([data-warm])") : null;
+      const el = [...((inner ?? outer)?.contentDocument.querySelectorAll(of) ?? [])].filter((each) => each.getClientRects().length).at(-1);
+      if (!el) return null;
+      const [{ left, top, width, height }, at, box] = [el.getBoundingClientRect(), inner?.getBoundingClientRect() ?? { left: 0, top: 0 }, outer.getBoundingClientRect()];
+      const by = box.width / outer.contentWindow.innerWidth;
+      return { x: box.left + (at.left + left + Math.min(60, width / 2)) * by, y: box.top + (at.top + top + height / 2) * by, words: el.textContent.trim() };
+    }, frame, of, doc);
+    const [of, doc] = { file: ['.row[aria-label$=".md"]', false], note: [".ge-note-card textarea", true] }[what] ?? [".ge-changes:not([hidden]) button", true];
+    const place = await until(() => part(".gallery-first.act", of, doc), "what is to be pressed, in the picture", 10000);
+    await page.mouse.click(place.x, place.y);
+    await until(() => page.$eval(".early", (el, say) => el.textContent === say && +getComputedStyle(el).opacity > .9, what === "blocked" ? words.window.failed : words.window.opening), "an answer to a press in the picture", 1000);
+    await snap(page, `early.${what}`);
+    if (what === "blocked") { must(plain(await last()) === plain(finished + possible.at(-1)), "the Agent asks for what cannot be done"); return ["said that it cannot be"]; }
+    await live(page);
+    if (what === "note") {
+      await until(() => page.evaluate((of) => { const field = document.activeElement.contentDocument?.activeElement?.contentDocument?.activeElement; return field?.matches(of); }, of), "the caret in the box for a note, as was pressed", 6000);
+      await page.keyboard.type("ok");
+      await until(() => page.evaluate((of) => [...document.querySelector(".gallery-live").contentDocument.querySelectorAll("iframe.report-frame")].some((each) => each.contentDocument?.querySelector(of)?.value === "ok"), of), "the note as it was typed", 2000);
+      clean(said);
+      return ["done once it was live"];
+    }
+    await until(async () => plain(await last()) === plain(finished + possible) && !(await page.$(".sheet")) && (await page.$(".agent-asks button")), "the rest of what the Agent says, and what else can be asked", 6000);
+    if (what === "accept") await until(async () => (await part(".gallery-live", "main h1", true)) && !(await part(".gallery-live", ".ge-changes:not([hidden]) button", true)), "the change accepted, as was pressed", 4000);
+    else await until(async () => place.words.startsWith((await part(".gallery-live", "main h1", true))?.words), `"${place.words}" opened, as was pressed`, 4000);
+    await until(() => page.$eval(".early", (el) => !el.textContent), "the line gone", 2000);
+    await wait(900);
+    if (what === "file") must(place.words.startsWith((await part(".gallery-live", "main h1", true))?.words), "the act took back the file the visitor had pressed");
+    await snap(page, `early.${what}.after`);
+    clean(said);
+    return ["done once it was live"];
+  }]),
+
   calm: [["1536x730.zh", { size: "1536x730", language: "zh" }, async ({ page, url, said }) => {
     await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
     await page.goto(address(url, "zh"), { waitUntil: "load" });
     await live(page);
-    await until(() => page.evaluate((last) => document.querySelector(".agent").textContent.includes(last) && document.querySelector(".agent-asks button"), LANGUAGES.zh.agent.end), "what the Agent says at the end");
+    await until(() => page.evaluate((last) => document.querySelector(".agent").textContent.includes(last) && document.querySelector(".agent-asks button"), LANGUAGES.zh.agent.end.join("")), "what the Agent says at the end");
     for (const name of ACTS) {
       await page.keyboard.press("PageDown"); await at(page, name);
       await until(() => page.evaluate((name) => document.getElementById(name).hasAttribute("data-told"), name), `"${name}" at its end`);
@@ -303,11 +349,11 @@ const WAYS = {
 };
 
 let bad = 0;
-for (const [way, runs] of Object.entries(WAYS)) for (const [name, { size, mobile = false }, look] of runs) {
+for (const [way, runs] of Object.entries(WAYS)) for (const [name, { size, mobile = false, line = null }, look] of runs) {
   if (only.length && !only.includes(way) && !only.includes(`${way}.${name}`)) continue;
   const [width, height] = size.split("x").map(Number);
   // 1536 px across are the 1920 points of a screen set to 125 %: there a line and a letter can lie between two rows of points.
-  await drive(folder, look, { width, height, mobile, ...(width === 1536 ? { scale: 0, args: ["--force-device-scale-factor=1.25"] } : { scale: mobile ? 2 : 1 }) })
+  await drive(folder, look, { width, height, mobile, line, ...(width === 1536 ? { scale: 0, args: ["--force-device-scale-factor=1.25"] } : { scale: mobile ? 2 : 1 }) })
     .then((seen) => console.log(`ok     ${way.padEnd(7)} ${name.padEnd(13)} ${seen.join("; ")}`), (error) => { bad += 1; console.log(`FAILED ${way.padEnd(7)} ${name.padEnd(13)} ${String(error.message ?? error).split("\n")[0]}`); });
 }
 process.exit(bad ? 1 : 0);

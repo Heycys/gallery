@@ -45,6 +45,10 @@ export function createAgent({ language, agent: words }) {
   }
   const step = (what, kind) => make("li", { className: "step" }, `${SIGNS[kind]}<span>${talk(what, language)}</span>`);
   const answer = (what) => make("li", { className: "answer" }, talk(what, language));
+  const [finished, possible] = words.end;
+  let stop = null; // the full stop that stands for `possible` until the window is live
+  /** What it says at the end of its work. */
+  const ended = () => { const [li, rest] = [answer(finished), make("span", {}, talk(gallery ? possible : possible.at(-1), language))]; li.append(rest); stop = gallery ? null : rest; return li; };
   const request = (what) => make("li", { className: "unseen", textContent: `${words.asked} ${what}` }); // (there is no picture of it, only of what comes of it: a reader's voice is told)
   const working = (is) => { busy = is; list.toggleAttribute("data-busy", is); };
   const ORDER = [...Object.keys(words.steps), "end"];
@@ -54,7 +58,7 @@ export function createAgent({ language, agent: words }) {
     const now = ORDER.slice(said, most).filter((each) => !lost || each === "start" || each === "end");
     said = Math.max(said, most);
     for (const each of now) {
-      if (each === "end") { working(false); add(answer(lost || words.end), still); continue; }
+      if (each === "end") { working(false); add(lost ? answer(lost) : ended(), still); continue; }
       const what = words.steps[each];
       if (!/^[,、]/.test(what)) { add(step(what, each === "start" ? "read" : "edit"), still); continue; }
       const more = make("span", {}, talk(what, language)); // (the same line goes on)
@@ -118,6 +122,7 @@ export function createAgent({ language, agent: words }) {
     say("start");
     own();
   }
+  /** The visitor's hand does not wait for the request to be typed. */
   const hasten = () => { if (sent || !up) return; hurried = true; hurry?.(); };
   for (const name of ["pointerdown", "focus"]) input.addEventListener(name, hasten);
   input.addEventListener("input", ready);
@@ -213,7 +218,7 @@ export function createAgent({ language, agent: words }) {
   box.querySelector(".agent-close").addEventListener("click", () => { hasten(); closed = true; void sink(); });
 
   return {
-    begin,
+    begin, hasten,
     /** The page is on another screen: `name`; still: it is simply there, nothing moves. behind: the window still shows another act. */
     to(name, { still = false, behind = false } = {}) {
       if (name !== "start") { if (!sent) { round++; write(""); } return void sink(still); }
@@ -233,9 +238,14 @@ export function createAgent({ language, agent: words }) {
       say(name);
       if (name === "end") setTimeout(offer, 420);
     },
-    /** The window is live: what it can be asked. */
+    /** The window is live: what has been changed can be accepted there, and more can be asked for. */
     live(it) {
       gallery = it;
+      if (stop?.isConnected) {
+        stop.innerHTML = talk(possible, language);
+        if (!quick(false)) void move(stop, { o: 1 }, { from: { o: 0 }, time: 0.24 });
+        end(false);
+      }
       look = async () => { const all = await it.files(); return it.acts.files("agent").every((each) => all.includes(each)) ? "" : (await it.agent.ask(it.agent.asks()[0].id)).says; };
       it.on("reverted", () => { had.clear(); offer(); });
       offer();

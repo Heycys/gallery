@@ -57,7 +57,7 @@ export function page({ language, origin, base, at, site, stills, version, style,
         <form class="agent-box"><span class="agent-typed" aria-hidden="true"><span></span></span><input type="text" placeholder="${safe(hint)}" aria-label="${safe(hint)}" autocomplete="off" spellcheck="false" enterkeyhint="send"><button class="send" aria-label="${safe(send)}" disabled>${SEND}</button></form>
       </section>`;
   const dot = (id, short, on = false) => `<a href="#${id}"${on ? ' aria-current="true"' : ""}><span>${safe(short)}</span></a>`;
-  const data = { language, engine: `${base}${site.script}`, stills, agent: { ask, asked, steps, end, read, edit, own: answers }, tap: said.window.tap, opening: said.window.opening, copied: said.copied, other: `${base}${theirs.place}` };
+  const data = { language, engine: `${base}${site.script}`, stills, agent: { ask, asked, steps, end, read, edit, own: answers }, tap: said.window.tap, opening: said.window.opening, failed: said.window.failed, copied: said.copied, other: `${base}${theirs.place}` };
 
   return `<!doctype html>
 <html lang="${said.html}">

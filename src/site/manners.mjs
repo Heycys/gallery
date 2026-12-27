@@ -81,7 +81,8 @@ const WAYS = {
         if (Math.abs(innerHeight - foot - 90) > 1.5) return `its document ends ${Math.round(innerHeight - foot)} px over the foot`;
         if (act === "more" && size === "wide" && pages.length !== 2) return `${pages.length} documents`;
         const found = pages[0].contentDocument.querySelector(holds);
-        return found ? null : `no ${holds}`;
+        const { x, y, width, height } = found?.getBoundingClientRect() ?? {};
+        return !found ? `no ${holds}` : found.contains(pages[0].contentDocument.elementFromPoint(x + width / 2, y + height / 2)) ? null : `${holds} is not to be seen`;
       }, HOLDS[act], act, size);
       must(!wrong, `${file.split("/").pop()}: ${wrong}`);
       count += 1;
@@ -270,6 +271,19 @@ const WAYS = {
     await page.goto(url);
     must((await page.evaluate(() => gallery.ready.then(() => "ready", (error) => error.why))) === "ready", "the window is not live");
     must(asked.some(({ name }) => name.endsWith("/server.js")) && !asked.some(({ name }) => name.endsWith(".zst")), "the files did not come by themselves");
+  },
+  /** What another build of the site left in the browser stays for a month: a tab opened before the site was published anew asks for it. Then it goes. */
+  async builds({ page, url }) {
+    await page.goto(url); await page.evaluate(() => gallery.ready);
+    const DAY = 864e5;
+    await page.evaluate(async (given) => { for (const [name, at] of given) { const cache = await caches.open(name); await cache.put("/gallery/g/x/app/file.js", new Response("words")); if (at) await cache.put("/gallery/used", new Response(String(at))); } },
+      [["gallery-old", Date.now() - 31 * DAY], ["gallery-page-old", Date.now() - 31 * DAY], ["gallery-late", Date.now() - 29 * DAY], ["gallery-undated", 0], ["another-site", 0]]);
+    await page.reload(); await page.evaluate(() => gallery.ready);
+    const names = () => page.evaluate(() => caches.keys());
+    await until(async () => !(await names()).some((name) => /old$/.test(name)), "what was left a month ago gone", 15000);
+    await until(() => page.evaluate(async () => Date.now() - Number(await (await (await caches.open("gallery-undated")).match("/gallery/used"))?.text()) < 60000), "a build without a date seen today");
+    const [left, own] = [await names(), await page.evaluate(() => /\/g\/([^/]+)/.exec(performance.getEntriesByType("resource").find(({ name }) => /\/g\/[^/]+\/gallery\.js/.test(name)).name)[1])];
+    for (const name of ["gallery-late", "gallery-undated", "another-site", `gallery-${own}`]) must(left.includes(name), `"${name}" is gone; there are ${left.join(", ")}`);
   },
   // On a phone the page scrolls until the window is tapped; the tap starts it. Every act comes to its end there too, on a processor four times as slow as this one.
   async phone({ page, url }) {

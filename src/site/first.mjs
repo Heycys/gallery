@@ -129,6 +129,9 @@ export function still({ root, held, looks, file, tables, theme = "", more = "" }
       else if (type === "checkbox" || type === "radio") node.toggleAttribute("checked", checked);
       else if (value) node.setAttribute("value", value);
     });
+    // A card in the browser's top layer (the options of a cell) is opened by a script; in the copy it is there by its own style, over the rest.
+    const cards = [...doc.querySelectorAll("[popover]")];
+    [...html.querySelectorAll("[popover]")].forEach((node, index) => { if (cards[index].matches(":popover-open")) { node.style.display = view.getComputedStyle(cards[index]).display; node.style.zIndex = 1000; } else node.remove(); });
     for (const node of html.querySelectorAll("script, noscript, link:not([rel=stylesheet]), meta[http-equiv], meta[name^='gallery:'], template")) node.remove();
     const walker = doc.createTreeWalker(html, 128);
     const words = [];

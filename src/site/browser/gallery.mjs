@@ -24,6 +24,7 @@
 //   gallery.write(file, text)  as another program writes it: an Agent's change
 //   gallery.files()          a promise of the files' names
 //   gallery.open(file)       opens it in the window (a document or a table; not a picture)
+//   gallery.press({ x, y })  the visitor's press at this place of the box, done in the window: one made while a picture of the page's own stood there
 //   gallery.theme(name)      "light", "dark", null (the system's)
 //   gallery.language(name)   the window in another language: its sample is another, so it starts over
 //   gallery.reset()          the sample as it was, in place; a promise as `ready`
@@ -41,7 +42,7 @@
 // window's foot by default. gallery.tested: whether editing in this browser is one Gallery is tested in (Chrome, Edge, Safari on a Mac).
 /* global BASE, SAMPLE, SAMPLE_FILES, KEYS, EARLY, AHEAD, FIRST, UNPACK */
 import { createActs } from "./acts.mjs";
-import { createCarry } from "./carry.mjs";
+import { createCarry, placeOf, pressOn } from "./carry.mjs";
 import { createHold } from "./hold.mjs";
 import { createKeep } from "./keep.mjs";
 import { STYLE as POINTER } from "./pointer.mjs";
@@ -350,7 +351,7 @@ export function mount(box, { sample = SAMPLE, language: spoken = "en", theme: lo
       await fetched;
       const worker = await mine.own.carried;
       const files = performance.getEntriesByType("resource").map(({ name }) => new URL(name)).filter(({ origin, pathname }) => origin === location.origin && /^[gp]\/[^/]+\/./.test(pathname.slice(BASE.length)) && !pathname.endsWith(".zst")).map(({ pathname }) => pathname);
-      worker.postMessage({ type: "gallery-keep", files: [...new Set([...files, `${ROOT}gallery.js`])] });
+      (navigator.serviceWorker.controller ?? worker).postMessage({ type: "gallery-visited", files: [...new Set([...files, `${ROOT}gallery.js`])] });
     }, { timeout: 8000 });
   };
   const fail = (error) => {
@@ -444,6 +445,22 @@ export function mount(box, { sample = SAMPLE, language: spoken = "en", theme: lo
       const address = await hand("address", { file: pathOf(name) });
       if (!address) throw new Error(`no file ${name}`);
       life.frame.contentWindow.location.hash = address;
+    },
+    async press({ x, y }) {
+      const root = gallery.window.work.documentElement;
+      for (const from = performance.now(); root.hasAttribute("data-site-scene") && performance.now() - from < 1000;) await new Promise((resolve) => setTimeout(resolve, 20)); // (what a change of the whole window holds takes no press: ./change.mjs)
+      if (hold.inside) return; // (he has pressed again, in the window itself)
+      const place = placeOf(gallery.window.work, { x: x / small, y: y / small });
+      if (!place) return;
+      const { element } = place;
+      const [page, line] = [element.ownerDocument, element.closest("[contenteditable='true']")];
+      if (document.activeElement === document.body) hold.in(); // (the keys and the wheel come with it, unless the visitor has the keys somewhere else by now)
+      gallery.acts.yield({ target: element, type: "pointerdown" });
+      pressOn(place);
+      if (!line?.isConnected || !hold.inside) return;
+      const at = page.caretPositionFromPoint?.(place.x, place.y);
+      line.focus({ preventScroll: true });
+      if (at && line.contains(at.offsetNode)) page.getSelection().collapse(at.offsetNode, at.offset);
     },
     /** The file a document's page of the window is of (null: none). */
     async fileOf(view) {

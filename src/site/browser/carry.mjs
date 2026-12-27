@@ -34,6 +34,24 @@ const difference = (before, after) => {
   return { from, to: before.length - end, text: after.slice(from, after.length - end) };
 };
 
+/** What stands at (x, y) of `target`, one of the window's documents, in the page of an open document too: { element, x, y (in its own page) }; null: nothing to press. */
+export function placeOf(target, { x, y }) {
+  // (A picture in a button has no click() of its own: what is pressed is the element it stands in.)
+  let element = target.elementFromPoint(x, y);
+  while (element && typeof element.click !== "function") element = element.parentElement;
+  const page = element?.localName === "iframe" ? element.contentDocument : null;
+  if (!page) return element && { element, x, y };
+  const { left, top } = element.getBoundingClientRect();
+  return placeOf(page, { x: x - left, y: y - top });
+}
+/** A press on it, as a mouse makes one. */
+export function pressOn({ element, x, y }) {
+  const view = element.ownerDocument.defaultView;
+  const given = { bubbles: true, cancelable: true, composed: true, view, clientX: x, clientY: y, button: 0, detail: 1 };
+  for (const [type, Kind, buttons] of [["pointerover", view.PointerEvent, 0], ["mouseover", view.MouseEvent, 0], ["pointermove", view.PointerEvent, 0], ["mousemove", view.MouseEvent, 0], ["pointerdown", view.PointerEvent, 1], ["mousedown", view.MouseEvent, 1], ["pointerup", view.PointerEvent, 0], ["mouseup", view.MouseEvent, 0]]) element.dispatchEvent(new Kind(type, { ...given, buttons, ...(Kind === view.PointerEvent ? { pointerId: 1, pointerType: "mouse", isPrimary: true } : {}) }));
+  element.click();
+}
+
 /** `frame`: the first frame's, loaded; `typed()`: told of the first letter; `pressed()`: of the first press. */
 export function createCarry(frame, { typed = () => {}, pressed = () => {} } = {}) {
   const work = frame.contentDocument;
@@ -101,17 +119,6 @@ export function createCarry(frame, { typed = () => {}, pressed = () => {} } = {}
     on(view, "submit", (event) => event.preventDefault(), { capture: true });
   }
 
-  const point = (target, { x, y }) => {
-    const view = target.defaultView;
-    // (A picture in a button has no click() of its own: what is pressed is the element it stands in.)
-    let element = target.elementFromPoint(x, y);
-    while (element && typeof element.click !== "function") element = element.parentElement;
-    if (!element) return;
-    const given = { bubbles: true, cancelable: true, composed: true, view, clientX: x, clientY: y, button: 0, detail: 1 };
-    for (const [type, Kind, buttons] of [["pointerover", view.PointerEvent, 0], ["mouseover", view.MouseEvent, 0], ["pointermove", view.PointerEvent, 0], ["mousemove", view.MouseEvent, 0], ["pointerdown", view.PointerEvent, 1], ["mousedown", view.MouseEvent, 1], ["pointerup", view.PointerEvent, 0], ["mouseup", view.MouseEvent, 0]]) element.dispatchEvent(new Kind(type, { ...given, buttons, ...(Kind === view.PointerEvent ? { pointerId: 1, pointerType: "mouse", isPrimary: true } : {}) }));
-    element.click();
-  };
-
   return {
     get busy() { return composing; },
     get typed() { return any; },
@@ -161,7 +168,8 @@ export function createCarry(frame, { typed = () => {}, pressed = () => {} } = {}
         const more = block && to.has(block) ? textOf(to.get(block)).length - textOf(block).length : 0;
         if (focus && block && to.has(block)) select(to.get(block), a0 && a0 + more, b0 && b0 + more);
       }
-      if (press) point(press.page && live.doc ? live.doc : live.work, press);
+      const place = press && placeOf(press.page && live.doc ? live.doc : live.work, press);
+      if (place) pressOn(place);
       ended.abort();
       return whole;
     },
