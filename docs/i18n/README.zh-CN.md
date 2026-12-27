@@ -9,6 +9,8 @@
 
 Gallery 是一个在本地运行的文档工作台：打开你已有的文件夹，就能像用 Notion 一样阅读和编辑里面的文档。修改直接保存在原来的文件里，你和 Agent 用的是同一份。
 
+**[在浏览器里试用](https://heycys.github.io/gallery/zh/)**，不用安装，里面放了几份示例文件，可以直接改。
+
 [English](../../README.md) · **简体中文** · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
 <p>

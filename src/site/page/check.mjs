@@ -233,6 +233,9 @@ const WAYS = {
     await page.keyboard.press("Tab");
     must(await page.evaluate(() => document.activeElement === document.querySelector(".own .build, .builds .build")), "the stop after that is not the first download");
     await until(() => page.evaluate((led) => Math.abs(scrollY - led) < 2, led), "the closing where a press on Download leads", 3000);
+    // The link before everything else leads past the scene: what it leads to has the keyboard, and no frame around it.
+    await go(page, "start"); await until(() => page.evaluate(() => scrollY < 2), "the page at its top"); await page.focus("a.skip"); await page.keyboard.press("Enter"); await wait(300);
+    must(await page.evaluate(() => { const at = document.activeElement; return at?.tabIndex === -1 && at.matches("section, main, [id]") && getComputedStyle(at).outlineStyle === "none"; }), "a frame is drawn around the section the skip link leads to");
     // Two presses in a row, the first still on its way: the second counts.
     await go(page, "start"); await until(() => page.evaluate(() => scrollY < 2), "the page at its top again");
     await go(page, "download"); await wait(150); await go(page, "start");

@@ -9,6 +9,8 @@
 
 Gallery is a document workspace that runs on your computer. Open a folder you already have, and read and edit its documents the way you would in Notion. Changes are saved into the files themselves, so you and your agent always work on the same files.
 
+**[Try it in your browser](https://heycys.github.io/gallery/)**. There is nothing to install, and you can edit the sample files right there.
+
 **English** · [简体中文](docs/i18n/README.zh-CN.md) · [繁體中文](docs/i18n/README.zh-TW.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md)
 
 <p>

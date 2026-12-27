@@ -9,6 +9,8 @@
 
 Gallery는 내 컴퓨터에서 실행되는 문서 작업 공간입니다. 이미 있는 폴더를 열면 그 안의 문서를 Notion처럼 읽고 고칠 수 있습니다. 고친 내용은 원래 파일에 바로 저장되므로, 사용자와 에이전트가 같은 파일을 씁니다.
 
+**[브라우저에서 써 보기](https://heycys.github.io/gallery/)**(영어 페이지). 설치할 필요 없이, 들어 있는 예제 파일을 바로 고쳐 볼 수 있습니다.
+
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md)
 
 <p>

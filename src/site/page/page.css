@@ -44,6 +44,7 @@ a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-align: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 :is(a, button, summary) { touch-action: manipulation; } /* (two quick taps are two taps, not a zoom) */
 :is(a, button, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 8px; }
+[tabindex="-1"]:focus { outline: none; } /* (where a skip link leads: a place to go on from, a whole section of the page) */
 ::selection { background: rgb(74 129 212 / .45); }
 iframe { display: block; border: 0; }
 main { overflow-x: clip; }
