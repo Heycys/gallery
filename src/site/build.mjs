@@ -11,6 +11,7 @@
 //     act.<lang>.<act>.<size>.html  where each act comes to rest, so too (wide, phone: src/site/moments.mjs)
 //     app/                   the browser's half as the package has it: the workbench (web/), the page modules, the kit, the vendors' files
 //     start.<lang>.zst       what the window starts with, in one: the server, its disk, of app/ what a first open asks for; acts.<lang>.zst: what the acts open besides (src/site/packs.mjs)
+//   c/<hash>/chart-frame.html  the page a chart is drawn in, <hash> being its own content's: a tab older than the build asks for it too
 //   third-party-notices.txt  whose work is in all of it, with each licence's text
 //   site.json, index.html  what a page needs to know, and a plain page to try it on. site.json: { id, version, root, script, first: { <lang>: { wide, laptop,
 //                          phone: the frame's file } }, acts: { <lang>: { <act>: { wide, phone } } }, frames: { <lang>: { <size>: { width, height, file (the document the frame shows) } } },
@@ -59,6 +60,20 @@ const write = (name, text) => { fs.mkdirSync(path.dirname(path.join(made, name))
 const slash = (file) => file.split(path.sep).join("/");
 const listed = (folder, keep = () => true) => (fs.existsSync(folder) ? fs.readdirSync(folder, { recursive: true, withFileTypes: true }) : []).filter((entry) => entry.isFile())
   .map((entry) => slash(path.relative(folder, path.join(entry.parentPath, entry.name)))).filter(keep).sort();
+
+// ---------- the charts' frame ----------
+
+// The charts' frame (src/server/chart-sandbox.mjs framePage, framePolicy), its policy in the page, the site having no headers of its own, and its scripts too: an origin of its own means
+// that no cache and no service worker answers it (and a page put there from here would keep to the policy of the document around it), so it comes by the line each time: as one file, not
+// as one that asks for two. The site holds the newest build alone, and a tab that was opened before that was published shows its charts later: so the frame lies outside the builds, at an
+// address of its own content's, where every build finds it for as long as it says the same.
+const { framePolicy, policyText } = await import("../core/security.mjs");
+const policy = policyText(Object.fromEntries(Object.entries(framePolicy("https://gallery.invalid")).filter(([name]) => !["sandbox", "frame-ancestors"].includes(name)))); // (neither is read of a <meta>)
+const plainly = (code, name) => { if (/<\/script|<!--/i.test(code)) throw new Error(`${name} would end the element it stands in`); return code; };
+const frame = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">${["vendor/d3.v7.9.0.min.js", "kit/chart-frame.js"].map((name) => `<script>${plainly(fs.readFileSync(path.join(release, name), "utf8"), name)}</script>`).join("")}</head><body></body></html>`;
+const CHARTS = `c/${createHash("sha256").update(frame).digest("hex").slice(0, 12)}/chart-frame.html`;
+fs.mkdirSync(path.dirname(path.join(out, CHARTS)), { recursive: true });
+fs.writeFileSync(path.join(out, CHARTS), frame);
 
 // ---------- the server ----------
 
@@ -136,7 +151,7 @@ const ASKED = {
   "src/render/emoji.mjs": [["export function emojiDataUrl(emoji) {", 'export function emojiDataUrl(emoji) { return askedBefore("emoji", emoji, () => emojiDataUrlAnew(emoji)); }\nfunction emojiDataUrlAnew(emoji) {']],
   "src/render/chart-scripts.mjs": [["export function judgeCode(source) {", 'export function judgeCode(source) { return askedBefore("judge", source, () => judgeAnew(source)); }\nfunction judgeAnew(source) {']],
   "src/render/assets.mjs": [["function withoutComments(source) {", 'function withoutComments(source) { return askedBefore("words", source, () => withoutCommentsAnew(source)); }\nfunction withoutCommentsAnew(source) {']],
-  "src/server/chart-sandbox.mjs": [["const bytes = fs.readFileSync(file);", "const bytes = digestAway(file) ?? fs.readFileSync(file);"]], // (what it serves, the site does: app/chart-frame.html)
+  "src/server/chart-sandbox.mjs": [["const bytes = fs.readFileSync(file);", "const bytes = digestAway(file) ?? fs.readFileSync(file);"]], // (what it serves, the site does: CHARTS)
   "src/shared/component-catalog.mjs": [["const digest = hashOf((hash) => hash.update(readFileSync(real)));", "const digest = digestAway(real) ?? hashOf((hash) => hash.update(readFileSync(real)));"]],
 };
 function asking(text, name) {
@@ -195,7 +210,7 @@ function renamedIn(code) {
 }
 
 const bundle = async (entry, { second }) => {
-  const shim = second ? "" : await small("shim", "iife", { HIDDEN: JSON.stringify(HIDDEN), HIDDEN_SETTINGS: JSON.stringify(HIDDEN_SETTINGS), NARROW: JSON.stringify(NARROW) });
+  const shim = second ? "" : await small("shim", "iife", { HIDDEN: JSON.stringify(HIDDEN), HIDDEN_SETTINGS: JSON.stringify(HIDDEN_SETTINGS), NARROW: JSON.stringify(NARROW), CHARTS: JSON.stringify(`${base}${CHARTS}`) });
   const { outputFiles, metafile } = await esbuild.build({
     ...common, minifyWhitespace: false, entryPoints: [path.join(here, "browser", entry)], outfile: path.join(made, entry),
     define: { "import.meta.url": JSON.stringify("http://gallery.invalid/app/dist/server.mjs"), ...(second ? {} : { SHIM: JSON.stringify(shim), INSTEAD: JSON.stringify(SAID_INSTEAD), PACKAGE: JSON.stringify(Object.fromEntries(["package.json", "release.json"].map((name) => [`/app/${name}`, fs.readFileSync(path.join(release, name), "utf8")]))) }) },
@@ -238,13 +253,6 @@ for (const file of listed(path.join(release, "vendor"), (file) => /^(d3\.|katex\
 for (const file of listed(path.join(release, "browser-pages"))) copy(`browser-pages/${file}`);
 // The modules a page imports that are in no bundle (a custom page's, a data view's), and the emoji data: each fetched when it is asked for.
 for (const file of listed(path.join(release, "browser"))) copy(`browser/${file}`);
-// The charts' frame (src/server/chart-sandbox.mjs framePage, framePolicy), its policy in the page, the site having no headers of its own, and its scripts too: an origin of its own means
-// that no cache and no service worker answers it (and a page put there from here would keep to the policy of the document around it), so it comes by the line each time: as one file, not
-// as one that asks for two.
-const { framePolicy, policyText } = await import("../core/security.mjs");
-const policy = policyText(Object.fromEntries(Object.entries(framePolicy("https://gallery.invalid")).filter(([name]) => !["sandbox", "frame-ancestors"].includes(name)))); // (neither is read of a <meta>)
-const plainly = (code, name) => { if (/<\/script|<!--/i.test(code)) throw new Error(`${name} would end the element it stands in`); return code; };
-write("app/chart-frame.html", `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">${["vendor/d3.v7.9.0.min.js", "kit/chart-frame.js"].map((name) => `<script>${plainly(fs.readFileSync(path.join(release, name), "utf8"), name)}</script>`).join("")}</head><body></body></html>`);
 
 // ---------- the disk the server starts with, for each language ----------
 

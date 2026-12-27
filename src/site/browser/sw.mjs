@@ -13,7 +13,8 @@ const coming = new Map(); // address of a file a page is unpacking -> { by (its 
 let serial = 0;
 
 self.addEventListener("install", (event) => {
-  self.skipWaiting();
+  // (No skipWaiting: a newer one than the site's pages have waits until none of them is open. Taking over at once it came in the middle of a window that was opening files, a second or so after
+  // the page had come: the document on its way just then asked nobody but the network for itself or its scripts, and stood there without them.)
   // The site's own pages are the network's: asked for while this worker is started, not after it (Chrome 123).
   event.waitUntil(event.addRoutes?.([BASE, `${BASE}zh/`, `${BASE}manual/`].map((pathname) => ({ condition: { urlPattern: { pathname }, requestMode: "navigate" }, source: "race-network-and-fetch-handler" }))).catch(() => {}));
 });

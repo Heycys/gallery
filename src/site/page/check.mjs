@@ -12,8 +12,11 @@
 //   early    what is pressed in the picture before the window is live is answered at once and done as soon as it can be, on a slow line, where the Agent is done long before; and
 //            where the window never will be live that is said
 //   calm     with reduced motion each act stands there at its end, and nothing moves
+//   lit      the light behind the window comes in once, weak, and none of it reaches the bar; the window's sidebar and top bar are glass before it, live or a picture, the top bar within three
+//            levels of the page under it; another size of the window has another picture, and there is never more than one; the page's bar is glass while the window is behind it and closed
+//            after that; and nothing of all this for whoever has transparency turned off
 //   silent   without a script it is a page to read, pictures with it
-//   phone    nothing is pinned, nothing is wider than the screen, and a tap starts the window at the end that the picture showed
+//   phone    nothing is pinned, nothing is wider than the screen, nothing of the light is made, and a tap starts the window at the end that the picture showed
 // One line for each; 1 where something is not so, or anything complained.
 import fs from "node:fs";
 import path from "node:path";
@@ -74,6 +77,18 @@ const noteClear = async (page, agent) => {
   await page.mouse.move(agent.x / 2, 90); await until(async () => !(await look(".ge-note-add")), "the button for a note gone", 4000);
 };
 const snap = async (page, name) => { if (pictures) await page.screenshot({ path: path.join(pictures, `${name}.png`), captureBeyondViewport: false }); };
+const resize = (page, width, height) => page.setViewport({ ...page.viewport(), width, height });
+/** Counts the pictures of the light the page has made and not freed (before it is opened); how many there are, and the most there were at once. */
+const countLights = (page) => page.evaluateOnNewDocument(() => {
+  const all = new Set(); const [make, free] = [URL.createObjectURL, URL.revokeObjectURL]; window.lights = { made: 0, most: 0, get now() { return all.size; } };
+  URL.createObjectURL = (it) => { const url = make.call(URL, it); if (/^image\//.test(it.type)) { all.add(url); window.lights.made += 1; window.lights.most = Math.max(window.lights.most, all.size); } return url; };
+  URL.revokeObjectURL = (url) => { all.delete(url); free.call(URL, url); };
+});
+/** The gray of the screen at places of it, in px, each the mean of a small square. */
+const grays = async (page, places) => page.evaluate(async (picture, places) => {
+  const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${picture}`)).blob()); const draw = new OffscreenCanvas(image.width, image.height).getContext("2d", { willReadFrequently: true }); draw.drawImage(image, 0, 0);
+  return places.map(([x, y]) => { const { data } = draw.getImageData(Math.round(x * devicePixelRatio) - 4, Math.round(y * devicePixelRatio) - 4, 9, 9); let sum = 0; for (let i = 0; i < data.length; i += 4) sum += (data[i] + data[i + 1] + data[i + 2]) / 3; return sum / (data.length / 4); });
+}, await page.screenshot({ encoding: "base64", captureBeyondViewport: false }), places);
 const clean = (said) => { const wrong = said.filter((line) => !KNOWN.some((each) => each.test(line))); must(!wrong.length, `complained: ${wrong.join(" / ").slice(0, 600)}`); };
 
 const WAYS = {
@@ -318,6 +333,53 @@ const WAYS = {
     return ["every act at its end"];
   }]],
 
+  lit: [["1536x730", "zh", ""], ["1440x900", "en", ""], ["1536x730", "zh", "plain"]].map(([size, language, what]) => [`${size}.${language}${what && `.${what}`}`, { size, language }, async ({ page, url, said }) => {
+    await countLights(page);
+    if (what) { const media = await page.createCDPSession(); await media.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] }); }
+    await page.goto(address(url, language), { waitUntil: "load" });
+    const lit = () => page.evaluate(() => { const light = document.querySelector(".light"); return Boolean(light?.hasAttribute("data-lit") && getComputedStyle(light).opacity === "1"); });
+    /** The grounds of the workbench's page in the window: how many have the picture in them. */
+    const glass = () => page.evaluate(() => [...document.querySelectorAll(".window > .box > iframe")].filter((each) => getComputedStyle(each).visibility === "visible").map((each) => [".sidebar", ".topbar"].map((of) => { const it = each.contentDocument.querySelector(of); return each.contentWindow.getComputedStyle(it).backgroundImage.includes("url(\"blob:"); })));
+    const bar = () => page.evaluate(() => { const bar = document.querySelector(".bar"), sheet = getComputedStyle(bar, "::before"); return { open: getComputedStyle(bar).backgroundColor.endsWith(", 0)"), glass: sheet.content !== "none" && sheet.visibility === "visible" && /blur/.test(sheet.backdropFilter) }; });
+    const half = () => page.evaluate(() => { const [scene, stage] = [".scene", ".stage"].map((each) => document.querySelector(each)); scrollTo({ top: Math.round((scene.offsetHeight - stage.offsetHeight + innerHeight / 2) / 4) * 4, behavior: "instant" }); });
+    if (what) {
+      await live(page); await wait(1500);
+      must((await page.evaluate(() => window.lights.made)) === 0 && !(await lit()) && !(await glass()).flat().some(Boolean), "a light where transparency is turned off");
+      must((await page.$eval(".agent", (each) => getComputedStyle(each).backdropFilter)) === "none", "the Agent's window is glass where transparency is turned off");
+      await half(); await wait(600);
+      const now = await bar(); must(!now.open && !now.glass, "the bar is glass where transparency is turned off");
+      clean(said);
+      return ["no light, no glass"];
+    }
+    await until(lit, "the light"); const first = await page.evaluate(() => document.documentElement.dataset.live ?? "a picture");
+    must((await glass()).every((each) => each.every(Boolean)), "the window is no glass as the light is there");
+    await live(page); await until(() => page.$("#start[data-told]"), "the first act shown"); await wait(400); await still(page);
+    must((await glass()).every((each) => each.every(Boolean)), "the live window is no glass");
+    must(/blur/.test(await page.$eval(".agent", (each) => getComputedStyle(each).backdropFilter)), "the Agent's window is no glass");
+    const { window: here } = await boxes(page);
+    const [ground, shoulder, side, top, paper] = await grays(page, [[here.x / 4, 80], [here.x - 8, here.y + 60], [here.right + 8, here.y + 180], [here.x + here.width * .62, here.y + 20], [here.x + here.width * .62, here.y + 52]]);
+    must(shoulder - ground > 6 && shoulder - ground < 18 && side - ground > 4 && side - ground < 18, `the light behind the window is ${(shoulder - ground).toFixed(1)} levels over the ground at the left, ${(side - ground).toFixed(1)} at the right`);
+    must(Math.abs(top - paper) <= 3, `the top bar's gray is ${top.toFixed(1)}, the page's under it ${paper.toFixed(1)}`);
+    const seen = [`with ${first === "yes" ? "the live window" : first}`, `${shoulder.toFixed(1)} and ${side.toFixed(1)} on ${ground.toFixed(1)}`, `the top bar ${top.toFixed(1)}, the page ${paper.toFixed(1)}`];
+    // Another size, twice in a row: the one that stands at the end counts.
+    const [width, height] = size.split("x").map(Number);
+    for (const [wide, high] of [[width - 90, height], [width - 180, height - 40]]) { await resize(page, wide, high); await wait(60); }
+    must(!(await lit()), "the light stands where the window has been");
+    await until(lit, "the light for another size"); await wait(300);
+    must((await glass()).every((each) => each.every(Boolean)), "the window is no glass after its size has changed");
+    const { most, now, made } = await page.evaluate(() => ({ most: window.lights.most, now: window.lights.now, made: window.lights.made }));
+    must(now === 1 && most === 1 && made <= 3, `${made} pictures of the light were made, ${most} at once, ${now} are kept`);
+    // A narrow window has none, and has it back once it is wide again.
+    await resize(page, 800, height); await wait(400); must(!(await page.$eval(".light", (each) => each.getClientRects().length)), "a light where nothing is pinned");
+    await resize(page, width, height); await until(lit, "the light, back"); must((await page.evaluate(() => window.lights.now)) === 1, "a picture of the light is not freed");
+    // Up under the bar, and gone.
+    must(!(await bar()).glass, "the bar is glass before anything is behind it");
+    await half(); await wait(500); { const now = await bar(); must(now.open && now.glass, "the bar is no glass while the window goes up behind it"); } await snap(page, `${size}.${language}.half`);
+    await go(page, "download"); await wait(1200); { const now = await bar(); must(!now.open && !now.glass, "the bar is not closed once the window has gone"); }
+    clean(said);
+    return seen;
+  }]),
+
   silent: ["zh", "en"].map((language) => [`1440x900.${language}`, { size: "1440x900", language }, async ({ page, url }) => {
     const words = LANGUAGES[language];
     await page.setJavaScriptEnabled(false);
@@ -333,12 +395,14 @@ const WAYS = {
 
   phone: ["zh", "en"].map((language) => [`390x844.${language}`, { size: "390x844", language, mobile: true }, async ({ page, url, said }) => {
     await page.setUserAgent("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36", { platform: "Android", platformVersion: "15", architecture: "", model: "K", mobile: true });
+    await countLights(page);
     await page.goto(address(url, language), { waitUntil: "load" }); await wait(600);
     must(!(await page.$(".own .build")), "a build of the desktop app is offered as the phone's own");
     const now = await page.evaluate(() => ({ pinned: document.documentElement.hasAttribute("data-pinned"), over: document.documentElement.scrollWidth - document.documentElement.clientWidth, small: [...document.querySelectorAll("a, button, summary")].filter((each) => { const { width, height } = each.getBoundingClientRect(); return width && height && Math.max(height, parseFloat(getComputedStyle(each, "::before").height) || 0) < 40; }).map((each) => each.textContent.trim()) }));
     must(!now.pinned && now.over <= 0, `pinned: ${now.pinned}, ${now.over} px too wide`);
     must(!now.small.length, `too small for a finger: ${now.small.join(", ")}`);
     await snap(page, `phone.${language}`);
+    must(await page.evaluate(() => window.lights.made === 0 && ![...document.querySelectorAll(".light, .bar")].some((each) => each.matches(".light") ? each.getClientRects().length : getComputedStyle(each, "::before").content !== "none")), "something of the light is made on a phone");
     const button = await until(() => page.$(".tap"), "the window waiting for a tap");
     await button.tap();
     await live(page);

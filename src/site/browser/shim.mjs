@@ -3,7 +3,7 @@
 // come by a port from the site's page, never through the worker, which a browser would end in the middle of one. What a page keeps in
 // the browser (localStorage, channels, locks) is this one Gallery's, held by the site's page (./gallery.mjs), never the browser's: nothing of
 // a visitor's is left behind, and two tabs of the site are two Gallerys.
-/* global BASE, HIDDEN, HIDDEN_SETTINGS, NARROW */
+/* global BASE, CHARTS, HIDDEN, HIDDEN_SETTINGS, NARROW */
 import { keepCaret } from "./caret.mjs";
 import { PROTOCOL, VERSION } from "../../shared/session.mjs";
 import { softly } from "./change.mjs";
@@ -12,7 +12,6 @@ import { keepWithin } from "./within.mjs";
 
 (() => {
   const HERE = `${BASE}live/__SID__`;
-  const ROOT = "__ROOT__";
   const own = location.pathname.startsWith(`${HERE}/`) ? location.pathname.slice(HERE.length) : null;
   if (own !== null) history.replaceState(history.state, "", own + location.search + location.hash);
   const site = (() => { for (let at = window; ; at = at.parent) { try { const live = at.galleryLive?.get("__SID__"); if (live) return live; } catch { return null; } if (at === at.parent) return null; } })();
@@ -22,9 +21,9 @@ import { keepWithin } from "./within.mjs";
   const real = (address) => {
     let url;
     try { url = new URL(address, location.href); } catch { return address; }
-    // The charts' own frame, which Gallery serves at a port of its own (src/server/chart-sandbox.mjs): a file of the site. The frame keeps its
-    // sandbox (scripts alone, an origin of its own), which is why no service worker answers for it.
-    if (/^http:\/\/127\.0\.0\.1:\d+$/.test(url.origin) && /^\/f\/[0-9a-f]{16}\/frame\.html$/.test(url.pathname)) return `${ROOT}app/chart-frame.html`;
+    // The charts' own frame, which Gallery serves at a port of its own (src/server/chart-sandbox.mjs): a file of the site, at an address
+    // no build has to itself (../build.mjs). The frame keeps its sandbox (scripts alone, an origin of its own), which is why no service worker answers for it.
+    if (/^http:\/\/127\.0\.0\.1:\d+$/.test(url.origin) && /^\/f\/[0-9a-f]{16}\/frame\.html$/.test(url.pathname)) return CHARTS;
     if (/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(url.origin)) return `${HERE}${url.pathname}${url.search}${url.hash}`;
     if (!/^http/.test(url.protocol) || !ofGallery(url)) return address;
     return `${HERE}${url.pathname}${url.search}${url.hash}`;

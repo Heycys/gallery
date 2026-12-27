@@ -1,4 +1,5 @@
-/* The site's page: one dark ground, the real window on it, words over it. Depth is steps of tone and lines one point thin, nothing else: no light, no gradient, no card.
+/* The site's page: one dark ground, the real window on it, words over it. Depth is steps of tone and lines one point thin. There is one light, weak and still, on the ground behind the window
+   (./browser/light.mjs), and what stands before it is frosted glass: the window's sidebar and top bar, the Agent's window, the bar as the window goes up behind it. No card, no other gradient.
    The gaps are from letter to letter (text-box), and what is a line or an edge lies on whole points of the screen (./browser/head.js; steps of 4px are whole at 125, 150 and 175 %). */
 :root {
   color-scheme: dark;
@@ -99,8 +100,7 @@ h1, h2 { font: 540 var(--size-act)/1.1 var(--face); letter-spacing: var(--track-
 .early { position: absolute; z-index: 4; margin: 0; padding: 5px 11px; border-radius: 8px; background: var(--near); box-shadow: 0 0 0 var(--hair) rgb(var(--lit) / .16), 0 8px 24px -6px rgb(0 0 0 / .55); color: var(--ink); font: 400 13px/20px var(--face); white-space: nowrap; translate: -50% 0; pointer-events: none; } .early:empty { visibility: hidden; }
 .tap[disabled] { cursor: default; color: var(--ink-3); }
 .tap { position: absolute; z-index: 3; inset: 0; border-radius: inherit; overflow: clip; display: grid; align-items: end; justify-items: center; padding: 16px; color: var(--ink); font: 450 14px/20px var(--face); text-align: center; } .tap::before { content: ""; position: absolute; inset: auto 0 0; height: 52px; background: var(--near); } .tap { isolation: isolate; } .tap::before { z-index: -1; }
-:is(.window, .still) { position: relative; border-radius: var(--round); }
-:is(.window, .still)::after { content: ""; position: absolute; z-index: 2; inset: calc(-1 * var(--hair)); border: var(--hair) solid rgb(var(--lit) / .16); border-radius: calc(var(--round) + var(--hair)); pointer-events: none; }
+:is(.window, .still) { position: relative; border-radius: var(--round); outline: var(--hair) solid rgb(var(--lit) / .16); } /* (an outline, not a sheet over it: over the live frame that would be a picture of its own, soft once the page has been scrolled at 125 %) */
 
 [data-pinned] {
   --hold: 34svh; --act: 88svh;                       /* what the first screen keeps before the first act; one act */
@@ -138,6 +138,27 @@ h1, h2 { font: 540 var(--size-act)/1.1 var(--face); letter-spacing: var(--track-
 .send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-inline-start: 8px; border-radius: 50%; background: var(--fill); color: var(--on-fill); transition: background-color .15s, color .15s; } .send .sign { stroke-width: 1.7; }
 .send:disabled { background: rgb(var(--lit) / .1); color: var(--ink-4); cursor: default; } .send:is(:active, [data-down]):not(:disabled) { background: color-mix(in oklab, var(--fill) 58%, var(--on-fill)); transition-duration: .06s; }
 @media (hover: hover) { .agent-close:hover:not(:active) { background: var(--over); color: var(--ink); transition-duration: 0s; } .agent-asks button:hover:not(:active) { background: rgb(var(--lit) / .12); color: var(--ink); transition-duration: 0s; } .send:hover:not(:active, [data-down], :disabled) { background: color-mix(in oklab, var(--fill) 86%, var(--on-fill)); transition-duration: 0s; } }
+
+/* ==========  the light, and the glass before it  ==========
+   <html data-glass> stands from the first picture on (./browser/head.js), but not for whoever has turned transparency off in his system, nor in colours of his own. The picture of the light, and
+   the glass of the window's own sidebar and top bar, are ./browser/light.mjs's. Of a glass only blur(): with any function of colour beside it (saturate, brightness, contrast) Chrome draws every
+   letter of the page, the live window's too, without the sub-pixels of the screen. So the colour is the tint's alone. */
+.light { position: absolute; z-index: 0; inset: 0; pointer-events: none; opacity: 0; transition: opacity .12s; } .light[data-lit] { opacity: 1; transition-duration: .9s; } :root:not([data-glass][data-pinned]) .light { display: none; }
+[data-glass][data-pinned] .stage > .agent { --ink: #fbf9f5; --ink-2: #d9d5ce; --ink-3: #b3aea6; --ink-4: #a49e95; color: var(--ink); box-shadow: 0 0 0 var(--hair) rgb(0 0 0 / .4), 0 24px 56px -10px rgb(0 0 0 / .6), 0 6px 16px rgb(0 0 0 / .24); }
+[data-glass][data-pinned] .light[data-come] ~ .agent { background: rgb(72 72 69 / .34); backdrop-filter: blur(10px); animation: glaze .9s steps(12); } @keyframes glaze { from { background: var(--near); } } /* (with the light, not before it: the first blur there is takes some 60 ms, and would hold up the first picture of the page by them) */
+[data-glass][data-pinned] .stage > .agent::after { content: ""; position: absolute; z-index: -1; inset: 12px; border-radius: 6px; background: rgb(37 36 34 / .5); box-shadow: 0 0 10px 6px rgb(37 36 34 / .5); pointer-events: none; } /* (thicker where words stand) */
+/* Its edge catches the light, most at the upper left: four corners and four lines (a mask, or a sheet with a hole, would cost the whole page its sub-pixels) */
+[data-glass][data-pinned] .stage > .agent::before { content: ""; position: absolute; z-index: 3; inset: 0; pointer-events: none; --at: calc(100% - var(--hair) - .35px); --to: calc(100% - var(--hair) + .35px); --one: rgb(255 246 236 / .2); --two: rgb(255 246 236 / .15); --far: rgb(255 246 236 / .1);
+  background: radial-gradient(12px at 100% 100%, transparent var(--at), var(--one) var(--to) 100%, transparent) 0 0 / 12px 12px, radial-gradient(12px at 0 100%, transparent var(--at), var(--far) var(--to) 100%, transparent) 100% 0 / 12px 12px,
+    radial-gradient(12px at 100% 0, transparent var(--at), var(--far) var(--to) 100%, transparent) 0 100% / 12px 12px, radial-gradient(12px at 0 0, transparent var(--at), var(--two) var(--to) 100%, transparent) 100% 100% / 12px 12px,
+    linear-gradient(90deg, var(--one), var(--two) 46%, var(--far)) 12px 0 / calc(100% - 24px) var(--hair), linear-gradient(var(--one), var(--two) 46%, var(--far)) 0 12px / var(--hair) calc(100% - 24px),
+    linear-gradient(90deg, var(--far), var(--two)) 12px 100% / calc(100% - 24px) var(--hair), linear-gradient(var(--far), var(--two)) 100% 12px / var(--hair) calc(100% - 24px); background-repeat: no-repeat; }
+/* The bar is glass only while something of the window is behind it, and then closes over what is left of that */
+[data-glass] .bar { transition: background-color .18s, color .2s; }
+[data-glass][data-under] .bar::before { content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; background: linear-gradient(rgb(13 11 10 / .9) 40%, rgb(13 11 10 / .5)); backdrop-filter: blur(10px); transition: visibility 0s; } /* (at 4px a headline behind it can still be read, at 6 its strokes, at 24 it is a fog) */
+[data-glass][data-gone] .bar::before { visibility: hidden; transition-delay: .2s; } /* (gone once the bar is closed: a layer less) */
+[data-glass][data-under]:not([data-gone]) .bar { background: rgb(13 11 10 / 0); color: var(--ink-2); } [data-glass][data-under]:not([data-gone]) .bar-name { color: #fffdf8; }
+[data-glass][data-under]:not([data-gone]) .bar::after { background: linear-gradient(90deg, rgb(var(--lit) / .09), rgb(var(--lit) / .17) 24%, rgb(var(--lit) / .08) 70%); }
 
 /* The four screens, a dot for each at the screen's left edge, half way down. They go up with the window */
 [data-pinned] .dots { display: grid; position: absolute; z-index: 4; left: 8px; top: 50svh; translate: 0 -50%; }

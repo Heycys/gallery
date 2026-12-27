@@ -104,7 +104,7 @@ function dressed(head, body, page) {
   if (!body || !page || !type.startsWith("text/html")) return { head: { ...head, headers }, body };
   const html = text.decode(body);
   const nonce = NONCE.exec(headers.find(([name]) => name === "content-security-policy")?.[1] ?? "")?.[1];
-  const tag = `<script${nonce ? ` nonce="${nonce}"` : ""} data-site>${SHIM.replaceAll("__SID__", site.sid).replace("__ROOT__", site.root)}</script>`;
+  const tag = `<script${nonce ? ` nonce="${nonce}"` : ""} data-site>${SHIM.replaceAll("__SID__", site.sid)}</script>`;
   const at = /<head[^>]*>/i.exec(html);
   return { head: { ...head, headers }, body: bytes.encode(at ? html.slice(0, at.index + at[0].length) + tag + html.slice(at.index + at[0].length) : tag + html) };
 }

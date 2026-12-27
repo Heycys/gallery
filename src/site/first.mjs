@@ -215,9 +215,6 @@ export function still({ root, held, looks, file, tables, theme = "", more = "" }
   })();
 }
 
-// The charts' frame's page: it has an origin, and so a cache, of its own.
-const OF_FRAME = /\/chart-frame\.html$/;
-
 /** The two pictures of the button for the theme, the window's live one asked: { dark, light }. */
 export async function looksOf(page) {
   const looks = {};
@@ -242,7 +239,7 @@ export async function firstFrames({ out, base, languages, sizes = Object.keys(SI
       await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
       await page.goto(`${url}?lang=${language}&size=${width}x${height}&start=load`);
       await page.evaluate(() => gallery.ready);
-      if (size === "wide") early[language] = [...new Set(asked.filter(({ status }) => status === 200).map((each) => each.name).filter((file) => file.startsWith(`${base}g/new/app/`) && !OF_FRAME.test(file)).map((file) => file.slice(`${base}g/new/`.length)))].sort().sort((a, b) => b.startsWith("app/web/") - a.startsWith("app/web/")); // (in one order in every build)
+      if (size === "wide") early[language] = [...new Set(asked.filter(({ status }) => status === 200).map((each) => each.name).filter((file) => file.startsWith(`${base}g/new/app/`)).map((file) => file.slice(`${base}g/new/`.length)))].sort().sort((a, b) => b.startsWith("app/web/") - a.startsWith("app/web/")); // (in one order in every build)
       await wait(1200);
       const looks = await looksOf(page);
       const make = async ({ widths, more = "" }) => {
@@ -258,7 +255,7 @@ export async function firstFrames({ out, base, languages, sizes = Object.keys(SI
       // What the acts (./browser/acts.mjs) ask for besides: each file of theirs shown once.
       if (size === "wide") {
         for (const name of await page.evaluate(() => gallery.acts.names)) for (const file of await page.evaluate((name) => gallery.acts.files(name), name)) { await page.evaluate((file) => gallery.open(file), file); await wait(900); }
-        ahead[language] = [...new Set(asked.slice(before).filter(({ status }) => status === 200).map((each) => each.name).filter((file) => file.startsWith(`${base}g/new/`) && !OF_FRAME.test(file)).map((file) => file.slice(`${base}g/new/`.length)))].filter((file) => !early[language].includes(file));
+        ahead[language] = [...new Set(asked.slice(before).filter(({ status }) => status === 200).map((each) => each.name).filter((file) => file.startsWith(`${base}g/new/`)).map((file) => file.slice(`${base}g/new/`.length)))].filter((file) => !early[language].includes(file));
       }
       const wrong = said.filter((line) => !/favicon|first\.|Content Security Policy|status of 404/.test(line));
       if (wrong.length) throw new Error(`the window complained as its first frame was made (${language}, ${size}):\n  ${wrong.join("\n  ")}`);

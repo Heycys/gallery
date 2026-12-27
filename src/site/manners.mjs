@@ -3,6 +3,7 @@
 //   node src/site/manners.mjs <folder> [--only wheel,keys,…] [--pictures <folder>]
 //
 // (What Gallery itself does in it, and its acts: ./probe.mjs. The site has to be a whole build: a plain one has no first frame.)
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { doc, drive, FRAME, live, spot, until, wait } from "./drive.mjs";
@@ -284,6 +285,43 @@ const WAYS = {
     await until(() => page.evaluate(async () => Date.now() - Number(await (await (await caches.open("gallery-undated")).match("/gallery/used"))?.text()) < 60000), "a build without a date seen today");
     const [left, own] = [await names(), await page.evaluate(() => /\/g\/([^/]+)/.exec(performance.getEntriesByType("resource").find(({ name }) => /\/g\/[^/]+\/gallery\.js/.test(name)).name)[1])];
     for (const name of ["gallery-late", "gallery-undated", "another-site", `gallery-${own}`]) must(left.includes(name), `"${name}" is gone; there are ${left.join(", ")}`);
+  },
+  /** A tab that was open before the site was published anew, looked at after it, with nothing left of what the browser fetched a while ago: what the acts open still opens in it, whole and with
+   * its charts, and the new service worker does not take over in the middle of that, nor when the page is loaded again; it has its turn once no page of the site is open. */
+  async older({ page, url, anew }) {
+    const frames = fs.readdirSync(folder, { recursive: true }).filter((name) => path.basename(name) === "chart-frame.html").map((name) => name.split(path.sep));
+    const [[kind, name]] = frames;
+    must(frames.length === 1 && kind === "c" && name === createHash("sha256").update(fs.readFileSync(path.join(folder, ...frames[0]))).digest("hex").slice(0, 12), `the charts' frame is not at its content's address: ${frames.map((each) => each.join("/")).join(", ")}`);
+    await page.goto(url); await page.evaluate(() => gallery.ready);
+    const own = await page.evaluate(() => /\/g\/([^/]+)/.exec(performance.getEntriesByType("resource").find(({ name }) => /\/g\/[^/]+\/gallery\.js/.test(name)).name)[1]);
+    await until(() => page.evaluate(async (own) => Boolean(await (await caches.open(`gallery-${own}`)).match("/gallery/used")), own), "the files of the acts kept", 30000);
+    await wait(4000); // (the browser looks for a newer worker by itself a second after the last page of the window's, and until then an update asked for waits with it)
+    anew();
+    const cdp = await page.createCDPSession();
+    await cdp.send("Network.enable"); await cdp.send("Network.clearBrowserCache");
+    await page.evaluate(() => { void navigator.serviceWorker.getRegistration().then((registration) => registration.update()); });
+    const files = await page.evaluate(() => gallery.acts.names.flatMap((name) => gallery.acts.files(name)).filter((file) => /\.(html|md)$/.test(file)));
+    let charts = 0;
+    for (const file of files) {
+      await page.evaluate((file) => gallery.open(file), file);
+      charts += await until(() => page.evaluate((file, frame) => {
+        const doc = gallery.shown?.file === file && document.querySelector(".gallery-live").contentDocument.querySelector(frame)?.contentDocument;
+        const all = doc ? [...doc.querySelectorAll("main [data-doc-chart]")] : [];
+        return doc && doc.querySelector("main [data-ge-block][contenteditable='true']") && all.every((each) => each.querySelector("svg, iframe")) && 1 + all.length;
+      }, file, FRAME), `"${file}" whole, with its charts, in a tab older than the site`) - 1;
+    }
+    must(charts > 0, "no file with a chart was opened");
+    for (const name of await page.evaluate(() => gallery.acts.names)) must((await enter(page, name, { play: false })) === "ended", `"${name}" does not end in a tab older than the site`);
+    const worker = () => page.evaluate(async () => { const { waiting, active } = await navigator.serviceWorker.getRegistration(); return { waiting: Boolean(waiting), at: active?.state, mine: navigator.serviceWorker.controller === active }; });
+    await until(async () => (await worker()).waiting, "the new service worker waiting, not taking over under a live window", 8000);
+    // (Each time with nothing asked for any more: a worker that is owed an answer by a page that has gone keeps its place for minutes.)
+    await wait(3000); await page.reload(); await page.evaluate(() => gallery.ready);
+    must((await worker()).waiting, "the new service worker took over as the page was loaded again");
+    await wait(3000); await page.goto("about:blank"); await wait(2000);
+    await page.goto(url); await page.evaluate(() => gallery.ready);
+    const { waiting, at, mine } = await worker();
+    must(!waiting && at === "activated" && mine, `with no page of the site open before, the new service worker is not there: waiting ${waiting}, the active one ${at}, the page's own ${mine}`);
+    return `${files.length} files, ${charts} charts`;
   },
   // On a phone the page scrolls until the window is tapped; the tap starts it. Every act comes to its end there too, on a processor four times as slow as this one.
   async phone({ page, url }) {

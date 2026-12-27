@@ -115,5 +115,27 @@ try {
 
 // ---------- the look ----------
 const sheet = read("page.css").replace(/\/\*[\s\S]*?\*\//g, "");
-assert.ok(!/radial-gradient|conic-gradient|blur\(|filter:|prefers-color-scheme/.test(sheet), "one dark ground, no light on it and no glow: depth is tone and lines");
+const glass = sheet.split("\n").filter((line) => line.startsWith("[data-glass]") || /^ {2,}.*(radial|linear)-gradient\(.*;? ?\}?$/.test(line));
+assert.ok(glass.length >= 6 && glass.some((line) => /backdrop-filter: blur\(/.test(line)));
+assert.ok(!/radial-gradient|conic-gradient|blur\(|filter:|prefers-color-scheme/.test(sheet.split("\n").filter((line) => !glass.includes(line)).join("\n")), "one dark ground, and nothing on it but the one light: what is glass is so under [data-glass] alone");
+assert.ok(![...sheet.matchAll(/backdrop-filter: ([^;}]*)/g)].some(([, much]) => !/^blur\(\d+px\)$/.test(much)), "a glass only blurs: with any function of colour beside it Chrome draws every letter of the page without the sub-pixels of the screen");
+
+// ---------- the light ----------
+const source = read("browser", "light.mjs");
+const paint = new Function(`return ${/export (function paint\([\s\S]*?\n\})\n/.exec(source)[1]};`)(); // (its text alone, as the thread has it)
+for (const dots of [1, 1.25, 1.5]) {
+  const stage = { wide: 1498, high: 830, dots, frame: { x: 192, y: 228, w: 1116, h: 602 }, agent: { x: 1120, y: 464, w: 336, h: 234 } };
+  const { bytes, x, y, w, h } = paint(stage);
+  const head = new DataView(bytes.buffer);
+  const [wide, high, start] = [18, 22, 10].map((at) => head.getUint32(at, true));
+  assert.ok(String.fromCharCode(bytes[0], bytes[1]) === "BM" && head.getUint16(28, true) === 8 && head.getUint32(2, true) === bytes.length && bytes.length === start + ((wide + 3) & ~3) * high, "a picture of one byte a point");
+  assert.deepEqual([w, h], [wide / dots, high / dots], "a point of it is a point of the screen");
+  assert.ok(x >= 0 && y >= 0 && x + w <= stage.wide + 1 && y + h <= stage.high + 1, "it lies in the stage");
+  /** The mean of the points round a place of the stage, over the ground: [red, green, blue]. */
+  const at = (left, top) => { const sum = [0, 0, 0]; for (let j = -6; j < 6; j++) for (let i = -6; i < 6; i++) { const level = bytes[start + (high - 1 - Math.round((top - y) * dots) - j) * ((wide + 3) & ~3) + Math.round((left - x) * dots) + i]; for (let k = 0; k < 3; k++) sum[k] += bytes[54 + 4 * level + 2 - k] / 144; } return sum.map((each, k) => each - [13, 11, 10][k]); };
+  const [shoulder, side, far, bar, middle] = [at(180, 290), at(1320, 440), at(12, 700), at(700, 56), at(750, 218)];
+  assert.ok(shoulder[1] > 9 && shoulder[1] < 17 && side[1] > 7 && side[1] < 16, `a weak light behind the window: ${shoulder[1]}, ${side[1]}`);
+  assert.ok(middle[1] < 6 && far[1] < 1 && bar[1] < 0.1, `little of it under the words, nothing at the screen's edge and at the bar: ${middle[1]}, ${far[1]}, ${bar[1]}`);
+  assert.ok([shoulder, side].every(([red, green, blue]) => Math.abs(red - green) < 1 && Math.abs(blue - green) < 1), "it has no colour of its own");
+}
 console.log("site-page: ok");

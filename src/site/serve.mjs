@@ -40,8 +40,9 @@ export function answers(folder, base = "/gallery/") {
   };
 }
 
-export function serveSite(folder, { port = 5200, base = "/gallery/", log = null, line = null } = {}) {
+export function serveSite(folder, { port = 5200, base = "/gallery/", log = null, line = null, instead = null } = {}) {
   const answer = answers(folder, base);
+  // `instead(pathname)`: another answer ({ status, headers, body }) than the folder's, or null, for a check.
   // `line`: { mbit, latency }, one slow line all the answers share (ms before the first byte of each), for a measure.
   let free = 0;
   const sent = async (response, body) => {
@@ -58,7 +59,7 @@ export function serveSite(folder, { port = 5200, base = "/gallery/", log = null,
   };
   const server = http.createServer((request, response) => {
     const { pathname } = new URL(request.url, "http://localhost");
-    const { status, headers, body } = answer(pathname, request.headers);
+    const { status, headers, body } = instead?.(pathname) ?? answer(pathname, request.headers);
     log?.(status, pathname, body?.length ?? 0);
     response.writeHead(status, headers);
     if (line && body) sent(response, body);

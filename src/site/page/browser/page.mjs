@@ -1,5 +1,6 @@
 // The page's script. Without it the page is whole, only quieter: words, pictures, links (../html.mjs).
 import { createAgent } from "./agent.mjs";
+import { createLight } from "./light.mjs";
 import { createScene } from "./scene.mjs";
 import { createEarly, createStills, createWindow } from "./window.mjs";
 
@@ -7,9 +8,10 @@ await window.galleryShown; // (./head.js: until then nothing has a place)
 const root = document.documentElement;
 const data = JSON.parse(document.getElementById("data").textContent);
 
-// ---------- the scene, the Agent, the window ----------
+// ---------- the scene, the Agent, the window, its light ----------
 const agent = createAgent(data);
-const still = createStills(data.stills);
+const light = createLight();
+const still = createStills(data.stills, light);
 const dots = [...document.querySelectorAll(".dots a")];
 let inside = null; // the live window, once its engine is there
 let early = null; // the visitor's hand in it before it is live
@@ -52,7 +54,7 @@ const told = (name) => scene.says.find((each) => each.id === name)?.toggleAttrib
 const load = async () => {
   try {
     const { mount } = await import(data.engine);
-    inside = createWindow({ data, mount, still, early, scene, agent, told, failed });
+    inside = createWindow({ data, mount, still, light, early, scene, agent, told, failed });
     if (scene.now || agent.whole) inside.to(scene.says[scene.now].id, { still: true, way: 1 });
     const box = document.querySelector(scene.pinned ? ".window > .box" : ".still > .box");
     const look = () => tap(box, box.dataset.state);

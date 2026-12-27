@@ -4,7 +4,7 @@
 //                               404.html for an address that is none
 //   manual/, zh/manual/         the user's manual in both (./manual.mjs)
 //   p/<id>/                     its script, the other letters and pictures, <id> being their content's hash
-//   and the window's build as it is (g/<id>/, sw.js, site.json)
+//   and the window's build as it is (g/<id>/, c/<hash>/, sw.js, site.json)
 // `--letters`: only prints the letters the words use (for ./fonts/make.py). `--samples <folder>`: the window's samples, if not ../samples.
 import { createHash } from "node:crypto";
 import fs from "node:fs";

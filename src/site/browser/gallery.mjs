@@ -1,7 +1,7 @@
 // The real Gallery in an element of a static page. The whole of what a page asks of it:
 //
 //   import { mount } from ".../gallery.js"
-//   const gallery = mount(box, { language: "en" | "zh", theme: null | "light" | "dark", start: "auto" | "load" | "tap", scale: 1, below: 0, say })
+//   const gallery = mount(box, { language: "en" | "zh", theme: null | "light" | "dark", start: "auto" | "load" | "tap", scale: 1, below: 0, wear, say })
 //
 // `box` is an element with a size; the page may have the first frame in it already, so that it is there before any script
 // (<iframe class="gallery-first" src=".../first.en.wide.html">; several, one of them shown by the page's own media queries), else it is put
@@ -38,6 +38,7 @@
 //                            pressed or typed in the window, `file` shown); "failed" { why, words }; "typed" (the first letter)
 //   gallery.close()          takes it away
 //
+// `wear(document)`: what the page around the window does to the workbench's own page (not a document's), told of each as it begins, before anything of it is drawn.
 // `say(words)`: where the one line goes that a visitor is told when the window cannot be live (null: nothing to say); a line over the
 // window's foot by default. gallery.tested: whether editing in this browser is one Gallery is tested in (Chrome, Edge, Safari on a Mac).
 /* global BASE, SAMPLE, SAMPLE_FILES, KEYS, EARLY, AHEAD, FIRST, UNPACK */
@@ -171,7 +172,7 @@ function begin({ sid, language, tell, carried: worker, ...ours }) {
   return { up, hand, carried, end() { navigator.serviceWorker.removeEventListener("message", asked); server.terminate(); port.close(); lives.delete(sid); } };
 }
 
-export function mount(box, { sample = SAMPLE, language: spoken = "en", theme: look = null, start = "auto", say = null, scale = 1, below = 0 } = {}) {
+export function mount(box, { sample = SAMPLE, language: spoken = "en", theme: look = null, start = "auto", wear = () => {}, say = null, scale = 1, below = 0 } = {}) {
   if (sample !== SAMPLE) throw new Error(`no sample "${sample}" on this site: "${SAMPLE}"`);
   let language = spoken in SAMPLES ? spoken : Object.keys(SAMPLES)[0];
   let theme = look;
@@ -301,7 +302,7 @@ export function mount(box, { sample = SAMPLE, language: spoken = "en", theme: lo
       emit(event, { ...(file ? { file: nameOf(file) } : {}), ...said });
       if (gone) shown.gone(nameOf(file));
     };
-    const enter = (view) => { hold.enter(view); shown.enter(view, view.parent === window); };
+    const enter = (view) => { const work = view.parent === window; hold.enter(view); shown.enter(view, work); if (work) wear(view.document); };
     const work = (hands) => { mine.hands = hands; }; // (what the workbench's own page does for the site's: ./shim.mjs)
     try { mine.own = begin({ sid: mine.sid, language, carried, store: mine.keep.store, tell, go, enter, work, staged: () => mine.hands.staged(), below: cut, quiet: () => hold.quiet, playing: () => gallery.acts.hand, mouse: (view, event) => gallery.acts.mouse(view, event), gate: () => gallery.acts.gate }); } catch (error) { throw Object.assign(error, { why: "blocked" }); }
     const blocked = mine.own.carried.then(() => mark("carried"), (error) => { throw Object.assign(error, { why: "blocked" }); });

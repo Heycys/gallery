@@ -19,7 +19,7 @@ export function createScene({ changed, left }) {
   const says = [...scene.querySelectorAll(".say")];
   const last = says.length - 1;
   const pinned = () => root.hasAttribute("data-pinned");
-  let [act, hold, ends, top] = [1, 0, 1, 0];
+  let [act, hold, ends, gone, top] = [1, 0, 1, 1, 0]; // (gone: where the last of the window has passed behind the bar, and what shows through that)
   let now = 0;
   let quiet = true; // the page has just been opened: whatever act it stands in is simply there
   let away = false;
@@ -30,7 +30,7 @@ export function createScene({ changed, left }) {
   let spot = 0; // how far into the act, for when the window's size changes
 
   const px = (name) => { const probe = document.createElement("i"); probe.style.cssText = `position:absolute;visibility:hidden;height:var(${name})`; stage.append(probe); const { height } = probe.getBoundingClientRect(); probe.remove(); return height; };
-  const measure = () => { [act, hold] = [px("--act") || 1, px("--hold")]; ends = scene.offsetHeight - stage.offsetHeight; top = scene.getBoundingClientRect().top + scrollY; };
+  const measure = () => { [act, hold] = [px("--act") || 1, px("--hold")]; ends = scene.offsetHeight - stage.offsetHeight; gone = ends + stage.offsetHeight - px("--bar") - 24; top = scene.getBoundingClientRect().top + scrollY; };
   const border = (i) => (i <= 0 ? 0 : hold + (i - 1) * act); // where act i begins
   const y = () => scrollY - top;
   // px a ms over the movements of the last 200 ms; 0 after 90 ms of quiet; null on the first movement after a rest, when a throw still looks like one notch.
@@ -65,6 +65,7 @@ export function createScene({ changed, left }) {
     if (!pinned()) return;
     const at = y();
     if (away !== (away = at > ends + 1)) { root.toggleAttribute("data-under", away); left(away); }
+    root.toggleAttribute("data-gone", at > gone);
     clearTimeout(again);
     if (leading) return;
     let next = now;
@@ -123,7 +124,7 @@ export function createScene({ changed, left }) {
   document.querySelector(".end").addEventListener("focusin", () => { if (pinned() && !away && !leading) requestAnimationFrame(() => to(document.getElementById("download"))); });
 
   // The same act at the same place after the window's size has changed; past the scene the browser keeps the place itself.
-  const settle = () => { if (!pinned()) { root.removeAttribute("data-under"); return; } const past = y() > ends; measure(); if (!past && now > 0) leap(top + border(now) + spot * act); look(); };
+  const settle = () => { if (!pinned()) { for (const name of ["data-under", "data-gone"]) root.removeAttribute(name); return; } const past = y() > ends; measure(); if (!past && now > 0) leap(top + border(now) + spot * act); look(); };
   addEventListener("scroll", () => {
     if (quiet && goal !== null && Math.abs(scrollY - goal) > 2) { if (turns-- > 0) return leap(goal); wake(); } // (the browser's own way to the address, not the visitor's)
     if (rise && y() <= ends + 1) arrived();

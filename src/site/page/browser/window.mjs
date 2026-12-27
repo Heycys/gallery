@@ -16,21 +16,28 @@ const actOf = (screen) => (screen === "start" ? "agent" : screen);
 const frame = document.querySelector(".window");
 const cut = () => Math.max(0, frame.offsetTop + frame.offsetHeight - innerHeight); // px of its lower end that the screen's edge takes
 
-/** The still of a screen's act over that of the first picture (./head.js), from the page's own script on: `show(screen)`; null: none of them. */
-export function createStills(stills) {
+/** The still of a screen's act over that of the first picture (./head.js), from the page's own script on: `show(screen)`; null: none of them. Each is glass (`light`, ./light.mjs) before
+ * it is seen. */
+export function createStills(stills, light) {
   const made = new Map();
+  const there = new Set(); // those that have come
+  let wanted = null;
+  const show = () => { for (const [each, still] of made) still.style.visibility = each === wanted && there.has(each) ? "visible" : "hidden"; };
   const box = frame.querySelector(".box");
   const below = () => Math.round(cut() / drawn(box)); // (what stands at the window's foot stands above the screen's edge in them too: ../../moments.mjs)
   addEventListener("resize", () => { for (const [, still] of made) still.contentWindow?.postMessage({ below: below() }, location.origin); });
   return (screen) => {
     if (!document.documentElement.hasAttribute("data-pinned")) return;
+    wanted = screen;
     const src = screen && stills[actOf(screen)]?.wide;
     if (src && !made.has(screen)) {
       const title = document.querySelector(`#${screen} .still .box`).getAttribute("aria-label");
-      made.set(screen, Object.assign(document.createElement("iframe"), { className: "gallery-first act", src: `${src}&below=${below()}`, title, tabIndex: -1, inert: true }));
-      box.append(made.get(screen));
+      const still = Object.assign(document.createElement("iframe"), { className: "gallery-first act", src: `${src}&below=${below()}`, title, tabIndex: -1, inert: true });
+      still.addEventListener("load", () => { there.add(screen); light.wear(still.contentDocument); show(); });
+      made.set(screen, still);
+      box.append(still);
     }
-    for (const [each, still] of made) still.style.visibility = each === screen ? "visible" : "hidden";
+    show();
   };
 }
 
@@ -67,11 +74,11 @@ export function createEarly({ opening, failed }) {
   };
 }
 
-/** `mount`: the window's own (gallery.js); `still`: the stills; `early`: the visitor's hand until then (null: nothing is pinned); `told(screen)`: its act has been shown, the rest is the visitor's; `failed()`: it will never be live. */
-export function createWindow({ data, mount, still, early, scene, agent, told, failed }) {
+/** `mount`: the window's own (gallery.js); `still`: the stills; `light`: what makes it glass (./light.mjs); `early`: the visitor's hand until then (null: nothing is pinned); `told(screen)`: its act has been shown, the rest is the visitor's; `failed()`: it will never be live. */
+export function createWindow({ data, mount, still, light, early, scene, agent, told, failed }) {
   const pinned = scene.pinned; // (decided once: a window that is live stays where it is)
   const box = pinned ? frame.querySelector(".box") : scene.says[0].querySelector(".box");
-  const gallery = mount(box, { language: data.language, theme: "dark", start: pinned ? "auto" : "tap", scale: drawn(box), below: pinned ? cut() : 0, say: () => {} });
+  const gallery = mount(box, { language: data.language, theme: "dark", start: pinned ? "auto" : "tap", scale: drawn(box), below: pinned ? cut() : 0, wear: light.wear, say: () => {} });
 
   let live = false;
   let act = null; // the act the window is in; null: none yet, or one was broken off and another is to come
@@ -113,6 +120,7 @@ export function createWindow({ data, mount, still, early, scene, agent, told, fa
 
   gallery.ready.then(async () => {
     live = true;
+    light.wear(box.querySelector(".gallery-live")?.contentDocument); // (which may be coming in just now)
     document.documentElement.dataset.live = "yes";
     if (pinned && wanted() === "agent" && !agent.whole) {
       if (!early?.at) { agent.live(gallery); early?.end(); return begin(); }

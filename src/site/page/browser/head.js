@@ -26,6 +26,11 @@
   const { carrier, still: first } = document.currentScript.dataset;
   if (matchMedia("(min-width: 900px)").matches) navigator.serviceWorker?.register(carrier).catch(() => {});
   root.toggleAttribute("data-pinned", matchMedia("(min-width: 900px) and (min-height: 540px)").matches);
+  // The window is glass before a light (./light.mjs, ../page.css), unless its owner has turned transparency off in his system, or the browser has no such glass.
+  const plain = matchMedia("(prefers-reduced-transparency: reduce), (forced-colors: active)");
+  const glass = () => root.toggleAttribute("data-glass", !plain.matches && ["", "-webkit-"].some((each) => CSS.supports(`${each}backdrop-filter`, "blur(1px)")));
+  glass();
+  plain.addEventListener("change", glass);
   // And the still that stands in the window before the page's script has come: its text is on its way while the letters are, which take up nine tenths of the page. A frame would have
   // to be in the page to fetch it, a journey later. (No address: this build of the window has none.)
   const text = first && root.hasAttribute("data-pinned") ? fetch(first).then((answer) => (answer.ok ? answer.text() : Promise.reject(new Error(answer.status)))) : null;

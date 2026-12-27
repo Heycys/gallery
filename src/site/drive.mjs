@@ -47,10 +47,16 @@ export async function spot(element, at = [.5, .5]) {
   return [x, y];
 }
 
-/** `run({ page, browser, url, said, asked, open })` with a page not yet anywhere; `most`: seconds before all of it is ended. */
+/** `run({ page, browser, url, said, asked, open, anew })` with a page not yet anywhere; `most`: seconds before all of it is ended. `anew()`: from then on the site is one that was published after
+ * the pages now open: what lies under a build's own name (g/, p/) is not there any more, and its service worker is another. */
 export async function drive(folder, run, { port = Number(process.env.GALLERY_SITE_PORT) || 5200, base = "/gallery/", width = 1440, height = 1000, scale = 1, mobile = false, line = null, most = 120, args = [] } = {}) {
   const asked = [];
-  const server = await serveSite(folder, { port, base, line, log: (status, name, bytes) => asked.push({ status, name, bytes, at: performance.now() }) });
+  let later = null;
+  const anew = () => {
+    const worker = `${fs.readFileSync(path.join(folder, "sw.js"), "utf8")}//`;
+    later = (name) => (name === `${base}sw.js` ? { status: 200, headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "max-age=600" }, body: worker } : /^[gp]\//.test(name.slice(base.length)) ? { status: 404, headers: { "content-type": "text/html; charset=utf-8" }, body: "Not found" } : null);
+  };
+  const server = await serveSite(folder, { port, base, line, instead: (name) => later?.(name), log: (status, name, bytes) => asked.push({ status, name, bytes, at: performance.now() }) });
   const profile = fs.mkdtempSync(path.join(process.env.GALLERY_SITE_TEMP ?? os.tmpdir(), "gallery-site-chrome-"));
   const browser = await puppeteer.launch({ executablePath: findBrowser(), headless: true, userDataDir: profile, protocolTimeout: 60000, ignoreDefaultArgs: NOT_A_VISITORS, args: ["--no-first-run", "--no-default-browser-check", AS_A_VISITOR, ...args] });
   const said = [];
@@ -71,7 +77,7 @@ export async function drive(folder, run, { port = Number(process.env.GALLERY_SIT
   };
   const late = setTimeout(() => { console.error(`over its ${most} s`); void browser.close().catch(() => {}).then(() => process.exit(3)); }, most * 1000);
   try {
-    return await run({ page: await open(), browser, url: `http://localhost:${port}${base}`, said, asked, open });
+    return await run({ page: await open(), browser, url: `http://localhost:${port}${base}`, said, asked, open, anew });
   } finally {
     clearTimeout(late);
     await browser.close().catch(() => {});
