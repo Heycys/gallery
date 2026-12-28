@@ -311,7 +311,7 @@ try {
     for (const [argv, said] of [[["x", "--outline", "--map"], "give one"], [["x", "--format", "bogus"], "No format bogus"], [["x", "y"], "Name one document"], [["x", "--block", "a", "--section", "b"], "give one"]]) {
       assert.throws(() => readArguments(argv), (error) => error instanceof UsageError && error.message.includes(said));
     }
-    assert.deepEqual(readArguments(["x", "--json", "--map"]), { name: "x", format: "json", mode: "map", blockAsked: null, sectionAsked: null, linesAsked: null, sheetAsked: null, rowsAsked: null });
+    assert.deepEqual(readArguments(["x", "--json", "--map"]), { name: "x", format: "json", mode: "map", blockAsked: null, sectionAsked: null, linesAsked: null, sheetAsked: null, rowsAsked: null, looksAsked: false });
     assert.deepEqual(readArguments(["x", "--lines", "4-6"]).linesAsked, { line: 4, endLine: 6 }, "A9: --lines is a line or lines");
     for (const bad of [["x", "--lines", "0"], ["x", "--lines", "6-4"], ["x", "--lines", "a"], ["x", "--lines", "3", "--outline"]]) assert.throws(() => readArguments(bad), (error) => error instanceof UsageError, bad.join(" "));
 

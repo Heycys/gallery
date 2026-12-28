@@ -43,9 +43,9 @@ async function unsavedOf(file) {
   }
 }
 
-/** The command line read: { name, format, mode ("read", "outline", "map"), blockAsked, sectionAsked (--block's and --section's, or null), linesAsked, sheetAsked, rowsAsked (an Excel workbook's: --sheet's name, --rows' rows) }. A mistake throws a UsageError. */
+/** The command line read: { name, format, mode ("read", "outline", "map"), blockAsked, sectionAsked (--block's and --section's, or null), linesAsked, sheetAsked, rowsAsked, looksAsked (an Excel workbook's: --sheet's name, --rows' rows, --looks) }. A mistake throws a UsageError. */
 export function readArguments(argv) {
-  const { positional, options, values } = commandArguments({ options: ["--json", "--outline", "--map"], values: ["--format", "--block", "--section", "--lines", "--sheet", "--rows"], argv });
+  const { positional, options, values } = commandArguments({ options: ["--json", "--outline", "--map", "--looks"], values: ["--format", "--block", "--section", "--lines", "--sheet", "--rows"], argv });
   if (positional.length !== 1) throw new UsageError(positional.length ? `Name one document: gallery read <document> (${positional.length} named).` : "Name a document: gallery read <document>.");
   const asked = values.get("--format");
   if (asked !== undefined && !["full", "markdown", "text", "html", "json"].includes(asked)) throw new UsageError(`No format ${asked}: full (the default: every block), markdown, text, html or json.`);
@@ -64,7 +64,9 @@ export function readArguments(argv) {
   if (values.has("--rows") && !rowsRead) throw new UsageError(`--rows takes a row (40) or rows (40-45), counted from 1 as the sheet counts them: ${values.get("--rows")}`);
   if (rowsRead && rowsRead.endLine > 1_048_576) throw new UsageError(`--rows: a sheet has 1,048,576 rows at most: ${values.get("--rows")}`);
   if ((values.has("--sheet") || values.has("--rows")) && mode !== "read") throw new UsageError(`--sheet and --rows read a workbook's rows: not with --${mode}.`);
-  return { name: positional[0], format, mode, blockAsked: values.get("--block") ?? null, sectionAsked: values.get("--section") ?? null, linesAsked, sheetAsked: values.get("--sheet") ?? null, rowsAsked: rowsRead };
+  // --looks: how the workbook's cells look and how wide its columns are, in the words gallery cells takes (./sheet-looks.mjs).
+  if (options.has("--looks") && (mode !== "read" || !["full", "json"].includes(format))) throw new UsageError(`--looks says how a workbook's cells look, in the default view or as --format json: not with --${mode === "read" ? `format ${format}` : mode}.`);
+  return { name: positional[0], format, mode, blockAsked: values.get("--block") ?? null, sectionAsked: values.get("--section") ?? null, linesAsked, sheetAsked: values.get("--sheet") ?? null, rowsAsked: rowsRead, looksAsked: options.has("--looks") };
 }
 
 async function readWorkbook(named, asked) {
@@ -92,7 +94,7 @@ export async function run(argv) {
   }
   // An Excel workbook (X5: ./sheet-docs.mjs): its sheets as the page shows them, in the pool's worker; its file's versions are not kept (it has none).
   if (named.format === "xlsx") return readWorkbook(named, asked);
-  if (asked.sheetAsked || asked.rowsAsked) throw new UsageError("--sheet and --rows read an Excel workbook (.xlsx, .xlsm): a code file, a plain page, a CSV or a JSONL is read by --lines, a Markdown file or a Gallery document by --block and --section.");
+  if (asked.sheetAsked || asked.rowsAsked || asked.looksAsked) throw new UsageError("--sheet, --rows and --looks read an Excel workbook (.xlsx, .xlsm): a code file, a plain page, a CSV or a JSONL is read by --lines, a Markdown file or a Gallery document by --block and --section.");
   // The file kept by Gallery from now on, what it holds now among its versions (G10's mid 1: the version before the Agent's change,
   // which gallery revert takes back though no page of it was ever opened; ./markdown-edits.mjs keepFile). The file is not written.
   await (await import("./markdown-edits.mjs")).keepFile(named);
@@ -124,6 +126,7 @@ async function subpagesFor(asked) {
 const OLD_LAYOUT = Symbol("an old layout's document");
 async function readGalleryHtml(asked, doc) {
   const { galleryFileNamed } = await import("./gallery-file.mjs");
+  const { folderLine } = await import("./markdown-docs.mjs");
   const named = await galleryFileNamed(doc.file, { exists: true });
   if (named.refused) {
     console.error(`问题：${named.refused}`);
@@ -162,14 +165,14 @@ async function readGalleryHtml(asked, doc) {
   const metadata = { ...(title ? { title } : {}), ...(icon ? { icon } : {}), ...(head.description ? { description: head.description } : {}), ...(properties ? { properties } : {}) };
   const { folderSettings } = await import("../shared/folders.mjs");
   const subpages = named.folder ? await subpagesFor({ root: named.folder.root, page: named.folder.relative, format: "gallery-html", settings: folderSettings(named.folder.id) }) : null;
-  return readPlaced({ asked, slug, addressed: null, root: named.folder?.root ?? path.dirname(named.file), place, places, file: named.file, source: blankDraftNote(written), metadata, shown: named.file, label: named.folder?.relative ?? path.basename(named.file), subpages, paged: Boolean(named.folder) });
+  return readPlaced({ asked, slug, addressed: null, root: named.folder?.root ?? path.dirname(named.file), place, places, file: named.file, source: blankDraftNote(written), metadata, shown: named.file, label: named.folder?.relative ?? path.basename(named.file), subpages, paged: Boolean(named.folder), unkept: doc.docId ? null : folderLine(doc) });
 }
 
 // Document `slug` at `place` (its folder's resolver `places`), its text `source`, what it says of itself `metadata`, read as asked.
 // The lines that say how to read more name it by its path (`shown`), as every command takes it (fileArgument: from the folder
 // the command runs in, quoted with a space), its head by its path in its folder (`label`), never by its file id, which no command
 // takes (5a-H, 3rd: read --outline said gallery read <file id> --section <id>).
-async function readPlaced({ asked, slug, addressed, root, place, places, file, source, metadata, shown, label, subpages = null, paged = false }) {
+async function readPlaced({ asked, slug, addressed, root, place, places, file, source, metadata, shown, label, subpages = null, paged = false, unkept = null }) {
   const { subpagesJson, subpagesLine } = await import("./subpages-disk.mjs");
   const subLine = subpagesLine(subpages);
   const called = fileArgument({ file: shown });
@@ -211,7 +214,7 @@ async function readPlaced({ asked, slug, addressed, root, place, places, file, s
   }
   if (asked.format === "json") return printJson({ opened, model, reading, view, nodes, part, facts, unsaved, asked, subpages: paged ? subpagesJson(subpages) : null });
   // The default view, an outline or a map.
-  const head = headLines(facts, opened, model, part, unsaved);
+  const head = headLines(facts, opened, model, part, unsaved, unkept);
   const tail = subLine ? ["", subLine] : [];
   if (asked.mode === "outline") return void console.log([...head, "", ...outlineLines(nodes, model, reading, view, called), ...tail].join("\n"));
   if (asked.mode === "map") return void console.log([...head, "", ...mapLines(nodes, reading, view, called), ...tail].join("\n"));
@@ -259,9 +262,11 @@ function choosePart(asked, addressed, model, reading, view) {
   return { nodes: model.roots, whole: true, said: null };
 }
 
-function headLines(facts, opened, model, part, unsaved) {
+// (`unkept`: a document the sidebar does not list, nothing opened: no version of it kept, said as a Markdown file's: ./markdown-docs.mjs folderLine.)
+function headLines(facts, opened, model, part, unsaved, unkept) {
   const lines = [`${facts.emoji && /\p{Extended_Pictographic}/u.test(facts.emoji) ? `${facts.emoji} ` : ""}${facts.title}（${facts.label}）`];
   lines.push(`文件：${facts.path} · ${facts.lines} 行 · 上次编辑 ${when(facts.edited)}${facts.version ? ` · 版本 ${versionSaid(facts.version)}` : ""}`);
+  if (unkept) lines.push(unkept);
   if (facts.description) lines.push(`说明：${facts.description}`);
   lines.push(...propertyLines(facts.properties));
   if (!part.whole) {

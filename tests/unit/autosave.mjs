@@ -987,6 +987,23 @@ try {
     }
   }
 
+  // Typed while a write the reader asked for is on its way (showOwn), the page shown again right after it: in the crash buffer,
+  // which the next page sends. Until 0.5.5 the buffer was taken away as the page went, the words with it, nothing said.
+  {
+    const t = open();
+    const shown = await t.autosave.showOwn(async () => {
+      t.net.file = t.net.file.replace("丙段落，在第二章。", "丙段落（撤回后）。");
+      t.text("乙段落").textContent = "乙段落，撤回还没回来时打的字。";
+      t.change();
+      return hashOf(t.net.file);
+    });
+    t.autosave.close(); // a workbench's page stores nothing more once it goes
+    assert.ok(shown && browser.reloads === 1, "shown again after the reader's write");
+    assert.ok(!t.net.file.includes("打的字"), "not in the file yet");
+    const result = await recover({ map: t.map, storage: t.local, keys: [pendingKey("demo", "tab")] });
+    assert.ok(result.sent && t.net.file.includes("乙段落，撤回还没回来时打的字。") && t.net.file.includes("丙段落（撤回后）。"), `typed meanwhile: sent by the next page ${JSON.stringify(result)}`);
+  }
+
   // The live-reload channel announces the versions the page's commits wrote, a little later: those
   // are its own. Someone writing the file back to one of them later is someone else's write.
   {

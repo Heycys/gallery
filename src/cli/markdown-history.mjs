@@ -207,7 +207,7 @@ export async function markdownHistory(doc, { values, json }) {
     return;
   }
   if (!newest.length) {
-    console.log(`${doc.relative} 还没有存下的版本：Gallery 在页面上打开它、或被 gallery new、read、check、notes、open、set 指名以后才开始存。`);
+    console.log(`${doc.relative} 还没有存下的版本：Gallery 在页面上打开它、或被 gallery new、read、check、notes、open、set 指名以后才开始存（侧栏不列出的文件，read 和 check 不算）。`);
     return;
   }
   console.log(`${doc.relative} 的历史版本，最新的在前，共 ${newest.length} 个：`);

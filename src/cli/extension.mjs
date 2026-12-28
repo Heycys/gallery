@@ -90,7 +90,7 @@ async function check(positional, shot, press) {
     try { manifest = await readManifest(source.folder); await checkProgram(source.folder, manifest, { shot, press }); }
     catch (error) { console.error('FAIL ' + path.join(source.folder, 'extension.json') + ': ' + error.message); process.exitCode = 1; return; }
     console.log('OK ' + id + ': extension.json (' + source.folder + ')');
-    // Its settings as 设置 › 拓展列表 draws them: each key, type and default (their values: gallery extension settings).
+    // Its settings as 设置 › 扩展列表 draws them: each key, type and default (their values: gallery extension settings).
     const declared = settingsOf(manifest);
     if (declared.length) console.log(`Settings (${declared.length}): ${declared.map((setting) => `${setting.key} (${setting.type}, default ${JSON.stringify(setting.default)}: ${setting.label})`).join("; ")}`);
     // The columns its program wrote (columns/), each read as the sidebar reads it, whether it is enabled or not.
@@ -118,7 +118,7 @@ function showColumn(extension, id, file) {
 }
 
 // gallery extension settings <id> [key=value…] [--json]: the extension's own settings (extension.json's
-// `settings`), as 设置 › 拓展列表 shows them on its detail; with key=value pairs, those set as its controls set
+// `settings`), as 设置 › 扩展列表 shows them on its detail; with key=value pairs, those set as its controls set
 // them: through the running service (POST /__gallery/extensions/settings, which tells the open workbenches),
 // else the same function here. Refused, as the controls are greyed, while the extension is switched off.
 async function settings(positional, json) {

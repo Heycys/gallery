@@ -198,8 +198,8 @@ export async function folderNewKinds(t, context) {
   // 新建其他… ›: the kinds (JSON since MF-7, YAML since MF-8, LaTeX since latex-files), no plain page, no .log.
   await t.page.evaluate(() => [...document.querySelectorAll(".menu-item")].find((each) => each.querySelector(".mi-label")?.textContent === "新建其他…").click());
   await t.page.waitForSelector(".menu-sub .menu-item", { timeout: 5000 });
-  const others = await t.page.evaluate(() => [...document.querySelectorAll(".menu-sub .menu-item .mi-label")].map((node) => node.textContent));
-  t.check(JSON.stringify(others) === JSON.stringify(["表格（CSV）", "JSONL", "文本（TXT）", "JSON", "YAML", "LaTeX"]), "新建其他… ›: 表格（CSV）, JSONL, 文本（TXT）, JSON, YAML, LaTeX", JSON.stringify(others));
+  const others = await t.page.evaluate(() => [...document.querySelectorAll(".menu-sub .menu-item .mi-label, .menu-sub .menu-sep")].map((node) => (node.matches(".menu-sep") ? "—" : node.textContent)));
+  t.check(JSON.stringify(others) === JSON.stringify(["Excel 工作簿", "表格（CSV）", "—", "JSON", "JSONL", "YAML", "—", "文本（TXT）", "LaTeX"]), "新建其他… ›: Excel 工作簿, 表格（CSV）, a line, JSON, JSONL, YAML, a line, 文本（TXT）, LaTeX (the owner's of 2026-12-27)", JSON.stringify(others));
   await shot(t, "new-menu-sub-light");
   if (SHOTS) {
     await t.page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
@@ -226,13 +226,18 @@ export async function folderNewKinds(t, context) {
   // 新建 Markdown: an empty note, whatever was made before.
   const markdown = async () => {
     await t.page.evaluate((selector) => document.querySelector(selector).click(), plus);
-    await t.page.waitForSelector(".menu-item", { timeout: 5000 });
-    if (!(await clickMenu(t, "新建 Markdown"))) return false;
+    if (!(await t.page.waitForSelector(".menu-item", { timeout: 2000 }).catch(() => null)) || !(await clickMenu(t, "新建 Markdown"))) return false;
     return context.waitFor(t, async () => (await names()).includes("未命名.md"), 10000);
   };
   // The new document's page may take the focus a moment after it opens and close a menu opened before: tried again until one is made.
   await context.waitFor(t, async () => (await names()).includes("未命名.md") || markdown(), 20000);
   t.check((await fs.readFile(path.join(notes, "未命名.md"), "utf8")) === "", "a Markdown note made, empty");
+  // Its page takes the keys as well once it is open (the caret in its title), and would close one of the menus below: waited for first.
+  const note = (await tree(t, folder.id)).documents.find((each) => each.path === "未命名.md");
+  await context.waitFor(t, async () => {
+    const frame = t.page.frames().find((each) => !each.isDetached() && each.url().includes(`/generated/${note?.id}.html`));
+    return Boolean(await frame?.evaluate(() => document.activeElement?.matches('[data-ge-kind="title"]')).catch(() => false));
+  }, 10000);
   t.check(!("newFormat" in JSON.parse(await fs.readFile(path.join(folder.state, "settings.json"), "utf8").catch(() => "{}"))), "no kind kept in settings.json");
   // A folder row's ＋: the same menu, made in that folder (opened by it).
   const dirRow = `.section[data-folder="${folder.id}"] .row.folder-dir[data-path="sub"]`;
@@ -257,14 +262,14 @@ export async function folderNewKinds(t, context) {
   await t.page.click(`${dirRow} .row-act[aria-label="更多操作"]`);
   await t.page.waitForSelector(".menu-item", { timeout: 5000 });
   const dots = await menuLabels(t);
-  t.check(dots.join() === "重命名,复制路径,在文件夹中显示,选择多个,移动到…,移到回收站", "a folder row's ···: its own actions alone, in the user's groups of 2026-12-17 (选择多个 and 移动到… the third: docs/workbench.md \"Choosing several\", \"Moving several\")", JSON.stringify(dots));
+  t.check(dots.join() === "重命名,复制路径,打开本地文件夹,选择多个,移动到…,移到回收站", "a folder row's ···: its own actions alone, in the user's groups of 2026-12-17 (选择多个 and 移动到… the third: docs/workbench.md \"Choosing several\", \"Moving several\")", JSON.stringify(dots));
   await t.press("Escape");
   await t.sleep(200);
   const at = await t.page.evaluate((selector) => { const rect = document.querySelector(selector).getBoundingClientRect(); return { x: rect.left + 40, y: rect.top + rect.height / 2 }; }, dirRow);
   await t.page.mouse.click(at.x, at.y, { button: "right" });
   await t.page.waitForSelector(".menu-item", { timeout: 5000 });
   const right = await menuLabels(t);
-  t.check(right.join() === "重命名,复制路径,在文件夹中显示,选择多个,移动到…,移到回收站", "a folder row's right click: the same", JSON.stringify(right));
+  t.check(right.join() === "重命名,复制路径,打开本地文件夹,选择多个,移动到…,移到回收站", "a folder row's right click: the same", JSON.stringify(right));
   await t.press("Escape");
   // The column's ···: no 新建 either.
   await t.page.evaluate((id) => document.querySelector(`.sec-head[data-folder="${id}"] .row-act[aria-label="这一栏的操作"]`).click(), folder.id);

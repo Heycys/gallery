@@ -10,7 +10,10 @@ import { documentKey } from "./workspace-address.mjs";
 //                                  annotations, card, cardAt } (icon: the page's icon, an emoji, or null; look: the
 //                                  document's look on its <html>, shared/document-look.mjs; card: a detail card is open;
 //                                  cardAt: when the fade of a card opened, or of the last one closed, started,
-//                                  ms since the epoch, timeOrigin + its start time, said once more as it starts); a page of the
+//                                  ms since the epoch, timeOrigin + its start time, said once more as it starts); turn: the
+//                                  states' own number, 1 on: the one that asks for the top bar's field to have the focus (a
+//                                  table's Ctrl+F: bar.find.focus) is handed over at once too, as the event gallery-session on the
+//                                  frame's element, and one of a lower number heard after it is dropped; a page of the
 //                                  editor says two more, databases: [{ key, name }] (the page's 多维表格 in their order, key
 //                                  the block's id or "#<n>", name by the heading before it: editor/page/database-full.mjs
 //                                  databaseList; the workbench's sidebar lists them under the page's row) and full: the
@@ -21,7 +24,7 @@ import { documentKey } from "./workspace-address.mjs";
 //                         reply    to a command, once it is done: { id, ok, ... }
 //                         key      a key combination the workbench registered, pressed in the page: { key }
 //                         notice   something to tell the reader, as the workbench's toast: { text, tone, hold,
-//                                  room }, and unsaved ({ count, clash, words }) where it is about edits not saved
+//                                  room }, and unsaved ({ count, clash, words, side }) where it is about edits not saved
 //                                  whose cards stand on the page: once the reader has gone on to another
 //                                  document the workbench names the one they are in instead
 //                         noticeRoom
@@ -124,6 +127,7 @@ export const heardKey = (slug) => `gallery-edit:${documentKey(slug)}:heard`;
  * pending (changes wait to be saved, or are on their way), saving (a commit is on its way), offline
  * (commits do not get through; the changes wait in the browser), conflicts (how many the reader has
  * to decide, a number), changed (someone else wrote the file; the page shows it once nothing waits).
+ * A workbook's page says one more, held: what is pending cannot be written for now (docs/workbench.md).
  */
 export const STATE_FLAGS = ["editing", "pending", "saving", "offline", "conflicts", "changed"];
 

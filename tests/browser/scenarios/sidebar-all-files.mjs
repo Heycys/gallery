@@ -9,7 +9,7 @@ import { moreState, pageUnderBar, toastsSeen, watchToasts } from "./doc-notices.
 // node_modules grey (opened all the same: one level read), the foot of the column saying 隐藏文件 (no tag on the heading); a picture opened into its file view
 // (scenarios/file-view.mjs holds the view itself), a binary file into the information page (its facts, 复制路径 and 在文件夹中显示, no
 // external editor), the page and the scope kept through a reload; a code file of no row opened by its path (A3's locate) and its row then a document's; files and a folder made by another program
-// shown in their level; an unlisted folder's menu (复制路径, 在文件夹中显示 alone); a listed folder's 移到回收站 saying the whole folder goes,
+// shown in their level; an unlisted folder's menu (复制路径, 打开本地文件夹 alone); a listed folder's 移到回收站 saying the whole folder goes,
 // with the files the sidebar does not list (the folder in the bin, its binary file with it); 隐藏文件 back to 文档, the open code file
 // then not in the column: why said once at the bottom and at the foot of the top bar's ··· (docs/workbench.md "A document's notices";
 // nothing said of it in 全部文件).
@@ -73,10 +73,10 @@ export async function sidebarAllFiles(t, { openHome, waitFor, workbenchPost }) {
   const classOf = (selector) => t.page.evaluate((selector) => document.querySelector(selector)?.className ?? null, selector);
   t.check(await waitFor(t, () => has(`${section} .row.folder-doc[data-path="README.md"]`), 10000), "文档: the README's row");
 
-  // 文档, as before: no empty folder, no dot folder, nothing Gallery does not open; no tag on the heading, 其他文件 at the foot (what 全部文件 lists more: .github, node_modules, pic.png…).
+  // 文档, as before: no empty folder, no dot folder, nothing Gallery does not open, the picture after the documents (0.5.5); no tag on the heading, 其他文件 at the foot (what 全部文件 lists more: .github, node_modules, data.bin…).
   const listedNow = () => t.page.evaluate((section) => [...document.querySelectorAll(`${section} .row[data-path]`)].map((node) => node.dataset.path), section);
   const docsRows = await listedNow();
-  t.check(JSON.stringify(docsRows) === JSON.stringify(["papers", "README.md"]), "文档: the folders holding documents, then the documents", JSON.stringify(docsRows));
+  t.check(JSON.stringify(docsRows) === JSON.stringify(["papers", "README.md", "pic.png"]), "文档: the folders holding documents, the documents, then the picture", JSON.stringify(docsRows));
   t.check(!(await has(`${section} .sec-scope`)) && !(await has(`${section} .row.entry-dir`)), "文档: no 全部文件 tag, no row of all files");
   const foot = () => t.page.evaluate((section) => { const node = document.querySelector(`${section} .sb-extras`); return node ? { text: node.textContent, mode: node.dataset.extras } : null; }, section);
   t.check(await waitFor(t, async () => (await foot())?.text === "其他文件", 8000), "文档: 其他文件 at the foot of the column", JSON.stringify(await foot()));
@@ -203,7 +203,7 @@ export async function sidebarAllFiles(t, { openHome, waitFor, workbenchPost }) {
     return t.page.evaluate(() => [...[...document.querySelectorAll(".menu")].at(-1).querySelectorAll(".menu-item")].map((node) => ({ label: node.querySelector(".mi-label")?.textContent, tip: node.getAttribute("data-tip") })));
   };
   const emptyMenu = await menuOf(row("empty"));
-  t.check(JSON.stringify(emptyMenu.map((entry) => entry.label)) === JSON.stringify(["复制路径", "在文件夹中显示", "选择多个"]), "an unlisted folder: 复制路径, 在文件夹中显示, then 选择多个 (its group after them: the user's order of 2026-12-17, docs/workbench.md \"Choosing several\")", JSON.stringify(emptyMenu));
+  t.check(JSON.stringify(emptyMenu.map((entry) => entry.label)) === JSON.stringify(["复制路径", "打开本地文件夹", "选择多个"]), "an unlisted folder: 复制路径, 打开本地文件夹, then 选择多个 (its group after them: the user's order of 2026-12-17, docs/workbench.md \"Choosing several\")", JSON.stringify(emptyMenu));
   await t.press("Escape");
   await t.sleep(200);
 

@@ -232,7 +232,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       }
       fs.writeFileSync(path.join(out, `${name}.ico`), writeIco(ico));
       const chunks = [];
-      for (const [type, size] of ICNS_CHUNKS) chunks.push([type, (await drawing.draw(svgAt(name, size, appSvg), size, { shadow: size >= 64 })).png]);
+      for (const [type, size] of ICNS_CHUNKS) chunks.push([type, await drawing.draw(svgAt(name, size, appSvg), size, { shadow: size >= 64 })]);
       fs.writeFileSync(path.join(out, `${name}.icns`), writeIcns(chunks));
       console.log(`${name}.ico ${name}.icns`);
     }

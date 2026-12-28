@@ -54,6 +54,18 @@ function know(files: TabFile[]) {
   for (const [from, to] of moved) void followTab(from, to);
 }
 
+/**
+ * 一个条目的文件现在在哪（重新打开关掉的标签：state/reopenTab.ts；它不在 reports 里时）：在的放进 reports、答它现在的条目，不在了 null，
+ * 文件夹第一遍还没读完、说不准时 undefined
+ */
+export async function entryNow(entry: string): Promise<string | null | undefined> {
+  const { files, scanning } = await api.resolveEntries([entry]);
+  const file = files?.[0];
+  if (!file || file.missing) return scanning ? undefined : null;
+  know([file]);
+  return workspaceStore.get().reports[file.key] ? file.key : null;
+}
+
 /** 问一次排着的（一次只问一批；问的时候又排进来的，问完再问） */
 async function ask() {
   if (loading) return;

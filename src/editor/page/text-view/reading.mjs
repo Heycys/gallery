@@ -93,6 +93,14 @@ export const READING_STYLE = `
   .tv-step:disabled { cursor: default; opacity: var(--ge-off); }
   .tv-step:focus-visible { outline: none; background: var(--ge-hover-row); }
   .tv-size-number { flex: none; min-width: 34px; text-align: center; color: var(--ge-tx); font-size: 13px; font-variant-numeric: tabular-nums; }
+  /* 预览条's row (./strip.mjs): a row of the card's own (menu.mjs .ge-pop-row) with Gallery's switch at its right (30 x 18, its knob 14, as board/settings.mjs has it). */
+  .tv-switch { position: relative; flex: none; width: 30px; height: 18px; border-radius: 9px; background: var(--ge-switch-track); transition: background 160ms cubic-bezier(.32, .72, 0, 1); }
+  .tv-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 7px; background: #fff; transition: left 160ms cubic-bezier(.32, .72, 0, 1), width 160ms cubic-bezier(.32, .72, 0, 1); }
+  [aria-checked="true"] > .tv-switch { background: var(--ge-control-blue); }
+  [aria-checked="true"] > .tv-switch::after { left: 14px; }
+  :active > .tv-switch::after { width: 17px; }
+  [aria-checked="true"]:active > .tv-switch::after { left: 11px; }
+  @media (prefers-reduced-motion: reduce) { .tv-switch, .tv-switch::after { transition: none; } }
   .tv-sizes { display: flex; gap: 4px; padding: 0 3px; }
   .tv-size { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; height: 28px; margin: 0; padding: 0 4px; border: 0; border-radius: var(--ge-r-ctl);
     background: none; color: var(--ge-tx); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
@@ -180,9 +188,10 @@ export function rectOf(anchor) {
  * setSize(step), toldSize(step), menu(anchor), menuOpen, closeMenu(), showNote… } — `config` the page's, `name` its file's name,
  * `post(route, body)` its requests (字体大小 kept: none, it is not), `notice(text, tone)` the workbench's toast, `onFont()` after
  * the font or its size changed (the editor measures again), `onEncoding(id|null)` the reader chose one (the page reads the file
- * again by it), `onMenu(open)` the 显示 card opened or closed (the top bar told: its button pressed while it is open closes it).
+ * again by it), `onMenu(open)` the 显示 card opened or closed (the top bar told: its button pressed while it is open closes it),
+ * `strip` the page's preview strip (./strip.mjs createStrip: its switch 预览条 in the card, where the pane has room for one), if any.
  */
-export function createReading({ config, root, name, slug, post = null, notice = () => {}, onFont = () => {}, onEncoding = () => {}, onMenu = () => {}, textShown = () => true }) {
+export function createReading({ config, root, name, slug, post = null, notice = () => {}, onFont = () => {}, onEncoding = () => {}, onMenu = () => {}, textShown = () => true, strip = null }) {
   installReadingStyle();
   let font = fontOf(name, config.format);
   root.dataset.font = font;
@@ -288,6 +297,21 @@ export function createReading({ config, root, name, slug, post = null, notice = 
     paint();
     return { node, cells: [up, down], columns: 2 };
   };
+  // 预览条: on or off for every text, the card staying open.
+  const stripRow = () => {
+    const button = el("button", "ge-pop-row");
+    button.type = "button";
+    button.dataset.textStrip = "";
+    button.setAttribute("role", "menuitemcheckbox");
+    button.setAttribute("aria-checked", String(strip.on));
+    button.append(el("span", "ge-pop-label", t("预览条")), el("span", "tv-switch"));
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    button.addEventListener("click", () => {
+      strip.turn(!strip.on);
+      button.setAttribute("aria-checked", String(strip.on));
+    });
+    return { node: button, cells: [button], columns: 1 };
+  };
   const applyButton = () => {
     const button = el("button", "tv-size tv-size-apply", t("设置为全局默认"));
     button.type = "button";
@@ -359,6 +383,7 @@ export function createReading({ config, root, name, slug, post = null, notice = 
           { label: t("等宽字体"), current: font === "mono", run: () => this.setFont("mono") },
         ], icons: false, compact: true },
         ...(config.encoding ? [{ label: t("编码"), hint: encodingName(config.encoding.id), submenu: () => encodingRows(config, (id) => choose(id)).slice(1), icons: false }] : []),
+        ...(strip?.fits && textShown() ? [stripRow()] : []),
         // 字体大小 (T3; one row since the user's of 2026-12-16, no title over it): a page that cannot keep it (no requests) has none.
         ...(post ? [
           sizeRowItem(),

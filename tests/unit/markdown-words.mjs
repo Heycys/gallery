@@ -149,9 +149,10 @@ section("obsidian", () => {
   assert.equal(added.file, "==原文== 结尾\n", "the reader's highlight as ==…==");
   const off = written("前 ==高亮== 后\n", '<span class="doc-highlight-yellow">高亮</span>', "高亮", OBSIDIAN).out;
   assert.equal(off.file, "前 高亮 后\n", "both pairs taken off");
-  // Another folder's (GitHub's) Markdown reads == as words: written as typed.
-  const github = written("原文\n", ">原文<", `>${typed}<`).out;
-  assert.equal(github.file, `${typed}\n`, "no escape where the dialect reads them as words");
+  // Outside a vault a == that would be a highlight's is escaped once (0.5.5: read there by a strict rule), %% as typed: words there.
+  const plain = written("原文\n", ">原文<", `>${typed}<`).out;
+  assert.equal(plain.file, "请原样显示 \\==高亮\\== 和 %%注释%% 这几个字符\n", "the == that would open and close alone");
+  assert.equal(written("原文\n", ">原文<", ">a == b，c==d<").out.file, "a == b，c==d\n", "an operator as typed");
 });
 
 // ---------- the big title of a front matter ----------

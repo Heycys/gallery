@@ -446,8 +446,13 @@ function idsByPlace(before, fresh, moved, idOf) {
   return given.map((id, ordinal) => id ?? take(into.get(fresh.units[ordinal].start), fresh.units[ordinal]));
 }
 
+// Which units a text's ids in a table are of, said with them (0.5.5: titled callouts, folds, containers of colons and of an indentation, and formulas in every
+// spelling as blocks of their own); a table's entry without it: an earlier version's, whose units another number of the same text's may be.
+const READING = 3;
+
 export function markdownFormat({ adapter, optionsOf, idsDirectory = null, idsFileOf = null, write, log = null }) {
-  const tables = new Map(); // slug -> [{ hash, ids, guessed?, source? }], the newest last (it alone with its source)
+  // slug -> [{ hash, ids, read (READING), was? (those an earlier version had kept of it, hashed), guessed?, source? }], the newest last (it alone with its source)
+  const tables = new Map();
   const shownAs = new Map(); // slug -> { file, text }: the file the service wrote last, and the text its pages see of it
   const views = keptViews(); // "<slug> <hash>" (a text the table has) or "<slug> <hash> <newest's hash>" -> the adapter's view, the last few (by their bytes too)
   const saving = new Map(); // slug -> its table's last write (failures said, never thrown: `kept`)
@@ -627,10 +632,11 @@ export function markdownFormat({ adapter, optionsOf, idsDirectory = null, idsFil
   // The adapter's view of `source` with `ids`; `parsed`: the parse of that very text (a view's own, render.mjs `parsed`),
   // rendered again from it with the adapter's `render` where it has one (renderView: a text matched to the version before
   // is parsed once, not twice, 2026-12-12).
-  const render = (source, slug, ids, parsed = null) => {
+  // `earlier`: the ids are of the units an earlier version of Gallery read in it (ids.mjs rereadIds).
+  const render = (source, slug, ids, parsed = null, earlier = false) => {
     const options = optionsOf(slug);
     if (!options) throw new Error(`no document ${slug}`);
-    return parsed && typeof adapter.render === "function" ? adapter.render(parsed, { ...options, ids }) : adapter.view(source, { ...options, ids });
+    return parsed && typeof adapter.render === "function" ? adapter.render(parsed, { ...options, ids }) : adapter.view(source, { ...options, ids, ...(earlier ? { earlier } : {}) });
   };
   // Kept with the view, counted in its weight where it is kept (keptViews grow).
   const factsOf = (view) => {
@@ -671,8 +677,9 @@ export function markdownFormat({ adapter, optionsOf, idsDirectory = null, idsFil
     }
     const settles = file && !held;
     if (entry) {
-      const view = keptView(`${slug} ${hash}`, slug) ?? remember(`${slug} ${hash}`, render(source, slug, entry.ids));
-      if (settles && newest(slug, entry, source, { theirs: true })) persist(slug).catch(() => {}); // (said by `kept`'s own catch)
+      const view = keptView(`${slug} ${hash}`, slug) ?? remember(`${slug} ${hash}`, render(source, slug, entry.ids, null, entry.read !== READING));
+      const now = entry.read === READING || view.costly ? entry : { ...entry, ids: view.ids, read: READING, was: hashOf(entry.ids.join(" ")) };
+      if (settles && newest(slug, now, source, { theirs: true })) persist(slug).catch(() => {}); // (said by `kept`'s own catch)
       return view;
     }
     // A text the table has no ids for: matched to the newest version's (its source kept; while a write is in flight, the
@@ -700,7 +707,7 @@ export function markdownFormat({ adapter, optionsOf, idsDirectory = null, idsFil
       remember(key, view);
     }
     if (settles && !view.costly) {
-      newest(slug, { hash, ids: view.ids, ...(view.guessed?.length ? { guessed: view.guessed } : {}) }, source, { theirs: true });
+      newest(slug, { hash, ids: view.ids, read: READING, ...(view.guessed?.length ? { guessed: view.guessed } : {}) }, source, { theirs: true });
       remember(`${slug} ${hash}`, view);
       persist(slug).catch(() => {}); // (said by `kept`'s own catch: a table not written is matched again, the same way)
     }
@@ -734,8 +741,13 @@ export function markdownFormat({ adapter, optionsOf, idsDirectory = null, idsFil
   // pages see of it (viewOf: the table's, or matched to the newest).
   const viewWith = (source, slug, ids) => {
     if (!Array.isArray(ids)) return viewOf(source, slug);
-    const key = `${slug} ${hashOf(source)} ${hashOf(ids.join(" "))}`;
-    return keptView(key, slug) ?? remember(key, render(source, slug, ids));
+    const [hash, own] = [hashOf(source), hashOf(ids.join(" "))];
+    const kept = keptView(`${slug} ${hash} ${own}`, slug);
+    if (kept) return kept;
+    // (Those its table had before this version of Gallery first read the text: read as those are, or no block of the two is the same.)
+    const entry = table(slug).find((each) => each.hash === hash);
+    const earlier = Boolean(entry) && (entry.read === READING ? entry.was : hashOf(entry.ids.join(" "))) === own;
+    return remember(`${slug} ${hash} ${own}`, render(source, slug, ids, null, earlier));
   };
   // What a view's file holds outside its blocks and its front matter: its links' definitions, its comments, between its
   // blocks (each block's place one space; white space folded, so a block added or taken out changes none of it).
@@ -898,7 +910,7 @@ export function markdownFormat({ adapter, optionsOf, idsDirectory = null, idsFil
         // one before it, the table as it was: `ahead`). Its table not written (the disk full): none of it kept (`holding`).
         const hash = hashOf(out.file);
         const held = hold(slug, hash, out.file);
-        newest(slug, { hash, ids: out.view.ids }, out.file);
+        newest(slug, { hash, ids: out.view.ids, read: READING }, out.file);
         // The view put made of the new file, with those very ids, is that file's view (what viewOf would render of it again,
         // made with the options its views are made with now): kept, so that the write's announcement, its page and the next
         // commit read it and parse the file no more (2026-12-12: a second or two of each save at 1.4 MB). One of options gone
@@ -1004,7 +1016,7 @@ export function markdownFormat({ adapter, optionsOf, idsDirectory = null, idsFil
       // its ids and hash alone, the next text of theirs given new ids throughout), its write in flight until the service says.
       const hash = hashOf(out.file);
       const held = hold(slug, hash, out.file);
-      newest(slug, { hash, ids: made.ids }, out.file);
+      newest(slug, { hash, ids: made.ids, read: READING }, out.file);
       remember(`${slug} ${hash}`, made);
       await holding(slug, held, async () => {
         await persist(slug);
@@ -1032,7 +1044,7 @@ export function markdownFormat({ adapter, optionsOf, idsDirectory = null, idsFil
       // Kept as the property table's are (above: the newest with its Markdown, S2-10c), its write in flight until the service says.
       const hash = hashOf(file);
       const held = hold(slug, hash, file);
-      newest(slug, { hash, ids: made.ids }, file);
+      newest(slug, { hash, ids: made.ids, read: READING }, file);
       remember(`${slug} ${hash}`, made);
       await holding(slug, held, async () => {
         await persist(slug);

@@ -2,7 +2,7 @@ import { useEffect, type RefObject } from 'react';
 import { hideToast, renameToast, toast, toastShown } from '../../components/Toast';
 import { folderKey } from '../../state/folders';
 import { allFilesOf, openSection, setExpandedKey, treeStore } from '../../state/tree';
-import { revealRow } from '../../state/treeModel';
+import { revealRow, turnsToAll } from '../../state/treeModel';
 import { folderDrop, type FolderDropped } from '../../workspace/api';
 import { uploadFile } from '../../workspace/transfer';
 import { droppedTree } from '../../../../shared/dropped-files.mjs';
@@ -203,7 +203,7 @@ async function putIn(spot: Spot, entries: (FileSystemEntry | null)[]) {
     const shown = refused.slice(0, 3).map(each => t('{0}：{1}', each.path, each.why));
     if (refused.length > 3) shown.push(t('还有 {0} 项', refused.length - 3));
     toast(t('{0} 项没有放进来', refused.length), { tone: 'error', duration: 8000, detail: shown.join(t('；')) });
-  } else if (last?.kind === 'file' && !last.docId && !allFilesOf(treeStore.get(), spot.folder)) {
+  } else if (last?.kind === 'file' && !last.docId && !allFilesOf(treeStore.get(), spot.folder) && !turnsToAll(spot.folder)) {
     toast(t('「{0}」放进来了：这一栏只列文档，点栏底的「其他文件」能看到它', last.name), { duration: 6000 });
   }
 }

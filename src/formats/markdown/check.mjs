@@ -3,9 +3,11 @@ import { frontLines } from "./front-matter.mjs";
 import { frontMatterOf } from "./properties.mjs";
 import { MARKDOWN_DEEPEST } from "./deep.mjs";
 import { delimiterCan } from "./escape.mjs";
-import { hashText } from "./parse.mjs";
+import { foldSource } from "./render.mjs";
+import { colonBoxes, hashText } from "./parse.mjs";
 import { CARD_LANGUAGE, languageId, visualLanguage } from "../../shared/code-languages.mjs";
 import { unescapeText } from "../../shared/escape.mjs";
+import { texLike } from "../../shared/inline-formula.mjs";
 import { cardRegions, convertCard } from "../../shared/visual/cards.mjs";
 import { visualReport } from "../../shared/visual/report.mjs";
 import { isVisualSource, VISUAL_LIMITS } from "../../shared/visual/safe.mjs";
@@ -24,7 +26,7 @@ import { isVisualSource, VISUAL_LIMITS } from "../../shared/visual/safe.mjs";
 // page's bounds, by the same function the page draws with (src/shared/visual/report.mjs visualReport, never a rule of its
 // own here), a ```gallery-card fence (an AI answer's card kept as it was written: a visual block too where the converter reads
 // it, src/shared/visual/cards.mjs convertCard, as the page draws it) drawn without some of it or that the converter cannot read,
-// and a card's tags written bare in the text (cardRegions: neither Gallery nor GitHub draws them). The
+// and a card's tags written bare in the text (cardRegions: neither Gallery nor GitHub draws them); a formula block that closes nowhere. The
 // links and pictures it names are listed (references) for the caller to look for on the disk (the CLI:
 // src/cli/markdown-check.mjs): this module reads no other file. Pure.
 // A finding: { level ("fail": the file is wrong; "fix": almost surely a mistake; "note": worth knowing), start, end
@@ -62,11 +64,12 @@ function codeOf(held) {
  * empty or starts with "<", or a ```gallery-card one the converter reads, which the page draws: a 可视化块), drawn (what the page draws
  * of it, null for none), lost (what of a ```gallery-card one's card is not in that: phrases), unread (why the converter cannot read
  * one's text, or null), name (as a reader calls it:
- * 文本, 标题 2, 列表项, 引用, 提示块, 提示块（note）, Obsidian 标注（tip）, 脚注的定义, HTML 块, HTML 块（只读）, 可视化块…) }.
+ * 文本, 标题 2, 列表项, 引用, 提示块, 提示块（note）, in a vault Obsidian 标注（tip）, 脚注的定义, HTML 块, HTML 块（只读）, 可视化块…) }.
  */
 export function unitTags(text) {
   const units = new Map();
   const matches = [...text.matchAll(UNIT)];
+  const vault = /<main [^>]*data-md-page="obsidian"/.test(text);
   let todo = false;
   matches.forEach((match, index) => {
     const [whole, tag, before, id, after] = match;
@@ -93,7 +96,7 @@ export function unitTags(text) {
       : /^h[1-6]$/.test(tag) ? `标题 ${tag[1]}`
         : visual ? "可视化块"
           : alert ? `提示块（${alert}）`
-            : callout !== null ? `Obsidian 标注（${callout}）`
+            : callout !== null ? `${vault ? "Obsidian 标注" : "提示块"}（${callout}）`
               : attribute(attributes, "data-md-footnote") !== null ? "脚注的定义"
                 : own ?? (tag === "ul" && todo ? "待办列表" : tag === "li" && todo ? "待办项" : NAMES[tag] ?? tag);
     units.set(id, { tag, classes, kind, raw, readOnly, shown: raw ? (held.startsWith("<pre") ? "source" : held.startsWith('<div class="doc-md-limit"') ? "limit" : "preview") : null, todo: todo && (tag === "ul" || tag === "li"), language, visual, drawn, lost: card?.dropped ?? [], unread: card?.failed ?? null, name });
@@ -138,17 +141,25 @@ function walk(node, visit) {
   for (const child of node.children ?? []) walk(child, visit);
 }
 
+// A line of a paragraph that opens a formula block and has no other `$`, closing nowhere (a formula else): [, what is before it, its mark, what is beside it].
+const OPENED = /(?<=^|[\r\n])([ \t>]*)(\$\$|\\\[)[ \t]*([^$\r\n]*?)[ \t]*(?=[\r\n]|$)/g;
+
 // A wikilink or an embed among a text node's words (render.mjs's WIKILINK), on one line.
 const WIKILINK = /(!?)\[\[([^[\]\n]+?)\]\]/g;
+
+// `](` to `)` among a text node's words, on one line: an address with a space in it that stands neither in <…> nor written %20 makes no link.
+const SPACED = /\]\(([^()<>\r\n]*(?:\([^()<>\r\n]*\)[^()<>\r\n]*)*)\)/g;
 
 /**
  * The links and pictures Markdown file `parsed` (parse.mjs parseMarkdown) names, for the caller to look for: [{ kind
  * ("link", "image", "definition" (a reference's address: a picture's too), "wikilink", "embed"), target (the address
  * as written, or what stands between [[ and ]]), start, end }]. `dialect.wikilinks`: Obsidian's [[…]] read too. `html`: each
  * piece of HTML too, a block's or one among a paragraph's words (`kind: "html"`, `target` ""): its attributes are the caller's to
- * read (a move across columns takes along the pictures an <img> of it shows: src/server/folder-relink.mjs referencesTo).
+ * read (a move writes the addresses an <img> or an <a> of it holds again: src/server/folder-relink.mjs referencesTo). `spaced`: what
+ * was meant for a link and is none too, `[周会](会议/12-18 周会.md)`, the characters it is (`kind: "spaced"`, `start` to `end` its
+ * address, a title left out): never written again, a move names the file that holds it.
  */
-export function referencesOf(parsed, { dialect = {}, html = false } = {}) {
+export function referencesOf(parsed, { dialect = {}, html = false, spaced = false } = {}) {
   const { md, tree } = parsed;
   const found = [];
   walk(tree, (node) => {
@@ -156,6 +167,16 @@ export function referencesOf(parsed, { dialect = {}, html = false } = {}) {
     const [start, end] = [node.position.start.offset, node.position.end.offset];
     if (node.type === "link" || node.type === "image" || node.type === "definition") found.push({ kind: node.type, target: node.url ?? "", start, end });
     if (node.type === "html" && html) found.push({ kind: "html", target: "", start, end });
+    if (node.type === "text" && spaced) {
+      for (const match of md.slice(start, end).matchAll(SPACED)) {
+        if (match[1].length > 2000) continue;
+        const address = match[1].replace(/[ \t]+(?:"[^"]*"|'[^']*')[ \t]*$/, "");
+        const words = address.trim();
+        if (!/[ \t]/.test(words)) continue;
+        const at = start + match.index + 2 + address.indexOf(words);
+        found.push({ kind: "spaced", target: words, start: at, end: at + words.length });
+      }
+    }
     if (node.type === "text" && dialect.wikilinks) {
       const source = md.slice(start, end);
       for (const match of source.matchAll(WIKILINK)) {
@@ -209,6 +230,12 @@ export function markdownFindings(parsed, view) {
   for (const unit of view.units ?? []) {
     const tag = tags.get(unit.id);
     if (!tag?.readOnly || tag.kind === "comment") continue; // (a vault's comment shown as its source: nothing to say, as of one amid words)
+    // (A fold with one of its two tags: which is missing, so that whoever wrote it can put it in.)
+    const half = tag.kind === "html" && unit.node && !unit.node.whole ? (foldSource(unit.node) ? "open" : /^[ \t]*<\/details\s*>[ \t]*$/i.test(unit.node.value) ? "close" : null) : null;
+    if (half) {
+      add("note", unit.start, unit.end, half === "open" ? "这个 <details> 没有配对的 </details>，Gallery 不当成折叠列表，显示成原文：在它的内容后面补一行 </details>" : "这个 </details> 前面没有配对的 <details>，Gallery 把它显示成原文：删掉它，或者补上 <details>");
+      continue;
+    }
     const name = tag.name.replace(/（只读）$/, "");
     const why = tag.kind === "deep" ? `超过 ${MARKDOWN_DEEPEST} 层，页面上只显示一行灰色的提示，原文不动`
       : tag.shown === "source" ? "画不出来，显示成原文" : tag.shown === "limit" ? "嵌套太深或太复杂，页面上只显示一行灰色的提示，原文不动" : tag.kind === "html" ? "在引用或列表里，只显示预览" : "只显示预览";
@@ -250,6 +277,45 @@ export function markdownFindings(parsed, view) {
       if (region.kind === "card") add("note", region.start, region.end, "这几行是 AI 回答里卡片的写法（<card>…</card>），Gallery 和 GitHub 都画不出来：要画出来，写成 ```gallery 围栏里的 HTML（一次写完整个围栏）；是用户粘进来的就不用改");
     }
   }
+
+  // The containers between two lines of colons (`::: tip` … `:::`): one of no closing, a closing of none (once: colons alone at both
+  // ends is a way of some), a name Gallery does not know (each name once), each of which shows as the words it is; one written by its
+  // indentation (`!!! note`) of no body in under it; and, once in a file, that GitHub shows every one of them so.
+  const { boxes, loose } = colonBoxes(md, { obsidian: Boolean(parsed.obsidian) });
+  const unknown = new Map();
+  const lone = [];
+  for (const { at, kind, word } of loose) {
+    const end = at + md.slice(at).search(/\r|\n|$/);
+    const line = shortly(md.slice(at, end));
+    const colons = /^:*/.exec(md.slice(at, end))[0];
+    if (kind === "flat") add("fix", at, end, `「${line}」的正文要缩进 4 个空格，现在按字显示：把属于它的每一行往里缩进 4 个空格`);
+    else if (kind === "unclosed") add("fix", at, end, `「${line}」没有配对的收尾，这一块按普通文字显示：在它结束的地方加单独一行 ${colons}，冒号和开头一样多`);
+    else if (kind === "lone") lone.push({ at, end, colons });
+    else if (kind === "deep") add("note", at, end, `「${line}」套得太深，按字显示`);
+    else unknown.set(word, [...(unknown.get(word) ?? []), { at, end, colons }]);
+  }
+  if (lone.length) add("note", lone[0].at, lone[0].end, `这一行 ${lone[0].colons} 没有配对的开头，按字显示${lone.length > 1 ? `（这一篇有 ${lone.length} 处）` : ""}：删掉它，或者补上开头，要提示块写 > [!NOTE]`);
+  for (const [word, places] of unknown) add("note", places[0].at, places[0].end, `Gallery 不认识 ${places[0].colons} ${shortly(word)}，按字显示${places.length > 1 ? `（这一篇有 ${places.length} 处）` : ""}：要提示块写 > [!NOTE]，要折叠写 <details>`);
+  const marks = [":::", "!!!", "???"].filter((mark) => boxes.some(({ at }) => md.startsWith(mark, at)));
+  if (boxes.length && !parsed.obsidian) add("note", boxes[0].at, boxes[0].end, `这一篇有 ${boxes.length} 处 ${marks.join("、")} 的写法（「${shortly(md.slice(boxes[0].at, boxes[0].end))}」），Gallery 画成提示块和折叠列表，GitHub 上是原字：要 GitHub 上也画出来，提示块写 > [!NOTE]，折叠写 <details>`);
+
+  // A formula block opened and closed nowhere (`$$` alone on a line, or with TeX beside it; `\[` alone): the words it is. And, once in a file, that GitHub
+  // shows `\(…\)` and `\[…\]` as words (Obsidian too).
+  const formulas = [];
+  walk(tree, (node) => {
+    if ((node.type === "inlineMath" || node.type === "math") && node.position && /^\\[([]/.test(md.slice(node.position.start.offset, node.position.start.offset + 2))) formulas.push(node.position);
+    if (node.type !== "paragraph" || !node.position) return;
+    const { start, end } = { start: node.position.start.offset, end: node.position.end.offset };
+    for (const found of /\$\$|\\\[/.test(md.slice(start, end)) ? md.slice(start, end).matchAll(OPENED) : []) {
+      const [, lead, mark, rest] = found;
+      if (rest && (mark !== "$$" || !texLike(rest))) continue;
+      const at = start + found.index + lead.length;
+      const close = mark === "$$" ? "$$" : "\\]";
+      add("fix", at, at + mark.length + (rest ? md.slice(at + mark.length, end).indexOf(rest) + rest.length : 0), `这个 ${mark} 没有收尾，按字显示：在公式结束的地方补上单独一行 ${close}`);
+      break; // (what comes after it may close none either: once a paragraph)
+    }
+  });
+  if (formulas.length) add("note", formulas[0].start.offset, formulas[0].end.offset, `这一篇有 ${formulas.length} 处 \\(…\\) 或 \\[…\\] 的公式（「${shortly(md.slice(formulas[0].start.offset, formulas[0].end.offset), 30)}」），Gallery 画成公式，${parsed.obsidian ? "Obsidian 和 " : ""}GitHub 上是原字：要那边也画出来，行内写 $…$，整块写单独成行的 $$`);
 
   // * and _ beside Chinese punctuation that made no format: a pair of them in one text node almost surely meant one.
   walk(tree, (node) => {

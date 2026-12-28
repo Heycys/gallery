@@ -1,6 +1,6 @@
 import { createMediaStore } from "../editor/media-store.mjs";
 import { glyphSvg } from "../render/emoji.mjs";
-import { LOOK, SIZE_LEAST, SIZE_MOST, fullLook, lookChoice } from "../shared/document-look.mjs";
+import { LOOK, SIZE_LEAST, SIZE_MOST, fullLook, lookChoice, sizePxOf } from "../shared/document-look.mjs";
 import { iconKind } from "../shared/emoji/icon-value.mjs";
 import { commandArguments, RetiredError, slugRefusal, UsageError } from "./arguments.mjs";
 
@@ -26,18 +26,20 @@ const quoted = (value) => (value === null ? "none" : JSON.stringify(value));
 
 // 字体与布局: the option of each choice and the values it takes (LOOK's, the default first; 全宽, 宽表格 and 宽多维表格
 // are switches, on or off: SWITCHES, the value each takes on).
-const LOOK_OPTIONS = { "--font": "font", "--size": "size", "--spacing": "spacing", "--width": "width", "--full": "full", "--wide-tables": "tables", "--wide-databases": "databases" };
+export const LOOK_OPTIONS = { "--font": "font", "--size": "size", "--spacing": "spacing", "--width": "width", "--full": "full", "--wide-tables": "tables", "--wide-databases": "databases" };
 const SWITCHES = { full: { on: "full", label: "full width" }, tables: { on: "wide", label: "wide tables" }, databases: { on: "wide", label: "wide databases" } };
 const switchOf = (option) => SWITCHES[LOOK_OPTIONS[option]] ?? null;
 const valuesOf = (option) => (switchOf(option) ? ["on", "off"] : LOOK[LOOK_OPTIONS[option]]);
 // Whether an option takes `word` (字体大小 its px too, a pixel a step: 13 to 31, 15, 16 and 18 by their words as well), and the words
 // it takes as a mistake says them.
-const takes = (option, word) => (switchOf(option) ? valuesOf(option).includes(word) : lookChoice(LOOK_OPTIONS[option], word) !== null);
-const takesSaid = (option) => (option === "--size" ? `${SIZE_LEAST} to ${SIZE_MOST} (the body text's px), small (15), default (16), large (18)` : valuesOf(option).join(", "));
+export const takes = (option, word) => (switchOf(option) ? valuesOf(option).includes(word) : lookChoice(LOOK_OPTIONS[option], word) !== null);
+export const takesSaid = (option) => (option === "--size" ? `${SIZE_LEAST} to ${SIZE_MOST} (the body text's px), small (15), default (16), large (18)` : valuesOf(option).join(", "));
 // The value an option's word gives its field (a switch's on or off, else the word as LOOK keeps it: --size 15 small, 17 "17").
-const valueOf = (option, word) => (switchOf(option) ? (word === "on" ? switchOf(option).on : "default") : lookChoice(LOOK_OPTIONS[option], word));
+export const valueOf = (option, word) => (switchOf(option) ? (word === "on" ? switchOf(option).on : "default") : lookChoice(LOOK_OPTIONS[option], word));
 // A choice as a line says it, and its field's name there.
-const lookWord = (field, value) => (SWITCHES[field] ? (value === SWITCHES[field].on ? "on" : "off") : value);
+export const lookWord = (field, value) => (SWITCHES[field] ? (value === SWITCHES[field].on ? "on" : "off") : value);
+// The same as the lines say it: 字体大小 by its px too, asked for as 18 and kept as "large".
+export const lookSaid = (field, value) => (field === "size" ? `${sizePxOf(value)}px${/^\d+$/.test(value) ? "" : ` (${value})`}` : lookWord(field, value));
 const fieldLabel = (field) => SWITCHES[field]?.label ?? field;
 
 // The custom emoji of the user's library (~/.gallery) named `value` (":name:" too), or null.
@@ -97,12 +99,12 @@ async function setFile(doc, { title, icon, custom, description, choices, all }) 
   const freed = answer?.freed ?? 0;
   const followed = choices.map(([field]) => field).filter((field) => field === "tables" || field === "databases");
   for (const field of answer?.wrote ?? []) {
-    const value = field === "title" ? quoted(report?.title ?? title) : field === "icon" ? quoted(icon) : field === "description" ? quoted(description) : choices.map(([key, value]) => `${fieldLabel(key)} ${lookWord(key, value)}`).join(", ");
+    const value = field === "title" ? quoted(report?.title ?? title) : field === "icon" ? quoted(icon) : field === "description" ? quoted(description) : choices.map(([key, value]) => `${fieldLabel(key)} ${lookSaid(key, value)}`).join(", ");
     console.log(`  ${field}: ${value} (${where[field] ?? "the file"})`);
   }
   if (freed > 0) console.log(`  ${freed} ${freed === 1 ? "block's" : "blocks'"} own ${followed.map(fieldLabel).join(" and ")} setting taken away (data-doc-wide in ${name}): every one goes by the page's now`);
   if (everywhere) {
-    const chosen = Object.entries(everywhere).filter(([field, value]) => value !== LOOK[field][0]).map(([field, value]) => `${fieldLabel(field)} ${lookWord(field, value)}`);
+    const chosen = Object.entries(everywhere).filter(([field, value]) => value !== LOOK[field][0]).map(([field, value]) => `${fieldLabel(field)} ${lookSaid(field, value)}`);
     console.log(`  all documents: ${chosen.length ? chosen.join(", ") : "the system's defaults"} (the look every document shows that has no choice of its own for it)`);
   }
   for (const note of answer?.notes ?? []) console.log(`提示：${note}`); // a version not kept (Medium 1 of Astra's review of 2026-12-12)

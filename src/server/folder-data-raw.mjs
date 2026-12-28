@@ -20,7 +20,8 @@ import { ROW_MOST, walk } from "./row-index.mjs";
 //     UTF-8, strictly: a line that is not is refused, never its replacement characters), several of them joined by the file's own
 //     line ending, RAW_COPY_ROWS records and RAW_COPY_BYTES bytes at most.
 //   - the records that do not read (B4: the raw lines are written as the reader typed them, a line that is no record all the same):
-//     the first one (its number, its hash and its lines, as `place` has them) and how many there are, BAD_MOST at most: a CSV's
+//     the first ones (BAD_SHOWN: each its number, its hash, its lines, as `place` has them, and the start of what it holds) and how
+//     many there are, BAD_MOST at most: a CSV's
 //     record whose quote never closes or runs on past its closing quote (src/formats/csv/index.mjs cellsOf's `loose`), a JSONL's line
 //     that is not UTF-8 or no JSON (a blank one is no record, never bad); one past ROW_MOST too (read whole for it once the walk is
 //     done: a quote typed and never closed takes the rest of the file into its record, a MB of it as often as not; its hash none, as
@@ -39,6 +40,9 @@ export const NEARBY = 64;
 const CHUNK = 1 << 20;
 /** The records that do not read a file's `bad` counts at most. */
 export const BAD_MOST = 1000;
+/** Those of them it tells one by one, and the characters of each one's words. */
+export const BAD_SHOWN = 5;
+const BAD_WORDS = 120;
 /** A file's count of line breaks kept every this many bytes as it is read (the next record counted from the nearest). */
 export const POINT_BYTES = 4 << 20;
 /** The files whose counts are kept, at most: the one used longest ago goes first. */
@@ -223,7 +227,7 @@ export function createDataRaw({ rawOf }) {
     }
   }
 
-  /** The records of doc `docId`'s file that do not read (above): [status, { ok, checked, bad: { n, h, line, endLine, count, more } | null }]. */
+  /** The records of doc `docId`'s file that do not read (above): [status, { ok, checked, bad: { n, h, line, endLine, text, count, more, rows } | null }], `rows` the first ones, each { n, h, line, endLine, text }. */
   async function bad(docId) {
     const raw = await rawOf(docId);
     if (!raw) return [404, { ok: false, reason: "missing" }];
@@ -240,7 +244,13 @@ export function createDataRaw({ rawOf }) {
       }
       return Boolean(lineOf(text).error);
     };
-    let first = null;
+    // The start of a record's words, on one line (a byte cut in the middle of a character left out).
+    const loose = new TextDecoder(csv ? raw.encoding : "utf-8", { ignoreBOM: true });
+    const wordsOf = (bytes) => {
+      const text = loose.decode(bytes.subarray(0, BAD_WORDS * 4), { stream: true }).replace(/\s+/g, " ").trim();
+      return text.length > BAD_WORDS || bytes.length > BAD_WORDS * 4 ? `${text.slice(0, BAD_WORDS)}…` : text;
+    };
+    const first = []; // the first ones, by their numbers
     let count = 0;
     const long = []; // the records past ROW_MOST: [start, end, n] (in a file of RAW_EDIT_MOST, one at most)
     await walk(raw.file, {
@@ -253,7 +263,7 @@ export function createDataRaw({ rawOf }) {
         }
         if (!fails(bytes)) return true;
         count++;
-        first ??= { n: row - raw.header + 1, h: raw.hash(bytes) };
+        if (first.length < BAD_SHOWN) first.push({ n: row - raw.header + 1, h: raw.hash(bytes), text: wordsOf(bytes) });
         return count < BAD_MOST;
       },
     });
@@ -265,15 +275,19 @@ export function createDataRaw({ rawOf }) {
           const { bytesRead } = await handle.read(bytes, 0, bytes.length, start);
           if (!fails(bytes.subarray(0, bytesRead))) continue;
           count = Math.min(count + 1, BAD_MOST);
-          if (!first || n < first.n) first = { n, h: null };
+          first.push({ n, h: null, text: wordsOf(bytes.subarray(0, bytesRead)) });
         }
       } finally {
         await handle.close().catch(() => {});
       }
     }
-    if (!first) return [200, { ok: true, checked: true, bad: null }];
-    const [, where] = await place(docId, first);
-    return [200, { ok: true, checked: true, bad: { n: first.n, h: first.h, line: where.ok ? where.line : null, endLine: where.ok ? where.endLine : null, count, more: count >= BAD_MOST } }];
+    if (!first.length) return [200, { ok: true, checked: true, bad: null }];
+    const rows = [];
+    for (const each of first.sort((one, other) => one.n - other.n).slice(0, BAD_SHOWN)) {
+      const [, where] = await place(docId, each);
+      rows.push({ n: each.n, h: each.h, line: where.ok ? where.line : null, endLine: where.ok ? where.endLine : null, text: each.text });
+    }
+    return [200, { ok: true, checked: true, bad: { ...rows[0], count, more: count >= BAD_MOST, rows } }];
   }
 
   // A record as a request names it: { n (a whole number from 1), h (a hash, or none) }, or null.

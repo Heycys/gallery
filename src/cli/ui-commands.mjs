@@ -1,11 +1,11 @@
-// 界面操作 → 命令 (since 2026-11-11): each item of the workbench's menus with
+// 界面操作 → 命令 (since 2026-11-11): each item of the workbench's menus, and of an Excel workbook's page, with
 // the gallery command that does the same, through the same server function, or why no command is needed.
 // tests/unit/ui-commands.mjs reads the menus and settings controls in MENU_FILES and fails on an
 // item this table does not name, on an item it names that no menu holds any more, and on a command whose
 // usage (./usage.mjs) does not hold what `holds` says. A menu item added later comes with its command,
 // or its line here saying why none, in the same change. Only the CLI's tests read this: no command does.
 
-/** The workbench's files whose menus the table covers (dialogs' buttons, which confirm these, are not menus). */
+/** The files whose menus the table covers: the workbench's, and an Excel workbook's page's (dialogs' buttons, which confirm these, are not menus). */
 export const MENU_FILES = [
   "src/workbench/app/features/sidebar/reportMenus.tsx",
   "src/workbench/app/features/sidebar/SidebarTree.tsx",
@@ -30,10 +30,13 @@ export const MENU_FILES = [
   "src/workbench/app/features/preferences/SettingsPages.tsx",
   "src/workbench/app/features/preferences/Updates.tsx",
   "src/workbench/app/state/theme.ts",
+  "src/editor/page/sheet-view/looks.mjs",
+  "src/editor/page/sheet-view/swatches.mjs",
+  "src/editor/page/sheet-view/menu.mjs",
+  "src/editor/page/sheet-view/tabs.mjs",
 ];
 
 // Why an item needs no command, in a few words each.
-const LOCAL = "浏览器本地的偏好：用户自己点一下就行";
 const HANDOVER = "这是用户把东西交给 Agent 的方式：Agent 直接读文件";
 const GROUP = "菜单里的分组标题，不是操作";
 const VIEW = "只是界面上怎么显示，不改任何文件";
@@ -45,18 +48,26 @@ const LIVE = "演示时用户手上的工具";
  * of entry (a page's), or `none` (why no command).
  */
 export const UI_COMMANDS = [
-  // A document or a page of the sidebar (reportMenus.tsx), and the topbar's 更多操作. (5a-G: gallery trash, move, link, column and
+  // A document or a page of the sidebar (reportMenus.tsx), and the topbar's 更多操作. (5a-G: gallery trash, link, column and
   // workspaces are gone, and so are the menus of web links, drafts and the old columns: a file deleted goes to the system's recycle
-  // bin, moved by dragging it in the sidebar or by the file tools.)
+  // bin. gallery move is 0.5.5's, a file's or a folder's within its column.)
   { labels: ["回收区"], none: "用户可在设置中恢复 Gallery 保留的项目，或将它们移到系统回收站" },
-  { labels: ["单项保留上限"], none: "用户在设置的回收区选择每项保留的大小，只影响之后的删除" },
+  { labels: ["单项保留上限"], command: "settings", holds: ["trash-limit"] },
   { labels: ["创建副本"], command: "duplicate", holds: ["gallery duplicate"] },
+  { labels: ["另存一份改之前的…"], none: "工作簿每天第一次改之前 Gallery 留的那一份，用户挑一个地方另存；gallery cells 写完会说这一份在哪，Agent 直接复制它" },
+  // An Excel workbook's page (src/editor/page/sheet-view/): its cells' menu, their looks (the rows of 字色 and 底色 too), its sheets' tabs. A
+  // column's width is dragged there, no menu's item: gallery cells --width.
+  { labels: ["清除内容"], command: "cells", holds: ["nothing after = empties the cell"] },
+  { labels: ["加粗", "斜体", "对齐", "数字格式", "字色", "底色"], command: "cells", holds: ["--look", "bold italic", "left center right", "a number format", "color:<c>", "fill:<c>"], also: [{ command: "read", holds: ["--looks"] }] },
+  { labels: ["增加小数位", "减少小数位"], command: "cells", holds: ["format:0.0%"] },
+  { labels: ["新建工作表"], command: "cells", holds: ["--add-sheet"] },
+  { labels: ["复制", "剪切", "粘贴"], none: "用户的剪贴板；Agent 用 gallery read 读格子，用 gallery cells 写" },
   { labels: ["历史版本"], command: "history", holds: ["gallery history", "--restore", "--changes"] },
-  { labels: ["重命名"], command: "set", holds: ["--title"], also: [{ command: "page", holds: ["gallery page set"] }] },
+  { labels: ["重命名"], command: "move", holds: ["gallery move", "new path"], also: [{ command: "set", holds: ["--title"] }, { command: "page", holds: ["gallery page set"] }, { command: "cells", holds: ["--rename"] }] },
   // 更换图标: no document row's menu holds it (2026-12-05: a row's icon is itself the button that opens the picker); a custom page's tab
   // in the sidebar's head has it in its menu (2026-12-13: the tab's icon is no button, as a 选项卡 block's tab has 编辑图标). The commands
   // that do it are gallery set --icon and gallery page set --icon. A local folder's folder
-  // icon (its row's icon, 2026-12-06) has no command: the reader's choice, kept in Gallery's data folder, as 文件夹设置… is.
+  // icon (its row's icon, 2026-12-06) has no command: the reader's choice, kept in Gallery's data folder.
   { labels: ["更换图标"], command: "page", holds: ["gallery page set", "--icon"], also: [{ command: "set", holds: ["--icon"] }] },
   { labels: ["取消收藏"], command: "favorite", holds: ["gallery favorite", "--off"] },
   // gallery export's --allow-images and --embeds-as-links are the command's alone, for a program that publishes the
@@ -90,7 +101,7 @@ export const UI_COMMANDS = [
   // 复制引用给 Agent: the selected lines of a text file with their path, numbers and version, for the user to paste to an Agent as the page's own menu and key do
   // (the page command copy-ref): the Agent reads the file itself (gallery read --lines…), what the user hands over is the place
   { labels: ["复制引用给 Agent"], none: HANDOVER },
-  { labels: ["在文件夹中显示"], none: "打开用户电脑上的文件管理器，给用户自己看的" },
+  { labels: ["在文件夹中显示", "打开本地文件夹"], none: "打开用户电脑上的文件管理器，给用户自己看的" },
   { labels: ["在外部编辑器中打开"], none: "打开用户电脑上的编辑器，给用户自己用的；Agent 直接用自己的文件工具改文件" },
   // A plain page's 「···」 (hi-title): its <title> changed by the reader, the page's scripts run again.
   { labels: ["修改网页标题"], none: "改普通网页文件里的 <title>，给用户自己在顶栏改的；Agent 直接用自己的文件工具改那个文件" },
@@ -102,19 +113,20 @@ export const UI_COMMANDS = [
   { labels: ["添加自定义块"], command: "page", holds: ["gallery page add"] },
   { labels: ["恢复默认卡片"], command: "page", holds: ["gallery page reset-cards"] },
   { labels: ["删除页面", "删除分栏"], none: "拓展的栏和条目由它的 sidebar.json 定义：Agent 照 references/extensions.md 改那个文件" },
-  { labels: ["写作偏好"], command: "preferences", holds: ["gallery preferences list"] },
+  { labels: ["写作偏好"], command: "preferences", holds: ["gallery preferences list", "gallery preferences on", "gallery preferences order"] },
   { labels: ["组件列表"], command: "block", holds: ["gallery block pack on", "gallery block menu on", "gallery block net on"] },
   // 扩展列表 holds each extension's switch and, on its detail, the switches of its own settings (extension.json's settings).
   { labels: ["扩展列表"], command: "extension", holds: ["gallery extension list", "gallery extension enable", "gallery extension settings <id> [<key>=<value>...]"] },
-  { labels: ["开机自启动"], command: "startup", holds: ["enable", "disable"] },
+  { labels: ["开机自启动"], command: "startup", holds: ["enable", "disable"], also: [{ command: "settings", holds: ["startup"] }] },
   { labels: ["安装 Skill"], command: "skill", holds: ["--agent claude|codex", "--dir <path>"] },
   { labels: ["检查更新"], command: "update", holds: ["gallery update", "--check"] },
   // 设置 › 文件关联（文件关联计划 FA5、0.5.2 的 4.2，只在桌面版的窗口里）：只读的表（每种格式现在的默认应用、Gallery 能不能打开）、改法的说明、重新检测和直达系统设置的按钮；默认程序是用户在系统里自己选的，Gallery 不改。
   { labels: ["文件关联"], none: "桌面版自己的事：页面列出每种格式现在用哪个应用打开、Gallery 有没有登记在系统「打开方式」的候选里，说明在系统里怎么改，按钮打开系统的默认应用设置，由用户自己选默认程序（Gallery 从不改）；Agent 要打开文件用 gallery open <文件>，和默认程序无关" },
-  { labels: ["显示编辑框", "减少通知", "显示变更", "界面语言", "浅色", "深色"], none: LOCAL },
+  // What the browser or the desktop app's window keeps for itself: gallery settings asks the windows open to set it (shared/window-settings.mjs).
+  { labels: ["显示编辑框", "减少通知", "显示变更", "界面语言", "浅色", "深色"], command: "settings", holds: ["edit-frame", "quiet-notices", "show-changes", "language zh|en", "theme system|light|dark"] },
   { labels: ["自定义页", "扩展"], none: GROUP },
   { labels: ["外观", "常规", "阅读与预览", "编辑与变更", "关于 Gallery"], none: VIEW },
-  { labels: ["主题", "列表密度", "侧栏宽度", "减少动态效果", "收起目录", "目录宽度", "图片背景", "标出新增内容", "标出删除内容", "历史版本对比"], none: LOCAL },
+  { labels: ["主题", "列表密度", "侧栏宽度", "减少动态效果", "收起目录", "目录宽度", "图片背景", "标出新增内容", "标出删除内容", "历史版本对比"], command: "settings", holds: ["density compact|regular|roomy", "sidebar-width", "motion", "outline-collapsed", "outline-width", "backdrop", "show-added", "show-removed", "history-changes"] },
   // The sidebar's columns (SidebarTree.tsx, SidebarExtension.tsx): each a folder.
   // 添加文件夹… (docs/folders.md "The commands", "One entry"): the same registry; gallery folder remove is a folder's column's 移除文件夹
   // (从侧边栏移除 on a file opened by itself).
@@ -130,22 +142,27 @@ export const UI_COMMANDS = [
   { labels: ["选择多个", "选择", "全选"], none: "界面里的选择：用户在侧栏里选几项，再一起移动或删除；Agent 直接用路径" },
   // 选中的行上的整批菜单和单项的「移动到…」（batchMenus.tsx；docs/workbench.md "Moving several"）。
   { labels: ["取消选择"], none: "界面里的选择：退出多选，选中的一起清掉" },
-  { labels: ["移动到…", "移动到文件夹"], none: "文件夹里的文件是用户自己的：移动由用户在侧栏里做（同一栏可以撤销，链接跟着改）；Agent 用自己的文件工具移动，只在用户要求时" },
+  { labels: ["移动到…", "移动到文件夹"], command: "move", holds: ["gallery move <file|folder> <folder/"] },
   // 2b (docs/folders.md "New documents", "Gallery HTML", "Files opened by themselves"): a Gallery document that is one .html.
   { labels: ["新建 Gallery 文档"], command: "new", holds: ["gallery new <file.html>"] },
+  // 新建其他… › 里的 Excel 工作簿：字节，Agent 的文件工具写不出来（docs/folders.md "Editing a workbook" "A new workbook"）
+  { labels: ["Excel 工作簿"], command: "new", holds: ["gallery new <file.xlsx>"] },
   { labels: ["添加所在的文件夹"], command: "folder", holds: ["gallery folder add"], also: [{ command: "open", holds: ["--add-folder"] }] },
   { labels: ["复制给 Agent 的话"], none: HANDOVER },
-  { labels: ["文件夹设置…"], none: "本地文件夹的设置是用户的选择（附件位置、排除、远程图片、允许联网），存在 Gallery 的数据目录里，用户在卡片里改" },
+  // 文件夹设置…: its formats, web pictures, .gitignore, subpages and paths left out (0.5.5). 允许联网 in the same card is the user's own to decide: the command shows it and refuses to set it.
+  { labels: ["文件夹设置…"], command: "folder", holds: ["gallery folder settings", "formats", "web-pictures", "exclude", "never set"] },
   { labels: ["全部折叠", "全部展开"], none: VIEW },
   // JSON 树的「展开层级 ›」（JsonLevels.tsx，0.5.2）：展开到第几层、全部展开或折叠、应用到全部，本机的阅读状态，不写 JSON 文件
-  { labels: ["展开层级"], none: "只是 JSON 的树在界面上展开到第几层，记在 Gallery 的数据文件夹里，不改文件：Agent 直接读文件" },
+  // 命令改的是「应用到全部」那一层；单独一个文件的是读者自己在看的样子，没有命令
+  { labels: ["展开层级"], command: "settings", holds: ["json-level"] },
   // 侧栏「临时文件」（0.5.2，SidebarLoose.tsx 标题的右键、blankMenu.tsx；docs/folders.md "Files opened by themselves"）：用户打开过哪些单独的文件，列几个、显示不显示
-  { labels: ["隐藏临时文件", "显示临时文件", "设置上限数量"], none: "侧栏「临时文件」列几个、显示不显示，是用户的界面选择：不改文件，也不忘掉批注和历史；Agent 用文件路径" },
+  { labels: ["隐藏临时文件", "显示临时文件", "设置上限数量"], command: "settings", holds: ["recent", "recent-limit"] },
   // 新建合集（侧栏空白处的右键，blankMenu.tsx；合集区自己的菜单不在这张表里）：合集是用户在侧栏里自己的组织，只放引用，不改文件
   { labels: ["新建合集"], none: "合集是用户在侧栏里给文档的分组，只放引用、不动文件；Agent 用文件夹和文件路径" },
   { labels: ["显示全部文件"], none: "侧栏这一栏列文档还是列全部文件，浏览器本地的偏好：Agent 直接列目录、读文件" },
   // The topbar (Topbar.tsx) and 字体与布局 (LookMenu.tsx).
-  { labels: ["字体与布局"], command: "set", holds: ["--font", "--size", "--spacing", "--width", "--all"] },
+  // 设置为全局默认 in its card: --all of the document's, or gallery settings font=… with no document.
+  { labels: ["字体与布局"], command: "set", holds: ["--font", "--size", "--spacing", "--width", "--all"], also: [{ command: "settings", holds: ["font, size, spacing, width"] }] },
   { labels: ["等线体", "衬线体", "混合体"], command: "set", holds: ["--font", "sans", "serif", "mixed"] },
   // Rendered documents use named sizes. Numeric size controls belong to source and text views.
   { labels: ["偏小", "偏大"], command: "set", holds: ["--size", "small", "large"] },
@@ -190,6 +207,11 @@ export function menuLabels(text, file) {
     for (const [, label] of text.matchAll(/(?:name:\s*|<(?:Row|Switch)\s+field="(?!shortcut-)[^"]+"\s+label=\{)t\('([^']+)'\)/g)) labels.add(label);
     for (const [, label] of text.matchAll(/data-setting="(?:theme|skill)"[^>]*>\s*<h3>\{t\('([^']+)'\)/g)) labels.add(label);
     for (const [, label] of text.matchAll(/<Icon name="update" \/>\{t\('([^']+)'\)/g)) labels.add(label);
+    return labels;
+  }
+  // The page's own modules: an item, a choice's row and a row of colours by their words; a menu's own name (its icons said after it) is none.
+  if (/\/sheet-view\//.test(file)) {
+    for (const [, label] of text.matchAll(/(?:\blabel: |\bchosen\(|\brow\()t\("([^"]+)"\)(?!, icons:)/g)) labels.add(label);
     return labels;
   }
   for (const [, value] of text.matchAll(/\blabel:\s*([^\n]*?)(?=,\s*(?:tip|icon|onSelect|danger|disabled|hint|shortcut|checked|keep|sub|children|items|id|value|primary)\s*:|\s*}|$)/gm)) {

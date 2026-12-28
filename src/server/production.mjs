@@ -11,7 +11,7 @@ import { ensureDefaultFolder } from "./default-folder.mjs";
 import { installOfficialPacks } from "../shared/block-packs.mjs";
 import { followOnRead, followShipped } from "../shared/shipped-blocks.mjs";
 import { createProjects } from "./projects.mjs";
-import { installShippedIconThemes } from "./icon-themes.mjs";
+import { bringShippedIconThemes } from "./icon-themes.mjs";
 import { recoverAtStart } from "../migrations/index.mjs";
 import { serveStatic } from "./static.mjs";
 import { workbenchPolicy } from "./web-frame.mjs";
@@ -57,8 +57,6 @@ async function startServer({
   // Gallery's own packs installed (once each, then as this Gallery's: shared/block-packs.mjs), its blocks as
   // they were added brought up to this Gallery's, now and whenever the catalog reads them (shared/shipped-blocks.mjs).
   await installOfficialPacks(root, { log: (line) => log.log(`[gallery] ${new Date().toISOString()} ${line}`) });
-  // The file icon theme Gallery ships (Material Icon Theme), imported once into the asset folder, not used (./icon-themes.mjs).
-  await installShippedIconThemes({ log: (line) => log.log(`[gallery] ${new Date().toISOString()} ${line}`) });
   followOnRead(root, (line) => log.log(`[gallery] ${new Date().toISOString()} ${line}`));
   followShipped(root);
   // The default home page, once (src/editor/home-page.mjs), before the routes read the catalog. (What the page service keeps of its
@@ -68,6 +66,7 @@ async function startServer({
   else if (home.did === "failed") log.warn(`[gallery] ${new Date().toISOString()} ${homeFailure(home)}`); // and the server starts all the same
   let server = null;
   let releaseWatch = null;
+  let iconThemes = null;
   const layout = serviceLocation();
   // Closed: no new request, every open one (the pages' event streams) ended, the port kept for next time.
   const closeServer = async () => {
@@ -77,6 +76,7 @@ async function startServer({
       server.close(() => resolve());
       server.closeAllConnections();
     });
+    await iconThemes?.stop();
   };
   const logger = { info: (text) => log.log(text), warn: (text) => log.warn(text), error: (text) => log.error(text) };
   let replaced = false; // the package replaced under it: said to exit, so that its keeper starts the new one
@@ -116,6 +116,9 @@ async function startServer({
   });
   port = server.address().port;
   try { await routes.listening(port); } catch (error) { await closeServer(); await routes.close(); throw error; }
+  // The file icon theme Gallery ships (Material Icon Theme), imported once into the asset folder, not used (./icon-themes.mjs): after
+  // the server listens, nothing of its start waiting for it.
+  iconThemes = bringShippedIconThemes({ log: (line) => log.log(`[gallery] ${new Date().toISOString()} ${line}`), arrived: (theme) => routes.changed("addDir", theme) });
   // The package replaced under it (an upgrade): it stops, as POST stop stops it, and the next command starts the new one.
   if (release) {
     const text = fs.readFileSync(releaseFile, "utf8");
@@ -136,6 +139,8 @@ async function startServer({
     server,
     port,
     routes,
+    /** The file icon theme Gallery ships put there (or found there, or not: installShippedIconThemes' answer): the tests wait for it. */
+    iconThemes: iconThemes.done,
     /** Closed without ending the process (the tests). */
     async close() {
       await closeServer();

@@ -217,7 +217,8 @@ try {
     // The file not renamed (another program holds it): its folder back, nothing done.
     const side = at.runtime.side();
     const life = at.runtime.lifecycle;
-    await assert.rejects(() => life.rename(failing(side, { rename: async () => { throw busy(); } }), { fileId: page, name: "丙", links: "keep" }), /EBUSY/);
+    const kept = await life.rename(failing(side, { rename: async () => { throw busy(); } }), { fileId: page, name: "丙", links: "keep" });
+    assert.deepEqual([kept.reason, kept.message?.text], ["busy", "「{0}」没能改名：可能正被别的程序打开着（例如 Excel），或者没有权限。什么都没改，关掉那个程序再试"], "said in the reader's words");
     assert.ok(await exists(path.join(at.root, "计划.md")) && (await exists(path.join(at.root, "计划", "调研.md"))) && !(await exists(path.join(at.root, "丙"))), "the folder back");
     assert.equal(at.idOf("计划/调研.md"), sub, "its records where they were");
     // The folder not renamed (a file in it held open): nothing done.

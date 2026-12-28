@@ -303,7 +303,7 @@ export function followWikiAtoms(follow, tabs = () => false) {
     event.preventDefault();
     event.stopImmediatePropagation();
     const intent = linkIntent(event, tabs());
-    if (event.shiftKey || (event.altKey && intent !== "side") || event.detail > 1 || !clickedWiki(event, atom, press)) return;
+    if (event.shiftKey || (event.altKey && intent !== "side") || event.detail > 1 || (event.detail && !clickedWiki(event, atom, press))) return;
     void follow({ wiki: atom.getAttribute("data-md-href") ?? "" }, atom, intent === true ? tabs() : intent);
   }, true);
   addEventListener("auxclick", (event) => {

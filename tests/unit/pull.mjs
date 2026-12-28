@@ -17,6 +17,7 @@ import { bringKit, watchKit } from "../../src/editor/page/kit.mjs";
 import { loadScript } from "../../src/editor/page/ui.mjs";
 import { scan } from "../../src/editor/source/blocks.mjs";
 import { frameShell, unitShell } from "../../src/editor/source/units.mjs";
+import { headSplices, withSplices } from "../../src/formats/gallery-html/index.mjs";
 import { advance, browser, clock, open, page, play, removeUnit, seal, server, stop, storage } from "./page-harness.mjs";
 
 // The page's pull (docs/editor.md "Someone else's writes"; decided 2026-11-12):
@@ -54,6 +55,14 @@ const SOURCE = page(`  <section class="doc-section" aria-labelledby="a">
   assert.equal(classed.frame, before.frame);
   assert.deepEqual(classed.units.map((shell, index) => shell === before.units[index]), before.units.map((_, index) => index !== scan(SOURCE).units.findIndex((unit) => SOURCE.slice(unit.start, unit.end).startsWith("<p>乙段落"))), "a class: that unit's shell alone");
   assert.notEqual(shells(SOURCE.replace("</head>", "<style>p { color: red; }</style></head>")).frame, before.frame, "the head: the frame");
+  // The Native ID Gallery writes at the first save of a file with none, in the head and on main: no part of it (a page whose first
+  // save met someone else's write took its own stamp for a change of the head, and showed itself anew as its reader typed on).
+  const stamped = withSplices(SOURCE, headSplices(SOURCE, { nativeId: "7d3f7f0e-6f0f-4b7e-9d3a-3c1f7a5b9e20", format: true, syncMain: true }));
+  assert.ok(/<meta name="gallery:id"/.test(stamped) && /<main[^>]* data-doc-id="7d3f7f0e/.test(stamped), "stamped");
+  const unstamped = withSplices(SOURCE, headSplices(SOURCE, { format: true }));
+  assert.equal(shells(stamped).frame, shells(unstamped).frame, "the Native ID: no part of the frame");
+  assert.equal(shells(stamped.replaceAll("7d3f7f0e", "8d3f7f0e")).frame, shells(stamped).frame, "nor another one");
+  assert.notEqual(shells(stamped.replace("<main", "<main lang=\"en\"")).frame, shells(stamped).frame, "main's other attributes are");
   // A unit added into a list leaves the list's shell (the units in it are apart).
   const added = SOURCE.replace("<li>条目二</li>", "<li>条目二</li>\n      <li>条目三</li>");
   const listOf = (source) => {

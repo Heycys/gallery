@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { along, beforeIndex, placeInRow } from '../../../shared/drag-place.mjs';
+import { along, beforeIndex, placeAmong, placeInRow } from '../../../shared/drag-place.mjs';
 import { edgeScroll } from '../../../shared/grid/edge-scroll.mjs';
 import { reduceMotion } from './motion';
 
@@ -29,6 +29,10 @@ import { reduceMotion } from './motion';
  * - 给了 leaning 的（0.5.4，docs/workbench.md「Moving a tab to another window」）：看得出要往外拖时先说一声，让外壳提前备窗口：指针出了窗口，或者
  *   在窗口里离这一行上下超过 LEAN（往下拖出去要先穿过整篇文档）；回到这一行附近（LEAN 的一半以内）、没在窗口外松开、放弃了，再说一声不了。
  *   只是说，排序和样子都不变。在窗口外松开的不说不了：out 接着办
+ * - 给了 across 的（分屏时两栏的标签条，用户 2026-12-28：「把标签页拖动到另一个屏，然后松开，就变成了单屏多标签页」）：旁边还有一行时，拿起的那个
+ *   自己的替身（.row-ghost，画在两行上面）跟着指针在两行那么宽里走，不再夹在自己这一行的两头。指针在自己那一栏里照常排顺序；到了旁边那一栏（那一行上、
+ *   它下面的页面上都算），旁边那一行照替身在的地方让出位置，自己这一行合上它的空；松开就去那里（across.drop），重画好以后各自滑到位。
+ *   指针过了旁边那一栏还往外（侧栏上）、出了窗口：替身回到原处，松开什么也不变。旁边没有一行、这一行又只有一个的：拿起来留在原处，不左右晃（只能拖出窗口）
  */
 
 /** 让位、松开后滑到位：和 pills.mjs、grid/reorder.mjs 的 EASE 一样 */
@@ -41,6 +45,8 @@ const OVERSHOOT = 6;
 const START = 4;
 /** 指针在窗口里离这一行上下超过这么多（CSS 像素）算要往外拖（leaning）；排顺序时手抖不到这么远 */
 export const LEAN = 32;
+/** 放到旁边那一行以后最多等多久（毫秒）它才真的换过去：那一栏的页面先交出还在等的修改（最多 1.5 秒）；过了就照现在的样子收尾 */
+const ACROSS_AT_LATEST = 2500;
 /** 按着一行里的一个、到松开后滑到位时 body 上的 class（桌面版的标题栏这一会儿不拖窗口：desktop-frame.css） */
 export const ROW_HELD = 'row-held';
 /** 松开以后最晚多久放开 row-held：滑完（下一帧起 .18s，再 SETTLE）本来就在这之前；页面不出帧（藏起来了：rAF 等着）时不让标题栏一直拖不动 */
@@ -71,7 +77,25 @@ export interface RowDrag {
   out?: (key: string, at: { screenX: number; screenY: number }) => void;
   /** 拿起的那个（key）看得出要离开这一行了（on），或又不了（回来了、没在窗口外松开、放弃了）；给了 out 的一行才说 */
   leaning?: (key: string, on: boolean) => void;
+  /** 能拖到旁边的另一行去（分屏的另一栏的标签条）；不给的只在自己这一行里排 */
+  across?: RowAcross;
 }
+
+/** 能拖到旁边那一行去的（分屏的两栏各一行） */
+export interface RowAcross {
+  /** 现在看得见的几行（拿起的那一行也在里面），重画以后再问一次；旁边没有能去的时候只有自己那一行，或者 [] */
+  rows: () => HTMLElement[];
+  /** 一行管的那一块（那一栏）：指针的横坐标在它里面就算到了那一行 */
+  area: (row: HTMLElement) => Element;
+  /** key 那个放到旁边那一行，before 那个的前面（null：最后）；换好了、没换成都算完 */
+  drop: (key: string, before: string | null) => Promise<unknown>;
+}
+
+/** 每次拿起、放下一个号：一个元素身上写的样式归最后动它的那一次收（两行的 hook 共用） */
+let runs = 0;
+const runOf = new WeakMap<HTMLElement, number>();
+/** 放到了旁边那一行、还在等它换过去的那一次：又拿起一个时马上收尾 */
+let landing: (() => void) | null = null;
 
 /** 指针在不在窗口（视口）外 */
 const outside = (e: { clientX: number; clientY: number }) => e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight;
@@ -89,8 +113,12 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
     // 按着的：拿的是哪一个、哪个指针、按下的地方；cancelled：拖着时 Esc 了，等松开（那一下点击不算）
     type Press = { item: HTMLElement; pointer: number; x: number; y: number; cancelled: boolean };
     // 拖着的：拿起时这一行的元素、键、各自的位置，拿起的那个的下标和它现在要去的位置（placeInRow），别的让多远，自己滚不滚、拿起时滚到哪里；
-    // leaving：指针在窗口外（给了 out 的一行），松开就离开这一行；leans：说过要往外拖（leaning）；top、bottom：拿起时这一行的上下边
-    type Moving = { els: HTMLElement[]; keys: string[]; from: number; to: number; rects: Box[]; step: number; scroller: HTMLElement | null; scroll0: number; still: boolean; done: (() => void) | void; leaving: boolean; leans: boolean; top: number; bottom: number };
+    // leaving：指针在窗口外（给了 out 的一行），松开就离开这一行；leans：说过要往外拖（leaning）；top、bottom：拿起时这一行的上下边；
+    // ghost、there：旁边还有一行时（across）的替身，和旁边那一行
+    type Moving = { els: HTMLElement[]; keys: string[]; from: number; to: number; rects: Box[]; step: number; scroller: HTMLElement | null; scroll0: number; still: boolean; done: (() => void) | void; leaving: boolean; leans: boolean; top: number; bottom: number; ghost: HTMLElement | null; there: There | null };
+    // 旁边的那一行：和自己这一行一样量一次；gap：一个和下一个之间的空；area、home：旁边那一栏、自己那一栏的左右边；
+    // on：指针在哪里（there 旁边那一栏，home 自己那一栏，away 过了旁边那一栏还往外）；to：在旁边那一行里要去的位置
+    type There = { row: HTMLElement; els: HTMLElement[]; keys: string[]; rects: Box[]; gap: number; scroller: HTMLElement | null; scroll0: number; area: Box; home: Box; on: 'home' | 'there' | 'away'; to: number };
     let press: Press | null = null;
     let moving: Moving | null = null;
     // 松开（或 Esc）以后还在滑、没到位的那一次（runs 的号；0：没有）：到位以前 row-held 不放
@@ -100,7 +128,10 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
     let lastX = 0;
     // 拖着的指针从窗口外回来的时刻（performance.now；0：没出去过）：拿起的那个从自己的位置滑到指针下面
     let backAt = 0;
-    const edges = edgeScroll(() => (moving?.scroller ? [{ el: moving.scroller, axis: 'x' }] : []), () => follow());
+    const edges = edgeScroll(() => {
+      const scroller = moving?.there?.on === 'there' ? moving.there.scroller : moving?.scroller;
+      return scroller ? [{ el: scroller, axis: 'x' }] : [];
+    }, () => follow());
 
     const endPress = () => {
       press = null;
@@ -120,6 +151,7 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
 
     // 拿起：量一次这一行各自在哪里，别的让多远（它的宽加上它后面的空）
     const lift = () => {
+      landing?.();
       const held = press!;
       const els = latest.current.items(row);
       const from = els.indexOf(held.item);
@@ -130,8 +162,19 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
       const scroller = scrolls(row) ? row : null;
       const still = reduceMotion();
       const { top, bottom } = row.getBoundingClientRect();
-      moving = { els, keys: els.map(el => latest.current.keyOf(el)), from, to: from, rects, step: own.end - own.start + Math.max(0, gap), scroller, scroll0: scroller?.scrollLeft ?? 0, still, done: undefined, leaving: false, leans: false, top, bottom };
+      const there = beside(gap);
+      const ghost = there ? ghostOf(held.item) : null;
+      moving = { els, keys: els.map(el => latest.current.keyOf(el)), from, to: from, rects, step: own.end - own.start + Math.max(0, gap), scroller, scroll0: scroller?.scrollLeft ?? 0, still, done: undefined, leaving: false, leans: false, top, bottom, ghost, there };
+      const run = ++runs;
+      for (const el of [...els, ...(there?.els ?? [])]) runOf.set(el, run);
       row.setAttribute('data-moving', '');
+      if (there && ghost) {
+        there.row.setAttribute('data-moving', '');
+        there.row.setAttribute('data-room', '');
+        there.row.addEventListener('scroll', onScroll, { passive: true });
+        for (const el of there.els) el.style.transition = still ? 'none' : EASE;
+        held.item.style.opacity = '0';
+      }
       held.item.setAttribute('data-lifted', '');
       held.item.style.transition = 'none';
       for (const el of els) if (el !== held.item) el.style.transition = still ? 'none' : EASE;
@@ -141,13 +184,71 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
       return true;
     };
 
-    // 拿起的那个跟着指针（加上拿起以后这一行滚过的）横着走，两头最多越过 6px；它的位置按它自己（前沿过了别的中点），经过的让位
+    // 旁边的那一行（给了 across、现在有的话）：各自在哪里、让多远照自己这一行的空（只有一个的一行量不出空，用旁边那一行的）
+    const beside = (gap: number): There | null => {
+      const across = latest.current.across;
+      const rows = across?.rows() ?? [];
+      const next = rows.find(each => each !== row);
+      if (!across || !next || !rows.includes(row)) return null;
+      const els = latest.current.items(next);
+      const rects = els.map(el => along(el.getBoundingClientRect(), 'x') as Box);
+      const scroller = scrolls(next) ? next : null;
+      const own = parseFloat(getComputedStyle(next).columnGap);
+      return {
+        row: next, els, keys: els.map(el => latest.current.keyOf(el)), rects, gap: Number.isFinite(own) ? own : Math.max(0, gap), scroller, scroll0: scroller?.scrollLeft ?? 0,
+        area: along(across.area(next).getBoundingClientRect(), 'x') as Box, home: along(across.area(row).getBoundingClientRect(), 'x') as Box, on: 'home', to: els.length,
+      };
+    };
+    // 拿起的那个的替身：同一个样子，画在两行上面（自己那一行、旁边那一行各在各的层里，还横着滚、裁边，它自己过不去）
+    const ghostOf = (item: HTMLElement) => {
+      const box = item.getBoundingClientRect();
+      const ghost = item.cloneNode(true) as HTMLElement;
+      for (const name of [...ghost.getAttributeNames()]) if (name !== 'class') ghost.removeAttribute(name);
+      ghost.classList.add('row-ghost');
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.setAttribute('data-lifted', '');
+      Object.assign(ghost.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+      document.body.append(ghost);
+      return ghost;
+    };
+    // 指针的横坐标在旁边那一栏、自己那一栏，还是过了旁边那一栏还往外
+    const sideAt = (there: There, x: number): There['on'] => {
+      const left = there.area.start < there.home.start;
+      if (left ? x < there.area.start : x > there.area.end) return 'away';
+      return (left ? x < there.area.end : x >= there.area.start) ? 'there' : 'home';
+    };
+    // 旁边有一行时：替身跟着指针在两栏那么宽里走，在哪一行上面就照它在那里的位置让位
+    const followGhost = (moved: Moving, there: There, ghost: HTMLElement) => {
+      const { els, rects, from, step, still } = moved;
+      const own = rects[from];
+      const low = Math.min(there.area.start, there.home.start), high = Math.max(there.area.end, there.home.end);
+      const start = Math.max(low, Math.min(high - (own.end - own.start), own.start + lastX - press!.x));
+      const size = own.end - own.start;
+      ghost.style.transition = backAt && !still && performance.now() - backAt < SETTLE ? EASE : 'none';
+      ghost.style.transform = `translateX(${start - own.start}px)`;
+      const rolled = (scroller: HTMLElement | null, scroll0: number) => (scroller ? scroller.scrollLeft - scroll0 : 0);
+      const here = there.on !== 'there';
+      const at = start + rolled(moved.scroller, moved.scroll0);
+      moved.to = here ? placeInRow(rects, from, { start: at, end: at + size }) : from;
+      els.forEach((el, index) => {
+        if (index === from) return;
+        const by = here ? (from < moved.to && index > from && index <= moved.to ? -step : from > moved.to && index >= moved.to && index < from ? step : 0) : index > from ? -step : 0;
+        el.style.transform = by ? `translateX(${by}px)` : '';
+      });
+      const past = start + rolled(there.scroller, there.scroll0);
+      there.to = here ? there.els.length : placeAmong(there.rects, { start: past, end: past + size }, there.gap);
+      there.els.forEach((el, index) => { el.style.transform = !here && index >= there.to ? `translateX(${size + there.gap}px)` : ''; });
+    };
+
+    // 拿起的那个跟着指针（加上拿起以后这一行滚过的）横着走，两头最多越过 6px（只有它一个的一行：留在原处）；它的位置按它自己（前沿过了别的中点），经过的让位
     const follow = () => {
       if (!moving || !press || moving.leaving) return;
+      if (moving.there && moving.ghost) { followGhost(moving, moving.there, moving.ghost); return; }
       const { els, rects, from, step } = moving;
       const own = rects[from];
       const raw = lastX - press.x + (moving.scroller ? moving.scroller.scrollLeft - moving.scroll0 : 0);
-      const shift = Math.max(rects[0].start - own.start - OVERSHOOT, Math.min(rects[rects.length - 1].end - own.end + OVERSHOOT, raw));
+      const past = els.length > 1 ? OVERSHOOT : 0;
+      const shift = Math.max(rects[0].start - own.start - past, Math.min(rects[rects.length - 1].end - own.end + past, raw));
       // 刚从窗口外回来的这一会儿（SETTLE 以内）：从它自己的位置滑到指针下面，不一下跳过去
       if (backAt) press.item.style.transition = !moving.still && performance.now() - backAt < SETTLE ? EASE : 'none';
       press.item.style.transform = `translateX(${shift}px)`;
@@ -161,21 +262,23 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
     };
 
     // 指针出了窗口（给了 out 的一行）：让过位的滑回原位，拿起的那个也滑回自己的位置、淡一点（松开就离开这一行，顺序不改），不再自动滚；
-    // 回到窗口里：照常跟着指针走（从它自己的位置滑过去）
-    const away = (out: boolean) => {
-      if (!moving || !press || moving.leaving === out) return;
-      moving.leaving = out;
-      if (out) {
+    // 过了旁边那一栏还往外（there.on 是 away）：一样滑回，不淡（松开什么也不变）。回到窗口里、回到两栏上：照常跟着指针走（从它自己的位置滑过去）
+    const away = (off: boolean, out: boolean) => {
+      if (!moving || !press) return;
+      const faded = off && out;
+      for (const el of [press.item, moving.ghost]) if (el && el.hasAttribute('data-leaving') !== faded) el.toggleAttribute('data-leaving', faded);
+      if (moving.leaving === off) return;
+      moving.leaving = off;
+      if (off) {
         backAt = 0;
         edges.stop();
         moving.to = moving.from;
-        press.item.setAttribute('data-leaving', '');
-        for (const el of moving.els) {
+        for (const el of [...moving.els, ...(moving.there?.els ?? []), ...(moving.ghost ? [moving.ghost] : [])]) {
           el.style.transition = moving.still ? 'none' : EASE;
           el.style.transform = '';
         }
+        if (moving.ghost && moving.scroller) moving.ghost.style.transform = `translateX(${moving.scroll0 - moving.scroller.scrollLeft}px)`;
       } else {
-        press.item.removeAttribute('data-leaving');
         backAt = performance.now();
         follow();
       }
@@ -192,8 +295,6 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
     };
 
     // 放下（commit）或放弃：先记下各自现在在哪里，样式收回，改顺序（挪了的话），再各自从记下的地方滑到位
-    let runs = 0;
-    const runOf = new WeakMap<HTMLElement, number>();
     const finish = (commit: boolean, left = false) => {
       const done = moving;
       const held = press;
@@ -201,6 +302,7 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
       moving = null;
       edges.stop();
       if (done.leans && !left) latest.current.leaning?.(done.keys[done.from], false);
+      if (done.there && done.ghost) { finishGhost(done, done.there, done.ghost, held, commit && !done.leaving); return; }
       const seen = new Map(done.els.map((el, index) => [done.keys[index], el.getBoundingClientRect().left]));
       const run = ++runs;
       settling = run;
@@ -220,32 +322,108 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
       if (commit && done.to !== done.from) latest.current.drop(done.keys[done.from], done.keys[beforeIndex(done.from, done.to)] ?? null);
       slide(done.els, seen, run, done.still);
     };
+    // 旁边有一行时的放下、放弃：放在自己这一行、放弃的，马上改顺序；去旁边那一行的，替身先停到让出来的位置上，等它真的换过去（那几行的标签变了）。
+    // 然后各自从刚才看得见的地方滑到位，替身滑到拿起的那个现在的位置上、换成它
+    const finishGhost = (done: Moving, there: There, ghost: HTMLElement, held: Press, commit: boolean) => {
+      const key = done.keys[done.from];
+      const mine = [...done.els, ...there.els];
+      const run = ++runs;
+      settling = run;
+      window.setTimeout(() => rest(run), REST_AT_LATEST);
+      for (const el of mine) runOf.set(el, run);
+      backAt = 0;
+      there.row.removeEventListener('scroll', onScroll);
+      document.body.classList.remove('dragging');
+      try { if (held.item.hasPointerCapture(held.pointer)) held.item.releasePointerCapture(held.pointer); } catch { /* 已经不在了 */ }
+      done.done?.();
+      ghost.removeAttribute('data-lifted');
+      ghost.removeAttribute('data-leaving');
+      const rows = () => {
+        const now = latest.current.across?.rows() ?? [];
+        return now.length ? now : [row];
+      };
+      const tabs = () => rows().flatMap(each => latest.current.items(each));
+      const seenNow = () => new Map([...tabs().map(el => [latest.current.keyOf(el), el.getBoundingClientRect().left] as const), [key, ghost.getBoundingClientRect().left] as const]);
+      let seen = seenNow();
+      // 收尾（一次）：quick 是又拿起了一个，不等了、不滑，照现在的样子
+      let settled = false;
+      const settle = (quick = false) => {
+        if (settled) return;
+        settled = true;
+        landing = null;
+        done.els[done.from].removeAttribute('data-lifted');
+        done.els[done.from].removeAttribute('data-leaving');
+        for (const each of [row, there.row]) { each.removeAttribute('data-moving'); each.removeAttribute('data-room'); }
+        for (const el of mine) {
+          if (runOf.get(el) !== run) continue;
+          for (const name of ['transition', 'transform', 'opacity']) el.style.removeProperty(name);
+        }
+        slide(mine, seen, run, done.still || quick, { key, el: ghost, tabs, drawn: across });
+      };
+      const across = commit && there.on === 'there';
+      if (!across) {
+        if (commit && done.to !== done.from) latest.current.drop(key, done.keys[beforeIndex(done.from, done.to)] ?? null);
+        settle();
+        return;
+      }
+      const place = there.to;
+      const from = done.rects[done.from].start;
+      const rolled = there.scroller ? there.scroller.scrollLeft - there.scroll0 : 0;
+      const at = there.els.length === 0 ? there.row.getBoundingClientRect().left : (place === 0 ? there.rects[0].start : there.rects[place - 1].end + there.gap) - rolled;
+      ghost.classList.add('active');
+      ghost.style.transition = done.still ? 'none' : EASE;
+      ghost.style.transform = `translateX(${at - from}px)`;
+      const lists = () => rows().map(each => latest.current.items(each).map(latest.current.keyOf).join(' ')).join('|');
+      const was = lists();
+      let over = false;
+      const stop = () => { over = true; };
+      window.setTimeout(stop, ACROSS_AT_LATEST);
+      latest.current.across!.drop(key, there.keys[place] ?? null).then(stop, stop);
+      landing = () => settle(true);
+      const wait = () => {
+        if (settled) return;
+        if (lists() !== was || over) { settle(); return; }
+        seen = seenNow();
+        requestAnimationFrame(wait);
+      };
+      requestAnimationFrame(wait);
+    };
     // 各自从松开时的地方（seen）滑到现在的位置（改了顺序的，等它重画完：下一帧）；滑完收掉写上去的样式（之后又被拖起来的那几个归那一次）
-    const slide = (els: HTMLElement[], seen: Map<string, number>, run: number, still: boolean) => {
+    // ghost：旁边有一行时拿起的那个的替身（它自己先不画），滑到它现在的位置上再换成它；tabs：那几行现在的；drawn：已经重画好了，不用再等一帧
+    const slide = (els: HTMLElement[], seen: Map<string, number>, run: number, still: boolean, ghost?: { key: string; el: HTMLElement; tabs: () => HTMLElement[]; drawn: boolean }) => {
       const tidy = (list: HTMLElement[]) => {
         for (const el of list) {
           if (runOf.get(el) !== run || moving?.els.includes(el)) continue;
-          el.style.removeProperty('transition');
-          el.style.removeProperty('transform');
+          for (const name of ['transition', 'transform', 'opacity']) el.style.removeProperty(name);
           if (el.getAttribute('style') === '') el.removeAttribute('style');
         }
       };
       if (still) {
+        ghost?.el.remove();
         tidy(els);
         rest(run);
         return;
       }
-      requestAnimationFrame(() => {
+      const go = () => {
         if (moving) {
+          ghost?.el.remove();
           tidy(els);
           rest(run);
           return;
         }
-        const now = latest.current.items(row);
+        const now = ghost ? ghost.tabs() : latest.current.items(row);
         for (const el of now) {
           const was = seen.get(latest.current.keyOf(el));
           if (was === undefined) continue;
           runOf.set(el, run);
+          if (ghost && latest.current.keyOf(el) === ghost.key) {
+            const { left, top } = el.getBoundingClientRect();
+            el.style.opacity = '0';
+            ghost.el.style.top = `${top}px`;
+            ghost.el.style.transition = EASE;
+            ghost.el.style.transform = `translateX(${left - parseFloat(ghost.el.style.left)}px)`;
+            continue;
+          }
           const dx = was - el.getBoundingClientRect().left;
           if (Math.abs(dx) < 0.5) continue;
           el.style.transition = 'none';
@@ -255,10 +433,13 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
           el.style.transform = '';
         }
         window.setTimeout(() => {
+          ghost?.el.remove();
           tidy([...new Set([...els, ...now])]);
           rest(run);
         }, SETTLE);
-      });
+      };
+      if (ghost?.drawn) go();
+      else requestAnimationFrame(go);
     };
 
     const onDown = (e: PointerEvent) => {
@@ -290,11 +471,13 @@ export function useRowDrag(rowRef: RefObject<HTMLElement | null>, options: RowDr
         if (Math.hypot(e.clientX - press.x, e.clientY - press.y) <= START) return;
         if (!lift()) { endPress(); return; }
       }
-      // 给了 out 的一行：指针出了窗口就是要离开这一行（各自回到原位），回来了照常
+      // 给了 out 的一行：指针出了窗口就是要离开这一行（各自回到原位），回来了照常；旁边还有一行的，过了那一栏还往外的也回到原位
       const beyond = Boolean(latest.current.out) && outside(e);
       lean(e, beyond);
-      if (beyond) { away(true); return; }
-      if (moving?.leaving) away(false);
+      if (moving?.there) moving.there.on = sideAt(moving.there, e.clientX);
+      const off = beyond || moving?.there?.on === 'away';
+      if (off) { away(true, beyond); return; }
+      if (moving?.leaving) away(false, false);
       else follow();
       edges.at(e.clientX, e.clientY);
     };

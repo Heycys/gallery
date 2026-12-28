@@ -40,7 +40,8 @@
 // For the rule that every form is edited where it shows, the marks the
 // view puts on the editor's own blocks, which the kit draws as each form's platform draws it:
 //   blockquote[data-md-alert]               a GitHub alert (`> [!NOTE]`): a quote, its line, icon and name GitHub's
-//   blockquote[data-md-callout]             an Obsidian callout (`> [!tip]- 标题`): a quote of its type, its title row
+//   blockquote[data-md-callout]             a callout with a title, Obsidian's (`> [!tip]- 标题`; since 0.5.5 a plain folder's
+//                                           file's too, drawn like GitHub's alerts there): a quote of its type, its title row
 //                                           first in it (div.doc-md-callout-title, no block: its label,
 //                                           span.doc-md-callout-label, the callout's own words, data-md-default on it the
 //                                           name shown while it has none), its blocks after that row; data-md-fold its
@@ -98,12 +99,23 @@ export const calloutBrackets = (type, meta) => {
   const has = typeof meta === "string";
   return `[!${type || (has ? "" : " ")}${has ? `|${meta}` : ""}]`;
 };
+/**
+ * What a Markdown file outside a vault writes after the brackets of a callout whose title has no words: a space where the
+ * brackets hold one of GitHub's five types alone (`[!NOTE] `), which with nothing after it is GitHub's alert, a callout of no
+ * title row (src/formats/markdown/render.mjs ALERT_LINE); nothing for any other type, or where it has metadata or a fold sign.
+ */
+export const titleGap = (type, { meta, fold } = {}) => (ALERT_TYPES.includes(String(type).toLowerCase()) && typeof meta !== "string" && !fold ? " " : "");
 /** The callout types Obsidian has (its help, "Callouts"), each with its aliases, in the order the block menu lists them. */
 export const CALLOUT_TYPES = [
   ["note"], ["abstract", "summary", "tldr"], ["info"], ["todo"], ["tip", "hint", "important"], ["success", "check", "done"],
   ["question", "help", "faq"], ["warning", "caution", "attention"], ["failure", "fail", "missing"], ["danger", "error"], ["bug"], ["example"], ["quote", "cite"],
 ];
 export const TASK = "data-md-task";
+/**
+ * On an inline formula of a Markdown page: the marks its file writes it with, but for `$…$` (`\(…\)`, `\( … \)`, `` $`…`$ ``, `$$…$$`), so that one edited
+ * keeps them (src/formats/markdown/math-text.mjs formulaMarks, formulaSource).
+ */
+export const FORMULA_MARKS = "data-md-tex";
 /** On a vault's done task of a status of Obsidian's (`- [/] x`: render.mjs): that character, as the file writes it. */
 export const TASK_STATUS = "data-md-task-char";
 /**
@@ -181,11 +193,12 @@ export default {
     words: { at: ".doc-md-words", edit: "text", optional: true },
   },
   attrs: {
-    "data-md-page": "the generated main of a Markdown view, where all six heading levels are editable",
+    "data-md-page": "the generated main of a Markdown view, where all six heading levels are editable; obsidian: of a vault's file, its callouts drawn as Obsidian draws them",
     "data-md": "the hash of the Markdown source a read-only block, atom or bar shows (its first 8 hex digits)",
     "data-md-kind": "the Markdown syntax a read-only block, atom or bar is",
     "data-md-raw": "an atom showing its Markdown source, which nothing else shows",
     "data-md-href": "a wikilink's target as the file writes it",
+    [FORMULA_MARKS]: "an inline formula's marks as the file writes them, but for `$…$` (`\\(…\\)`, `$$…$$`)",
     "data-md-model": "the front matter's properties as a tree (JSON), the bar's model",
     "data-md-empty": "a bar of no property to show (a front matter of the title alone, or of nothing): not shown",
     "data-js": "a bar the page's script runs: opened, its property table (src/editor/page/front-bar/)",
@@ -200,7 +213,7 @@ export default {
     [CALLOUT_FOLD]: "an Obsidian callout's fold sign: - folded, + open",
     [CALLOUT_FOLDED]: "an Obsidian callout folded now: its title row alone shows (written for -; the reader's click changes it on the page alone)",
     [CALLOUT_META]: "an Obsidian callout's metadata, what its brackets hold after a | (`[!note|wide]`: wide), as the file writes it",
-    "data-md-default": "on an Obsidian callout's label: the name it shows while its title is empty (its type in title case)",
+    "data-md-default": "on an Obsidian callout's label, and a fold's written `??? note`: the name it shows while its title is empty (its type in title case)",
     "data-md-src": "in a Gallery document converted from Markdown: the Markdown source a read-only block or atom stands for, written back as it is",
     "data-md-title": "on a Gallery document's title converted from Markdown: where it came from (front-matter, heading, file: its name)",
     "data-md-fn": "a footnote's reference: the identifier of its footnote (footnote.mjs data-md-footnote)",

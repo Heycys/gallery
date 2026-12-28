@@ -14,13 +14,15 @@ import { FORMATS } from "./format-rows.mjs";
 // `.log`, `.tsv` and `.ndjson` are no kind here: a .txt is a text file and nothing else is made of it. A JSON (MF-7: it edits in
 // its tree and its text) is made `.json`, holding `{}` (its tree opens on an empty object, 加一个键 under it); a YAML (MF-8: it
 // edits on the text surface) `.yaml`, a command's name `.yml` too. A LaTeX source `.tex` alone (a .bib, a .sty and the rest are no kind
-// here: an Agent writes them with its own file tools), holding the least document that compiles (LATEX_STARTER).
+// here: an Agent writes them with its own file tools), holding the least document that compiles (LATEX_STARTER). An Excel workbook
+// `.xlsx` alone, blank, with one sheet: bytes, which src/server/new-files.mjs makes (an .xlsm is there for its macros, of which Gallery has none to give).
 // What 新建 says of a name that is not its kind's (the server's words, said to the reader: their English is in i18n/en.mjs).
 const REFUSALS = Object.freeze({
   "gallery-html": "Gallery 文档的文件名要以 .html 结尾",
   markdown: "Markdown 的文件名要以 .md 结尾",
   csv: "表格的文件名要以 .csv 结尾",
   jsonl: "JSONL 的文件名要以 .jsonl 结尾",
+  xlsx: "Excel 工作簿的文件名要以 .xlsx 结尾（带宏的 .xlsm 不能新建）",
   text: "文本的文件名要以 .txt 结尾",
   json: "JSON 的文件名要以 .json 结尾",
   yaml: "YAML 的文件名要以 .yaml 或 .yml 结尾",
@@ -42,8 +44,8 @@ export const newKindOf = (format) => NEW_KINDS.find((kind) => kind.id === format
 export const LATEX_STARTER = "\\documentclass{article}\n\n\\begin{document}\n\n\\end{document}\n";
 
 /**
- * What a new file of kind `format` holds at first, besides the Gallery document's starter and a Markdown note's title (the
- * lifecycle's): nothing for a text file and a YAML (an empty file); for a CSV and a JSONL a table of four columns over three
+ * What a new file of kind `format` holds at first, where that is text alone (every kind's, a Gallery document's, a Markdown note's and
+ * a workbook's among them: src/server/new-files.mjs starterOf): nothing for a text file and a YAML (an empty file); for a CSV and a JSONL a table of four columns over three
  * empty rows (the user's of 2026-12-17: "新建空白csv页面什么的，这种应该像表格一样，默认有一个例如三行四列的"; NEW_TABLE_SHAPE, as a
  * database made from the "/" menu has three empty records), its columns named in the language of the files Gallery writes (列 1 to
  * 列 4, Column 1 to Column 4: COLUMN_KEY, what a column with no name is called), each line ending in a line feed as every starter's

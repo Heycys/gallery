@@ -301,7 +301,7 @@ try {
     assert.deepEqual(copied.items.map((item) => [item.quote, item.line, item.state]), [["一些字", null, "gone"], ["脚本写的", null, "dynamic"]], "gone where it was static, a script's where it never was");
     assert.ok(copied.items.every((item) => typeof item.id === "string" && item.id.length > 0), "复制批注: each with its id (for the Agent's gallery notes done)");
     const withIds = webNotesMarkdown(copied);
-    assert.match(withIds, /^[^\n]*改完一条，运行 `gallery notes done <文件> <批注 id>`。\n/, "what to run once one is acted on");
+    assert.match(withIds, /^[^\n]*改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。\n/, "what to run once one is acted on");
     assert.match(withIds, new RegExp(`## 1\\. [^\\n]*\\n\\n批注 id：${copied.items[0].id}\\n\\n> 一些字`), "each one's id under its heading");
     assert.equal(copied.kind, "web");
     assert.equal(copied.title, "页");
@@ -909,7 +909,7 @@ try {
     assert.match(english.stdout, /context: …这里有一段\[要改的字\]。…/);
     assert.match(english.stdout, /quote: “要改的字”/);
     assert.match(english.stdout, /suggestion: 改成“要修改的字”/);
-    assert.match(english.stdout, /^提示：once you have acted on one, run gallery notes done /m);
+    assert.match(english.stdout, /^提示：mark the ones you have acted on together: gallery notes done /m);
     assert.ok(!/源码|原文|前后文|建议|提示|批注/.test(english.stdout.replace(/^提示：/gm, "")), english.stdout);
     const { webNoteLines, webSourceWords } = await import("../../src/cli/notes.mjs");
     assert.deepEqual(["gone", "unread", "dynamic"].map((state) => webSourceWords({ line: null, state }, "en")), ["the file changed: its source no longer has these words", "the source was not read (over 2 MB, not UTF-8 or too slow): find them by their words and the words around them", "words a script of the page writes, not in its source (find them by their words and the words around them)"]);

@@ -1,5 +1,8 @@
 import { math } from "micromark-extension-math";
-import { blank, cjkCode, digit, formulaRun, lineEnding, priceWords } from "../../shared/inline-formula.mjs";
+import { blank, cjkCode, digit, formulaRun, lineEnding, priceWords, texLike } from "../../shared/inline-formula.mjs";
+
+/** What stands for a `_` of a fold's or a container's title while it is read (parse.mjs readTitle: no emphasis there), a formula's own among them. */
+export const UNDERSCORE = String.fromCharCode(0xe05f);
 
 // Inline formulas (md-syntax, 2026-12-13, the user's word: “这一行有一个
 // $0.28 到 $0.20 的价钱，不是公式；这个才是公式：$E=mc^2$……这种$$和****的错误一定要避免”). A formula of one `$` on each side
@@ -14,8 +17,8 @@ import { blank, cjkCode, digit, formulaRun, lineEnding, priceWords } from "../..
 // of md-syntax, 2026-12-13, found the first rule tried here, a closing `$` before an ASCII letter, `\`, `(`, `[` or `{` none
 // after a price's, made words of `$10^3$m` and `$5\%$[^1]` and missed `价格$5，负数$-x$`). Two or more `$` (`$$x$$` amid words)
 // are a formula always. Otherwise micromark-extension-math's own construct (its lib/math-text.js, MIT, Titus Wormer), the same tokens,
-// which mdast-util-math reads: mathText, mathTextSequence, mathTextData, space, lineEnding and mathTextPadding. Flow formulas
-// ($$ on lines of their own) are the extension's, unchanged. The writer (words.mjs) writes a formula `$$…$$` where `$…$`
+// which mdast-util-math reads: mathText, mathTextSequence, mathTextData, space, lineEnding and mathTextPadding. Formula blocks
+// ($$ on lines of their own) are math-block.mjs's. The writer (words.mjs) writes a formula `$$…$$` where `$…$`
 // would not read back by these rules (formulaSource).
 
 const DOLLAR = 36;
@@ -135,25 +138,139 @@ function previous(code) {
   return code !== DOLLAR || this.events[this.events.length - 1][1].type === "characterEscape";
 }
 
-/** The math extension of micromark with inline formulas by the rule above. */
-export function githubMath() {
-  const original = math();
-  const construct = original.text[DOLLAR];
+// LaTeX's inline formula, `\(x^2\)` (0.5.5: Agents write it in Markdown files), the same tokens: from a `\(` to the next `\)` where what is between
+// is TeX (texLike: `\(foo\)` is a parenthesis escaped), else the escapes and the words they are. A backslash takes the character after it with it
+// (`\\)` closes nothing); another `\(` before a `\)` ends it, so that each is read to the next alone.
+const [OPEN, CLOSE] = [40, 41];
+function tokenizeParentheses(effects, ok, nok) {
+  const self = this;
+  const before = self.previous > 0 ? String.fromCharCode(self.previous) : "";
+  let from = null; // where its TeX starts
+  let stop = null; // and ends
+  return start;
+
+  function start(code) {
+    effects.enter("mathText");
+    effects.enter("mathTextSequence");
+    effects.consume(code);
+    return open;
+  }
+  function open(code) {
+    if (code !== OPEN) return nok(code);
+    effects.consume(code);
+    return opened;
+  }
+  function opened(code) {
+    effects.exit("mathTextSequence");
+    from = self.now();
+    return between(code);
+  }
+  function between(code) {
+    if (code === null) return nok(code);
+    if (code === BACKSLASH) return backslash(code);
+    if (code === SPACE || lineEnding(code)) {
+      const type = code === SPACE ? "space" : "lineEnding";
+      effects.enter(type);
+      effects.consume(code);
+      effects.exit(type);
+      return between;
+    }
+    effects.enter("mathTextData");
+    return data(code);
+  }
+  function data(code) {
+    if (code === BACKSLASH) {
+      effects.exit("mathTextData");
+      return backslash(code);
+    }
+    if (code === null || code === SPACE || lineEnding(code)) {
+      effects.exit("mathTextData");
+      return between(code);
+    }
+    effects.consume(code);
+    return data;
+  }
+  function backslash(code) {
+    stop = self.now();
+    return effects.attempt({ tokenize: tokenizeClosing, partial: true }, close, escaped)(code);
+  }
+  function close(code) {
+    if (!texLike(self.sliceSerialize({ start: from, end: stop }).replaceAll(UNDERSCORE, "_"), { before })) return nok(code);
+    effects.exit("mathText");
+    return ok(code);
+  }
+  // A backslash of the TeX's, and the character it takes with it.
+  function escaped(code) {
+    effects.enter("mathTextData");
+    effects.consume(code);
+    return (next) => {
+      if (next === OPEN) return nok(next);
+      if (next === null || lineEnding(next)) return data(next);
+      effects.consume(next);
+      return data;
+    };
+  }
+  function tokenizeClosing(effects, ok, nok) {
+    return (code) => {
+      effects.enter("mathTextSequence");
+      effects.consume(code);
+      return (next) => {
+        if (next !== CLOSE) return nok(next);
+        effects.consume(next);
+        effects.exit("mathTextSequence");
+        return ok;
+      };
+    };
+  }
+}
+
+/** micromark's extension of the inline formulas, by the rules above. */
+export function inlineFormulas() {
+  const { resolve } = math().text[DOLLAR];
   return {
-    flow: original.flow,
-    text: { [DOLLAR]: { tokenize: tokenizeMathText, resolve: construct.resolve, previous, name: "mathText" } },
+    text: {
+      [DOLLAR]: { tokenize: tokenizeMathText, resolve, previous, name: "mathText" },
+      [BACKSLASH]: { tokenize: tokenizeParentheses, resolve, name: "mathText" },
+    },
   };
+}
+/** The math extension as Gallery 0.5.4 and before had it (render.mjs unitsBefore): no `\(` `\)`, and the extension's own formula blocks. */
+export function formulasBefore() {
+  return { flow: math().flow, text: { [DOLLAR]: inlineFormulas().text[DOLLAR] } };
 }
 
 /**
- * How a formula `tex` is written amid words so that it reads back as that formula by the rule above: `$tex$`, else `$$tex$$`
- * (`after`: the character the words go on with, "" for none): when its edges are spaces, when a digit follows it, when it
- * ends with a backslash that is not half of a pair. (A price's reading may still make words of it, a `$` before a digit in
+ * What an inline formula's source says: { marks (its opening and closing ones with a … between, a space beside each where it has them: `\( … \)`; null for
+ * `$…$`), tex (what stands between them) }.
+ */
+export function formulaMarks(source) {
+  const open = /^(?:\\\(|\$`(?=[^`]+`\$$)|\$+)/.exec(source)?.[0] ?? "";
+  const close = open === "\\(" ? "\\)" : open === "$`" ? "`$" : open;
+  const inner = source.slice(open.length, source.length - close.length);
+  if (open === "$" || !source.endsWith(close)) return { marks: null, tex: inner };
+  const pad = open !== "$`" && /^ [\s\S]*\S[\s\S]* $/.test(inner) ? " " : "";
+  return { marks: `${open}${pad}…${pad}${close}`, tex: inner.slice(pad.length, inner.length - pad.length) };
+}
+const MARKS = /^(?:\\\( ?… ?\\\)|\$`…`\$|(\$\$+) ?… ?\1)$/;
+const loneDollar = (tex) => tex.replace(/\\[\s\S]|\${2,}/g, "").includes("$"); // (one alone would close `$…$`)
+const backslashed = (tex) => (/(\\+)$/.exec(tex)?.[1].length ?? 0) % 2 === 1;
+// Whether `tex` between `marks` reads back as that formula, words before and after it: `alone`, none (`$$x$$` alone on its line is a block).
+function marksHold(marks, tex, { before, after, alone }) {
+  if (!MARKS.test(marks) || !tex.trim() || /(?:\r\n|\n|\r(?!\n))[ \t]*(?:\r|\n)/.test(tex)) return false;
+  if (marks.startsWith("\\(")) return texLike(tex, { before }) && !/^(?:[^\\]|\\[^()])*\\[()]/.test(tex) && !backslashed(tex);
+  if (marks.startsWith("$`")) return !/[`$]/.test(tex) && !digit(after ? after.codePointAt(0) : null);
+  return !alone && !tex.includes("$$") && !/^\$|\$$/.test(tex) && !backslashed(tex);
+}
+/**
+ * How a formula `tex` is written amid words so that it reads back as that formula by the rules above: with the `marks` its file has
+ * (formulaMarks) where they hold; else `$tex$`, or `$$tex$$` when its edges are spaces, when a digit follows it, when it ends with a backslash
+ * that is not half of a pair, when it holds a `$`. `before`, `after`: the characters around it, "" for none; `alone`: nothing else on its line
+ * (`$$tex$$` is a block there: then GitHub's `` $`tex`$ ``). (A price's reading may still make words of it, a `$` before a digit in
  * the words around it: put's check reads it back.)
  */
-export function formulaSource(tex, after = "") {
+export function formulaSource(tex, after = "", { marks = null, before = "", alone = false } = {}) {
+  if (marks && marksHold(marks, tex, { before, after, alone })) return marks.replace("…", () => tex);
   const next = after ? after.codePointAt(0) : null;
-  const trailing = /(\\+)$/.exec(tex)?.[1].length ?? 0;
-  const single = !/^\s|\s$/.test(tex) && !digit(next) && trailing % 2 === 0;
-  return single ? `$${tex}$` : `$$${tex}$$`;
+  if (!/^\s|\s$/.test(tex) && !digit(next) && !backslashed(tex) && !loneDollar(tex)) return `$${tex}$`;
+  return alone && !/[`$]/.test(tex) ? `$\`${tex}\`$` : `$$${tex}$$`;
 }

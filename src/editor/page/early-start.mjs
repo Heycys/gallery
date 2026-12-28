@@ -6,13 +6,43 @@
 //     presented;
 //   - or the reader at the page first (a press, a key): at once, and what they pressed is not lost (pressedEarly, below);
 //   - or nobody looking (`document.hidden`: no frame comes), or no frame within WAIT ms of the page read: at once.
+//
+// A link clicked meanwhile is the editor's to follow (its folder says where it leads): left to the browser, a relative one loaded
+// its bare address over the document in the workbench's frame ({"ok":false} in its place), a web address that site, and a wikilink
+// went nowhere. So the script keeps the last click on a link that no part of the page took, and the editor follows it as soon as
+// it can (clickedEarly, below), unless the reader pressed elsewhere since. A web address needs no editor: a tab of its own, at
+// once. The browser's as before: an anchor whose element is there, a link to save, another scheme (mailto:), a web address that
+// opens apart anyway (a key held, the middle button, target=_blank).
 
 const WAIT = 600;
+/** What a reader clicks to go somewhere: a link of the text, a drawing's, an image map's; a wikilink (its target in data-md-href). */
+const LINKS = "main a, main area, main [data-md-href]";
 
 /** The page's script that imports the editor (`address`: its module's, as a script's JSON string) when it is time. */
 export const editorStartScript = (address) => `document.currentScript.remove(); (() => {
     const root = document.documentElement, types = ["pointerdown", "keydown"];
-    let done = false, seen = null, timer = 0;
+    let done = false, seen = null, timer = 0, clicked = null;
+    const here = (href) => { try { return href.length < 2 || document.getElementById(decodeURIComponent(href.slice(1))); } catch { return null; } };
+    const click = (event) => {
+      const link = event.defaultPrevented || event.button > 1 ? null : event.target.closest?.("${LINKS}");
+      const wiki = link?.hasAttribute("data-md-href");
+      const href = wiki ? "" : (link?.getAttribute("data-ge-href") ?? link?.getAttribute("href") ?? link?.getAttribute("xlink:href"))?.trim();
+      if (href === undefined || link.hasAttribute("download")) return;
+      const web = /^(?:https?:)?\\/\\//i.test(href), apart = event.button === 1 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+      if (web ? apart || link.getAttribute("target") === "_blank" : /^(?!file:)[a-z][a-z0-9+.-]*:/i.test(href) || (href[0] === "#" && here(href))) return;
+      event.preventDefault();
+      if (event.detail > 1) return;
+      if (web && !/^(?:localhost|127\\.0\\.0\\.1|\\[::1\\])$/.test(new URL(href, location.href).hostname)) open(href, "_blank", "noopener");
+      else clicked = { link, event };
+    };
+    const pressed = (event) => { if (clicked && !clicked.link.contains(event.target)) clicked = null; };
+    const clicks = [["click", click], ["auxclick", click], ["pointerdown", pressed, true]];
+    for (const each of clicks) addEventListener(...each);
+    window.__galleryClicked = () => {
+      for (const each of clicks) removeEventListener(...each);
+      delete window.__galleryClicked;
+      return clicked;
+    };
     const load = () => {
       if (done) return;
       done = true;
@@ -69,5 +99,31 @@ export function pressedEarly(doc = document) {
     const [focus, focusAt] = point(to);
     doc.getSelection().setBaseAndExtent(anchor, anchorAt, focus, focusAt);
     return true;
+  };
+}
+
+/**
+ * The link the reader clicked before the page could be edited (what the page's script above kept, which keeps no more from now on),
+ * read just before the blocks are made editable, as pressedEarly: { keyed, follow }, or null. `follow()`, once they are, clicks
+ * it again where it now stands (its block's words may be new nodes), so that the page's own rules for a link say where it goes;
+ * `keyed`: with a key held or the middle button, whose meaning the workbench tells the page (session.mjs tabs).
+ */
+export function clickedEarly(win = window) {
+  const clicked = win.__galleryClicked?.();
+  if (!clicked) return null;
+  const { link, event } = clicked;
+  const block = link.closest("main [data-ge-block]");
+  const at = block ? [...block.querySelectorAll(LINKS)].indexOf(link) : -1;
+  // Its address as the file has it (the served page's href of a file of the folder is where the server hands it out).
+  const written = (node) => node.getAttribute("data-md-href") ?? node.getAttribute("data-ge-href") ?? node.getAttribute("href");
+  const { type, button, clientX, clientY, ctrlKey, metaKey, shiftKey, altKey } = event;
+  return {
+    keyed: button === 1 || ctrlKey || metaKey || shiftKey || altKey,
+    follow() {
+      const now = link.isConnected ? link : block?.querySelectorAll(LINKS)[at];
+      if (!now || written(now) !== written(link)) return false;
+      now.dispatchEvent(new win.MouseEvent(type, { bubbles: true, cancelable: true, composed: true, view: win, detail: 0, button, clientX, clientY, ctrlKey, metaKey, shiftKey, altKey }));
+      return true;
+    },
   };
 }

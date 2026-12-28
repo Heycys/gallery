@@ -3,7 +3,7 @@ import type { MenuEntry } from '../../components/Menu';
 import { openMenu, type Placement } from '../../components/Popover';
 import { folderKey } from '../../state/folders';
 import { setExpandedKey } from '../../state/tree';
-import { createFolderDoc, newFolderIn, type NewFormat } from '../../workspace/commands';
+import { createFolderDoc, keysToPage, newFolderIn, type NewFormat } from '../../workspace/commands';
 import { openFolderImport } from '../transfer/TransferDialogs';
 import { NestedMenu } from './collectionMenus';
 import { startRename } from './RenameInput';
@@ -20,15 +20,19 @@ import type { FolderEntryDoc } from '../../workspace/types';
 
 /**
  * 「新建其他… ›」（2026-12-17 以前叫「其他格式」）里的几种：一行一种，加一种格式只加这里一行（MF-7 让 JSON 能编辑以后加了 JSON；MF-8 让 YAML 能编辑以后加在它后面），服务器那边加在 src/shared/new-kinds.mjs；
- * tests/unit/new-kinds.mjs 查两边的格式一一对应。不放普通网页（新建的 .html 就是 Gallery 文档）和 .log
+ * tests/unit/new-kinds.mjs 查两边的格式一一对应、次序一样。
+ * 同类的挨在一起，组和组之间一条线（line：它前面有线；用户 2026-12-27：“至少也要把表格的挨在一起，json和jsonl什么的挨在一起吧，现在感觉就是乱放”）：表格、数据、文本。
+ * 不放普通网页（新建的 .html 就是 Gallery 文档）和 .log
  */
-export const OTHER_FORMATS: { format: NewFormat; icon: IconName; label: () => string; tip: () => string }[] = [
+export const OTHER_FORMATS: { format: NewFormat; icon: IconName; label: () => string; tip: () => string; line?: true }[] = [
+  // Excel 工作簿：一张空白的 Sheet1（src/formats/xlsx/blank.mjs），图标和侧栏里那一行的一样
+  { format: 'xlsx', icon: 'sheets', label: () => t('Excel 工作簿'), tip: () => t('一个 .xlsx 文件，里面一张空白的工作表') },
   { format: 'csv', icon: 'fileTable', label: () => t('表格（CSV）'), tip: () => t('一个 .csv 文件，第一行是表头') },
+  // JSON（MF-7）：图标和侧栏里 JSON 文件那一行的一样（SidebarFolder.tsx FORMAT_ICONS）
+  { format: 'json', icon: 'fileBracesCorner', label: () => 'JSON', tip: () => t('一个 .json 文件，存结构化的数据'), line: true },
   { format: 'jsonl', icon: 'fileBraces', label: () => 'JSONL', tip: () => t('一个 .jsonl 文件，一行一条 JSON 记录') },
-  { format: 'text', icon: 'fileType', label: () => t('文本（TXT）'), tip: () => t('一个 .txt 纯文本文件') },
-  // JSON（MF-7）：图标和侧栏里 JSON 文件那一行的一样（SidebarFolder.tsx FORMAT_ICONS），排在 YAML 前面
-  { format: 'json', icon: 'fileBracesCorner', label: () => 'JSON', tip: () => t('一个 .json 文件，存结构化的数据') },
   { format: 'yaml', icon: 'fileSliders', label: () => 'YAML', tip: () => t('一个 .yaml 文件，常用来写配置') },
+  { format: 'text', icon: 'fileType', label: () => t('文本（TXT）'), tip: () => t('一个 .txt 纯文本文件'), line: true },
   // LaTeX：一个最小的 .tex（\documentclass{article} 和空的 document 环境，src/shared/new-kinds.mjs LATEX_STARTER），图标和侧栏里那一行的一样
   { format: 'latex', icon: 'fileSigma', label: () => 'LaTeX', tip: () => t('一个 .tex 文件，写好了最简单的文档骨架') },
 ];
@@ -36,11 +40,12 @@ export const OTHER_FORMATS: { format: NewFormat; icon: IconName; label: () => st
 /**
  * 在 dir（""：文件夹的根目录）里建一个 format 的文件：收着的文件夹先展开；Gallery 文档和 Markdown 的光标在大标题上（commands.ts createFolderDoc），
  * 别的格式没有标题：建好、打开以后，侧栏里那一行直接进入改名（用已有的原地改名，只选中扩展名前面的部分）。
+ * 工作簿的名字定下以后（Enter、Esc），键盘给它的页面：A1 已经选中，接着打的字就在里面。
  * after（tree-place）：那一行紧排在这一篇（文件 id）下面；null 排在那个文件夹的最后
  */
 function make(id: string, dir: string, format: NewFormat, after: string | null, under?: string) {
   if (dir) setExpandedKey(folderKey(id, dir), true);
-  void createFolderDoc(id, dir, format, after, under).then(entry => { if (entry) startRename(entry, 'folder'); });
+  void createFolderDoc(id, dir, format, after, under).then(entry => { if (entry) startRename(entry, 'folder', format === 'xlsx' ? () => keysToPage(entry) : null); });
 }
 
 /**
@@ -56,7 +61,7 @@ export function documentKinds(id: string, dir: string, after: string | null = nu
     {
       icon: 'fileMore',
       label: t('新建其他…'),
-      submenu: () => <NestedMenu entries={OTHER_FORMATS.map((each): MenuEntry => ({ icon: each.icon, label: each.label(), tip: each.tip(), onSelect: () => make(id, dir, each.format, after, under) }))} />,
+      submenu: () => <NestedMenu entries={OTHER_FORMATS.flatMap((each): MenuEntry[] => [...(each.line ? [{ kind: 'sep' as const }] : []), { icon: each.icon, label: each.label(), tip: each.tip(), onSelect: () => make(id, dir, each.format, after, under) }])} />,
     },
   ];
 }

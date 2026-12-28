@@ -217,16 +217,22 @@ if (forbidden.length > 0) throw new Error(`The release bundles what it must not 
 // entry of the build (the command's, the server's, the workers') reaches by a static import, so that none of them loads it to start.
 const wordChunks = Object.entries(bundled.metafile.outputs).filter(([, output]) => Object.keys(output.inputs).some((input) => /node_modules\/docx\//.test(input)));
 if (wordChunks.length === 0) throw new Error("The release bundles no docx: 导出为 Word would fail");
-const staticallyReached = new Set();
-const reachStatically = (file) => {
-  if (staticallyReached.has(file)) return;
-  staticallyReached.add(file);
-  for (const each of bundled.metafile.outputs[file]?.imports ?? []) if (each.kind !== "dynamic-import" && !each.external) reachStatically(each.path);
+const reachStatically = (file, reached) => {
+  if (reached.has(file)) return reached;
+  reached.add(file);
+  for (const each of bundled.metafile.outputs[file]?.imports ?? []) if (each.kind !== "dynamic-import" && !each.external) reachStatically(each.path, reached);
+  return reached;
 };
+const staticallyReached = new Set();
 // (The build's entries alone: a module imported by import() is an entry of the metafile too, named as a chunk is, chunkNames.)
-for (const [file, output] of Object.entries(bundled.metafile.outputs)) if (output.entryPoint && !path.basename(file).startsWith("chunk-")) reachStatically(file);
+for (const [file, output] of Object.entries(bundled.metafile.outputs)) if (output.entryPoint && !path.basename(file).startsWith("chunk-")) reachStatically(file, staticallyReached);
 const wordAtStart = wordChunks.filter(([file]) => staticallyReached.has(file)).map(([file]) => file);
 if (wordAtStart.length > 0) throw new Error(`An entry of the release loads docx at its start (it is for 导出为 Word alone): ${wordAtStart.join(", ")}`);
+// What dist/server.mjs loads at its start is what the server's keeper is (src/server/start.mjs): the supervisor and little else, never
+// the server, which its worker imports. Were it back, every cold start would load the whole server twice, one after the other.
+const keeperChunks = [...reachStatically(Object.keys(bundled.metafile.outputs).find((file) => path.basename(file) === "server.mjs"), new Set())];
+const keeperBytes = keeperChunks.reduce((sum, file) => sum + bundled.metafile.outputs[file].bytes, 0);
+if (keeperBytes > 32 * 1024) throw new Error(`dist/server.mjs loads ${Math.round(keeperBytes / 1024)} KB of dist at its start: the server's keeper needs the supervisor alone (src/server/start.mjs imports ./production.mjs in its --worker branch): ${keeperChunks.flatMap((file) => Object.keys(bundled.metafile.outputs[file].inputs)).slice(0, 20).join(", ")}`);
 const bundledPackages = [...new Set(inputs.map((input) => /node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(input)?.[1]).filter(Boolean))].sort();
 console.log(`bundled: ${bundledPackages.join(", ")}`);
 said(`dist (${bundledPackages.length} packages bundled; the browser modules from browser/ but ${bundledServed.join(", ")})`, "dist");

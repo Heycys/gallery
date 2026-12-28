@@ -51,15 +51,17 @@ let speaking = language;
  * attribute off (the kit's ui.js), so an exported file speaks its own lang.
  */
 export const languageScript = () => {
-  const run = (keys, codes, browser) => {
+  // (Its text alone goes into the page: the rule it goes by is handed to it. Named from here, it lost it once a bundle held another
+  // module's inUse and wrote this one's calls as another name.)
+  const run = (rule, keys, codes, browser) => {
     let kept = null;
     try {
       kept = keys.map((key) => localStorage.getItem(key)).find((value) => codes.includes(value)) ?? null;
     } catch {}
-    document.documentElement.setAttribute("data-ge-language", inUse(kept, browser));
+    document.documentElement.setAttribute("data-ge-language", rule(kept, browser));
   };
   // KEYS' own, else the old name's (src/shared/renamed-storage.mjs carries it over as the UI's modules load).
-  return `document.currentScript.remove(); (() => { const inUse = ${inUse}; (${run})(${JSON.stringify([KEY, OLD_KEYS.language])}, ${JSON.stringify(Object.keys(LANGUAGES))}, navigator.language); })();`;
+  return `document.currentScript.remove(); (${run})(${inUse}, ${JSON.stringify([KEY, OLD_KEYS.language])}, ${JSON.stringify(Object.keys(LANGUAGES))}, navigator.language);`;
 };
 
 /**

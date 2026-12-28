@@ -13,12 +13,17 @@ import { KINDS, columnName, defaultOutDir, writeBomb, writeGrid, writeMerges, wr
 import { ZipFileWriter } from "../fixtures/xlsx/zipwrite.mjs";
 import { oleFile } from "../fixtures/xlsx/ole.mjs";
 import { leaks, scrub } from "../fixtures/xlsx/scrub.mjs";
+import { EDIT_DIR, EDITS, RESULTS_OF_C2, editedBytes } from "../fixtures/xlsx/edit/edits.mjs";
+import { CASES } from "../fixtures/xlsx/edit/functions.mjs";
+import { WRITTEN } from "../fixtures/xlsx/edit/written.mjs";
 
 // The xlsx corpus (X0 of the xlsx-view work; docs/testing.md "The xlsx corpus"): what tests/fixtures/xlsx/ holds is what its index says
 // (the samples as index.mjs makes them, the README's table, one sentence of each), the workbooks a copy of Excel wrote and Excel's
 // answers about them agree with each other (the sheets, their states, the merged areas, the hidden rows and columns, the frozen
 // panes, the active sheet, the date system, the numbers), nothing of a person or a machine is in any of it (the author, a drive
-// path, absPath, custom properties), the scrubber and the generator do what they say. No browser, no Excel: only the files.
+// path, absPath, custom properties), the scrubber and the generator do what they say; the edit cases (edit/) each have Excel's
+// answer, which says of the made file what the case says, and the answers about formulas and the table of functions fit each other.
+// No browser, no Excel: only the files.
 
 const problems = [];
 const expect = (ok, what) => {
@@ -369,10 +374,117 @@ async function toolsCheck() {
   return "scrub, the zip writer and the generator";
 }
 
+// ---------- 6. the edits of a workbook (the writer's cases) and Excel's answers about them; the formulas' answers ----------
+const ANSWERS_OF_EDITS = path.join(EDIT_DIR, "answers");
+const editAnswer = (name) => JSON.parse(fs.readFileSync(path.join(ANSWERS_OF_EDITS, `${name}.json`), "utf8"));
+const cellsOf = (list) => new Map((list ?? []).map((cell) => [`${cell.sheet}!${cell.a}`, cell]));
+const sheetCells = (answer) => cellsOf(answer.sheets?.flatMap((sheet) => sheet.cells.map((cell) => ({ ...cell, sheet: sheet.name }))));
+
+// the functions a formula calls and the number of arguments each is given: a string, a quoted sheet name and an array are one piece
+function callsOf(formula) {
+  const calls = [];
+  const stack = [];
+  let name = "";
+  for (let at = 0; at < formula.length; at += 1) {
+    const c = formula[at];
+    const top = stack[stack.length - 1];
+    if (top && c !== " " && c !== ")") top.filled = true;
+    if (c === '"' || c === "'") {
+      for (at += 1; at < formula.length && !(formula[at] === c && formula[at + 1] !== c); at += 1) if (formula[at] === c) at += 1;
+      name = "";
+    } else if (c === "{") {
+      at = formula.indexOf("}", at);
+      name = "";
+    } else if (c === "(") {
+      stack.push({ name: name.toUpperCase(), commas: 0, filled: false });
+      name = "";
+    } else if (c === ")") {
+      const done = stack.pop();
+      if (done.name) calls.push({ name: done.name, given: done.filled || done.commas ? done.commas + 1 : 0 });
+      name = "";
+    } else if (c === ",") {
+      if (top) top.commas += 1;
+      name = "";
+    } else name = /[A-Za-z0-9_.]/.test(c) ? name + c : "";
+  }
+  return calls;
+}
+
+function editsCheck() {
+  const attributes = fs.readFileSync(path.join(projectRoot, ".gitattributes"), "utf8");
+  expect(/^tests\/fixtures\/xlsx\/edit\/\*\.xlsx binary$/m.test(attributes) && /^tests\/fixtures\/xlsx\/edit\/answers\/\*\* text eol=lf$/m.test(attributes), ".gitattributes says binary for edit/*.xlsx and LF for edit/answers/");
+  const answers = fs.readdirSync(ANSWERS_OF_EDITS).map((name) => name.replace(/\.json$/, "")).sort();
+  expect(JSON.stringify(answers) === JSON.stringify([...EDITS.map((edit) => edit.name), "calculations", "formats", "functions", "more-functions", "rules", "spills", "typed", "written"].sort()), `edit/answers/ has one answer for each edit, the formulas' seven and the rules' (${answers.filter((name) => !EDITS.some((edit) => edit.name === name))} / ${EDITS.filter((edit) => !answers.includes(edit.name)).map((edit) => edit.name)})`);
+  const names = [os.userInfo().username, os.hostname().split(".")[0]].filter((name) => name && name.length >= 5);
+  for (const file of fs.readdirSync(EDIT_DIR).filter((name) => name.endsWith(".xlsx"))) {
+    const found = leaks(fs.readFileSync(path.join(EDIT_DIR, file)), names);
+    expect(found.length === 0, `edit/${file}: ${found.join("; ")}`);
+  }
+  for (const name of answers) {
+    const raw = fs.readFileSync(path.join(ANSWERS_OF_EDITS, `${name}.json`), "utf8");
+    const found = leaks(Buffer.from(raw, "utf8"), names);
+    expect(found.length === 0 && !/\r/.test(raw), `edit/answers/${name}.json: LF, no name, no drive path ${found.join("; ")}`);
+  }
+
+  // every edit makes its file, well-formed but for the control's; Excel opens what the case says it opens
+  for (const edit of EDITS) {
+    const entries = readZip(editedBytes(edit));
+    for (const entry of entries.filter((each) => /\.(xml|rels)$/.test(each.name))) {
+      let well = true;
+      try {
+        new JSDOM(entry.data.toString("utf8").replace(/^\uFEFF/, ""), { contentType: "text/xml" });
+      } catch {
+        well = false;
+      }
+      expect(well || (edit.name === "42-broken-control" && entry.name === "xl/worksheets/sheet1.xml"), `${edit.name}: ${entry.name} is well-formed XML`);
+    }
+    if (!answers.includes(edit.name)) continue;
+    const answer = editAnswer(edit.name);
+    expect(answer.file === `edit/${edit.name}` && answer.opens === !edit.refused, `${edit.name}: Excel ${edit.refused ? "refuses" : "opens"} it (the answer says opens: ${answer.opens})`);
+  }
+
+  // what the writer is built on, said once so that an answer made again that says otherwise is seen
+  const value = (name, ref, part) => (part ? cellsOf(editAnswer(name)[part]) : sheetCells(editAnswer(name))).get(ref)?.v;
+  const H2 = "销售!H2";
+  expect(value("00-same", H2) === 1075 && value("01-number-alone", H2) === 1075, "an old result is shown as it is");
+  expect(value("06-wrong-result-calcid-1", H2) === 1315 && value("07-wrong-result-kept", H2) === 1, "calcId=1 has a wrong result put right; left as it was, it is shown");
+  expect([undefined, ""].includes(value("08-manual-cleared", H2)) && value("08-manual-cleared", H2, "afterF9") === 1315, "a manual workbook's cleared result is blank until F9");
+  expect([undefined, ""].includes(value("43-cleared-protected-view", H2)) && value("43-cleared-protected-view", H2, "afterEnableEditing") === 1315, "in protected view a cleared result is blank until editing is enabled");
+  expect(value("49-wrong-result-protected-view", H2) === 1 && value("49-wrong-result-protected-view", H2, "afterEnableEditing") === 1315, "in protected view a wrong result shows until editing is enabled");
+  for (const name of ["02-dependents-cleared", "04-cleared-calcid-1", "05-results-written-calcid-1", "06-wrong-result-calcid-1", "35-no-calcpr-cleared", "36-calcpr-inserted", "45-strict-cleared"]) {
+    const cells = sheetCells(editAnswer(name));
+    // the spill's further cells are not told of their own, and the two volatile formulas are cleared in these cases
+    const other = Object.entries(RESULTS_OF_C2).filter(([ref, result]) => !/!(K[34]|R[56])$/.test(ref) && cells.get(ref)?.v !== result);
+    expect(other.length === 0, `${name}: Excel has every result that depends on C2 (${other.map(([ref]) => ref)})`);
+  }
+
+  // the formulas' answers: a case for a case, and the table of functions takes every count of arguments Excel took
+  const functions = editAnswer("functions");
+  expect(functions.cases.length === CASES.length, `answers/functions.json answers every case (${functions.cases.length} of ${CASES.length})`);
+  const table = JSON.parse(fs.readFileSync(path.join(projectRoot, "src", "formats", "xlsx", "formula", "names.json"), "utf8")).functions;
+  let calls = 0;
+  const kinds = new Set(["number", "string", "boolean", "error", "empty", "refused", "spill"]);
+  functions.cases.forEach(([ref, group, formula, type], at) => {
+    expect(ref === `B${at + 1}` && CASES[at]?.[0] === group && CASES[at]?.[1] === formula && kinds.has(type), `functions case ${at + 1}: ${formula} is the case's and has a kind`);
+    if (type === "refused") return;
+    for (const { name, given } of callsOf(formula.slice(1)).filter((call) => call.name !== "NOSUCH")) { // the cases of a name nobody knows
+      const takes = table[name];
+      expect(takes && given >= takes.min && given <= takes.max && (given - takes.min) % (takes.step ?? 1) === 0, `names.json: ${name} takes ${given} arguments (${formula}: ${JSON.stringify(takes)})`);
+      calls += 1;
+    }
+  });
+  expect(["XLOOKUP", "IFS", "IFNA", "TEXTJOIN", "CONCAT", "DAYS"].every((name) => table[name]?.prefix === "_xlfn.") && table.SUM.prefix === undefined && table.SORT.prefix === "_xlfn._xlws.", "names.json: the prefixes Excel writes");
+  expect(["NOW", "TODAY", "RAND", "OFFSET", "INDIRECT"].every((name) => table[name]?.volatile) && !table.SUM.volatile && !table.IF.volatile, "names.json: the volatile functions, and not the others");
+  const written = JSON.parse(fs.readFileSync(path.join(ANSWERS_OF_EDITS, "written.json"), "utf8"));
+  expect(JSON.stringify(written.cases.map(([at, formula]) => [at, formula])) === JSON.stringify(Object.entries(WRITTEN).flatMap(([at, formulas]) => formulas.map((formula) => [at, formula]))), "answers/written.json answers every formula of written.mjs, in its order");
+  return `${EDITS.length} edits and Excel's answers, ${CASES.length} formula cases (${calls} calls), ${Object.keys(table).length} functions`;
+}
+
 const samples = samplesCheck();
 const shapes = shapesCheck();
 const excel = excelCheck();
 const privacy = privacyCheck();
 const tools = await toolsCheck();
+const edits = editsCheck();
 assert.deepEqual(problems, [], problems.join("\n"));
-console.log(`Checked the xlsx corpus: ${samples} samples as made, ${excelFiles().length} workbooks from Excel and their answers (${excel}); ${privacy}; ${tools}.`);
+console.log(`Checked the xlsx corpus: ${samples} samples as made, ${excelFiles().length} workbooks from Excel and their answers (${excel}); ${privacy}; ${tools}; ${edits}.`);

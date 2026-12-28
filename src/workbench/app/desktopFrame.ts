@@ -16,7 +16,7 @@ import './desktop-frame.css';
 interface FrameBridge {
   titleBar?: string;
   platform?: string;
-  setTitleBar?: (options: { symbolColor: string; height: number; theme: 'light' | 'dark' | 'system' }) => void;
+  setTitleBar?: (options: { symbolColor: string; height: number; theme: 'light' | 'dark' | 'system'; menu: true }) => void;
 }
 
 const bridge = (): FrameBridge | null => {
@@ -112,7 +112,8 @@ let said = '';
 /**
  * 告诉外壳窗口按钮的样子：图标的颜色是顶栏图标的颜色（--icoPri，工作台自己的浅色、深色），高是顶栏的高（--topbar-h）；
  * 还有工作台的外观（theme：选过的浅色、深色，没选过是 system），外壳拿它当自己的（nativeTheme.themeSource：窗口的边框、
- * 窗口按钮悬停的灰底、Alt 弹出的菜单、右键菜单、离线页都跟工作台一个明暗；记下来，下次启动、新开的窗口一开始就是它，desktop/main/titlebar.cjs）
+ * 窗口按钮悬停的灰底、Alt 弹出的菜单、右键菜单、离线页都跟工作台一个明暗；记下来，下次启动、新开的窗口一开始就是它，desktop/main/titlebar.cjs）；menu：拖窗口的地方的右键页面有自己的菜单（顶栏的 features/topbar/barMenu.tsx、
+ * 侧栏头部的 features/sidebar/blankMenu.tsx），Windows 上外壳就不出系统的窗口菜单
  */
 function tellShell() {
   const api = bridge();
@@ -126,7 +127,7 @@ function tellShell() {
   if (key === said) return;
   said = key;
   try {
-    api.setTitleBar({ symbolColor, height, theme });
+    api.setTitleBar({ symbolColor, height, theme, menu: true });
   } catch { /* 外壳不认：按钮照它自己的颜色 */ }
 }
 

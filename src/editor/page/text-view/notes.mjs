@@ -8,7 +8,8 @@ import { el } from "../data-view/tree.mjs";
 import { ICONS } from "../menu.mjs";
 import { hideTooltip, shortcut, tooltip, tooltipAt } from "../tooltip.mjs";
 import { addStyle } from "../ui.mjs";
-import { addTextMenuRows, keySaid } from "./line-ref.mjs";
+import { keySaid } from "../own-menu.mjs";
+import { addTextMenuRows } from "./line-ref.mjs";
 
 // 批注 on a Markdown file's source view (md-notes-source; docs/folders.md "Notes on a Markdown file"): the same notes as its
 // document view's (the same route, /__gallery/edit/annotations, the same annotations.json in the data folder, on the blocks its
@@ -212,8 +213,8 @@ export function createSourceNotes({ config, slug, post, view, surface, state, se
     if (!draft && shown && shown !== drawnOf && answer) draw();
   }
 
-  // The dot's words as the pointer rests on it: the first line of each note there.
-  const dotsAt = (line) => items().filter((item) => linesNow(item)?.start === line);
+  // The notes of the dot at a line, as drawn: none resolved (已完成), but the one whose card is open.
+  const dotsAt = (line) => items().filter((item) => (statusOf(item) !== "resolved" || hot === item.id) && linesNow(item)?.start === line);
   let tipLine = 0;
   function pointed(event) {
     const editor = view();

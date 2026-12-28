@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Usage: node desktop/tests/smoke-mac.mjs [--dmg <Gallery-X.Y.Z-arm64.dmg>] [--expect-signed] [--expect-notarized] [--check-update-zip] [--assoc] [--keep]
+// Usage: node desktop/tests/smoke-mac.mjs [--dmg <Gallery-X.Y.Z-arm64.dmg>] [--expect-signed] [--expect-notarized] [--check-update-zip] [--assoc] [--update] [--keep]
 //
 // The macOS disk image tried the way a person would first meet it, on nothing of the person's: the counterpart of smoke.mjs (the
 // Windows installer's), run by the GitHub Actions workflow (.github/workflows/desktop.yml) on each Mac it builds on, and by hand on
@@ -12,7 +12,8 @@
 //      notarization and Gatekeeper's verdict are asked for with --expect-signed and --expect-notarized, else the ad hoc signature of a
 //      preview is only reported), and the file types the system offers it for (M1: Info.plist's CFBundleDocumentTypes name exactly the
 //      extensions of desktop/main/file-types.json, each an alternate editor, LSHandlerRank Alternate, CFBundleTypeRole Editor, by
-//      extension alone: no LSItemContentTypes),
+//      extension alone: no LSItemContentTypes), and the icons its Info.plist names (each there, and each size as iconutil reads it the
+//      drawing of desktop/build),
 //   3. starts the app (hidden, quitting by itself once the page is loaded) with four temporary roots and a port of its own, waits for
 //      the server to answer, checks the app's log and that the server runs from the app's own Node and outlives the window, then stops it
 //      the way an Agent would (`gallery stop`) and looks for what is left,
@@ -22,7 +23,10 @@
 //      M3, files opened as Finder opens them (`open --env … -g -a <the copy>`, the test's environment handed over by --env: skipped,
 //      and said, where `open` has no --env): a.md with nothing running (cold), then b.csv and c.jsonl while it runs; each `opened` in
 //      the app's log (open (Finder)), one app process, one window with the three tabs (session.json), then it quits (the test's quit
-//      file) and the service is stopped; the copy is unregistered again at the end (lsregister -u).
+//      file) and the service is stopped; the copy is unregistered again at the end (lsregister -u),
+//   5. on GitHub Actions' Macs or with --update: the app's updater with macOS's own (update-run.mjs --app: copies of the app under an
+//      identifier of their own, never this one): a download that is cut goes on, macOS installs and starts the newer version, and one
+//      signed as another application is refused.
 //
 // What it never does: show a window or a dialog (GALLERY_DESKTOP_TEST: no window is shown or focused and no move-to-Applications
 // question is asked), touch the person's data (the data, assets, documents and system trash folders are temporary, the port is one of
@@ -33,6 +37,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { asDrawn, iconFiles, readPictures } from "../scripts/mac-icons.mjs";
 
 const desktop = path.resolve(import.meta.dirname, "..");
 const metadata = JSON.parse(fs.readFileSync(path.join(desktop, "package.json"), "utf8"));
@@ -190,6 +195,17 @@ try {
     check(declared.length === new Set(declared).size && [...declared].sort().join(" ") === [...list].sort().join(" "), `M1: Info.plist's CFBundleDocumentTypes name exactly the list's extensions, each once (${declared.join(" ") || "none"}; the list: ${list.join(" ")})`);
     const wrong = documentTypes.filter((type) => type.LSHandlerRank !== "Alternate" || type.CFBundleTypeRole !== "Editor" || type.LSItemContentTypes !== undefined);
     check(documentTypes.length > 0 && !wrong.length, `M1: each of the ${documentTypes.length} is an alternate editor by extension alone (LSHandlerRank Alternate, CFBundleTypeRole Editor, no LSItemContentTypes)${wrong.length ? `: not ${wrong.map((type) => `${type.CFBundleTypeName} ${type.LSHandlerRank}/${type.CFBundleTypeRole}${type.LSItemContentTypes ? " with UTIs" : ""}`).join(", ")}` : ""}`);
+  }
+  // The app's icon and each file type's, as macOS's own iconutil reads them, against the drawings (scripts/mac-icons.mjs).
+  {
+    const named = new Set([plist.CFBundleIconFile, ...(plist.CFBundleDocumentTypes ?? []).map((type) => type.CFBundleTypeIconFile)].map((name) => `${String(name).replace(/\.icns$/, "")}.icns`));
+    const drawn = new Map(iconFiles().map((file) => [path.basename(file), file]));
+    check([...named].sort().join() === [...drawn.keys()].sort().join(), `Info.plist names the ${drawn.size} icons (${[...named].join(" ")})`);
+    for (const name of named) {
+      let said;
+      try { said = `at most ${asDrawn(path.join(resources, name), readPictures(drawn.get(name))).toFixed(1)} of 255 apart`; } catch (error) { said = null; check(false, `${name}: ${error.message}`); }
+      if (said) check(true, `${name}: every size is the drawing (${said})`);
+    }
   }
   const executableName = plist.CFBundleExecutable || "Gallery";
   const executable = path.join(contents, "MacOS", executableName);
@@ -399,6 +415,14 @@ try {
       const leftNow = processesWith(copy);
       check(leftNow.length === 0, `nothing runs from the app's folder any more${leftNow.length ? `: ${leftNow.map((each) => `${each.pid} ${each.command.slice(0, 100)}`).join("; ")}` : ""}`);
     }
+  }
+
+  // ==== 5. an update, by Squirrel.Mac ===============================================================================================
+  if (process.env.GITHUB_ACTIONS === "true" || flag("update")) {
+    say("an update, downloaded by the app and installed by macOS");
+    const update = run(process.execPath, [path.join(desktop, "tests", "update-run.mjs"), "--app", app], { env, timeout: 900_000 });
+    say(both(update).trimEnd());
+    check(update.status === 0, `update-run.mjs --app (exit ${update.status ?? update.signal})`);
   }
 } catch (error) {
   failures.push(`the smoke itself failed: ${error.stack}`);

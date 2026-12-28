@@ -169,9 +169,9 @@ const paragraph = (s, words) => {
   const main = mainOf(shown.text);
   assert.match(main, /<div class="doc-callout" data-callout="note" [^>]*>\n<p [^>]*>Useful information\. More\.<\/p>\n<\/div>/, "an alert: the callout of its type, its first line not shown");
   assert.match(main, /<div class="doc-callout" data-callout="tip" [^>]*>\n<ul /, "a small-letter alert, a list in it");
-  assert.match(main, /<blockquote data-block-id="[^"]+">\n<p [^>]*>\[!WARNING\] words after<\/p>/, "words after the mark: a plain quote (as github.com reads it)");
+  assert.match(main, /<blockquote data-md-callout="warning" data-block-id="[^"]+"><div class="doc-md-callout-title"><span class="doc-md-callout-label" data-md-default="Warning">words<\/span><\/div>\n<p [^>]*>after<\/p>/, "words after the mark: its title (0.5.5; github.com shows a quote of its words)");
   assert.match(main, /<div class="doc-callout" data-callout="caution" data-block-id="[^"]+">\n<\/div>/, "nothing after it: an empty callout of its type (one emptied on the page reads back so; github.com shows a quote of its words)");
-  assert.match(main, /<li [^>]*>x<blockquote data-block-id/, "in a list: a plain quote");
+  assert.match(main, /<li [^>]*>x<div class="doc-callout" data-callout="note" /, "in a list: the callout of its type (0.5.5; github.com shows its words)");
   const typed = (s, type) => s.document.querySelector(`main .doc-callout[data-callout="${type}"]`);
   change(ALERTS, (s) => { s.host("Useful").innerHTML = "Very useful information. More."; }, ALERTS.replace("> Useful information.\n> More.", "> Very useful information.\n> More."), "an alert's words: its first line kept");
   change(ALERTS, (s) => typed(s, "note").setAttribute("data-callout", "warning"), ALERTS.replace("[!NOTE]\n> Useful", "[!WARNING]\n> Useful"), "its type: the word alone, in capitals as written");
@@ -207,8 +207,10 @@ const paragraph = (s, words) => {
   assert.match(main, /<li [^>]*>x<div class="doc-callout" [^>]*>\n<p [^>]*>列表里<\/p>/, "in a list");
   assert.match(main, /<blockquote [^>]*>\n<p [^>]*>外层<\/p>\n<div class="doc-callout" [^>]*>\n<p [^>]*>引用里<\/p>/, "in a quote");
   const plainQuotes = [...new JSDOM(shown.text).window.document.querySelectorAll("main > blockquote")].map((node) => node.textContent.trim());
-  for (const words of ["[!callout]x", "[!callout|red] 不是", "[!callout]- 不是"]) assert.ok(plainQuotes.includes(words), `${words}: a plain quote (${plainQuotes})`);
-  assert.equal((main.match(/class="doc-callout"/g) ?? []).length, 6, "six callouts, the last three plain quotes");
+  assert.ok(plainQuotes.includes("[!callout]x"), `[!callout]x: a plain quote (${plainQuotes})`);
+  assert.match(main, /<blockquote data-md-callout="callout" data-md-meta="red" [^>]*><div [^>]*><span [^>]*><\/span><\/div>\n<p [^>]*>不是<\/p>/, "metadata in its brackets: one with a title row, as any name (0.5.5)");
+  assert.match(main, /<blockquote data-md-callout="callout" data-md-fold="-" data-md-folded [^>]*><div [^>]*><span [^>]*><\/span><\/div>\n<p [^>]*>不是<\/p>/, "a fold sign after them: one that folds (0.5.5)");
+  assert.equal((main.match(/class="doc-callout"/g) ?? []).length, 6, "six callouts of no type");
   const callouts = (s) => [...s.document.querySelectorAll("main .doc-callout")];
   change(PLAIN, (s) => { s.host("无类型").textContent = "改过"; }, PLAIN.replace("> 无类型", "> 改过"), "its words");
   change(PLAIN, (s) => callouts(s)[0].setAttribute("data-callout", "warning"), PLAIN.replace("> [!callout]\n> 无类型", "> [!WARNING]\n> 无类型"), "given a type: GitHub's word, in capitals (the file writes no alert)");
@@ -235,8 +237,8 @@ const paragraph = (s, words) => {
   assert.match(main, /data-md-callout="faq" data-md-fold="-" data-md-folded data-block-id/, "`-`: folded on the page (data-md-folded, the page's alone)");
   assert.match(main, /<blockquote data-md-callout="note" data-block-id/, "no fold sign: no fold");
   assert.match(main, /data-md-callout="todo"/, "nested in a quote");
-  const github = mainOf(checked(CALLOUTS).text);
-  assert.ok(!github.includes("data-md-callout"), "outside a vault: GitHub's reading (no alert of those types either)");
+  const plain = mainOf(checked(CALLOUTS).text);
+  assert.equal(plain.replace(/<br>/g, " ").replace('<div class="doc-callout" data-callout="note" data-block-id="$1">', ""), main.replace(/<br>/g, " ").replace(/<blockquote data-md-callout="note" data-block-id="([^"]*)"><div class="doc-md-callout-title"><span [^>]*><\/span><\/div>([\s\S]*?)<\/blockquote>/, '<div class="doc-callout" data-callout="note" data-block-id="$1">$2</div>'), "outside a vault (0.5.5): the same markup, but for GitHub's alert, one of its five types alone on its line");
   change(CALLOUTS, (s) => { s.host("Custom").innerHTML = "Custom <strong>heading</strong>"; }, CALLOUTS.replace("Custom **title**", "Custom **heading**"), "a callout's title: its words", OBSIDIAN);
   change(CALLOUTS, (s) => { s.document.querySelector('[data-md-callout="note"] .doc-md-callout-label').textContent = "Named"; }, CALLOUTS.replace("> [!note]\n", "> [!note] Named\n"), "a title given to one of none: after a space", OBSIDIAN);
   change(CALLOUTS, (s) => { s.host("Folded").textContent = ""; }, CALLOUTS.replace("> [!faq]- Folded", "> [!faq]-"), "a title emptied", OBSIDIAN);
@@ -310,7 +312,8 @@ const paragraph = (s, words) => {
     assert.ok(checked(text, OBSIDIAN).text.includes("&quot;onclick=&quot;y"), `C38 ${text.trim()}: the quotes escaped`);
   }
   assert.equal(DOC('> [!note|"onclick="y] title\n').querySelector("main > blockquote[data-md-callout]").getAttribute("data-md-meta"), '"onclick="y', "its metadata as written");
-  // Outside a vault (GitHub's reading, a folder that is none): every one of them as before ob-callout, byte for byte.
+  // Outside a vault: GitHub's alert, and what a type's name alone in the brackets makes a callout with a title (0.5.5: md-forms); the
+  // rest as before ob-callout, byte for byte.
   const SAMPLE = "> [!NOTE]\n> GitHub.\n\n> [!tip]Title\n\n> [! bad] x\n\n> [!note|wide]\n> b\n\n> [!My Type]\n> b\n\n> [!note] T\n> ---\n\n> [!note] T\n> ===\n";
   assert.equal(mainOf(checked(SAMPLE).text), `<div class="doc-callout" data-callout="note" data-block-id="hqcmvcle">
 <p data-block-id="h37krx2w">GitHub.</p>
@@ -321,18 +324,18 @@ const paragraph = (s, words) => {
 <blockquote data-block-id="fir6eyae">
 <p data-block-id="w0egnjns">[! bad] x</p>
 </blockquote>
-<blockquote data-block-id="ritobupd">
-<p data-block-id="hpp2zcj6">[!note|wide] b</p>
+<blockquote data-md-callout="note" data-md-meta="wide" data-block-id="ritobupd"><div class="doc-md-callout-title"><span class="doc-md-callout-label" data-md-default="Note"></span></div>
+<p data-block-id="hpp2zcj6">b</p>
 </blockquote>
 <blockquote data-block-id="ixvvufyx">
 <p data-block-id="yyvuuyno">[!My Type] b</p>
 </blockquote>
-<blockquote data-block-id="f0iy6ddl">
-<h2 data-block-id="d91j0e7j">[!note] T</h2>
+<blockquote data-md-callout="note" data-block-id="f0iy6ddl"><div class="doc-md-callout-title"><span class="doc-md-callout-label" data-md-default="Note">T</span></div>
+<hr data-block-id="d91j0e7j">
 </blockquote>
-<blockquote data-block-id="b42lgvv1">
-<h1 data-block-id="wemupnpi">[!note] T</h1>
-</blockquote>`, "outside a vault: the view unchanged (GitHub's alert the callout of its type since 0.5.2)");
+<blockquote data-md-callout="note" data-block-id="b42lgvv1"><div class="doc-md-callout-title"><span class="doc-md-callout-label" data-md-default="Note">T</span></div>
+<p data-block-id="wemupnpi">===</p>
+</blockquote>`, "outside a vault: GitHub's alert, one of a type's name alone in its brackets with its title row, the rest plain quotes");
 
   // Written back: the type's word alone (the spaces around it, the metadata, the fold sign and the case as written).
   const box = (s) => s.document.querySelector("main blockquote[data-md-callout]");
@@ -398,6 +401,156 @@ const paragraph = (s, words) => {
   change("> [!note] T\n> body\n", (s) => { s.host("body").textContent = "-"; }, "> [!note] T\n> \\-\n", "a `-` typed as the first words: escaped (no item of it)", OBSIDIAN);
   // A `[` in the brackets: no callout (Obsidian 1.14.4).
   assert.deepEqual(head("> [![x] y\n> b\n"), ["quote", "[![x] yb"], "a [ in the brackets: a plain quote");
+}
+
+// ---------- a callout with a title outside a vault (md-forms, 0.5.5) ----------
+// What Agents write in a README and GitHub shows as words: a title after GitHub's type, a fold sign, any other type (a Chinese one
+// too), in a list or a quote. Read as a vault reads one, written back where it was changed, and every change of it undone gives the
+// file's own bytes back.
+{
+  const headOf = (text) => {
+    const main = new JSDOM(checked(text).text).window.document.querySelector("main");
+    const node = main.querySelector("blockquote, .doc-callout, .doc-panel");
+    if (!node) return null;
+    if (node.localName === "div") return [node.className, node.getAttribute("data-callout"), node.textContent.trim()];
+    if (!node.hasAttribute("data-md-callout")) return ["quote", node.textContent.trim()];
+    const label = node.querySelector(":scope > .doc-md-callout-title > .doc-md-callout-label");
+    return ["titled", node.getAttribute("data-md-callout"), node.getAttribute("data-md-fold"), label.innerHTML, label.getAttribute("data-md-default"), [...node.children].slice(1).map((child) => child.textContent.trim()).join("|")];
+  };
+  // Each opening, and what it is.
+  for (const [text, is] of [
+    ["> [!NOTE]\n> 正文\n", ["doc-callout", "note", "正文"]],
+    ["> [!NOTE]  \n> 正文\n", ["doc-callout", "note", "正文"]],
+    ["> [!NOTE]\t\n> 正文\n", ["doc-callout", "note", "正文"]],
+    ["> [!NOTE] \n> 正文\n", ["titled", "note", null, "", "Note", "正文"]],
+    ["> [!NOTE]-\n> 正文\n", ["titled", "note", "-", "", "Note", "正文"]],
+    ["> [!WARNING] 小心**这个**\n> 正文\n>\n> 第二段\n", ["titled", "warning", null, "小心<strong>这个</strong>", "Warning", "正文|第二段"]],
+    ["> [!info]- 标题\n> 正文\n", ["titled", "info", "-", "标题", "Info", "正文"]],
+    ["> [!tip]+ 标题\n> 正文\n", ["titled", "tip", "+", "标题", "Tip", "正文"]],
+    ["> [!info]- 标题\n", ["titled", "info", "-", "标题", "Info", ""]],
+    ["> [!success]\n> 正文\n", ["titled", "success", null, "", "Success", "正文"]],
+    ["> [!注意]\n> 正文\n", ["titled", "注意", null, "", "注意", "正文"]],
+    ["> [!注意]- 看这里\n> 正文\n", ["titled", "注意", "-", "看这里", "注意", "正文"]],
+    ["> [!my-type_2] x\n", ["titled", "my-type_2", null, "x", "My type_2", ""]],
+    ["> [!note|wide] 标题\n> 正文\n", ["titled", "note", null, "标题", "Note", "正文"]],
+    ["> [!highlight]- 标题\n> 正文\n", ["titled", "highlight", "-", "标题", "Highlight", "正文"]],
+    ["> [!callout]- 标题\n> 正文\n", ["titled", "callout", "-", "标题", "Callout", "正文"]],
+    ["> [!NOTE]\n> ---\n> 正文\n", ["doc-callout", "note", "正文"]],
+    ["> [!info] 标题\n> ---\n> 正文\n", ["titled", "info", null, "标题", "Info", "|正文"]],
+    ["> [!NOTE]\n>\n> 隔一行\n", ["doc-callout", "note", "隔一行"]],
+    // Words that are none: DocFX's and Learn's, an escaped one, a picture's, no space after the brackets, a definition.
+    ['> [!div class="nextstepaction"]\n> 下一步\n', ["quote", '[!div class="nextstepaction"] 下一步']],
+    ["> [!VIDEO https://a.b/c]\n", ["quote", "[!VIDEO https://a.b/c]"]],
+    ["> [!INCLUDE [说明](b.md)]\n", ["quote", "[!INCLUDE 说明]"]],
+    ["> [!code-csharp[Main](a.cs)]\n", ["quote", "[!code-csharpMain]"]],
+    ["> \\[!NOTE] 甲\n", ["quote", "[!NOTE] 甲"]],
+    ["> \\[!info\\] 甲\n", ["quote", "[!info] 甲"]],
+    ["> [![图](a.png)](b) 甲\n", ["quote", "甲"]],
+    ["> [!NOTE]甲\n", ["quote", "[!NOTE]甲"]],
+    ["> [!NOTE]-甲\n", ["quote", "[!NOTE]-甲"]],
+    ["> [!1a] 甲\n", ["quote", "[!1a] 甲"]],
+    ["> [! note] 甲\n", ["quote", "[! note] 甲"]],
+    ["> [!my type] 甲\n", ["quote", "[!my type] 甲"]],
+    ["> [!note] **粗\n> 体** 甲\n", ["quote", "[!note] 粗 体 甲"]],
+    ["> 甲\n> [!NOTE] 乙\n", ["quote", "甲 [!NOTE] 乙"]],
+    ["[!NOTE] 甲\n", null],
+  ]) assert.deepEqual(headOf(text), is, JSON.stringify(text));
+  // In a list, a quote, a disclosure, a footnote and one in another; CRLF, a BOM, spaces before the `>`, a lazy line.
+  const DEEP = "- 甲\n\n  > [!info]- 列表里\n  > 正文\n\n> 外层\n>\n> > [!TIP] 引用里\n> > 正文\n> >\n> > > [!注意]\n> > > 三层\n\n<details>\n<summary>折叠</summary>\n\n> [!WARNING] 折叠里\n> 正文\n\n</details>\n\n字[^1]\n\n[^1]: 脚注\n\n    > [!note] 脚注里\n    > 正文\n";
+  const deep = new JSDOM(checked(DEEP).text).window.document;
+  assert.deepEqual([...deep.querySelectorAll("[data-md-callout]")].map((node) => [node.getAttribute("data-md-callout"), node.querySelector(".doc-md-callout-label").textContent, node.parentElement.closest("li, blockquote, details, .doc-md-footnote")?.className || node.parentElement.closest("li, blockquote, details").localName]),
+    [["info", "列表里", "li"], ["tip", "引用里", "blockquote"], ["注意", "", "blockquote"], ["warning", "折叠里", "doc-details"], ["note", "脚注里", "doc-md-footnote"]], "at any depth");
+  for (const text of ["\ufeff> [!info]- 标题\r\n> 正文\r\n> 第二行\r\n", "   >  [!info] 标题\n  >正文\n续行\n", ">[!tip]+   标题  \n>正文", "> [!info] [链接](a.md) `码` $x$ ![图](a.png)\n> 正文\n"]) checked(text, {}, JSON.stringify(text));
+
+  // One change through the page, its bytes, and its undo (the view before it put back, the blocks taken out known): the file's own.
+  // (A callout's default title, data-md-default, is its type's, which no commit sends: the one the new file has.)
+  const DEFAULT = /(<blockquote data-md-callout="[^"]*"[^>]* data-block-id="([^"]*)"><div class="doc-md-callout-title"><span class="doc-md-callout-label" data-md-default=")([^"]*)/g;
+  const both = (md, act, expected, label = expected) => {
+    const shown = view(md, options());
+    const s = change(md, act, expected, label);
+    const defaults = new Map([...s.view.text.matchAll(DEFAULT)].map((match) => [match[2], match[3]]));
+    const undone = put(s.md, s.view, shown.text.replace(DEFAULT, (whole, head, id, own) => head + (defaults.get(id) ?? own)), { removed: s.removed });
+    assert.ok(!undone.refused, `${label}: undone (${JSON.stringify(undone.refused)})`);
+    assert.equal(undone.file, md, `${label}: undone, the file as it was`);
+    return s;
+  };
+  const box = (s, n = 0) => s.document.querySelectorAll("main blockquote[data-md-callout]")[n];
+  const label = (s, n = 0) => box(s, n).querySelector(".doc-md-callout-label");
+  const retype = (type) => (s) => box(s).setAttribute("data-md-callout", type);
+  const T = "前\n\n> [!WARNING] 小心\n> 正文\n>\n> - 项\n\n后\n";
+  both(T, (s) => { label(s).textContent = "很小心"; }, T.replace("小心", "很小心"), "a title's words");
+  both(T, (s) => { label(s).innerHTML = "小<strong>心</strong>"; }, T.replace("小心", "小**心**"), "a format in a title");
+  both(T, (s) => { s.host("正文").textContent = "改过"; }, T.replace("正文", "改过"), "its words under the title");
+  both(T, (s) => split(s, "正文", 1), T.replace("> 正文", "> 正\n>\n> 文"), "its first paragraph split");
+  both(T, (s) => box(s).querySelector("p").before(paragraph(s, "先")), T.replace("> 正文", "> 先\n>\n> 正文"), "a paragraph put first: under the title's line");
+  both(T, retype("tip"), T.replace("[!WARNING]", "[!TIP]"), "its type, in the letters the file writes it in");
+  both(T, retype("info"), T.replace("[!WARNING]", "[!INFO]"), "one GitHub has not");
+  both("> [!注意]- 看\n> 正文\n", retype("warning"), "> [!warning]- 看\n> 正文\n", "a Chinese one given one of the menu's, its fold sign and title kept");
+  both(T, (s) => removeUnit(box(s)), "前\n\n后\n", "deleted");
+  both(T, (s) => removeUnit(s.unit("正文")), T.replace("> 正文\n>\n", ""), "its first block deleted");
+  both(T, (s) => s.unit("前").before(box(s)), "> [!WARNING] 小心\n> 正文\n>\n> - 项\n\n前\n\n后\n", "moved up");
+  both(T, (s) => box(s).append(s.unit("后")), T.replace("\n\n后\n", "\n>\n> 后\n"), "a paragraph moved into it");
+  both(T, (s) => s.unit("项").closest("ul").after(paragraph(s, "新")), T.replace("- 项\n", "- 项\n>\n> 新\n"), "one put after its list");
+  both("- 甲\n\n  > [!info]- 列表里\n  > 正文\n", (s) => { label(s).textContent = "改"; }, "- 甲\n\n  > [!info]- 改\n  > 正文\n", "in a list: its title");
+  both("- 甲\n\n  > [!info]- 列表里\n  > 正文\n\n后\n", (s) => s.unit("后").after(box(s)), "- 甲\n\n后\n\n> [!info]- 列表里\n> 正文\n", "moved out of a list");
+  both("- 甲\n\n> [!Info]-  怪\\_写法__粗__ \n> 正文\n", (s) => s.unit("甲").append(box(s)), "- 甲\n\n  > [!Info]-  怪\\_写法__粗__ \n  > 正文\n", "moved into one: its lines as they were");
+  both("> 外\n>\n> > [!tip] 里\n> > 正文\n", (s) => { label(s).textContent = "里面"; s.host("正文").textContent = "字"; }, "> 外\n>\n> > [!tip] 里面\n> > 字\n", "in a quote: its title and words");
+
+  // All it holds deleted at once and put back: the blank line of the mark over it and each line's own `>` too.
+  for (const [md, left, words] of [
+    ["> [!info] 题\n>\n> 正文\n", "> [!info] 题\n", ["正文"]],
+    ["> [!info] 题\r\n>正文\r\n", "> [!info] 题\r\n", ["正文"]],
+    ["> [!info]- 题\n>\n>\n> 正文\n>\n>第二段\n\n后\n", null, ["正文", "第二段"]],
+    ["- 甲\n\n  > [!tip] 题\n  >\n  > 正文\n", "- 甲\n\n  > [!tip] 题\n", ["正文"]],
+    ["> [!info]- 题\n>\n> 正文\n懒续行\n", "> [!info]- 题\n", ["正文 懒续行"]],
+  ]) both(md, (s) => { for (const word of words) removeUnit([...s.document.querySelectorAll("main p")].find((node) => node.textContent.replace(/\s+/g, " ").trim() === word)); }, left ?? "> [!info]- 题\n>\n\n后\n", `${JSON.stringify(md)}: emptied`);
+
+  // A title emptied and one given: one of GitHub's five keeps a space after its brackets, which keeps its title row (nothing after
+  // them is GitHub's alert, a callout of none); any other nothing. Read back the same, typed in again, undone byte for byte.
+  for (const [line, emptied] of [
+    ["[!WARNING] 小心", "[!WARNING] "], ["[!note]   标题  ", "[!note] "], ["[!TIP] *a* __b__", "[!TIP] "], ["[!NOTE]- 标题", "[!NOTE]-"], ["[!note|wide] 标题", "[!note|wide]"],
+    ["[!info] 标题", "[!info]"], ["[!success]+ 标题", "[!success]+"], ["[!注意] 看", "[!注意]"], ["[!callout]- 标题", "[!callout]-"],
+  ]) {
+    const [md, gone] = [`> ${line}\n> 正文\n`, `> ${emptied}\n> 正文\n`];
+    const s = both(md, (s) => { label(s).textContent = ""; }, gone, `${line}: its title emptied`);
+    label(s).textContent = "新的";
+    const out = s.commit();
+    assert.ok(!out.written.refused, `${line}: typed in again`);
+    assert.equal(s.md, `> ${emptied.trimEnd()} 新的\n> 正文\n`, `${line}: a title typed after it`);
+    // The same with nothing under it.
+    both(`> ${line}\n`, (s) => { label(s).textContent = ""; }, `> ${emptied}\n`, `${line} alone: its title emptied`);
+  }
+  // Its type changed while it has no title: the space comes and goes with GitHub's five.
+  both("> [!info]\n> 正文\n", retype("note"), "> [!note] \n> 正文\n", "no title, a type of GitHub's: the space that keeps its row");
+  both("> [!note] \n> 正文\n", retype("info"), "> [!info]\n> 正文\n", "and off again");
+  both("> [!note] \n> 正文\n", retype("tip"), "> [!tip] \n> 正文\n", "from one of GitHub's to another");
+  both("> [!info]-\n> 正文\n", retype("note"), "> [!note]-\n> 正文\n", "with a fold sign none is needed");
+  both("> [!info] 标题\n> 正文\n", (s) => { retype("note")(s); label(s).textContent = ""; }, "> [!note] \n> 正文\n", "retyped and emptied at once");
+  both("> [!info]\n> 正文\n", (s) => { retype("note")(s); label(s).textContent = "标题"; }, "> [!note] 标题\n> 正文\n", "retyped and given a title at once");
+  both("> [!note] \n> 正文\n", (s) => { retype("info")(s); label(s).textContent = "标题"; }, "> [!info] 标题\n> 正文\n", "the other way");
+  // A callout GitHub draws keeps its own reading: its title row comes of the file alone.
+  both("> [!NOTE]\n> 正文\n", (s) => { s.host("正文").textContent = "改"; }, "> [!NOTE]\n> 改\n", "GitHub's alert: no space put in");
+
+  // Turned into a quote (转换为): the title its first paragraph; and back by the undo.
+  both(T, (s) => retypeQuote(box(s), {}), T.replace("> [!WARNING] 小心\n", "> 小心\n>\n"), "turned into a quote");
+  both("> [!Info]-\n> 正文\n", (s) => retypeQuote(box(s), {}), "> 正文\n", "one of no title: its line taken out");
+  both("> [!Note] \n> 正文\n", (s) => retypeQuote(box(s), {}), "> 正文\n", "one of no title, no fold sign");
+  both("> [!Info]\n> 正文\n", (s) => retypeQuote(box(s), {}), "> 正文\n", "of a type not GitHub's");
+
+  // What is typed into a plain quote stays the words it is.
+  both("> 引用\n", (s) => { s.host("引用").textContent = "[!info] 引用"; }, "> \\[!info\\] 引用\n", "a quote's words `[!info]`: escaped");
+  both("> 引用\n", (s) => { s.host("引用").textContent = "[!注意]"; }, "> \\[!注意\\]\n", "`[!注意]` alone");
+  both("> 一\n>\n> [!tip]- 二\n", (s) => removeUnit(s.unit("一")), "> \\[!tip]- 二\n", "a second paragraph `[!tip]- 二` left the first: still words");
+  both("> 一\n>\n> [!NOTE]\n> 二\n", (s) => removeUnit(s.unit("一")), "> \\[!NOTE]\n> 二\n", "GitHub's so");
+  both("> 一\n>\n> [!div x] 二\n", (s) => removeUnit(s.unit("一")), "> [!div x] 二\n", "words that open none: as they are");
+  both("> 一\n>\n> [!tip]- 二\n", (s) => { removeUnit(s.unit("一")); s.host("二").textContent = "[!tip]- 二三"; }, "> \\[!tip]- 二三\n", "left the first and edited at once");
+  both("> 一\n>\n> [!tip]- 二\n\n后\n", (s) => s.unit("后").after(s.unit("一")), "> \\[!tip]- 二\n\n后\n\n一\n", "left the first by the first moved out");
+  both("[!info] 甲\n\n> 乙\n", (s) => s.unit("乙").before(s.unit("甲")), "> \\[!info] 甲\n>\n> 乙\n", "a paragraph of those words moved into a quote, first");
+  both("甲\n\n[!info] 乙\n", (s) => mergeWithPrevious(s.host("乙")), "甲[!info] 乙\n", "joined to the one before it");
+  both("> 甲[!info] 乙\n", (s) => split(s, "甲", 1), "> 甲\n>\n> [!info] 乙\n", "split off in a quote: no first paragraph, no callout");
+  both("> \\[!NOTE] 甲\n", (s) => { s.host("甲").textContent = "[!NOTE] 甲乙"; }, "> \\[!NOTE] 甲乙\n", "an escaped one edited: its backslash kept");
+  // A paragraph `[!info] 甲` put in a quote made of it.
+  both("[!info] 甲\n", (s) => convertBlock(s.host("甲"), "quote"), "> \\[!info] 甲\n", "a paragraph of those words made a quote");
 }
 
 // ---------- a quote turned into a callout and back (转换为; in a vault a quote and Obsidian's callout, md-page-top) ----------

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { createDisplay, formulaShown } from "../../src/formats/xlsx/display.mjs";
-import { KIND, LIMITS, addressOf, createSheetStore, lettersOf, rangeOf } from "../../src/formats/xlsx/index.mjs";
+import { createDisplay } from "../../src/formats/xlsx/display.mjs";
+import { typedFormula } from "../../src/formats/xlsx/formula/index.mjs";
+import { KIND, LIMITS, addressOf, createSheetReader, createSheetStore, createXmlReader, lettersOf, rangeOf } from "../../src/formats/xlsx/index.mjs";
 import { bookJob, sheetJob } from "../../src/server/sheet-worker.mjs";
 import { EXCEL_DIR, SAMPLES, SAMPLES_DIR, answerOf, excelFiles } from "../fixtures/xlsx/index.mjs";
 
@@ -119,9 +120,10 @@ async function againstAnswer(relative, file) {
       // formula only says so; Excel's own names of an external book and of a dynamic array's spill are its, not the file's)
       if (cellAnswer.f) {
         expect(cell.formula !== null || cellAnswer.spill || cellAnswer.array, `${where}!${cellAnswer.a}: no formula (Excel: ${cellAnswer.f})`);
-        if (cell.formula && cell.formula.type !== "child" && !cellAnswer.f.includes("[")) {
+        if (cell.formula?.type === "part") expect(cellAnswer.array || cellAnswer.spill || /TABLE/.test(cellAnswer.f), `${where}!${cellAnswer.a}: a part of an array Excel does not have`);
+        else if (cell.formula && cell.formula.type !== "child" && !cellAnswer.f.includes("[")) {
           tally.formulas += 1;
-          const mine = formulaShown(cell.formula.text);
+          const mine = `=${typedFormula(cell.formula.text, null, { array: cell.formula.type === "array" })}`;
           const theirs = cellAnswer.f2 ?? cellAnswer.f;
           expect(mine === theirs || mine === cellAnswer.f, `${where}!${cellAnswer.a}: formula ${mine} (Excel: ${theirs})`);
         }
@@ -201,7 +203,27 @@ for (const sample of ["formulas-openpyxl.xlsx", "formulas-xlsxwriter.xlsx"]) {
   expect(c2?.type === "shared" && c2.text === "A2*2" && c2.ref === "C2:C4", `shared formula's anchor: ${JSON.stringify(c2)}`);
   expect(c3?.type === "child" && c3.anchor?.row === 1 && c3.anchor?.col === 2, `shared formula's child points at C2: ${JSON.stringify(c3)}`);
   expect(e2?.type === "array" && e2.ref === "E2:E3" && e2.text === "A2:A3*10", `array formula: ${JSON.stringify(e2)}`);
-  expect(cells.get("E3").cell.formula === null && cells.get("E3").shown.text === "20", "a cell of an array formula's range: its value");
+  const e3 = cells.get("E3");
+  expect(e3.cell.formula?.type === "part" && e3.cell.formula.anchor?.row === 1 && e3.cell.formula.anchor?.col === 4 && e3.shown.text === "20", `a cell of an array formula's range: its value, the array's: ${JSON.stringify(e3.cell.formula)}`);
+  // the same workbook with its arrays' results taken away, and one that asks for them again: every cell of the range is not calculated
+  const range = (inner, more = "") => `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${more}<sheetData>${inner}</sheetData></worksheet>`;
+  const read = async (xml, book = {}) => {
+    const store = createSheetStore();
+    const reader = createSheetReader({ limits: LIMITS, onBatch: (batch) => store.add(batch) });
+    const xmlReader = createXmlReader(reader.handler);
+    xmlReader.write(new TextEncoder().encode(xml));
+    xmlReader.end();
+    const meta = reader.finish();
+    store.finish(meta);
+    const display = createDisplay({ date1904: false, fullCalc: false, styles: { formats: [], xfs: [] }, strings: null, ...book }, { lang: "zh" });
+    return { store, meta, shown: (row, col) => (store.cell(row, col) ? display.show(store.cell(row, col)) : null) };
+  };
+  const bare = await read(range('<row r="2"><c r="B2" cm="1"><f t="array" ref="B2:C3">A1:B2</f></c><c r="C2" s="1"/><c r="D2" s="1"/></row><row r="3"><c r="B3"/><c r="C3"><v></v></c><c r="E3" t="str"><f>CHAR(13)</f><v>_x000D_</v></c></row><row r="4"><c r="B4" s="1"/></row>'));
+  expect([[1, 1], [1, 2], [2, 1], [2, 2]].every(([row, col]) => bare.shown(row, col)?.state === "uncalculated"), "an array's cells with no result: not calculated, every one");
+  expect(bare.shown(1, 3) === null && bare.shown(3, 1) === null, "a cell beside an array's range is not of it");
+  expect(bare.store.cell(1, 1).formula.dynamic === true && bare.store.cell(2, 4).text === "\r", "a dynamic array is said; a formula's text result with Excel's escapes read");
+  const again = await read(range('<row r="1"><c r="A1"><f t="array" ref="A1:A2">{1;2}</f><v>0</v></c></row><row r="2"><c r="A2"><v>0</v></c></row>'), { fullCalc: true });
+  expect(again.shown(1, 0)?.state === "uncalculated" && again.shown(1, 0)?.stored === "0", "an array's other cells in a workbook that asks for its formulas again: not calculated");
 }
 {
   const { cells } = await cellsOf("shared-string-past-the-table.xlsx");

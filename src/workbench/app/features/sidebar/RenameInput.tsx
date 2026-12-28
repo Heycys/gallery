@@ -21,9 +21,17 @@ const renamingStore = createStore<string | null>(null);
 export type RenameScope = 'fav' | 'page' | 'column' | 'title' | 'folder' | 'coll';
 const keyOf = (slug: string, scope: RenameScope) => `${scope}:${slug}`;
 
-export const startRename = (slug: string, scope: RenameScope) => renamingStore.set(keyOf(slug, scope));
+/** 名字用键盘定下（Enter）或放着不改（Esc）以后接着做的事：刚新建的工作簿，键盘给它的格子（newMenu.tsx）；点到别处的不算，焦点已经在读者点的地方 */
+let afterNaming: (() => void) | null = null;
+export const startRename = (slug: string, scope: RenameScope, then: (() => void) | null = null) => {
+  afterNaming = then;
+  renamingStore.set(keyOf(slug, scope));
+};
 /** 改名框收起（换了页面，输入框随它被拿掉时没有失焦事件）：不然回到那一页时框又冒出来 */
-export const stopRename = () => renamingStore.set(null);
+export const stopRename = () => {
+  afterNaming = null;
+  renamingStore.set(null);
+};
 export const useRenaming = (slug: string, scope: RenameScope) => useStore(renamingStore, key => key === keyOf(slug, scope));
 /** 开着的改名框是哪一处的（`<scope>:<slug>`，没有时 null）：一栏的视口窗口让那一行一直画着（columnWindow.ts） */
 export const useRenamingKey = () => useStore(renamingStore, key => key);
@@ -111,16 +119,19 @@ export function RenameInput({ title, label = t('文档标题'), onSave, onCancel
   const ref = useRef<HTMLSpanElement>(null);
   const baseTitle = useRef(title);
   const done = useRef(false);
-  const finish = (save: boolean) => {
+  const finish = (save: boolean, byKey = false) => {
     if (done.current) return;
     done.current = true;
+    const then = byKey ? afterNaming : null;
+    afterNaming = null;
     renamingStore.set(null);
-    if (!save) { onCancel?.(); return; }
+    if (!save) { onCancel?.(); then?.(); return; }
     const field = ref.current ? asField(ref.current) : null;
     const start = field?.selectionStart ?? null;
     const end = field?.selectionEnd ?? null;
     const value = field?.textContent ?? '';
     onSave(value.replace(/[\r\n]+/g, ' '), baseTitle.current, start !== null && end !== null ? [start, end] : null);
+    then?.();
   };
   const finishRef = useRef(finish);
   finishRef.current = finish;
@@ -152,7 +163,7 @@ export function RenameInput({ title, label = t('文档标题'), onSave, onCancel
   useEffect(() => {
     alive.current = true;
     const release = holdPeek();
-    const popLayer = pushLayer(() => finishRef.current(false));
+    const popLayer = pushLayer(() => finishRef.current(false, true));
     // 没确定就被拿掉（没有失焦事件）：算放弃。等一拍再看：开发时 StrictMode 撤掉效果又马上重跑，那不是拿掉
     return () => {
       alive.current = false;
@@ -195,7 +206,7 @@ export function RenameInput({ title, label = t('文档标题'), onSave, onCancel
       autoCorrect="off"
       autoCapitalize="off"
       onKeyDown={e => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); finish(true); }
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); finish(true, true); }
       }}
       onInput={e => { if (!(e.nativeEvent as InputEvent).isComposing) tidy(); }}
       onCompositionEnd={tidy}

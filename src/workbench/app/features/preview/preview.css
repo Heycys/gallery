@@ -4,11 +4,6 @@
    顶栏是一个容器（file-bar）：窄的时候 PDF 的工具按顶栏的宽收（pdf.css）。图片的工具不在这里：在图底部的 bar 上（PictureBar.tsx，用户 2026-12-22） */
 .topbar.tb-file { container: file-bar / inline-size; }
 .tb-file-tools { margin-right: 2px; }
-/* 顶栏窄了、工具占了右边的时候，面包屑先截文件名：前面的文件夹一级（这里只有一级）不跟着缩，名字照原样显示，
-   太长时到顶栏左边那块的 40%（宽的时候照样是 220px）就带省略号截断；不然两节按长短一起缩，文件夹那一节会被挤成一个字母、
-   连省略号都没有（视觉检查 2026-12-16：960、700 宽时只剩“p”）。面包屑占满左边那块，40% 才是按左边那块算的 */
-.tb-file .crumbs { flex: 1 1 0; }
-.tb-file .crumb-wrap:not(:last-child) .crumb { flex-shrink: 0; max-width: min(220px, 40%); }
 .file-view-tools { flex: none; display: flex; align-items: center; gap: 2px; }
 .file-view-tools:empty { display: none; }
 .tb-file-tools .icon-btn { color: var(--icoPri); }

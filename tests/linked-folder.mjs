@@ -105,7 +105,7 @@ export async function oneByOne(side, moves, { own = null } = {}) {
     const to = moved(doc.path) ?? doc.path;
     const out = doc.format !== "markdown"
       ? relinkHtml(got.text, { from: doc.path, to, moved, beyond })
-      : relinkMarkdown(got.text, { from: doc.path, to, moved, dialect: linking, docsBefore: before, docsAfter: after, exists, beyond });
+      : relinkMarkdown(got.text, { from: doc.path, to, moved, dialect: linking, docsBefore: before, docsAfter: after, exists, beyond, html: true });
     const left = out.kept?.length ?? 0;
     if (out.changes.length || left) plan.push({ docId: doc.id, from: doc.path, to, own: mine, page, left, leftOnly: Boolean(left && !out.changes.length), text: out.changes.length ? out.text : null });
   }

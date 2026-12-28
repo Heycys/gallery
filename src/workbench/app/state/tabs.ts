@@ -32,9 +32,10 @@ export const TAB_FACES: readonly TabFace[] = ['source', 'raw'];
 export interface TabTarget { readonly kind: TabKind; readonly slug: string; readonly face?: TabFace }
 /**
  * side：在右侧（分屏的另一栏）打开（Alt+点击、快速打开的 Alt+Enter、菜单里的「在右侧打开」，state/splitNav.ts openToSide；navigation.ts goTo 认它，这里的 open 当 new）。
+ * right：「向右分屏…」里选的，总在右边那一栏（splitNav.ts openToRight，也是 goTo 认它）。
  * 侧栏、搜索结果的 Ctrl/⌘+点击和中键桌面版、浏览器版都是 new（用户 2026-12-17 第 55 条，state/tabOpen.ts clickIntent）
  */
-export type OpenIntent = 'replace' | 'new' | 'activate' | 'side';
+export type OpenIntent = 'replace' | 'new' | 'activate' | 'side' | 'right';
 /** 读者在一页的哪里：至少有滚动位置，别的照那一页的 viewNow / placeIn（和 recall.ts 的 LeftView 一样） */
 export type TabView = { x: number; y: number } & Record<string, unknown>;
 export interface Tab {
@@ -351,6 +352,19 @@ export function createTabs() {
     return made;
   }
 
+  /**
+   * 重新打开关掉的标签（state/reopenTab.ts）：在第 at 个的位置放回一个标签，带着它的标题和读者离开时的位置，不换过去（随后照换标签的规矩换到它，
+   * navigation.ts switchTab，就回到那个位置）。已经有标签开着这个文件时是那一个，什么也不动
+   */
+  function insert(asked: TabTarget, { title, view, at }: { title: string; view: unknown; at: number }): Tab {
+    const open = tabOf(asked);
+    if (open) return open;
+    const tab: Tab = { id: newId(), target: copyTarget(asked), view: viewOf(view), title: titleOf(title) };
+    const place = Math.min(Math.max(0, Math.trunc(at)), state.tabs.length);
+    commit([...state.tabs.slice(0, place), tab, ...state.tabs.slice(place)], state.active);
+    return tab;
+  }
+
   /** 关掉 id 那个标签时换到的：它右边的，没有右边的左边的，只有它一个时 null */
   function neighbor(id: string): Tab | null {
     const at = state.tabs.findIndex(tab => tab.id === id);
@@ -507,7 +521,7 @@ export function createTabs() {
     return activeTab();
   }
 
-  return { store, open, part, neighbor, close, move, cycle, keepView, takeView, readerMoved, begin, latest, noteLeft, nameTab, tabOf, follow, showAs, serialize, restore, active: activeTab };
+  return { store, open, part, insert, neighbor, close, move, cycle, keepView, takeView, readerMoved, begin, latest, noteLeft, nameTab, tabOf, follow, showAs, serialize, restore, active: activeTab };
 }
 
 export type Tabs = ReturnType<typeof createTabs>;

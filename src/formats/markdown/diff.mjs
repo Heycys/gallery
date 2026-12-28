@@ -72,7 +72,7 @@ export { common as commonIds, table as commonIdsWhole };
 
 /**
  * The trees of the view (`view`, render.mjs's, and `was`, scan's of its text) and of the engine's result (`now`,
- * scan's of `result`). Returns { old, now: tree, inPlace, removed, placed, topRemoved, topPlaced, words, own, notes }:
+ * scan's of `result`). Returns { old, now: tree, inPlace, removed, placed, topRemoved, topPlaced, words, own, notes, anew, recast }:
  *   old / tree   Map id -> { id, tag, kind, parent (id or null), children [ids], scan (scan's unit), shell, text (the
  *                index of its own text block in scan's blocks, or null), ordinal (the view's, old only) };
  *   inPlace      the ids of units that stay where they were;
@@ -82,9 +82,12 @@ export { common as commonIds, table as commonIdsWhole };
  *   words        [{ id (the unit's, "title" for the title), old (scan's block in the view), now (the result's) }]: text
  *                blocks whose words changed, of units that stay;
  *   notes        { old, now }: the footnotes' area's id on either side (null for none), taken out of the roots
- *                (oldRoots, roots).
+ *                (oldRoots, roots);
+ *   anew         ids staying which `remade` (id, the old entry, the new) says ("anew") cannot be written where they are: written whole again in
+ *                their place, what they hold with them (none of those a unit gone or come);
+ *   recast       ids staying which it says ("recast") are another block in the file from now on, whole: what they hold gone and come.
  */
-export function compareTrees(view, was, now, before, result) {
+export function compareTrees(view, was, now, before, result, remade = () => null) {
   const build = (scanned, text, ordinals) => {
     const nodes = new Set(scanned.units.map((unit) => unit.node));
     const blockNodes = new Set(scanned.blocks.map((block) => block.node));
@@ -118,12 +121,17 @@ export function compareTrees(view, was, now, before, result) {
   fresh.roots = fresh.roots.filter((id) => id !== notes.now);
 
   const inPlace = new Set();
+  const anew = new Set();
+  const recast = new Set();
   const visit = (oldKids, newKids) => {
     const kept = new Set(newKids);
     const shared = common(oldKids.filter((id) => kept.has(id)), newKids.filter((id) => old.tree.has(id)));
     for (const id of shared) {
       inPlace.add(id);
-      visit(old.tree.get(id).children, fresh.tree.get(id).children);
+      const how = remade(id, old.tree.get(id), fresh.tree.get(id));
+      if (how === "anew") anew.add(id);
+      else if (how === "recast") recast.add(id);
+      else visit(old.tree.get(id).children, fresh.tree.get(id).children);
     }
   };
   visit(old.roots, fresh.roots);
@@ -136,12 +144,13 @@ export function compareTrees(view, was, now, before, result) {
     inPlace.add(id);
     visit(old.tree.get(id).children, fresh.tree.get(id).children);
   }
+  const stays = (id) => inPlace.has(id) && !anew.has(id);
   const areaKid = (tree, id) => tree.get(id).parent !== null && (tree.get(id).parent === notes.old || tree.get(id).parent === notes.now);
   const removed = [...old.tree.keys()].filter((id) => !inPlace.has(id));
   const placed = [...fresh.tree.keys()].filter((id) => !inPlace.has(id));
-  const topRemoved = removed.filter((id) => id !== notes.old && (old.tree.get(id).parent === null || inPlace.has(old.tree.get(id).parent) || areaKid(old.tree, id)));
-  const topPlaced = placed.filter((id) => id !== notes.now && (fresh.tree.get(id).parent === null || inPlace.has(fresh.tree.get(id).parent) || areaKid(fresh.tree, id)));
-  const own = [...inPlace].filter((id) => old.tree.get(id).shell !== fresh.tree.get(id).shell);
+  const topRemoved = removed.filter((id) => id !== notes.old && (old.tree.get(id).parent === null || stays(old.tree.get(id).parent) || areaKid(old.tree, id)));
+  const topPlaced = placed.filter((id) => id !== notes.now && (fresh.tree.get(id).parent === null || stays(fresh.tree.get(id).parent) || areaKid(fresh.tree, id)));
+  const own = [...inPlace].filter((id) => anew.has(id) || old.tree.get(id).shell !== fresh.tree.get(id).shell);
 
   const words = [];
   const innerOf = (text, block) => text.slice(block.innerStart, block.innerEnd);
@@ -162,5 +171,5 @@ export function compareTrees(view, was, now, before, result) {
       });
     } else words.push({ id, old: null, now: null, parts: true });
   }
-  return { old: old.tree, oldRoots: old.roots, tree: fresh.tree, roots: fresh.roots, inPlace, removed, placed, topRemoved, topPlaced, own, words, notes };
+  return { old: old.tree, oldRoots: old.roots, tree: fresh.tree, roots: fresh.roots, inPlace, removed, placed, topRemoved, topPlaced, own, words, notes, anew, recast };
 }

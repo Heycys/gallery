@@ -80,13 +80,17 @@ export interface FolderEntryDoc { id: string; name: string; path: string; format
 export interface FolderNamedDoc { id?: undefined; name: string; path: string; format: string; icon?: undefined; large?: undefined; kids?: FolderEntryDoc['kids']; light?: boolean }
 /** 没读到一个文件夹的原因（①，src/server/folder-scan.mjs gaps）：budget 文件夹没有尽头（套得太深或者太多，点开照样读，侧栏不说），denied 没有权限，offline 根不在，changed 读的时候没了，io 别的读错，cancelled 停了 */
 export type FolderGapReason = 'budget' | 'denied' | 'offline' | 'changed' | 'io' | 'cancelled';
+/** 没读到的一个文件夹：相对路径和原因；说的时候分两种（src/shared/tree-rows.mjs gapKind），各有几个、最多列 200 个（folder-scan.mjs gapsListed） */
+export interface UnreadFolder { path: string; reason: FolderGapReason }
+export type GapKind = 'denied' | 'other';
+export type UnreadFolders = Partial<Record<GapKind, { count: number; gaps: UnreadFolder[] }>>;
 /**
  * 一层（和它下面）读到了多少（①，folder/tree 的 coverage，src/server/folder-scan.mjs coverageOf）：running 第一遍还在读，complete 都读到了，
  * partial 有没读到的文件夹：count 几个，reasons 每种原因几个，gaps 最浅的前 20 个（路径和原因）；cut 其中有 budget 的。
  * ③（docs/folders.md「Scanning」）：direct 是这一层自己：pending 还没读到（排着或在读，答的是登记表里有的），failed 读失败了（reason 说为什么）；
  * 读到了就没有这一项。unresolved：第一遍还在读时，这一层下面还有几个文件夹没读到
  */
-export interface FolderCoverage { state: 'running' | 'complete' | 'partial' | 'unknown'; cut?: boolean; count?: number; reasons?: Partial<Record<FolderGapReason, number>>; gaps?: { path: string; reason: FolderGapReason }[]; direct?: 'pending' | 'failed'; reason?: FolderGapReason; unresolved?: number }
+export interface FolderCoverage { state: 'running' | 'complete' | 'partial' | 'unknown'; cut?: boolean; count?: number; reasons?: Partial<Record<FolderGapReason, number>>; gaps?: UnreadFolder[]; direct?: 'pending' | 'failed'; reason?: FolderGapReason; unresolved?: number }
 /** pending：文件夹第一遍还没读完（C1，docs/folders.md「Scanning」）；哪一层变了服务器就说（folder <id> … dirs:），再读那一层 */
 /**
  * unsettled（0.5.4，docs/folders.md「A level from its names」）：这一层里有先当普通行列出来、后来知道是空的文件夹，服务器等每个窗口都说没人在用这一层

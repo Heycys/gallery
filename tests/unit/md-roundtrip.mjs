@@ -154,6 +154,7 @@ try {
     assert.deepEqual(missingPieces("- [ ] 做\n\n##### 五\n\n[去](#五)\n", "- [ ]  做\n\n##### 五\n\n[去](#五)\n"), [{ what: "task", piece: "[ ] 做" }]);
     assert.deepEqual(missingPieces("[TOC]\n", "\\[TOC\\]\n"), [], "kept as words: its escapes aside");
     assert.deepEqual(missingPieces("> [!NOTE]\n> 字\n", "> [!note]\n> 字\n", { dialect: VAULT }), [], "a callout's type in either case");
+    assert.deepEqual(roundtripDiffs('??? note "标题"\n    正文\n', "<details>\n<summary>标题</summary>\n\n正文\n\n</details>\n"), [], "a fold in either spelling: the name an empty title would show is none of it");
   }
 
   // ---------- what the gate found: each written as an assertion that failed first ----------
@@ -196,6 +197,7 @@ try {
     assert.equal(markdownWords("# 不是标题"), "\\# 不是标题");
     assert.equal(markdownWords("问题 #"), "问题 \\#");
     assert.equal(markdownWords("C# 和 #1"), "C# 和 #1");
+    assert.equal(markdownWords("==重点== 和 a == b"), "\\==重点\\== 和 a == b", "words that would read as a highlight");
     const tags = await converted("<p>带标签 #项目 的一行</p><h2>第 2 节 #</h2>", VAULT);
     assert.equal(tags.text, "带标签 #项目 的一行\n\n## 第 2 节 \\#\n");
     // A box of thousands of blocks: its elements found by their siblings (jsdom counted a spread collection again at each step).

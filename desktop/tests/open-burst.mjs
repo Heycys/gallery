@@ -337,6 +337,8 @@ try {
           if (!doc?.querySelector("[data-doc-ready]") || !/单独打开/.test(doc.title + doc.body.textContent)) return null;
           const images = [...doc.querySelectorAll("img")];
           if (images.length < 2 || images.some((image) => !image.complete)) return null;
+          // (The page puts its box where the route answered 404, once its script is there: docs/folders.md "The pictures of an open page".)
+          if (images.some((image) => !image.naturalWidth)) return null;
           const shown = images.map((image) => ({ alt: image.alt, src: image.getAttribute("src") ?? "", shown: image.naturalWidth > 0 }));
           // The folder's route for a picture (its own one's address), asked for the ones beside it and above it as the page would
           const own = shown.find((each) => each.src.includes("/__gallery/folder/file/"));

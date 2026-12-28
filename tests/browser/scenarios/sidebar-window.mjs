@@ -534,7 +534,11 @@ export async function sidebarWindowShrink(t, helpers) {
   await writeMany(files);
   await openWindow(t, helpers.openHome);
   const folder = await addFolder(t, helpers, root);
-  await t.page.waitForSelector(rowOf(folder, "d000.md"), { timeout: 30000 });
+  // (The page opened shows the open document's row, 我的文档's, which is below this column: back up to the column's first row till it is drawn.)
+  t.check(await waitFor(t, async () => {
+    if (await has(t, `${section(folder)} .folder-rows`)) await scrollToIndex(t, folder, 0);
+    return has(t, rowOf(folder, "d000.md"));
+  }, 30000), "the column's first row drawn");
   const levelOf = (dir, all = false) => t.page.evaluate(async (id, dir, all) => {
     const level = (await import("/src/workbench/app/state/folders.ts")).foldersStore.get()[all ? "entries" : "levels"][id]?.[dir];
     return level && typeof level === "object" && !("error" in level) ? { pages: level.pages ? { total: level.pages.total, loaded: level.pages.loaded } : null } : null;

@@ -1,10 +1,12 @@
 import { parseFragment } from "parse5";
 import { escapeMarkup } from "../../shared/escape.mjs";
-import { codeSpan, delimiterCan, destination, escapeWords } from "./escape.mjs";
+import { codeSpan, delimiterCan, destination, escapeWords, openedAt, opensFormula } from "./escape.mjs";
 import { linkOf, noItemEdges, spacedTokens, spells, styleParts, tokensOf } from "./inline.mjs";
 import { WORD } from "../../shared/inline-spacing.mjs";
-import { formulaSource } from "./math-text.mjs";
+import { FORMULA_MARKS } from "../../shared/components/markdown.mjs";
+import { formulaMarks, formulaSource } from "./math-text.mjs";
 import { HIGHLIGHT_EMOJI, colourAt } from "./obsidian-marks.mjs";
+import { strictSidesIn } from "../../shared/highlight-sides.mjs";
 import { inkTag, partInk } from "./ink.mjs";
 import { wholeTag } from "../../shared/obsidian-tags.mjs";
 import { hashText, parseTree } from "./parse.mjs";
@@ -97,8 +99,9 @@ function linkRead(source, text) {
 // An address written <words>: one of a scheme, its words, none of white space, < and > in them.
 const angled = (url, text) => /^[a-z][a-z0-9+.-]*:/i.test(url) && url === text && !/[\s<>]/.test(text);
 
-// A link to `url` over `text` as the angle attempt writes it: <words>, else [words](address).
-const linkTo = (url, text, cell) => (angled(url, text) ? `<${text}>` : `[${escapeWords(text, { tier: 1, cell })}](${destination(url)})`);
+// A link to `url` over `text` as the angle attempt writes it: <words>, else [words](address) (`references`, a disclosure's title:
+// the latter alone, <words> being a tag to every browser there, which shows nothing of it).
+const linkTo = (url, text, cell, references = false) => (angled(url, text) && !references ? `<${text}>` : `[${escapeWords(text, { tier: 1, cell, references })}](${destination(url)})`);
 
 const noHref = (style) => style.replace(/a\[href=[^\]]*\]/g, "a");
 // A style as tokens line up by: a link's address and a color's name left out (a link whose address alone changed, words whose
@@ -362,10 +365,17 @@ export function borrow(now, compared, donor) {
   const { matchNew } = lineUp(donor.tokens, free.map((j) => now[j]));
   compared.donor ??= new Map();
   matchNew.forEach((i, k) => {
-    if (i >= 0 && donor.tokens[i].from >= 0 && !donor.tokens[i].pad) compared.donor.set(free[k], donor.tokens[i]);
+    if (i < 0 || donor.tokens[i].from < 0 || donor.tokens[i].pad) return;
+    compared.donor.set(free[k], donor.tokens[i]);
+    if (inEquals(donor.elements, donor.tokens[i].within)) (compared.equals ??= new Set()).add(free[k]);
   });
 }
 
+// Whether the element `at` of `elements`, or one around it, is a highlight written ==…==.
+const inEquals = (elements, at) => {
+  for (; at >= 0; at = elements[at].parent) if (elements[at].type === "mark" && !elements[at].html) return true;
+  return false;
+};
 // The chain of elements around an old token, innermost first.
 const chainOf = (old, token) => {
   const chain = [];
@@ -411,6 +421,10 @@ export function regionsOf(old, now, compared, { layer = 2, edges }) {
       const style = first.style;
       if (gone.every((token) => token.t === "c" && token.node >= 0 && token.node === first.node && token.from >= 0) && added.every((token) => token.t === "c" && token.style === style)) {
         region = { from: first.from, to: gone.at(-1).to, style, ns: hunk.na, ne: hunk.nb, os: hunk.oa, oe: hunk.ob, element: first.within, text: true };
+      }
+      // A formula made another: its own source alone.
+      else if (gone.length === 1 && first.kind === "math" && first.from >= 0 && added.length === 1 && added[0].t === "a" && /doc-math-inline/.test(added[0].html) && added[0].style === style) {
+        region = { from: first.from, to: first.to, style, ns: hunk.na, ne: hunk.nb, os: hunk.oa, oe: hunk.ob, element: first.within };
       }
     } else {
       // Words put in where nothing was: beside a neighbour of the same style, else at an element's edge.
@@ -480,11 +494,13 @@ export function regionsOf(old, now, compared, { layer = 2, edges }) {
  * ("splice": soft line breaks kept as written, a new line break the eol and `prefix`; "lines": every line break LB;
  * "single": on one line, a soft break a space), `cell`, `breaks` (the dialect writes a line break as a plain one), `obsidian`
  * (the dialect is Obsidian's: escapeWords; `tagsAsWords`, a #tag typed escaped at tier 2 as any words),
- * `markers` (what each format is written with: { strong, em, s }), `atoms` (data-md hash -> source of an atom of the
- * file's), `before`/`after` (the source around the place), `lineStart`. Returns the text, or { reason }.
+ * `references` (a disclosure's title's words: escapeWords'; its new formats their HTML tags, which GitHub reads in a `<summary>` where it
+ * shows Markdown's marks as words; a link stays Markdown's, an `<a>` being an atom of the view's), `markers` (what each format is written with: { strong, em, s }), `atoms` (data-md hash -> source of an atom of the
+ * file's), `before`/`after` (the source around the place), `lineStart` (`marked`: after an item's marker or a footnote's label, where no formula block starts),
+ * `lead` (what its line has before it) and `own` (the words stay in the containers they were in: headDollars). Returns the text, or { reason }.
  */
 export function writeWords(now, region, old, compared, options) {
-  const { md = "", tier = 0, fresh: anew = false, angle = false, mode = "splice", cell = false, breaks = false, eol = "\n", prefix = "", markers = {}, atoms = new Map(), obsidian = false } = options;
+  const { md = "", tier = 0, fresh: anew = false, angle = false, mode = "splice", cell = false, breaks = false, eol = "\n", prefix = "", markers = {}, atoms = new Map(), obsidian = false, references = false } = options;
   const matchNew = compared?.matchNew ?? [];
   const pieces = [];
   let failure = null;
@@ -503,29 +519,43 @@ export function writeWords(now, region, old, compared, options) {
     lineBreak();
   };
   const oldOf = (j) => (matchNew[j] >= 0 && old ? old.tokens[matchNew[j]] : null);
+  // Whether any of the engine's tokens now[j, k) stood in a highlight the file writes ==…== (of this block, or of the one it came from).
+  const fromEquals = (j, k) => {
+    for (let index = j; index < k; index++) {
+      if (compared?.equals?.has(index)) return true;
+      const was = oldOf(index);
+      if (was && inEquals(old.elements, was.within)) return true;
+    }
+    return false;
+  };
 
   const emitToken = (token, j) => {
     const was = oldOf(j) ?? compared?.donor?.get(j) ?? null;
     if (token.t === "c") {
       // A pad the page put in: none in the file, while the page would put it there again (a word beside the inline
-      // code or formula); else the space the reader now has there.
+      // code or formula); else the space the reader now has there (at an edge of the words none: Markdown keeps none).
       if (was?.pad) {
         const isItem = (near) => near && (near.t === "a" || (near.t === "c" && /\/code$/.test(near.style)));
         const [left, right] = [now[j - 1], now[j + 1]];
         const other = isItem(left) ? right : isItem(right) ? left : null;
         if (other && other.t === "c" && WORD.test(other.ch)) return;
-        if (!other) return;
+        if (!other && !(left && right)) return;
         return raw(" ");
       }
-      if (was && was.from >= 0 && !anew) return sourceText(md.slice(was.from, was.to), was.ch === " ");
+      if (was && was.from >= 0 && !anew && was.to - was.from === 1 && md[was.from] === "$") return pieces.push({ k: "raw", s: "$", at: was.from }); // (`at`: headDollars)
+      // (A line ending's source goes to the next line's words; to what starts it where that is none: its container's marks before that too.)
+      if (was && was.from >= 0 && !anew) return sourceText(md.slice(was.from, was.to) + (/[\r\n]$/.test(md.slice(was.from, was.to)) && was.from >= region.from && was.to < region.to ? /^[ \t>]*/.exec(md.slice(was.to, region.to))[0] : ""), was.ch === " ");
       if (was && was.from >= 0 && /[\r\n]/.test(md.slice(was.from, was.to))) return sourceText(md.slice(was.from, was.to), true);
       return fresh(token.ch);
     }
     if (token.t === "a") {
       if (was && was.from >= 0) {
-        // A formula of the file's written `$…$`: as written, unless what now follows it would leave it words (assemble).
+        // A formula of the file's: as written, unless what now stands beside it would leave it words, or a block (assemble).
         const source = md.slice(was.from, was.to);
-        if (/doc-math-inline/.test(token.html) && /^\$[^$][\s\S]*\$$/.test(source)) return pieces.push({ k: "raw", s: source, formula: source.slice(1, -1) });
+        if (/doc-math-inline/.test(token.html)) {
+          const { marks, tex } = formulaMarks(source);
+          return pieces.push({ k: "raw", s: source, formula: tex, marks, at: was.from });
+        }
         return raw(source);
       }
       return newAtom(token);
@@ -553,7 +583,7 @@ export function writeWords(now, region, old, compared, options) {
     if (classes.includes("doc-math-inline")) {
       const tex = text(span).replace(/^\\\(/, "").replace(/\\\)$/, "");
       if (!tex.trim()) return fail("unsupported");
-      return pieces.push({ k: "raw", s: formulaSource(tex), formula: tex });
+      return pieces.push({ k: "raw", s: formulaSource(tex), formula: tex, marks: span.attrs.find((entry) => entry.name === FORMULA_MARKS)?.value ?? null });
     }
     // A page block the page made or changed ("@", the "/" menu's 页面, a link's 图标视图, one pasted: 052-md-links, cards.mjs): its link
     // and `<!-- gallery:mention -->` right after it, its words its title (no icon: a Markdown file keeps none), its address one a page
@@ -586,6 +616,14 @@ export function writeWords(now, region, old, compared, options) {
     const kind = span?.attrs?.find((entry) => entry.name === "data-md-kind")?.value;
     if (classes.includes("doc-md-atom") && (kind === "wikilink" || kind === "embed") && hash) {
       const found = wikiSources(span, kind === "embed", cell).find((source) => shortHash(source) === hash);
+      return found ? raw(found) : fail("unsupported");
+    }
+    // The file's own HTML or picture put back where it holds it no more (an undo): its source where what the view shows of it is that
+    // source (`<a href="b.md">乙</a>`, a tag alone, a picture), again the one whose hash is its data-md; else refused.
+    if (classes.includes("doc-md-atom") && (kind === "html" || kind === "image") && hash) {
+      const picture = span.childNodes.length === 1 && span.childNodes[0].tagName === "img" ? span.childNodes[0] : null;
+      const value = (name) => picture?.attrs.find((entry) => entry.name === name)?.value ?? "";
+      const found = [text(span), token.html.replace(/^<span\b[^>]*>|<\/span>$/g, ""), `![${value("alt")}](${value("src")})`].find((source) => shortHash(source) === hash);
       return found ? raw(found) : fail("unsupported");
     }
     fail("unsupported");
@@ -694,7 +732,7 @@ export function writeWords(now, region, old, compared, options) {
   };
   const emitElement = (part, j, k, inner) => {
     const found = counterpart(j, k, inner);
-    if (!found && obsidian && HIGHLIGHT.test(part)) {
+    if (!found && (obsidian ? HIGHLIGHT.test(part) : part === "mark")) {
       const parts = sideBySide(j, k, inner);
       if (parts) {
         for (const each of parts) emitElement(part, each.j, each.k, inner);
@@ -747,7 +785,7 @@ export function writeWords(now, region, old, compared, options) {
           const read = addressRead(text, element.form);
           if (read !== null && linkRead(linkTo(read, text, false), text) === read) url = read;
         }
-        return raw(linkTo(url, text, cell));
+        return raw(linkTo(url, text, cell, references));
       }
       if (found.intact && !anew) return raw(md.slice(element.start, element.end));
       const shortcut = element.type === "a" && (element.form === "collapsed" || element.form === "shortcut");
@@ -768,12 +806,17 @@ export function writeWords(now, region, old, compared, options) {
     if (url !== null) {
       // A link whose words are its address (of a scheme): <address>, as one writes it.
       const words = now.slice(j, k).map((token) => (token.t === "c" && token.style === inner ? token.ch : null));
-      if (!words.includes(null) && words.join("") === url && /^[a-z][a-z0-9+.-]*:/i.test(url) && !/[\s<>\\]/.test(url)) return raw(`<${url}>`);
+      if (!words.includes(null) && words.join("") === url && /^[a-z][a-z0-9+.-]*:/i.test(url) && !/[\s<>\\]/.test(url) && !(references && angle)) return raw(references ? url : `<${url}>`);
       raw("[");
       emitRange(j, k, inner);
       return raw(`](${destination(url)})`);
     }
     if (part === "code") {
+      if (references) {
+        raw("<code>");
+        emitRange(j, k, inner);
+        return raw("</code>");
+      }
       const words = now.slice(j, k).map((token) => (token.t === "c" ? token.ch : null));
       if (words.includes(null)) return fail("unsupported");
       return raw(codeSpan(words.join(""), { cell }));
@@ -787,8 +830,9 @@ export function writeWords(now, region, old, compared, options) {
       return;
     }
     // A highlight in a vault: ==…== (a colour's emoji after the opening ==, as Obsidian writes it), else <mark> where == would
-    // not read back (assemble).
-    const highlight = obsidian ? HIGHLIGHT.exec(part) : null;
+    // not read back (assemble). Outside one a new highlight is a <mark>, which GitHub reads too; words that were in one of the file's
+    // ==…== (one split in two, two joined) keep its marks.
+    const highlight = obsidian || (part === "mark" && fromEquals(j, k)) ? HIGHLIGHT.exec(part) : null;
     if (highlight) {
       const pair = { colour: Boolean(highlight[1]) };
       pieces.push({ k: "mark", type: "mark", s: `==${highlight[1] ? HIGHLIGHT_EMOJI[highlight[1]] : ""}`, open: true, pair });
@@ -835,7 +879,8 @@ const escapedAt = (text, at) => {
   while (text[at - 1 - slashes] === "\\") slashes++;
   return slashes % 2 === 1;
 };
-const highlightHolds = (text, start, end, opening, previous, next) => {
+const highlightHolds = (text, start, end, opening, previous, next, obsidian) => {
+  if (!obsidian) return strictHolds(text, start, end, opening, previous, next);
   const [before, after] = [text[start - 1], text[end]];
   const beside = (piece) => piece?.k === "mark" && piece.type === "mark" && !piece.pair.html && piece.open !== opening;
   if (opening) {
@@ -844,6 +889,14 @@ const highlightHolds = (text, start, end, opening, previous, next) => {
   }
   if (after === "=" && !beside(next)) return false;
   return before !== undefined && (before !== "=" || escapedAt(text, start - 1)) && !/\s/.test(before);
+};
+// The same outside a vault (highlight-sides.mjs strictSides): the close of one highlight right before the opening of the next the one run
+// of four = there is.
+const strictHolds = (text, start, end, opening, previous, next) => {
+  const beside = (piece) => piece?.k === "mark" && piece.type === "mark" && !piece.pair.html && piece.open !== opening;
+  const sides = strictSidesIn(text, start, end);
+  if (opening) return sides.open || (beside(previous) && text[start - 1] === "=" && strictSidesIn(` ${text.slice(start)}`, 1, 1 + end - start).open);
+  return sides.close || (beside(next) && text[end] === "=" && strictSidesIn(text.slice(0, end), start, end).close);
 };
 // The piece nearest `index` of `pieces` going `step` (-1, 1) that writes something (the escaped words' run leaves empty ones).
 const nearby = (pieces, index, step) => {
@@ -878,12 +931,34 @@ const pointBefore = (text, at) => {
 };
 const pointAt = (text, at) => (at < text.length ? String.fromCodePoint(text.codePointAt(at)) : undefined);
 
+// A `$$` of the file's words (pieces with `at`) that now opens a formula to other readers (escape.mjs opensFormula), and did not where the file had it: the words
+// before it deleted, a line begun there, the `$` after it on its line gone, its block another. Each `$` of it escaped, as one typed there is (escapeWords). One that
+// opened there before is the file's, written as it was (`own`), but where its block left the item or the quote it ended with.
+function headDollars(pieces, textOf, { md, lead, following, own }) {
+  const said = (piece) => (piece.k === "lb" ? "\n" : textOf(piece));
+  let line = lead; // what its line has before the piece; null once that is more than `lead` and blanks
+  for (let index = 0; index < pieces.length; index++) {
+    const text = said(pieces[index]);
+    if (line !== null && text === "$" && pieces[index].at !== undefined) {
+      let rest = "";
+      for (let at = index; at < pieces.length && !/[\r\n]/.test(rest); at++) rest += said(pieces[at]);
+      if (opensFormula(line + /^[^\r\n]*/.exec(rest + following)[0]) & ~(own ? openedAt(md, pieces[index].at) : 0)) {
+        for (let at = index; at < pieces.length && (textOf(pieces[at]) === "" || (pieces[at].at !== undefined && textOf(pieces[at]) === "$")); at++) if (pieces[at].at !== undefined) pieces[at].s = "\\$";
+      }
+    }
+    if (/[\r\n]/.test(text)) line = "";
+    const tail = /[^\r\n]*$/.exec(text)[0];
+    if (line !== null) line = /[^ \t>]/.test(tail) ? null : line + tail;
+  }
+}
+
 // The pieces as text: new words escaped where they stand, each format's marks checked against CommonMark's rules for
 // where they open and close (else its HTML tags), line breaks as the mode writes them.
-function assemble(pieces, { tier = 0, mode = "splice", cell = false, eol = "\n", prefix = "", before = "", after = "", following = after, lineStart = false, html = false, obsidian = false, tagsAsWords = false }) {
+function assemble(pieces, { tier = 0, mode = "splice", cell = false, eol = "\n", prefix = "", before = "", after = "", following = after, lineStart = false, dollar = false, marked = false, html = false, obsidian = false, tagsAsWords = false, references = false, md = "", lead = "", own = false }) {
   const lineText = mode === "splice" ? eol + prefix : LB;
-  // Formats as their HTML tags, when the attempt asks: the new ones (the file's own marks are checked where they stand).
-  if (html) for (const piece of pieces) if (piece.k === "mark" && !piece.was) piece.pair.html = true;
+  // Formats as their HTML tags, when the attempt asks, and in a disclosure's title (writeWords): the new ones (the file's own marks are
+  // checked where they stand); a colour of a vault's highlight has none.
+  if (html || references) for (const piece of pieces) if (piece.k === "mark" && !piece.was && (html || !piece.pair.colour)) piece.pair.html = true;
   const textOf = (piece) => (piece.k === "lb" ? lineText : piece.k === "mark" ? (piece.pair.html ? TAGS[piece.type][piece.open ? 0 : 1] : piece.s) : piece.s);
   // Escape the new words, run by run.
   const out = [];
@@ -895,18 +970,34 @@ function assemble(pieces, { tier = 0, mode = "splice", cell = false, eol = "\n",
     while (end < pieces.length && pieces[end].k === "new") text += pieces[end++].s;
     const left = pieces.slice(0, index).map(textOf).join("");
     const startsLine = (left === "" && lineStart) || pieces[index - 1]?.k === "lb";
+    const broken = pieces.findLastIndex((each, at) => at < index && each.k === "lb");
+    const afterDollar = (left === "" && dollar) || ((broken >= 0 || lineStart) && pieces.slice(broken + 1, index).map(textOf).join("") === "$");
     const next = pieces.slice(end).map(textOf).join("");
-    pieces[index] = { k: "raw", s: escapeWords(text, { tier, before: (before + left).slice(-2), after: (next + after).slice(0, 2), following: next + following, lineStart: startsLine, cell, obsidian, tagsAsWords }) };
+    pieces[index] = { k: "raw", s: escapeWords(text, { tier, before: (before + left).slice(-2), after: (next + after).slice(0, 2), following: next + following, lineStart: startsLine, dollar: afterDollar, cell, obsidian, tagsAsWords, references }) };
     for (let drop = index + 1; drop < end; drop++) pieces[drop] = { k: "raw", s: "" };
   }
-  // The formulas: `$…$`, or `$$…$$` where what follows would leave `$…$` words (a digit: math-text.mjs formulaSource).
+  // The formulas: with the marks they have in the file, else `$…$`, or `$$…$$` where what follows would leave `$…$` words (a digit: math-text.mjs
+  // formulaSource). (`$$…$$` with nothing else on its line would be a block: never in a cell or a heading, whose words start no line.)
   pieces.forEach((piece, index) => {
     if (piece.formula === undefined) return;
-    let next = "";
-    for (let at = index + 1; !next && at < pieces.length; at++) next = textOf(pieces[at]);
-    next ||= after;
-    piece.s = formulaSource(piece.formula, next ? String.fromCodePoint(next.codePointAt(0)) : "");
+    // What stands beside it: { text (the character right there, "" for none), ends (nothing but blanks to the line's end that way), edge (so too after a marker) }.
+    const beside = (step, edge) => {
+      let text = "";
+      for (let at = index + step; at >= 0 && at < pieces.length; at += step) {
+        text = step < 0 ? textOf(pieces[at]) + text : text + textOf(pieces[at]);
+        if (step < 0 ? /[^ \t>]/.test(text) : /[^ \t]/.test(text)) break;
+      }
+      const whole = step < 0 ? edge + text : text + edge;
+      const found = step < 0 ? /([^ \t>])[ \t>]*$/.exec(whole)?.[1] : /^[ \t]*([^ \t])/.exec(whole)?.[1];
+      const bare = found === undefined || found === "\n" || found === "\r" || found === LB;
+      return { text: whole, ends: bare && (found !== undefined || step > 0 || !marked), edge: bare };
+    };
+    const [left, right] = [beside(-1, lineStart ? "" : `x${before}`), beside(1, following)];
+    // (One over two lines or more that comes to a line's head: `$$` opens a block there to other readers, as alone on its line.)
+    const heads = left.edge && mode !== "single" && /[\r\n]/.test(piece.formula) && !(own && piece.at !== undefined && openedAt(md, piece.at));
+    piece.s = formulaSource(piece.formula, right.text ? String.fromCodePoint(right.text.codePointAt(0)) : "", { marks: piece.marks ?? null, before: left.text.slice(-1), alone: !cell && ((left.ends && right.ends) || heads) });
   });
+  if (mode !== "single" && !cell && !references) headDollars(pieces, textOf, { md, lead, following, own });
   // The marks: each run of them read as CommonMark reads a run of delimiters, from the characters around it; a vault's
   // highlights by Obsidian's rule, one after another, the text laid out again after each one changed (a pair now its tags is no
   // `=` beside the next).
@@ -920,11 +1011,21 @@ function assemble(pieces, { tier = 0, mode = "splice", cell = false, eol = "\n",
     }
     return { text: text + after, at };
   };
+  // Whether the highlight whose mark is pieces[index] stands on one line (outside a vault one over two is words).
+  const oneLine = (index) => {
+    const ends = pieces.flatMap((piece, place) => (piece.k === "mark" && piece.pair === pieces[index].pair ? [place] : []));
+    return pieces.slice(ends[0], ends.at(-1)).every((piece) => piece.k !== "lb" && !/[\r\n]/.test(piece.s));
+  };
   for (let round = 0; round < 8; round++) {
     let { text, at } = layout();
     let changed = false;
     pieces.forEach((piece, index) => {
       if (piece.k !== "mark" || piece.pair.html) return;
+      if (piece.type === "mark" && !obsidian && !oneLine(index)) {
+        piece.pair.html = changed = true;
+        ({ text, at } = layout());
+        return;
+      }
       const ch = piece.s[0];
       let start = at[index];
       let end = start + piece.s.length;
@@ -932,7 +1033,7 @@ function assemble(pieces, { tier = 0, mode = "splice", cell = false, eol = "\n",
       // emoji aside, which the same character before it, the emoji's first half, does not tell).
       if (piece.was && text[start - 1] === (piece.was[0] || undefined) && text[end] === (piece.was[1] || undefined) && !(piece.type === "mark" && piece.open && piece.s === "==" && colourAt(text, end))) return;
       if (piece.type === "mark") {
-        if (!highlightHolds(text, start, end, piece.open, nearby(pieces, index, -1), nearby(pieces, index, 1))) {
+        if (!highlightHolds(text, start, end, piece.open, nearby(pieces, index, -1), nearby(pieces, index, 1), obsidian)) {
           if (!(piece.pair.colour && keepColour(pieces, index, text, start, end))) piece.pair.html = true;
           changed = true;
           ({ text, at } = layout());

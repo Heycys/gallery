@@ -6,7 +6,9 @@ import "../../shared/renamed-storage.mjs";
 // Then what has a long page's text blocks prepared before anything reaches one that waits (later.mjs): its guard on the
 // window's events listens before any module below does.
 import { ownerOf, prepareAll, prepareNear, startLater, waiting as waitingToPrepare } from "./later.mjs";
-import { pressedEarly } from "./early-start.mjs";
+import { clickedEarly, pressedEarly } from "./early-start.mjs";
+import { typedEarly } from "./early-keys.mjs";
+import { keepView } from "../../shared/kept-view.mjs";
 import { OUTER, can, captureLayout, editableAhead, firstByAttribute, firstHost, framedLater, isHost, largeMarkdown, limitText, markFrames, markKinds, matchesSource, newHost, newMention, ownHTML, plainText, prepareBlock, readCorners, splitBlock, textEnd, tidyEmptied, unitElement, unitsOnPage, withLeads } from "./core.mjs";
 import { createBlocks } from "./blocks.mjs";
 import { createBlockPicture } from "./block-picture.mjs";
@@ -21,7 +23,7 @@ import { failure, postAnswer } from "./post.mjs";
 import { exportReport } from "./export-report.mjs";
 import { createCommits, kindOf } from "./commit.mjs";
 import { createConflicts, packageChanged, unfit, wasPutBack } from "./conflicts.mjs";
-import { checkLeft, createAutosave, keepWith, lostKey, pendingKey, readLost, recover, reloadView, savedState, setReloader, takeView, viewNow } from "./autosave.mjs";
+import { checkLeft, createAutosave, dropLost, keepLost, keepWith, lostKey, pendingKey, readLost, recover, reloadView, savedState, setReloader, takeView, viewNow } from "./autosave.mjs";
 import { createPull, pullOn } from "./pull/apply.mjs";
 import { watchKit } from "./kit.mjs";
 import { SOLO, connectWorkbench, unrunPage } from "./session.mjs";
@@ -41,6 +43,7 @@ import { createDropIn } from "./drop-in/index.mjs";
 import { createPageDrop } from "./page-drop/index.mjs";
 import { serveFiles } from "./served.mjs";
 import { followFiles, stampedUrl } from "./assets-live.mjs";
+import { followPictures } from "./pictures-live.mjs";
 import { createFormatting } from "./format-bar/index.mjs";
 import { connectHints, hideHint, readOnlyReason, scheduleHint, trackPointer } from "./hints/index.mjs";
 import { createInsert } from "./insert/index.mjs";
@@ -221,7 +224,9 @@ const channel = (() => { try { return new BroadcastChannel(`gallery-edit:${docum
 // workbench's, on its iframe; then the session's split-role.
 let following = roleGiven() === "follow";
 let atRest = false; // kept out of sight by the workbench (./resting.mjs): it holds nothing unsent, and answers as one that follows
-const hereSaid = (fresh = false) => ({ type: "here", tab: TAB, ...(fresh ? { fresh: true } : {}), ...(following || atRest ? { follows: true } : {}) });
+let goingAway = false; // the page is being shown anew (its reloader ran): it writes nothing more
+let loadingAgain = false; // alone in its tab, asked to load again before it took its reloads over (start, handOff): the next page starts where it is as it goes
+const hereSaid = (fresh = false) => ({ type: "here", tab: TAB, ...(fresh ? { fresh: true } : {}), ...(following || atRest ? { follows: true } : {}), ...(goingAway ? { going: true } : {}) });
 channel?.addEventListener("message", (event) => {
   if (event.data?.type === "who") channel.postMessage(hereSaid());
 });
@@ -232,15 +237,24 @@ try {
   addEventListener("pagehide", () => { try { channel?.postMessage({ type: "gone", tab: TAB }); } catch {} });
 } catch {}
 
+// { open: the ids of the tabs open, twin: whether a page that stays has this one's id (a duplicated tab) }. In a workbench the page
+// this one was loaded for (shown again) is still there, going (`going`), and has the id with every right: taken for a twin's until
+// 0.5.5, this page went on under another id, and what its reader typed in that moment stayed in the crash buffer of the old one,
+// which the next page sent over what they had typed since and listed as not put back.
 function openTabs(wait = 150) {
-  if (!channel) return Promise.resolve(new Set());
   const open = new Set();
-  const listen = (event) => { if (event.data?.type === "here") open.add(event.data.tab); };
+  let twin = false;
+  if (!channel) return Promise.resolve({ open, twin });
+  const listen = (event) => {
+    if (event.data?.type !== "here") return;
+    open.add(event.data.tab);
+    if (event.data.tab === TAB && !event.data.going) twin = true;
+  };
   channel.addEventListener("message", listen);
   channel.postMessage({ type: "who" });
   return new Promise((resolve) => setTimeout(() => {
     channel.removeEventListener("message", listen);
-    resolve(open);
+    resolve({ open, twin });
   }, wait));
 }
 
@@ -394,6 +408,8 @@ connectPicker({ slug: MAP.slug, token: MAP.token, notify: say });
 // A file of the folder written again while the page is open (an Agent's picture copied over one of the same name): shown where it
 // stands, and wherever what the page held before the write comes back (an undo, a pull's units, a block brought back: assets-live.mjs).
 followFiles({ slug: MAP.slug });
+// Its local pictures, asked about: one that was not there as the page asked for it, one of a folder no news comes of (pictures-live.mjs).
+const pictures = followPictures({ slug: MAP.slug });
 // A block of the page checking a to-do of a document (context.workspace.setTodo: ./todo-writes.mjs): written
 // by the workspace's service, this one's too as any write it did not make, which the page merges; no step of
 // its undo (only a custom page keeps one: board/).
@@ -702,6 +718,7 @@ function enter() {
         if (blocks?.picked.some((node) => !node.isConnected)) blocks.select(blocks.picked.filter((node) => node.isConnected), { quiet: true });
       },
       after: () => {
+        pictures?.ask(); // (one that does not show, though the write left its block alone)
         agentChanges?.pulled();
         typing.untitled();
         refresh();
@@ -983,7 +1000,10 @@ function refused(reason, message) {
   if (reason === "token" || reason === "origin" || reason === "host") {
     say(t("预览服务器不认得这个页面了（重启过？），正在刷新；没保存的修改会自动放回。"), "prompt");
     autosave.store();
-    setTimeout(() => reloadView(MAP.slug), 600);
+    setTimeout(() => {
+      autosave?.store(); // what was typed since: in a workbench the page stores nothing more once it goes
+      reloadView(MAP.slug);
+    }, 600);
     return;
   }
   say(reason === "missing" ? t("这份文档的文件不见了（被移动或删除了？）。修改暂存在浏览器里，没有保存。") : t("没有保存：{0}", message ? t(message) : reason), "error");
@@ -1951,7 +1971,7 @@ const COMMANDS = {
       if (goingAway) return { ok: false, reason: "reloading" };
     }
     // Words a page of the document that went since this one started carried (taken first: typed before what this one took meanwhile).
-    await follow?.adopt(takeCarried(carryKey()));
+    await follow?.adopt(carriedHere());
     following = false;
     tellHere();
     await follow?.write();
@@ -2421,17 +2441,21 @@ function painted() {
 function handOff() {
   window.__galleryEditReload = () => reloadView(MAP.slug);
   // 整页打开 too (database-full.mjs), as the page is shown again (a write someone else made, the server back): never as the
-  // reader opens the document again (__galleryViewNow leaves it out).
-  keepWith(() => ({ modals: modalOps().kept(), databaseFull: fullKey() }));
-  if (!workbench) return;
-  // A page that follows in a split window (or asks for the right: ./split-follow.mjs) stays usable as it goes (`live`): the reader's
-  // press there and the keys after it go to its field (nothing of the page's own acting on them), carried to the next page.
+  // reader opens the document again (__galleryViewNow leaves it out). `caret`: the caret by its words, where its block has no id.
+  keepWith(() => ({ modals: modalOps().kept(), databaseFull: fullKey(), caret: caretWords() }));
+  // The page stays usable as it goes (`live`, `keys`): the reader's press there and the keys after it go to its field (nothing of the
+  // page's own acting on them: ./split-follow.mjs going), carried to the next page. It asks to be shown again as the reader pauses,
+  // and they may go on typing at that very moment: until 0.5.5 the workbench made it inert then, 0.3 to 2 s, and a page alone loaded
+  // itself over the keys; what was typed meanwhile was gone, nothing said (docs/editor.md "Typed as the page is shown again").
+  // `live`: a page that follows in a split window (or asks for the right); the next one waits to be told to write.
+  window.__galleryComposing = () => Boolean(follow?.composing()); // the workbench waits for the word an input method composes in the field
   setReloader(() => {
-    autosave?.close();
-    goingAway = true;
     const live = following || Boolean(follow?.claiming());
-    if (live) follow?.going();
-    workbench.reload(live ? { live: true } : {});
+    if (workbench) autosave?.close();
+    goingAway = true;
+    follow?.going();
+    if (workbench) workbench.reload(live ? { live: true } : { keys: true });
+    else location.reload();
   });
 }
 
@@ -2444,7 +2468,6 @@ function handOff() {
 // first of what it puts in where it follows. Words the right never came for are said with 下载成文件 (the document's title the
 // file's name), the notice taken away where they were put in after all.
 let follow = null;
-let goingAway = false; // the page is being shown anew (its reloader ran): it writes nothing more
 const carryKey = () => `${MAP.slug}:document`;
 function tellHere() {
   try {
@@ -2452,23 +2475,51 @@ function tellHere() {
   } catch {}
 }
 const typedName = () => `${(titleNode() && namedTitle()) || "text"}.txt`;
+// Words typed as a page was shown again (`list`, texts) that no page has a place for: listed with what could not be put back (lostKey,
+// showLost), once each, until the reader is done with them; said, with 下载成文件, where this browser keeps no such list.
+function listUnplaced(list) {
+  const listed = new Set(readLost(local, MAP.slug).filter((item) => item.why === "shown").map((item) => item.text));
+  const more = list.filter((text) => text && !listed.has(text));
+  if (more.length && !keepLost(local, MAP.slug, more.map((text) => ({ why: "shown", text })))) {
+    const text = more.join("\n");
+    say(t("页面重新显示时打的、没能放回去的字：{0}", text), "error", 30000, { download: { text, name: typedName() } });
+  }
+}
+// This page goes: what was typed in its field carried to the next (split-follow.mjs carryTyped). Shown again, it is listed too until
+// that page takes it (carriedHere), so that a reader who closes the tab, or goes to another document, at that very moment finds it
+// as the document is next opened.
+function carryOn() {
+  const typed = follow?.typed();
+  if (!typed) return;
+  carryTyped(carryKey(), typed);
+  if (goingAway) listUnplaced(typed.map((one) => one.text));
+}
+// What a page of the document that went carried here, taken once; what went too long ago to be put in unasked is listed.
+function carriedHere() {
+  const list = takeCarried(carryKey(), undefined, (late) => listUnplaced(late.map((one) => one.text)));
+  if (list) dropLost(local, MAP.slug, (item) => item.why === "shown" && list.some((one) => one.text === item.text));
+  return list;
+}
 function startFollow() {
-  if (!workbench) return;
   follow = createFollow({
     following,
     ask: () => workbench?.editHere(),
-    mark: (role) => (document.documentElement.dataset.splitRole = role),
+    mark: (role) => { if (workbench) document.documentElement.dataset.splitRole = role; },
     keep: keepCaret,
     put: async (text, kept, back, { focused = false } = {}) => putTyped(text, kept, back, focused),
     say: (text) => say(t("另一栏还没交出编辑，这里打的字没有写进去：{0}", text), "error", 30000, { download: { text, name: typedName() } }),
     unsay: () => settle(),
   });
-  addEventListener("pagehide", () => carryTyped(carryKey(), follow?.typed()), { once: true });
-  void follow.adopt(takeCarried(carryKey()));
+  addEventListener("pagehide", carryOn, { once: true });
+  const adopt = () => { if (!goingAway) void follow?.adopt(carriedHere()); };
+  adopt();
+  // As the page before this one goes: told by the storage event, a moment later; at once as the keyboard comes here (the workbench gives
+  // it as it swaps this page in) and before the first key, so that what is typed next stands after those words.
   addEventListener("storage", (event) => {
-    if (event.key !== carryKeyOf(carryKey()) || event.newValue === null || goingAway) return;
-    void follow?.adopt(takeCarried(carryKey()));
+    if (event.key === carryKeyOf(carryKey()) && event.newValue !== null) adopt();
   });
+  addEventListener("focus", adopt, { once: true });
+  addEventListener("keydown", adopt, { capture: true, once: true });
 }
 // The file shown as the source's last write left it: every write the page's stream told taken in (autosave's known the version told
 // last, nothing heard waiting, no pull on its way), waited for up to `ms`. (The source's receipt names the file's version as the
@@ -2539,10 +2590,16 @@ function foundCaret(kept) {
 // the selection of a page without the focus; a focus taken would move the workbench's focus pane here, ReportView fromPage).
 async function putTyped(text, kept, back, focused = true) {
   if (!text && !back && !focused) return;
-  if (!editing || following) {
+  const unplaced = () => {
+    if (!text) return;
+    listUnplaced([text]);
+    showLost();
+  };
+  if (following) {
     if (text) say(t("另一栏还没交出编辑，这里打的字没有写进去：{0}", text), "error", 30000, { download: { text, name: typedName() } });
     return;
   }
+  if (!editing) return void unplaced();
   const at = kept ? foundCaret(kept) : null;
   if (at) {
     if (focused || document.hasFocus()) at.host.focus({ preventScroll: true });
@@ -2553,6 +2610,7 @@ async function putTyped(text, kept, back, focused = true) {
     const selection = getSelection();
     return selection.rangeCount ? innerHost(editable(selection.anchorNode)) : null;
   };
+  if (!here()) return void unplaced(); // the block the caret was in is gone, and none is near it
   for (let left = back; left > 0; left--) {
     const host = here();
     if (!host) break;
@@ -2619,6 +2677,11 @@ async function start() {
   hideBlocks(MAP.hidden);
   const view = takeView(MAP.slug);
   given = view;
+  // A write heard from here on until handOff (the live script's): what this page was given would be gone with it, its caret too.
+  if (window.parent === window) window.__galleryEditReload = () => {
+    loadingAgain = true;
+    location.reload();
+  };
   // Where the reader is, for the workbench as it leaves the page (its state/recall.ts, which hands it back when the
   // reader comes back): the view the page was given while it is not there yet, else viewNow (the caret's block too).
   if (!SOLO) window.__galleryViewNow = () => {
@@ -2668,10 +2731,20 @@ async function start() {
     if (outline.shown && !document.hidden) await painted();
   }
   // A press that came before the page could be edited: the caret where it landed (early-start.mjs), over the place it had.
+  // Where Chrome took the focus from the page just after it, the focus first back (shared/keep-focus.mjs: by a timer set before this one).
+  if (!document.hasFocus() && getSelection().rangeCount > 0) await new Promise((resolve) => setTimeout(resolve));
+  const typed = await typedEarly(); // typed in this page before then (one alone, loading itself again: early-keys.mjs), put in below
   const pressed = pressedEarly();
+  const clicked = clickedEarly(); // a link clicked before then: followed once the page edits
   enter();
   const restored = view ? restoreView(view) : null;
+  // What was typed as the page was shown again: in the page that went first, each where its caret was, then here, at the caret put
+  // back, then what followed a press here, at that press.
+  if (window.parent === window) for (const one of carriedHere() ?? []) await putTyped(one.text, one.kept ?? null, one.back ?? 0);
+  for (const one of typed.filter((one) => !one.pressed)) await putTyped(one.text, null, one.back);
   pressed?.();
+  for (const one of typed.filter((one) => one.pressed)) await putTyped(one.text, null, one.back);
+  if (clicked && !clicked.keyed) clicked.follow();
   if (notice) note(notice);
   if (gate.why === "first") note(t("源码视图也留下了没写进文件的字，先放回这边的修改；那些字还留在这台电脑上，之后再处理。"));
   checkLeft(local, MAP.slug, shownTexts); // words a page it recovered showed that this one does not
@@ -2683,6 +2756,7 @@ async function start() {
   if (view?.databaseFull && !readerMoved) setFull(view.databaseFull, true); // a database over the whole page shown so again
   given = null;
   connect();
+  if (clicked?.keyed) void Promise.race([workbench?.keysTold, new Promise((resolve) => setTimeout(resolve, 1000))]).then(clicked.follow); // (in a tab, on the other side: as the workbench says)
   startFollow();
   // The "/" menu laid out once out of sight while the page is idle (slash-menu/ warm): what its first
   // opening paid only then (its words' fonts, its rows' styles) is paid before the reader types a "/".
@@ -2698,8 +2772,8 @@ async function start() {
   });
   annotate?.start();
   agentChanges?.start();
-  const open = await openTabs();
-  if (open.has(TAB)) { // a duplicated tab: its own id from now on
+  const { open, twin } = await openTabs();
+  if (twin) { // a duplicated tab: its own id from now on
     TAB = newTab();
     session.set(keys.tab, TAB);
   }
@@ -2749,7 +2823,23 @@ function caretHost(unit, { self, nth }) {
   return there && isHost(there) ? there : hosts.find(isHost) ?? null;
 }
 
-function restoreView({ x, y, top = null, unit, self, nth = null, offset, modals = [] }) {
+// The caret by the words around it, for a view kept (viewNow, which says it by its block's id) where its block has none: a document
+// nobody has edited in Gallery. Without it the page shown again had no caret, and what the reader typed on went nowhere (0.5.4 too;
+// 2026-12-29). A long block's own words are left out: those around the caret find it (foundCaret).
+function caretWords() {
+  const at = keepCaret();
+  if (!at || at.unit !== null) return null;
+  return { index: at.index, offset: at.offset, text: at.text.length > 4000 ? null : at.text, before: at.before, after: at.after };
+}
+// The view for the next page where this one, alone in its tab, is loaded again before it stands where it was put back (loadingAgain):
+// the view it was given, the caret where it is by now.
+function givenOn(view) {
+  const { unit, self, nth, offset } = viewNow();
+  const caret = offset === null ? caretWords() : null;
+  return editing && (offset !== null || caret) ? { ...view, unit, self, nth, offset, caret } : view;
+}
+
+function restoreView({ x, y, top = null, unit, self, nth = null, offset, modals = [], caret = null }) {
   restoring = readerMoved ? null : { x, y, top }; // the way back from another document: by the place the workbench kept (reading-place.mjs)
   const put = putBack;
   put();
@@ -2757,12 +2847,14 @@ function restoreView({ x, y, top = null, unit, self, nth = null, offset, modals 
   const held = window.frameElement?.hasAttribute("data-no-focus") ? window.frameElement.ownerDocument.activeElement : null;
   const outside = held === window.frameElement ? null : held;
   modalOps().reopen(modals);
-  outside?.focus();
+  if (outside && outside.ownerDocument.activeElement !== outside) outside.focus(); // taken by a card opened again; asked of a frame that has it still (the page beside), Chrome empties the focus inside it
   const block = unit ? document.querySelector(`[data-block-id="${CSS.escape(unit)}"]`) : null;
   // A long page's text blocks where it is put back and around the caret, where they wait (later.mjs).
   prepareNear();
   if (block) prepareNear(block);
-  const host = caretHost(block, { self, nth });
+  let host = caretHost(block, { self, nth });
+  const found = !host && caret ? foundCaret(caret) : null;
+  if (found) [host, offset] = [found.host, found.offset];
   if (host && isHost(host) && offset !== null) {
     const caretBack = () => {
       host.focus({ preventScroll: true });
@@ -2785,6 +2877,7 @@ const LOST = {
   reverted: said(t("被 Agent 的写入改回去的修改，你的版本如下："), t("被外部修改改回去的修改，你的版本如下：")),
   rebase: t("上次没等到保存结果的新块里，后来写的内容："),
   refused: t("没能保存的修改："),
+  shown: t("页面重新显示时打的、没能放回去的字："),
   unreadable: t("读不出来的暂存内容："),
 };
 function showLost() {
@@ -3076,15 +3169,18 @@ function boot() {
   window.addEventListener("doc-components-changed", () => autosave?.reloadSoon());
   // What the reader's settings offer changed: the menus follow, and no page is shown again for it.
   window.addEventListener("doc-settings-changed", (event) => hideBlocks(event.detail.hidden));
-  // Only while something waits: it is in the crash buffer too, so this is a courtesy.
+  // Only while something waits: it is in the crash buffer too, so this is a courtesy. None as the page loads itself again (the
+  // reloader, handOff), which takes no more edits by then: staying would leave the reader a page that does nothing.
   window.addEventListener("beforeunload", (event) => {
     const state = autosave?.state;
+    if ((goingAway || loadingAgain) && !state?.unstored) return;
     if (((state && (state.waiting > 0 || state.syncing) && !state.reloading) || heldBack()) && !released) event.preventDefault();
   });
   // Closing the page: keep what waits and try a last commit. Hiding it: commit now.
   window.addEventListener("pagehide", () => {
     // Where the reader is, for the page the workbench shows again when it loads anew (shared/kept-view.mjs).
     if (!SOLO) leaveView(MAP.slug, given ?? viewNow());
+    if (loadingAgain && !goingAway) keepView(MAP.slug, given ? givenOn(given) : viewNow());
     flushHeld();
     checkAll();
     autosave?.leave();

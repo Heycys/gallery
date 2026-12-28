@@ -527,7 +527,7 @@ const follow = (index) => {
         : { kind: "file", key: `doc:${doc.id}`, name: doc.name, path: doc.path, doc }),
     ];
     const current = level.version ?? "v1";
-    return { view, dir, start, version: current, stale: Boolean(version && version !== current), total: rows.length, rows: rows.slice(start, start + limit) };
+    return { view, dir, start, version: current, stale: Boolean(version && version !== current), total: rows.length, rows: rows.slice(start, start + limit), ...(level.pending ? { pending: true } : {}) };
   };
   const stubs = {
     name: "stubs",
@@ -550,6 +550,7 @@ export const folderTrashWarm = async () => {};
 export const resolvePage = async () => null;
 export const onFolderChange = (heard) => { bench.heard = heard; return () => {}; };
 export const onEntriesChange = () => () => {};
+export const onEventsOpened = (heard) => { bench.opened = heard; };
 export const onWorkspaceChange = () => () => {};`,
       }));
     },
@@ -605,6 +606,24 @@ export const onWorkspaceChange = () => () => {};`,
   await settle();
   assert.deepEqual(bench.trees.sort(), ["", "A", "B"], "no level named: every level read again, as before");
   assert.deepEqual(bench.docs, ["d4"]);
+
+  // 0.5.5: the page's events open only now, the end of the folder's read said before: a level answered while it was read (`pending`) is
+  // asked again, one on its way too once it is answered so; the others not.
+  bench.levels.A.pending = bench.levels.B.pending = true;
+  await loadLevel(id, "A", true);
+  const flying = loadLevel(id, "B", true);
+  delete bench.levels.A.pending;
+  delete bench.levels.B.pending;
+  bench.trees.length = 0;
+  bench.opened();
+  await flying;
+  await settle();
+  assert.deepEqual(bench.trees.sort(), ["A", "B"], "the two answered while the folder was read, asked once more");
+  assert.deepEqual(["A", "B"].map((dir) => foldersStore.get().levels[id][dir].pending), [undefined, undefined]);
+  bench.trees.length = 0;
+  bench.opened();
+  await settle();
+  assert.deepEqual(bench.trees, [], "none pending: nothing asked");
 
   // learnFolderDocs by its level alone: a level read again takes out what it no longer holds there, nothing of another level.
   learnFolderDocs(id, "B", [doc("d5", "B/five.md")]);

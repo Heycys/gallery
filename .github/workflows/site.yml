@@ -1,4 +1,4 @@
-# Gallery's site, https://heycys.github.io/gallery/ (docs/internals.md, "The site"): the page and the live window in it, built here and put
+# Gallery's site, https://gallerydocs.com/ (docs/internals.md, "The site"): the page and the live window in it, built here and put
 # on GitHub Pages. Nothing built is kept in the repository.
 #
 # What a person has to switch on once, in this repository's settings (nothing here can, and until then the build job stops at "Ask for the
@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SITE: https://heycys.github.io/gallery/
+  SITE: https://gallerydocs.com/
 
 jobs:
   build:

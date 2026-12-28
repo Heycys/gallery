@@ -100,10 +100,13 @@ assert.ok(desktopPackage.scripts.dist && runs.includes("npm run dist --prefix de
 for (const script of ["dist", "dist:dir"]) {
   assert.match(desktopPackage.scripts[script], /(^|\s)--publish never(\s|$)/, `desktop/package.json ${script}: --publish never (else electron-builder publishes by itself on a tag, and the build has no token for it)`);
 }
-for (const file of ["desktop/scripts/stage.mjs", "desktop/tests/smoke.mjs", "desktop/tests/smoke-mac.mjs"]) {
+for (const file of ["desktop/scripts/stage.mjs", "desktop/scripts/mac-icons.mjs", "desktop/tests/smoke.mjs", "desktop/tests/smoke-mac.mjs"]) {
   assert.ok(fs.existsSync(path.join(root, file)) && runs.includes(file), `${file}: the file is there and the workflow runs it`);
 }
 assert.ok(text.includes("signpath/github-action-submit-signing-request@<") && !used.some((uses) => uses.startsWith("signpath")), "the SignPath step is a comment, waiting for the approval");
+const buildOrder = jobs.build.steps.map((step) => step.name);
+const icons = named("build", "Check and pack the icons (macOS)");
+assert.ok(icons.if === "runner.os == 'macOS'" && ["Stage the macOS app for signing", "Build the installers (macOS, unsigned preview)"].every((name) => buildOrder.indexOf(icons.name) < buildOrder.indexOf(name)), "iconutil has read and packed the icons before the app is, signed or not");
 const install = named("build", "Install the dependencies").run;
 assert.ok(/^npm ci --ignore-scripts$/m.test(install) && /^npm run desktop:install -- --ignore-scripts$/m.test(install), "no npm package's install script runs in the build");
 assert.ok(!/npm (ci|install|i)\b(?![^\n]*--ignore-scripts)/.test(runs.replace(/npm run desktop:install -- --ignore-scripts/, "")), "nor anywhere else");

@@ -30,7 +30,7 @@ const TOKEN = "e".repeat(32);
 
 // ---------- the list ----------
 {
-  assert.deepEqual(NEW_FORMATS, ["gallery-html", "markdown", "csv", "jsonl", "text", "json", "yaml", "latex"], "Gallery document first, Markdown, then the others (JSON: MF-7, YAML: MF-8, LaTeX last)");
+  assert.deepEqual(NEW_FORMATS, ["gallery-html", "markdown", "xlsx", "csv", "json", "jsonl", "yaml", "text", "latex"], "Gallery document first, Markdown, then the others in the rows' order: the tables together, the data, the texts (JSON: MF-7, YAML: MF-8, a workbook since 0.5.5, LaTeX last)");
   for (const kind of NEW_KINDS) {
     const row = formats.byId(kind.id)?.row;
     assert.ok(row, `${kind.id} is a format of the registry`);
@@ -49,6 +49,10 @@ const TOKEN = "e".repeat(32);
   const yaml = newKindOf("yaml");
   assert.equal(yaml?.extension, ".yaml");
   assert.ok(["x.yaml", "x.yml", "X.YML"].every((name) => yaml.name.test(name)) && !["x.json", "x.ymlx", "x.txt", "x.yaml.bak"].some((name) => yaml.name.test(name)), "a YAML's names: .yaml or .yml alone");
+  // An Excel workbook: made .xlsx, never an .xlsm (what it holds, and the route: tests/unit/sheet-new.mjs).
+  const book = newKindOf("xlsx");
+  assert.equal(book?.extension, ".xlsx");
+  assert.ok(["x.xlsx", "X.XLSX", "预算.xlsx"].every((name) => book.name.test(name)) && !["x.xlsm", "x.xls", "x.xlsb", "x.xltx", "x.xlsx.bak", "x.csv", "x"].some((name) => book.name.test(name)), "a workbook's names: .xlsx alone");
   // A LaTeX source: made .tex, a command's name .tex alone (a .bib, a .sty: written by the Agent's own tools).
   const latex = newKindOf("latex");
   assert.equal(latex?.extension, ".tex");

@@ -1,4 +1,5 @@
 import * as numfmt from "numfmt";
+import { colorOf } from "./colors.mjs";
 import { KIND } from "./sheet.mjs";
 import { firstOf, textOf } from "./strings.mjs";
 
@@ -227,14 +228,13 @@ export function serialOfIso(text) {
   return days + seconds / 86_400;
 }
 
-// ---------- a formula's text ----------
-/** A formula's text as Excel shows it in its bar: "=" and the text, the prefixes of newer functions (_xlfn. …) left out. */
-export const formulaShown = (text) => (text === null || text === undefined ? null : `=${String(text).replace(/_xl(fn|ws|udf)\./g, "")}`);
-
 // ---------- cells ----------
 
 /** The alignments, across or down, that Excel lays a cell's words out in lines for (its wrapText or not). */
 const LINED = new Set(["justify", "distributed"]);
+/** A number format's own colours: Excel's names for them ([Color n]: one of the list, ./colors.mjs). */
+const COLORED = /\[(?:black|white|red|green|blue|yellow|magenta|cyan|colou?r *\d+)\]/i;
+const INKS = { black: "000000", white: "ffffff", red: "ff0000", green: "00ff00", blue: "0000ff", yellow: "ffff00", magenta: "ff00ff", cyan: "00ffff" };
 
 /**
  * How a workbook's cells are shown: book (the reader's catalog: { date1904, fullCalc, styles: { formats, xfs }, strings: { bytes,
@@ -243,8 +243,8 @@ const LINED = new Set(["justify", "distributed"]);
  * "uncalculated", "missing" (a shared string the table does not have) or "unread" (one past what the table's limit read)),
  * align (left, center, right, or the file's: fill, justify…), valign (the file's vertical one: top, center, justify, distributed,
  * else bottom, Excel's default), wrap (whether its line breaks are lines: the file's wrapText, or an alignment Excel lays out in
- * lines, justify or distributed either way; else Excel shows the words on one line), bold, italic, stored (an uncalculated
- * formula's cached value, shown) }.
+ * lines, justify or distributed either way; else Excel shows the words on one line), bold, italic, ink (the colour of its words as
+ * six hex digits, its number format's before its font's; null: the file says none), stored (an uncalculated formula's cached value, shown) }.
  */
 export function createDisplay(book, { lang = "zh" } = {}) {
   const builtin = lang === "en" ? BUILTIN_EN : BUILTIN_ZH;
@@ -297,6 +297,17 @@ export function createDisplay(book, { lang = "zh" } = {}) {
     }
   };
 
+  // The colour a number's format gives it ([Red], [Color 3], a section's own: before the font's), or null.
+  const formatInk = (cell, code) => {
+    if (cell.kind !== KIND.NUMBER || !COLORED.test(code)) return null;
+    try {
+      const said = numfmt.formatColor(prepareFormat(code).code, cell.num, { throws: false, indexColors: false });
+      return typeof said === "number" ? colorOf({ theme: null, rgb: null, indexed: said + 7, tint: 0 }) : INKS[said] ?? null;
+    } catch {
+      return null;
+    }
+  };
+
   const show = (cell, { most = Infinity } = {}) => {
     const style = xfs[cell.xf] ?? null;
     const code = codeOf(cell.xf);
@@ -310,7 +321,8 @@ export function createDisplay(book, { lang = "zh" } = {}) {
     const align = style?.align ?? (shown.type === "number" ? "right" : shown.type === "bool" || shown.type === "error" ? "center" : "left");
     const valign = style?.valign ?? "bottom";
     const wrap = style?.wrap === true || LINED.has(style?.align) || LINED.has(valign);
-    return { ...shown, align, valign, wrap, bold: style?.bold === true, italic: style?.italic === true, stored };
+    const ink = formatInk(cell, code) ?? style?.ink ?? null;
+    return { ...shown, align, valign, wrap, bold: style?.bold === true, italic: style?.italic === true, ink, stored };
   };
 
   // A cell's value as Excel's own bar writes it (the page's cell bar, X3): a number in General at 15 digits (0.1+0.2 is 0.3), a

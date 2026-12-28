@@ -214,7 +214,7 @@ process.stdout.write(JSON.stringify({ COMMANDS, USAGE, help, subs }));`;
 let sandbox = null;
 try {
   // ---------- the old workspaces' commands, --workspace, help ----------
-  for (const command of ["init", "workspaces", "move", "link", "copy", "column", "trash"]) {
+  for (const command of ["init", "workspaces", "link", "copy", "column", "trash"]) {
     const result = gallery([command, "weekly"]);
     assert.equal(result.status, 1, `${command}: ${said(result)}`);
     assert.equal(result.stdout, "", `${command}: nothing on stdout`);
@@ -232,8 +232,8 @@ try {
   const help = gallery(["--help"]);
   assert.equal(help.status, 0, said(help));
   // (Its last lines say they went: listed, none.)
-  for (const gone of ["init", "workspaces", "move", "link", "copy", "column", "trash"]) assert.ok(!new RegExp(`^ +gallery ${gone}\\b`, "m").test(help.stdout), `--help lists no gallery ${gone}`);
-  for (const kept of ["gallery new", "gallery folder add", "gallery migrate", "gallery duplicate", "gallery favorite"]) assert.ok(help.stdout.includes(kept), `--help lists ${kept}`);
+  for (const gone of ["init", "workspaces", "link", "copy", "column", "trash"]) assert.ok(!new RegExp(`^ +gallery ${gone}\\b`, "m").test(help.stdout), `--help lists no gallery ${gone}`);
+  for (const kept of ["gallery new", "gallery search", "gallery move", "gallery folder add", "gallery migrate", "gallery duplicate", "gallery favorite"]) assert.ok(help.stdout.includes(kept), `--help lists ${kept}`);
   const tryHelp = gallery(["help", "block", "try"]);
   assert.ok(tryHelp.stdout.startsWith("Usage: gallery block try <file.html> [<instance id>] --press <selector>"), tryHelp.stdout.slice(0, 200));
   const importHelp = gallery(["help", "import"]);
@@ -248,7 +248,7 @@ try {
   // The starter is a Gallery document by its <head> (gallery:format), not a 网页, before anything opened it (5a-D).
   assert.ok(listed.stdout.includes("1 篇 Gallery 文档") && !listed.stdout.includes("网页"), listed.stdout);
   // No Markdown listed: the tip says paths alone, not the skill's Markdown section (5a-H, 2nd; with Markdown below).
-  assert.ok(listed.stdout.includes("提示：本地文件夹的文档按路径交给命令（gallery read <路径>）。") && !listed.stdout.includes("Markdown in a local folder"), listed.stdout);
+  assert.ok(listed.stdout.includes("提示：本地文件夹的文档按路径交给命令（gallery read <路径>）。") && !listed.stdout.includes("Local files"), listed.stdout);
   // A first start registered 我的文档: it is no "removed" one (5a-H, 14th).
   assert.ok(listed.stdout.startsWith(`我的文档：${mine}\n`), listed.stdout);
   const listedJson = JSON.parse(gallery(["list", "--json"]).stdout);
@@ -327,7 +327,7 @@ try {
   assert.ok(markdown.stdout.trim().endsWith(`完整的：gallery read ${called} -->`), markdown.stdout.slice(-200));
   // With Markdown listed, the tip names the skill's section for it (5a-H, 2nd).
   const withMarkdown = gallery(["list"]);
-  assert.ok(withMarkdown.stdout.includes("提示：本地文件夹的文档按路径交给命令（gallery read <路径>）；Markdown 用文件工具改（技能里「Markdown in a local folder」一节）。"), withMarkdown.stdout);
+  assert.ok(withMarkdown.stdout.includes("提示：本地文件夹的文档按路径交给命令（gallery read <路径>）；Markdown 用文件工具改（技能里「Local files」一节）。"), withMarkdown.stdout);
 
   // ---------- duplicate, favorite: no server (the folder's runtime made by the command) ----------
   const original = await fs.readFile(weekly, "utf8");

@@ -17,7 +17,8 @@
 //     toggle(r, c) (a box checked or not), open(r) (Space: its record), edit(r, c, init) (a cell's own editor, which
 //     calls after(direction) once done), editing(), endEdit(), rowMenu(r, anchor), clickEdit() (单击格子先选中 off: a press
 //     edits), say(words), and, optionally, formulaSaid() (what a formula's cell opened says, where the host words it
-//     otherwise: a data file's);
+//     otherwise: a data file's) and pressAgain() (false: a second press on the cell selected edits nothing, a double click does: a
+//     workbook's, as Excel);
 //   - `focus`, the element whose focus, keys and clipboard are the table's (it holds a field of the controller's own, where
 //     an input method composes: shared/type-catch.mjs), and `cells`, the element its cells are pressed in.
 // The drawing hands on what is its own to tell apart (a press on a row's handle, a header, a cell's button) and calls
@@ -33,8 +34,11 @@ import { say } from "./words.mjs";
 /** What a press outside the table that keeps its selection lands on: a card of its own, a + of its edges, its scrollbar. */
 const KEEPS = ".popover, [data-keep-popovers], .edge-plus, .scroll-rail";
 
-/** The controls of a table drawn by `surface`, its data `host`, its focus on `focus`, its cells pressed in `cells`. */
-export function createGridControl({ surface, host, focus: box, cells: area, catchClass = "type-catch" }) {
+/**
+ * The controls of a table drawn by `surface`, its data `host`, its focus on `focus`, its cells pressed in `cells`; `keeps`: what else
+ * outside it a press leaves the selection on (a selector: the menu of the cells themselves).
+ */
+export function createGridControl({ surface, host, focus: box, cells: area, catchClass = "type-catch", keeps = "" }) {
   const doc = box.ownerDocument;
   const view = doc.defaultView;
   let sel = null; // ./select.mjs: { r0, c0, r1, c1, row? }
@@ -286,14 +290,14 @@ export function createGridControl({ surface, host, focus: box, cells: area, catc
       if (done.r < size().rows && editable()) host.toggle(done.r, done.c);
       return;
     }
-    if (host.clickEdit() || done.was) edit(done.r, done.c);
+    if (host.clickEdit() || (done.was && host.pressAgain?.() !== false)) edit(done.r, done.c);
   };
   view.addEventListener("mouseup", onUp);
   // Selected or not, nothing between: a press outside the table clears the selection, leaving no pale frame of a lost focus.
   const onOutside = (event) => {
     const target = event.target;
     if (!target || typeof target.nodeType !== "number" || box.contains(target)) return;
-    if (target.nodeType === 1 && target.closest(KEEPS)) return;
+    if (target.nodeType === 1 && target.closest(keeps ? `${KEEPS}, ${keeps}` : KEEPS)) return;
     if (sel) select(null);
   };
   doc.addEventListener("mousedown", onOutside, true);

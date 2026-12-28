@@ -45,21 +45,18 @@ export const STYLE = `
   .dv *, .dv-card * { box-sizing: border-box; }
   @media (max-width: 640px) { .dv { --pad: 16px; } }
   .dv-body-area { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-  /* A line over the table (B4, held.mjs noteLine): the table held read only (a pale blue band, as a read-only document's line),
-     records that do not read (a pale red one); its button no border, told by its fill. */
+  /* A line over the table (B4, held.mjs noteLine): the table held read only (a pale blue band, as a read-only document's line);
+     its button no border, told by its fill. */
   .dv-line { flex: none; display: flex; align-items: center; gap: 10px; margin: 8px var(--pad) 0 calc(var(--num, 44px) + 4px); padding: 6px 6px 6px 12px; border-radius: 8px; font-size: 13px; line-height: 20px; }
   .dv-line-info { background: light-dark(#eef4fb, #1e2834); color: var(--ge-tx); }
-  .dv-line-bad { background: var(--dv-bad-fill); color: var(--ge-tx); }
   .dv-line-words { flex: 1 1 auto; min-width: 0; }
   .dv-line-act { flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; font: inherit; font-weight: 500; cursor: pointer; }
   .dv-line-info .dv-line-act { background: light-dark(#dbe8f8, #27384c); color: light-dark(#2c6ab0, #8db9ec); }
   .dv-line-info .dv-line-act:hover { background: light-dark(#cddff4, #2e4259); }
-  .dv-line-bad .dv-line-act { background: light-dark(rgb(235 87 87 / 12%), rgb(255 104 92 / 18%)); color: var(--dv-bad); }
-  .dv-line-bad .dv-line-act:hover { background: light-dark(rgb(235 87 87 / 18%), rgb(255 104 92 / 25%)); }
   .dv-line-act:focus-visible { outline: 2px solid var(--dv-ring); outline-offset: 1px; }
   @media print { .dv-line { display: none; } }
 
-  /* The chips of a sort, the filters and the search, over the table while there are any; what they leave at the right. */
+  /* The chips of a sort and the filters, over the table while there are any; what they leave at the right. */
   .dv-chips-row { flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px var(--pad) 6px calc(var(--num, 44px) + 4px); border-bottom: 1px solid var(--ge-line); min-width: 0; }
   .dv-chips-row[hidden] { display: none; }
   .dv-chips { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; overscroll-behavior: none; scrollbar-width: none; padding: 2px 0; }
@@ -79,11 +76,6 @@ export const STYLE = `
   .dv-tool:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ge-focus); }
   .dv-tool.icon { width: 28px; padding: 0; justify-content: center; }
   .dv-tool svg { width: 16px; height: 16px; flex: none; }
-  .dv-search { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border-radius: var(--ge-r-ctl); background: var(--ge-field); }
-  .dv-search svg { width: 15px; height: 15px; color: var(--ge-tx3); flex: none; }
-  .dv-search input { flex: 1 1 auto; min-width: 0; width: 220px; border: 0; outline: 0; background: transparent; color: var(--ge-tx); font: inherit; font-size: 14px; padding: 0; }
-  .dv-search input::placeholder { color: var(--ge-tx3); }
-  .dv-search input::-webkit-search-cancel-button { display: none; }
   .dv-card.dv-search-card { min-width: 260px; padding: 6px; }
 
   /* The rows: one scroller, its stage standing still (sticky) while a spacer as tall as the rows scrolls under it, the rows

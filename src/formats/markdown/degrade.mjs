@@ -34,12 +34,13 @@ const looksOf = (node) => {
 //   - an image's caption and crop (052-md-image) are a Markdown page's: its caption plain words (a figure's `<figcaption>`:
 //     pictures.mjs), but an embed of Obsidian's, which has no words for one (its caption a paragraph after it, as the
 //     profile of no caption makes one); its crop the note's (table-looks.mjs: `images`);
-//   - a disclosure (0.5.2's notes 6.5) is a Markdown page's (`<details><summary>`…: wraps.mjs): its title plain words, its color
-//     taken off;
+//   - a disclosure (0.5.2's notes 6.5) is a Markdown page's (`<details><summary>`…: wraps.mjs), its title with the formats, links and
+//     atoms it has, its color taken off (the page gives a title none, its paste makes a new one's plain words: a title that has one
+//     here is the file's, one an undo puts back among them, whatever held it when it was deleted and however long ago);
 //   - a unit whose class or attribute Markdown has not: those taken off its start tag (a color, an alignment, an
 //     indent; an item's tick in a list that is no to-do list; a code block's folds, first line's number and height (its
 //     title row hidden and its scrolled lines stay: showtitle=false, wrap=false);
-//     a callout's color, and its type where GitHub reads none: anywhere but at the top level, `> [!callout]` there);
+//     a callout's color);
 //   - a file, a bookmark, an embed (052-md-links): what its link holds alone (cards.mjs cardRead, cardMarkup), its caption a
 //     paragraph after it;
 //   - a text block's words: degradeInline (an underline, a color, a superscript; a page block its address and words alone…).
@@ -76,9 +77,10 @@ const embedImage = (node) => attr(find(node, (child) => child.tagName === "img")
  * { src (as written), side ("left", "right", null centred) }, its side the note's too: S8; `images`: each picture block in the
  * page's order, { src, original, crop } for a cropped one, null for any other: its crop the note's, 052-md-image).
  * `before`: the view it was made of, whose blocks' formats a file writes as HTML stay where the block had them (a
- * superscript, a subscript; an underline of the view's look and a yellow highlight wherever they are: stage P2e).
+ * superscript, a subscript; an underline of the view's look and a yellow highlight wherever they are: stage P2e). `aside(id)`: whether
+ * the highlight block of that id is an `<aside>` of the file (or was one a moment ago), which a vault's page keeps as it is too.
  */
-export function degradeView(text, { obsidian = false, before = null } = {}) {
+export function degradeView(text, { obsidian = false, before = null, aside = () => false } = {}) {
   const PROFILE = profileFor(obsidian);
   const scanned = scan(text);
   const document = documentOfScan(scanned) ?? parse(text, { sourceCodeLocationInfo: true });
@@ -121,14 +123,13 @@ export function degradeView(text, { obsidian = false, before = null } = {}) {
         visit(child, list);
         continue;
       }
-      if (rewritten(child, list, { text, obsidian })) {
+      if (rewritten(child, list, { text, obsidian: obsidian && !(classesOf(child).join(" ") === "doc-panel" && aside(attr(child, "data-block-id"))) })) {
         const blocks = describe(text, child, list);
         if (blocks) {
-          const degraded = degradeBlocks(blocks, PROFILE);
+          const degraded = degradeBlocks(blocks, PROFILE, { own: true });
           const fresh = freshIds(attr(child, "data-block-id"), taken);
           const loc = child.sourceCodeLocation;
-          // (A callout of a type keeps it at the top level alone: GitHub's.)
-          const html = degraded.blocks.map((block) => write(block, fresh, null, node === main)).join("");
+          const html = degraded.blocks.map((block) => write(block, fresh)).join("");
           edits.push({ start: loc.startOffset, end: loc.endOffset, text: html });
           replaced.push([loc.startOffset, loc.endOffset]);
           tables.push(...writtenTables(html));
@@ -186,9 +187,8 @@ export function degradeView(text, { obsidian = false, before = null } = {}) {
     if (block.kind === "code" || block.kind === "tex" || within(block.innerStart)) continue;
     const inner = text.slice(block.innerStart, block.innerEnd);
     const unit = block.unit === null ? "title" : scanned.units[block.unit]?.blockId;
-    // (A picture's caption: plain words, on one line, a figure's <figcaption> holding nothing else: pictures.mjs. A disclosure's
-    // title too: its <summary>'s, wraps.mjs.)
-    const degraded = block.kind === "mediaCaption" || block.kind === "label" ? plainCaption(inner) : degradeInline(inner, PROFILE, { fileFormats: { underline: true, mark: true, script: scripted.has(unit) } });
+    // (A picture's caption: plain words, on one line, a figure's <figcaption> holding nothing else: pictures.mjs.)
+    const degraded = block.kind === "mediaCaption" ? plainCaption(inner) : degradeInline(inner, PROFILE, { fileFormats: { underline: true, mark: true, script: scripted.has(unit) || block.kind === "label" } });
     if (degraded !== inner) edits.push({ start: block.innerStart, end: block.innerEnd, text: degraded });
   }
   if (edits.length === 0) return { text, changed: false, tables, pictures, images };
@@ -258,8 +258,8 @@ function rewritten(node, list, { text = "", obsidian = false } = {}) {
   if (tag === "p") return classes.includes("doc-note");
   // A quote holds any block (stage P2e); one marked with GitHub's type (a page of before 0.5.2's) is the callout of that type.
   if (tag === "blockquote") return attr(node, "data-md-alert") !== undefined;
-  // A callout (0.5.2) is a page of no vault's as it is (its color and a type GitHub reads none of taken off: startTag); in a
-  // vault Obsidian's callout of its type's name.
+  // A callout (0.5.2) is a page of no vault's as it is (its color taken off: startTag), as one with a title is (0.5.5: the quote of
+  // its type above, `> [!info]- 标题`); in a vault Obsidian's callout of its type's name.
   if (tag === "div" && classes.includes("doc-callout") && !obsidian) return false;
   if (tag === "div" && classes.some((name) => SET_APART.has(name) || name === "doc-columns" || name === "doc-column")) return true;
   // A code block of no title element (the view's has one, empty where its fence has no title: render.mjs) written again with one.
@@ -315,11 +315,12 @@ function startTag(text, node, list, profile, obsidian = false) {
   let kept = classes;
   let restyled = false;
   if (tag === "p" || /^h[1-6]$/.test(tag) || tag === "li" || tag === "ul" || tag === "ol" || tag === "blockquote") kept = classes.filter((name) => !LOOKS.test(name) || (aligned(node) && TEXT_LOOKS.test(name) && hasFeature(profile, name.startsWith("doc-indent-") ? "indent" : "align")));
-  // A callout: no color (`[!callout]` has none), its type (GitHub's) at the top level alone, of no list item, quote or footnote.
+  // A callout: no color (`[!callout]` has none), its type one of GitHub's (in a list item, a quote, a footnote too: 0.5.5, the file
+  // read so there; before, `[!callout]`, which GitHub shows as words as it does `[!NOTE]`).
   if (tag === "div" && classes.includes("doc-callout")) {
     kept = ["doc-callout"];
     const type = attr(node, CALLOUT_KIND);
-    if (type !== undefined && (!isCalloutKind(type) || node.parentNode?.tagName !== "main")) attrs = attrs.filter((entry) => entry.name !== CALLOUT_KIND);
+    if (type !== undefined && !isCalloutKind(type)) attrs = attrs.filter((entry) => entry.name !== CALLOUT_KIND);
   }
   // A disclosure: no color (`<details>` has none).
   if (tag === "details") kept = classes.filter((name) => name === "doc-details");
@@ -396,7 +397,7 @@ function describeOne(text, node, list) {
     return { type: kind, ...ids(node), ...(kind === "numbers" && start && Number(start) !== 1 ? { start } : {}), blocks: items };
   }
   if (tag === "li") return describeItem(text, node);
-  // An Obsidian callout (a quote of its type): its title row's label its words, its blocks after that row.
+  // A callout with a title (a quote of its type): its title row's label its words, its blocks after that row.
   if (tag === "blockquote" && attr(node, CALLOUT) !== undefined) {
     const head = elementsOf(node).find((child) => !isUnit(child) && child.tagName === "div" && classesOf(child).includes(CALLOUT_HEAD));
     const label = head && elementsOf(head).find((child) => classesOf(child).includes(CALLOUT_LABEL));
@@ -517,8 +518,8 @@ function freshIds(seed, taken) {
   };
 }
 
-// A described block (Markdown's: what degradeBlocks gives) as the view's HTML (`top`: in main, not in a box or an item).
-function write(block, fresh, list = null, top = false) {
+// A described block (Markdown's: what degradeBlocks gives) as the view's HTML.
+function write(block, fresh, list = null) {
   const id = ` data-block-id="${block.id ?? fresh()}"`;
   const color = block.color ? ` class="${escapeAttribute(block.color)}"` : "";
   switch (block.type) {
@@ -534,13 +535,13 @@ function write(block, fresh, list = null, top = false) {
     }
     case "item": return `<li${block.task || list === "todo" ? ` ${TASK}` : ""}${id}${block.checked && (list === "todo" || block.task) ? " data-checked" : ""}>${block.html ?? ""}${(block.lists ?? []).map((each) => write(each, fresh)).join("")}</li>`;
     case "quote": return `<blockquote${block.alert ? ` data-md-alert="${escapeAttribute(block.alert)}"` : ""}${id}>${(block.blocks ?? []).map((each) => `\n${write(each, fresh)}`).join("")}\n</blockquote>`;
-    // A callout (0.5.2), as the view writes one (render.mjs): div.doc-callout, its type (GitHub's) at the top level alone, no color.
-    case "callout": return `<div class="doc-callout"${top && isCalloutKind(block.alert) ? ` ${CALLOUT_KIND}="${block.alert}"` : ""}${id}>${(block.blocks ?? []).map((each) => `\n${write(each, fresh)}`).join("")}\n</div>`;
+    // A callout (0.5.2), as the view writes one (render.mjs): div.doc-callout, its type (GitHub's), no color.
+    case "callout": return `<div class="doc-callout"${isCalloutKind(block.alert) ? ` ${CALLOUT_KIND}="${block.alert}"` : ""}${id}>${(block.blocks ?? []).map((each) => `\n${write(each, fresh)}`).join("")}\n</div>`;
     // A highlight block (md-highlight), as the view writes one (render.mjs): div.doc-panel, its background, its emoji first.
     case "highlight": return `<div class="${escapeAttribute(["doc-panel", ...(block.color ? [block.color] : [])].join(" "))}"${id}>${(block.blocks ?? []).map((each) => `\n${write(each, fresh)}`).join("")}\n</div>`;
     case "icon": return oneEmoji(block.icon) ? `<div class="doc-icon"${id}>${escapeText(block.icon)}</div>` : "";
     case "obsidianCallout": {
-      // An Obsidian callout, as the view writes one (render.mjs): a quote of its type, its title row first.
+      // A callout with a title, as the view writes one (render.mjs): a quote of its type, its title row first.
       if (typeof block.callout !== "string") return "";
       const fold = block.fold === "-" || block.fold === "+" ? ` ${CALLOUT_FOLD}="${block.fold}"${block.fold === "-" ? ` ${CALLOUT_FOLDED}` : ""}` : "";
       const meta = typeof block.meta === "string" ? ` ${CALLOUT_META}="${escapeAttribute(block.meta)}"` : "";

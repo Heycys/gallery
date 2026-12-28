@@ -40,10 +40,10 @@ export const entryNameSafe = (name) => typeof name === "string" && name !== "" &
 
 /**
  * A zip of `files` ([{ name, data }]: a path with "/" between folders, a Buffer or a string), as a
- * Buffer, in their order.
+ * Buffer, in their order. `at`: the time its entries say, for a zip that is the same bytes whenever it is made.
  */
-export function createZip(files) {
-  const [time, date] = dosTime();
+export function createZip(files, { at = new Date() } = {}) {
+  const [time, date] = dosTime(at);
   const locals = [];
   const centrals = [];
   let offset = 0;

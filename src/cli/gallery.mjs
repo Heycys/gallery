@@ -14,7 +14,7 @@ import { ALIASES, COMMANDS, OVERVIEW, RETIRED, RETIRED_NEXT, USAGE, WORKSPACE_RE
 // "The commands"): a command names a document by its file's path
 // (or its folder's ~fp- address), the global things are the asset folder's (~/.gallery) and the data folder's (made the
 // owner's alone before a command runs: ../shared/files.mjs ownerOnlyFolder, the 3a security review); the old workspaces'
-// commands (./usage.mjs RETIRED: init, workspaces, move, link, copy, column, trash) and --workspace say what to do instead in
+// commands (./usage.mjs RETIRED: init, workspaces, link, copy, column, trash) and --workspace say what to do instead in
 // one line and exit 1, a slug or an old workspace's address is refused by the command (./arguments.mjs slugRefusal), and
 // the variable that named a workspace is read by nobody (gallery doctor says it is set). 我的文档 (the default folder) is made by a command's
 // first start as by a server's (src/server/default-folder.mjs ensureDefaultFolder). Exit codes: what the command says (0
@@ -57,6 +57,8 @@ const MODULES = {
   qa: () => import("./qa.mjs"),
   list: () => import("./list.mjs"),
   set: () => import("./set.mjs"),
+  // Cells of an Excel workbook changed by Gallery's own patch (docs/folders.md "Excel workbooks").
+  cells: () => import("./cells.mjs"),
   extension: () => import("./extension.mjs"),
   block: () => import("./component.mjs"),
   page: () => import("./page.mjs"),
@@ -67,6 +69,9 @@ const MODULES = {
   favorite: () => import("./favorite.mjs"),
   notes: () => import("./notes.mjs"),
   read: () => import("./read.mjs"),
+  // The sidebar's 搜索文档, and its 重命名 and 移动到… (docs/folders.md "The commands").
+  search: () => import("./search.mjs"),
+  move: () => import("./move.mjs"),
   status: () => import("./status.mjs"),
   history: () => import("./history.mjs"),
   revert: () => import("./revert.mjs"),
@@ -74,6 +79,8 @@ const MODULES = {
   emoji: () => import("./emoji.mjs"),
   // 设置 › 组件列表 › 文件图标: Gallery 原生 and the file icon themes imported from VS Code extensions.
   "icon-theme": () => import("./icon-theme.mjs"),
+  // The interface's settings kept on this computer, listed and set (docs/workbench.md "Settings for an Agent").
+  settings: () => import("./settings.mjs"),
   // The folders in the sidebar (docs/folders.md "The commands").
   folder: () => import("./folder.mjs"),
   // The hosts that show Gallery's documents in windows of their own (docs/folders.md "The hosts"): their keys, grants, and what a panel can do with a file.
@@ -82,11 +89,11 @@ const MODULES = {
   migrate: () => import("./migrate.mjs"),
 };
 // The commands that never make 我的文档 (the default folder, src/server/default-folder.mjs ensureDefaultFolder): stop only stops
-// what runs; skill, preview, doctor and status read; folder changes the machine's registry of folders alone; migrate turns old
-// workspaces into folders (and must not make 我的文档 where it is one); icon-theme changes the file icons alone. Nor does a command whose words are files alone
+// what runs; skill, preview, doctor and status read; cells writes a workbook that is there; folder changes the machine's registry of folders alone; migrate turns old
+// workspaces into folders (and must not make 我的文档 where it is one); icon-theme and settings change how Gallery looks alone. Nor does a command whose words are files alone
 // (namesFilesAlone: check, set, history, revert, notes, export of a file; list of a folder), but new and open of one, which may
 // make it in 我的文档.
-const MAKES_NOTHING = new Set(["stop", "startup", "update", "skill", "preview", "doctor", "status", "read", "folder", "migrate", "host", "icon-theme"]);
+const MAKES_NOTHING = new Set(["stop", "startup", "update", "skill", "preview", "doctor", "status", "read", "search", "move", "cells", "folder", "migrate", "host", "icon-theme", "settings"]);
 // A word naming a file (./markdown-docs.mjs namesFile's rule, spelt out here so that nothing more is loaded than the format rows,
 // pure data): an .html (a page's whole address, http://…, is none: a folder's ~fp- address in it is), a file of an extension of
 // another format's row (a .md, a .csv, .tsv, .jsonl or .ndjson, a plain text file: .txt, .log, .json, .yaml, .yml, isTextName's rule;
@@ -97,7 +104,7 @@ const NAMED = [...new Set(FORMATS.flatMap((row) => row.match.extensions ?? []))]
 const FILE_WORD = new RegExp(`(?:${NAMED.map((extension) => extension.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})["']?$|~${FOLDER_ID}/|~${WORKSPACE_ID}`, "i");
 const fileWord = (word) => FILE_WORD.test(word) || (/\.html?["']?$/i.test(word.trim()) && !/^["']?[a-z][a-z0-9+.-]*:\/\//i.test(word.trim()));
 const FILE_COMMANDS = new Set(["check", "set", "history", "revert", "notes", "open", "export", "qa"]);
-const VALUED = ["--show", "--restore", "--changes", "--format", "--out", "--paper", "--scale", "--allow-images", "--title", "--icon", "--description", "--font", "--size", "--spacing", "--width", "--full", "--wide-tables", "--wide-databases", "--folder", "--add", "--reply", "--viewport", "--block", "--line", "--heading", "--cell"];
+const VALUED = ["--show", "--restore", "--changes", "--format", "--out", "--paper", "--scale", "--allow-images", "--title", "--icon", "--description", "--font", "--size", "--spacing", "--width", "--full", "--wide-tables", "--wide-databases", "--folder", "--add", "--reply", "--viewport", "--block", "--line", "--heading", "--cell", "--set", "--from"];
 const namesFilesAlone = (command, argv) => {
   const words = argv.filter((argument, at) => !isOption(argument) && !(at > 0 && VALUED.includes(argv[at - 1])));
   if (command === "new") return words.length > 0 && fileWord(words[0]);
@@ -145,12 +152,12 @@ export function readCommandLine(argv) {
   }
   if (rest[0] === "--version" || rest[0] === "-v" || rest[0] === "-V") return rest.length === 1 && after.length === 0 ? { version: true } : { error: "--version takes nothing else.", usage: OVERVIEW };
   if (rest.length === 0 || rest[0] === "help" || rest[0] === "--help" || rest[0] === "-h") {
-    const named = rest[0] === "help" ? rest[1] : undefined;
+    const [named, ...further] = rest[0] === "help" ? rest.slice(1).filter((argument) => argument !== "--brief") : [];
     if (named === undefined) return { help: OVERVIEW };
     if (!Object.hasOwn(USAGE, named)) return { error: `No such command: ${named} (${COMMANDS.join(", ")}).`, usage: OVERVIEW };
     // gallery help <command> [<subcommand>]: a command with subcommands (block, page) says a line for each, or one in full (./usage.mjs helpText).
-    const asked = helpText(named, rest.slice(2).find((argument) => !isOption(argument)));
-    if (asked.unknown) return { error: `No such ${ALIASES[named] ?? named} command: ${rest.slice(2).find((argument) => !isOption(argument))} (${asked.unknown.join(", ")}).`, usage: USAGE[named], command: ALIASES[named] ?? named };
+    const asked = helpText(named, further.find((argument) => !isOption(argument)), { brief: rest.includes("--brief") });
+    if (asked.unknown) return { error: `No such ${ALIASES[named] ?? named} command: ${further.find((argument) => !isOption(argument))} (${asked.unknown.join(", ")}).`, usage: USAGE[named], command: ALIASES[named] ?? named };
     return { help: asked.text };
   }
   const [written, ...own] = rest;
@@ -160,8 +167,9 @@ export function readCommandLine(argv) {
   }
   // gallery <command> --help, and gallery <command> <subcommand> --help of a command with subcommands: that subcommand alone.
   if (own.some((argument) => argument === "--help" || argument === "-h")) {
-    const asked = helpText(command, own[0] !== undefined && !isOption(own[0]) ? own[0] : undefined);
-    return { help: asked.text ?? helpText(command).text };
+    const brief = own.includes("--brief");
+    const asked = helpText(command, own[0] !== undefined && !isOption(own[0]) ? own[0] : undefined, { brief });
+    return { help: asked.text ?? helpText(command, undefined, { brief }).text };
   }
   if (Object.hasOwn(RETIRED, command)) return { retired: `${RETIRED[command]}${RETIRED_NEXT}` };
   if (workspaceNamed) return { retired: WORKSPACE_RETIRED };

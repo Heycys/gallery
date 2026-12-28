@@ -360,14 +360,14 @@ try {
   assert.deepEqual(prepared, ["0.5.1"], "no preparation when current");
   feed.body = releaseOf("v0.5.1", ["Gallery-Setup-0.5.1-x64.exe"]);
 
-  // A net with request (Electron's): the page read with it; a page answer starts no preparation (the installer needs the API).
+  // A net with a hop (the app's, by Electron's net.request): the page read with it; a page answer starts no preparation (the installer needs the API).
   const appNet = {
     fetch: net.fetch,
-    request: (options) => electron(async (request) => {
+    hop: desktop.netHop({ request: (options) => electron(async (request) => {
       const response = await fetch(options.url, { method: options.method, redirect: "manual" });
       request.emit("redirect", response.status, options.method, response.headers.get("location"), {});
       request.emit("error", new Error("Redirect was cancelled"));
-    }).request(options),
+    }).request(options) }),
   };
   const windows = new Map();
   const started = [];

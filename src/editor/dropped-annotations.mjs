@@ -119,7 +119,7 @@ export function unplacedLines(file, { lost = [], ambiguous = [] } = {}) {
       `annotations ${shown}: ${count(ambiguous)} ${ambiguous.length === 1 ? "finds its" : "find their"} words in several places alike and cannot tell which: the reader picks one in Gallery:`,
       ...ambiguous.map((item) => `${line(item)} (${item.count} places)`),
     ] : []),
-    "  they are the reader's: say in your hand-off which your edit carried out (gallery notes done <file> <id> marks one); never delete them or write them back",
+    "  they are the reader's: say in your hand-off which your edit carried out (gallery notes done <file> <id>… marks them); never delete them or write them back",
   ];
 }
 
@@ -134,7 +134,7 @@ export function standingLines(file, notes) {
   const [open, resolved] = [count("open"), count("resolved")];
   if (open === 0) return [];
   const said = [
-    `${open} open (gallery notes <file> lists ${open === 1 ? "it" : "them"}; gallery notes done <file> <id> once you acted on one)`,
+    `${open} open (gallery notes <file> lists ${open === 1 ? "it" : "them"}; gallery notes done <file> <id>… marks those you acted on)`,
     resolved ? `${resolved} completed` : "",
   ].filter(Boolean);
   return [`annotations ${path.resolve(file)}: ${said.join(", ")}`];

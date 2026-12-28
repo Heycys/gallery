@@ -60,10 +60,14 @@ const TEXT_NO_HISTORY = `larger than ${TEXT_HISTORY_LIMIT} bytes: edited, no his
 const LEGACY = "read only: an old Gallery document (doc.html and doc.json in a folder), shown as it is; an Agent migrates it into a single .html (gallery migrate), then it edits";
 const WORDS = "its words and its <title> edited on a projection of it, no script of its own running (MF-5b): never its markup, which an Agent edits in the file";
 const WORDS_LARGE = `larger than 2000000 bytes: shown as it is, its words not edited`;
-// A row of bytes in FORMATS (an Excel workbook: docs/folders.md "Excel workbooks"): shown read only, written by nothing of Gallery's.
+// A row of bytes in FORMATS (an Excel workbook: docs/folders.md "Excel workbooks") whose cells are not edited (`cells`).
 const SHEETS_READ_ONLY = "read only: an Excel workbook, shown a sheet at a time as the values it last saved; Gallery writes nothing of it (open it in Excel, WPS or Numbers to change it)";
 function capabilitiesOf(row, { size = 0 } = {}) {
-  if (row.binary) return { edit: SHEETS_READ_ONLY, source: "a workbook is bytes: no source of it is shown", history: "none: a workbook keeps no versions here", export: "a workbook is exported by the program that made it", annotate: "a workbook takes no 批注 (it is never written)" };
+  // (The size alone, as a text's: a signature, a password, a cell that belongs to an array … take the edit away too, src/server/sheet-writes.mjs.)
+  if (row.binary) {
+    const edit = !row.cells ? SHEETS_READ_ONLY : size <= row.limits.edit ? true : `larger than ${row.limits.edit} bytes: shown, not edited`;
+    return { edit, source: "a workbook is bytes: no source of it is shown", history: "none: a workbook keeps no versions here", export: "a workbook is exported by the program that made it", annotate: "a workbook takes no 批注 (nothing of Gallery's is put into it)" };
+  }
   const editLimit = row.limits?.edit ?? Infinity;
   const historyLimit = row.limits?.history ?? row.limits?.edit ?? Infinity;
   const history = size <= historyLimit ? true : `larger than ${historyLimit} bytes: no history kept`;
@@ -112,7 +116,7 @@ const adapterOf = (row) => Object.freeze({
 });
 // The reads of the rows of bytes (row.binary), each its own, by the row's id: a binary row's adapter reads by it alone (adapterOf).
 // A workbook's (xlsx): its size alone, never its bytes here: its sheets are read in a worker (src/server/sheet-pool.mjs) by the
-// runtime's sheets (src/server/folder-sheets.mjs), never by the DocumentService, which writes none of it (its run refuses a row of bytes).
+// runtime's sheets (src/server/folder-sheets.mjs), never by the DocumentService, which writes one by the plan of an edit of its cells alone (src/server/sheet-plan.mjs).
 const BINARY_READS = Object.freeze({ xlsx: async (source) => ({ size: source.size }) });
 // A binary row with no read of its own: refused, its bytes never decoded as text (tests/unit/preview-kinds.mjs).
 const binaryUnread = (row) => { throw Object.assign(new Error(`The format ${row.id} is of bytes (binary) and has no read of its own: its files are never read as text`), { code: "BINARY" }); };

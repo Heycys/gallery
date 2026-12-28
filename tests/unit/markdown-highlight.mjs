@@ -163,7 +163,7 @@ const HIGHLIGHTS = "> [!highlight|yellow] 💡\n> 第一段 **粗**\n>\n> - 项�
   assert.match(main, /<li [^>]*>列表<div class="doc-panel" [^>]*>\n<div class="doc-icon" [^>]*>📌<\/div>/, "in a list");
   assert.match(main, /<blockquote [^>]*>\n<p [^>]*>外层<\/p>\n<div class="doc-panel doc-highlight-green" [^>]*>/, "in a quote");
   assert.match(main, /<div class="doc-panel" data-block-id="[^"]+">\n<p [^>]*>重点 普通<\/p>\n<\/div>/, "words after the mark: its first paragraph, from there");
-  assert.match(main, /<blockquote data-block-id="[^"]+">\n<p [^>]*>\[!highlight\]- 折叠<\/p>/, "a fold sign: a plain quote");
+  assert.match(main, /<blockquote data-md-callout="highlight" data-md-fold="-" data-md-folded data-block-id="[^"]+"><div [^>]*><span [^>]*><\/span><\/div>\n<p [^>]*>折叠<\/p>/, "a fold sign: a callout that folds, of a name neither GitHub nor Obsidian has (0.5.5)");
   assert.match(main, /<div class="doc-panel" [^>]*>\n<div class="doc-icon" [^>]*>🔥<\/div>\n<p [^>]*>别的元数据<\/p>/, "metadata of no color: no color, the block a highlight block");
   assert.equal((main.match(/class="doc-panel/g) ?? []).length, 8, "eight highlight blocks");
 }
@@ -222,6 +222,7 @@ const HIGHLIGHTS = "> [!highlight|yellow] 💡\n> 第一段 **粗**\n>\n> - 项�
   const [first, next] = [s.unit("一行写完"), s.unit("二")];
   removeUnit(first);
   assert.ok(!s.commit().written.refused, "deleted");
+  s.removed.delete("writes"); // (its own bytes, as after a write not kept: put.mjs undone)
   next.before(first);
   const back = s.commit();
   assert.ok(!back.written.refused, `put back: written (${JSON.stringify(back.written.refused)})`);
@@ -284,7 +285,7 @@ const HIGHLIGHTS = "> [!highlight|yellow] 💡\n> 第一段 **粗**\n>\n> - 项�
   assert.deepEqual(read("> [!highlight]\n> 字\n"), [{ type: "callout", props: { iconless: true }, kids: ["text"] }], "no icon: none");
   assert.deepEqual(read("> [!highlight] 💡 重点\n> 续\n>\n> 二\n"), [{ type: "callout", props: { icon: "💡" }, kids: ["text", "text", "text"] }], "words after the mark: its first block (a line each, as this reader reads lines)");
   assert.deepEqual(fromMarkdown("> [!highlight] 重点\n")[0].children[0].title, [["重点"]], "no emoji: all of them words");
-  assert.equal(read("> [!highlight]-\n> 折叠\n")[0].type, "quote", "a fold sign: a quote");
+  assert.deepEqual(read("> [!highlight]-\n> 折叠\n"), [{ type: "titled_callout", props: { type: "highlight", fold: "-" }, kids: ["text"] }], "a fold sign: a callout with a title, as its page reads it");
 }
 
 // ---------- 转换为: a Gallery document into Markdown and back ----------

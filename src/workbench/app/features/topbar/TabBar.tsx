@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { FileIcon, Icon, PageIcon, parentName } from '../../components/Icon';
+import { FileIcon, Icon, PageIcon, parentName, pictureIconUrl } from '../../components/Icon';
 import type { MenuEntry } from '../../components/Menu';
-import { openMenu, popoverStore } from '../../components/Popover';
+import { openMenu } from '../../components/Popover';
 import { useRowDrag } from '../../lib/rowDrag';
 import { useStore } from '../../lib/store';
 import { cls } from '../../lib/util';
 import { closeOtherTabs, closeTab, extensionEntry, fileParts, moveTab, switchTab } from '../../state/navigation';
-import { groupOf, paneOfTab, splitStore, type PaneId, type SplitState } from '../../state/split';
-import { closeSide, openToSide, swapSides, toSide, unsplit } from '../../state/splitNav';
+import { groupOf, splitStore, type PaneId, type SplitState } from '../../state/split';
+import { canSplitRight, closeSide, moveTabAcross, splitTabRight } from '../../state/splitNav';
 import { desktopWindow } from '../../state/tabOpen';
 import { docTabs, tabKey, tabsStore, type Tab, type TabTarget } from '../../state/tabs';
 import { closingStore } from '../../state/tabGuard';
@@ -21,11 +21,8 @@ import { FORMAT_ICONS, splitName } from '../sidebar/SidebarFolder';
 import { iconOfFile } from '../preview/kinds';
 import { useSessionIcon } from '../report/useSessionTitle';
 import { useBarSessionStore } from './barPane';
-import { sideFaceEntries } from './sideFaces';
 import { fileOfEntry } from '../../../../shared/project-id.mjs';
 import { isPreviewGrantId } from '../../../../shared/project-id.mjs';
-import { projectBase } from '../../../../shared/workspace-address.mjs';
-import { folderPictureUrl } from '../../../../shared/media.mjs';
 import { t } from '../../../../shared/i18n/index.mjs';
 import './tab-bar.css';
 
@@ -45,42 +42,33 @@ import './tab-bar.css';
  *   被挡住的那一边有一道窄的渐隐（18px，和「选项卡」块、多维表格顶部的 sheet 标签一样：tab-bar.css），滚到头就没有，渐隐下的标签照样能点；
  *   活动的那个总滚进看得见的地方，也在渐隐之外。
  * - 按住一个标签左右拖动排顺序（用户 2026-12-14：像「选项卡」块和多维表格顶部的 sheet 标签一样；lib/rowDrag.ts）：移动 4px 起拖，
- *   它浮起来、只在这一行里横着跟着指针走（两头最多越过 6px），经过的让位，松开各自滑到位；顺序改在标签里（state/navigation.ts moveTab），
+ *   它浮起来、横着跟着指针走（单栏时只在这一行里，两头最多越过 6px），经过的让位，松开各自滑到位；顺序改在标签里（state/navigation.ts moveTab），
  *   活动的不变，Ctrl+Tab 的循环、留到下一次的标签（state/tabSession.ts）跟着新顺序；拖过之后的那一下点击不换标签，Esc 取消、滑回原位；
  *   放不下、横着滚时拖到两头自动滚。按在 × 上、正在改名的那一个上不拖；中键、× 关闭照旧。
  * - 拖出窗口（0.5.2，排查记录 5.4「将标签拖出当前窗口独立打开」）：拖着出了窗口，别的标签滑回原位、拿起的那个回到自己的位置淡下去（[data-leaving]），
  *   回到窗口里照常排序；在窗口外松开，标签移到另一个窗口（state/windowHandoff.ts moveToWindow：先存进文件，新窗口接管了才从这里关掉；交不出、没开成时
  *   留在这里，提示条说为什么）：桌面版是外壳在松开的那一点新开的一个主窗口（openNewWindow，小窗口里拖出来的也是主窗口），浏览器版是浏览器的新标签页
  *   （openBrowserTab；浏览器拦了时提示条带「在新标签页打开」）。拖到另一个 Gallery 窗口上松开也是新开一个，不并进那个窗口。分屏时一栏只剩一个标签也能拖出去。
+ * - 拖到分屏的另一栏（用户 2026-12-28：“支持一下用户可以把标签页拖动到另一个屏，然后松开，就变成了单屏多标签页”；state/splitNav.ts moveTabAcross）：两栏并排时
+ *   标签跟着指针在两条顶栏上走，到了另一栏（它的顶栏、它的页面上都算）那一条让出位置，松开它就是那一栏的标签、在那里显示，页面不重载；它是自己那一栏的最后一个时
+ *   分屏结束，另一栏占满、所有标签在一条上。Esc、在别处松开回到原处。两栏是同一个文件的两种视图时（只有一个标签）没有别处可去，留在原处。
  * - 桌面版的标题栏（desktop-frame.css）：标签不拖窗口，标签之间、标签条右边空着的地方照旧拖窗口；按着一个标签时（起拖前那几像素也算，
  *   到松开以后各自滑到位）整条标题栏不拖窗口（body.row-held），拖着标签移过标签之间、标签条右边的空白时窗口一点不动。
  * - 分屏（docs/workbench.md「Split view, the top bars」；用户 2026-12-18 第 88 条：“左右分屏的时候就是把顶栏也左右分屏了……每一个屏都没有多标签页的时候，就是正常的那种显示状态”）：
  *   两栏并排时每栏一条顶栏，各有各的标签条（pane：那一栏自己的标签，state/split.ts groupOf），两栏都有、只剩一个标签也有 ×（0.5.2，排查记录 5.3：原来第 88 条只有一个标签时是单栏的样子，
  *   那一栏没法直接关；关掉一栏的最后一个标签就退出分屏、另一栏占满），它显示着的那个是 .active（两栏各一个，样子一样，
  *   不给焦点栏另加记号）。折叠成一栏时看得见的只有焦点栏那一条，它照旧列出所有标签、标签条一直在：另一栏显示的是 .aside（常显淡淡的底，比 .active 浅一档；
- *   提示里说「显示在右侧」「显示在左侧」），不然藏着的那一栏的标签没处点。右键一个标签是 Gallery 的菜单卡片：在右侧打开（这个标签没显示在哪一栏时；
- *   分屏时开在不是焦点的那一栏，它在左边就说「在左侧打开」）、焦点栏的那个标签有「在右侧打开源码」这类（同一个文件的另一种视图并排，SV6：./sideFaces.ts）、
- *   交换两侧、关闭这一侧（它显示在某一栏时）、取消分屏（分屏时）、关闭标签页、关闭其他标签页、在新窗口中打开（只在桌面版；浏览器版原来的「在新标签页打开」，
- *   浏览器的新标签页，用户 2026-12-17 第 54 条以后拿掉了：网页版的新标签页指这个窗口的标签）、复制路径（copyPathEntry：和侧栏那一项一样；紧跟在
- *   「在新窗口中打开」下面，中间没有分隔线）。「在新窗口中打开」和拖出窗口是同一件事（0.5.2）：标签移过去（moveToWindow），不再两个窗口各开一份；
- *   最大化、全屏的窗口在一块屏幕上拖不出窗口外，靠它。「全部文件」里的文件（file）也有（hashOf 认它）。
+ *   提示里说「显示在右侧」「显示在左侧」），不然藏着的那一栏的标签没处点。
+ * - 右键一个标签是 Gallery 的菜单卡片，只有这四项（用户 2026-12-28：“关闭标签页，关闭其他标签页，下划线，向右分屏，复制路径，就可以了”），做不了的灰着：
+ *   向右分屏（splitTabRight：它到右边那一栏，左边显示标签条上离它最近的一个；已经在右边、左边没有别的标签时灰着）、复制路径（copyPathEntry：和侧栏那一项一样）。
+ *   移到新窗口是拖出窗口，侧栏那一行的菜单里还有「在新窗口中打开」；交换两侧、关闭一侧在分隔线的菜单里（features/report/ReportView.tsx splitMenu）。
  * - 找不到的（TB7，state/tabFiles.ts）：图标换成缺失的那一个、名字灰着；文档的名字和上级目录照服务器上次说的（重名照样分得开），提示里说为什么
  *   （在回收站里、文件夹从侧栏移除了……）。换到它时文档区说明（features/report/TabMissing.tsx）。
  */
 
-/** 桌面版：标签移到外壳的一个主窗口（point：松手的那一点，不给照新开的窗口）；没移成时备着的那个窗口不要了 */
-function toNewWindow(id: string, point?: { x: number; y: number }) {
+/** 桌面版：标签移到外壳的一个主窗口（point：松手的那一点）；没移成时备着的那个窗口不要了 */
+function toNewWindow(id: string, point: { x: number; y: number }) {
   void moveToWindow(id, { open: openNewWindow(point) }).then(outcome => { if (outcome !== 'moved') unreadyNewWindow(true); });
-}
-/** 标签的右键菜单（ownerKey）开着的时候外壳备着一个窗口（0.5.4）：点「在新窗口中打开」时它已经在载入了；菜单关了就不要了（外壳再留几秒，正好够点了那一项的用） */
-function readyWhileOpen(id: string, ownerKey: string) {
-  void readyNewWindow(id);
-  const stop = popoverStore.subscribe(() => {
-    if (popoverStore.get()?.ownerKey === ownerKey) return;
-    stop();
-    // 点了「在新窗口中打开」的：菜单先关、再移（同一下点击里），备着的归那一次移动，这时已经没有要收的了
-    setTimeout(unreadyNewWindow, 0);
-  });
 }
 
 /**
@@ -188,21 +176,26 @@ function describe(tab: Tab, ws: WorkspaceState, live: string | null | undefined,
   const name = report.name ?? report.title;
   const [stem, ext] = format === 'gallery-legacy' ? [name, ''] : format === 'gallery-html' ? [splitName(name)[0], ''] : splitName(name);
   const value = live !== undefined ? live : report.icon ?? null;
-  const file = fileOfEntry(slug);
-  // 图片图标（只有页面上报的会是：列表里不带它）：和侧栏那一行一样取（Gallery 文档的在它旁边，Markdown 的在文件夹的状态目录）
-  const picture = value?.startsWith('assets/') && report.workspace && file
-    ? (format === 'gallery-html' ? `${projectBase(report.workspace)}${folderPictureUrl(file, value)}` : `${projectBase(report.workspace)}/__gallery/folder/icon?value=${encodeURIComponent(value)}`)
-    : null;
+  // 图片图标（只有页面上报的会是：列表里不带它）
+  const picture = pictureIconUrl(value, { folder: report.workspace, file: fileOfEntry(slug), format });
   const icon = picture ? <img className="page-icon" src={picture} alt="" draggable={false} /> : <FileIcon icon={value ?? undefined} fallback={FORMAT_ICONS[format] ?? 'page'} file={{ name, parent: parentName(report.rel) }} />;
   const folder = report.workspace ? ws.folders[report.workspace] : undefined;
   const dirs = [...(report.rel ?? '').split('/').slice(0, -1).reverse(), ...(folder && !folder.loose ? [folder.name] : [])];
   return { tab, name: stem || reportTitle(report), ext, icon, path: pathOf(ws, report.workspace, report.rel), dirs, missing: false };
 }
 
+/** 打开着的 target 的文件在电脑上的完整路径（标签的提示的第二行）；没有的（自定义页、扩展的页面、还没读到）是 '' */
+export const filePathOf = (target: TabTarget, ws: WorkspaceState) => describe({ id: '', target, view: null, title: '' }, ws, null).path;
+
+/** 停多久出来：排着的标签一路移过去时不一个个闪出来 */
+const TIP_AFTER = 600;
+/** 只有一个标签时顶栏上的名字（Topbar.tsx、preview/FileBar.tsx）的提示：和标签上的一样，名字和完整路径；没有路径的不给（截断了才提示全名：data-tip-cut） */
+export const nameTip = (title: string, path: string) => (path ? { 'data-tip': title, 'data-sub': path, 'data-tip-delay': TIP_AFTER } : {});
+
 /**
  * 标签右键的「复制路径」（docs/workbench.md「Document tabs」）：图标、文字、提示、复制到的东西，都是侧栏里同一个文件那一行的「复制路径」那一个
  * （同一个命令、同样的参数：自定义页的 page.html，文件夹里文档、文件的完整路径，旧版 Gallery 文档的文件夹，单独打开、单独查看的文件自己）。
- * 没有路径的标签（扩展的页面）没有这一项；侧栏里没有它那一行的也没有（文件不在原处了：在回收站里、文件夹移除了或找不到、还没读到）。
+ * 没有路径的标签（扩展的页面）是 null，菜单里灰着；侧栏里没有它那一行的也是（文件不在原处了：在回收站里、文件夹移除了或找不到、还没读到）。
  * 单独打开、单独查看的文件，文件找不到了它的行还在、还有这一项，标签照旧
  */
 function copyPathEntry({ kind, slug }: TabTarget, ws: WorkspaceState): MenuEntry | null {
@@ -261,6 +254,22 @@ function dotOf(shown: Shown, active: boolean, status: TabStatus | null | undefin
   return unseen ? { tone: 'new', label: t('刚在外部修改过') } : null;
 }
 
+/**
+ * 记下这个窗口每个标签的名字（state/tabs.ts nameTab：以后恢复、它找不到时显示，提示条里叫它）。跟着顶栏（Topbar.tsx），不跟着标签条：
+ * 只有一个标签时不画标签条，名字照样要记（不然重启前删掉的自定义页，恢复的标签上只有它的 slug）
+ */
+export function TabNames() {
+  const { tabs } = useStore(tabsStore);
+  const ws = useStore(workspaceStore);
+  const files = useStore(tabFilesStore);
+  const known = tabs.map(tab => describe(tab, ws, undefined, files)).filter(one => !one.missing);
+  const names = known.map(one => `${one.tab.id} ${one.name}${one.ext}`).join('\n');
+  useEffect(() => {
+    for (const one of known) docTabs.nameTab(tabKey(one.tab.target), `${one.name}${one.ext}`);
+  }, [names]);
+  return null;
+}
+
 /** 标签条放不下时两头的渐隐宽（tab-bar.css 的 --tb-tabs-fade 的最大值，和 sheets.css 的一样 18）：把活动的标签滚进来时让开它 */
 const FADE = 18;
 
@@ -296,12 +305,6 @@ export function TabBar({ pane, status, onCurrent, editing }: { pane?: PaneId; st
   // 键盘走到的那一个（箭头键在标签之间走，Enter 换过去）；平时是活动的
   const [focused, setFocused] = useState<string | null>(null);
   const focus = focused && tabs.some(tab => tab.id === focused) ? focused : active;
-
-  // 记下每个标签的名字（state/tabs.ts nameTab：以后恢复、文件找不到时显示）
-  const names = shown.map(one => (one.missing ? '' : `${one.name}${one.ext}`)).join('\n');
-  useEffect(() => {
-    for (const one of shown) if (!one.missing) docTabs.nameTab(tabKey(one.tab.target), `${one.name}${one.ext}`);
-  }, [names]);
 
   // 放不下了没有：标签加起来比标签条宽
   const measure = () => {
@@ -364,6 +367,15 @@ export function TabBar({ pane, status, onCurrent, editing }: { pane?: PaneId; st
     out: (id, at) => { if (desktopWindow()) toNewWindow(id, { x: at.screenX, y: at.screenY }); else void moveToWindow(id, { open: openBrowserTab() }); },
     // 看得出要往外拖了：外壳先备着那个窗口（0.5.4），松开就在那里
     leaning: (id, on) => { if (on) void readyNewWindow(id); else unreadyNewWindow(); },
+    // 分屏的另一栏的标签条（两栏并排时；两栏是同一个标签的，它没有别处可去）
+    across: {
+      rows: () => {
+        const { other, folded } = splitStore.get();
+        return other && !folded && other.tab === tabsStore.get().active ? [] : [...document.querySelectorAll<HTMLElement>('.topbar .doc-tabs')].filter(each => each.getClientRects().length > 0);
+      },
+      area: row => row.closest('.report-pane') ?? row,
+      drop: (id, before) => moveTabAcross(id, { before }),
+    },
   });
 
   const go = (tab: Tab) => {
@@ -390,39 +402,18 @@ export function TabBar({ pane, status, onCurrent, editing }: { pane?: PaneId; st
 
   const titleOf = (one: Shown) => `${one.name}${one.ext}`;
 
-  // 右键一个标签（分屏 SV5）：Gallery 的菜单卡片。在右侧打开只给没显示在哪一栏的；交换两侧、关闭这一侧只给显示在某一栏的；取消分屏分屏时都给
-  const menuOf = (tab: Tab): MenuEntry[] => {
-    const split = splitStore.get();
-    const pane = paneOfTab(split, tab.id, tabsStore.get().active);
-    const side: MenuEntry[] = [];
-    if (pane === null) side.push({ icon: 'splitRight', label: toSide() === 'left' ? t('在左侧打开') : t('在右侧打开'), onSelect: () => void openToSide(tab.target) });
-    // 焦点栏的标签：它的另一种视图开到旁边（SV6，./sideFaces.ts：在右侧打开源码、原文、文档视图、表格）
-    if (pane !== null && tab.id === tabsStore.get().active) side.push(...sideFaceEntries(tab.target));
-    if (pane !== null && split.other) side.push({ icon: 'swap', label: t('交换两侧'), onSelect: () => { swapSides(); } }, { icon: 'close', label: t('关闭这一侧'), onSelect: () => void closeSide(pane) });
-    if (split.other) side.push({ icon: 'splitOff', label: t('取消分屏'), onSelect: () => void unsplit() });
-    // 到别处去的一组，和上面隔一条线：桌面版的「在新窗口中打开」，紧跟着「复制路径」，两项之间没有线（用户 2026-12-22）。
-    // 在新窗口中打开（0.5.2）和拖出窗口一样，标签移到外壳新开的一个主窗口（moveToWindow）。浏览器版没有这一项：原来是「在新标签页打开」（浏览器的新标签页），
-    // 可网页版的“新标签页”已经是这个窗口的标签（Ctrl/⌘+点、中键、双击），同一个词在这里指浏览器的，对不上；用户 2026-12-17 第 54 条：
-    // 彻底删掉网页版菜单里的「在新标签页打开」（2026-12-17 的视觉检查）；拖出窗口时浏览器拦了新标签页，提示条上有「在新标签页打开」
-    const path = copyPathEntry(tab.target, ws);
-    const away: MenuEntry[] = [
-      ...(desktopWindow() ? [{ icon: 'external' as const, label: t('在新窗口中打开'), onSelect: () => toNewWindow(tab.id) }] : []),
-      ...(path ? [path] : []),
-    ];
-    return [
-      ...side,
-      ...(side.length ? [{ kind: 'sep' as const }] : []),
-      { icon: 'close', label: t('关闭标签页'), onSelect: () => close(tab) },
-      { icon: 'stackMinus', label: t('关闭其他标签页'), disabled: tabs.length < 2, onSelect: () => void closeOtherTabs(tab.id) },
-      ...(away.length ? [{ kind: 'sep' as const }, ...away] : []),
-    ];
-  };
+  // 右键一个标签：只有这四项，做不了的灰着（用户 2026-12-28）
+  const menuOf = (tab: Tab): MenuEntry[] => [
+    { icon: 'close', label: t('关闭标签页'), onSelect: () => close(tab) },
+    { icon: 'stackMinus', label: t('关闭其他标签页'), disabled: tabs.length < 2, onSelect: () => void closeOtherTabs(tab.id) },
+    { kind: 'sep' },
+    { icon: 'splitRight', label: t('向右分屏'), disabled: !canSplitRight(tab.id), onSelect: () => void splitTabRight(tab.id) },
+    copyPathEntry(tab.target, ws) ?? { icon: 'fileCode', label: t('复制路径'), disabled: true },
+  ];
   const onContextMenu = (e: MouseEvent<HTMLDivElement>, tab: Tab) => {
     if ((e.target as Element).closest('input, .row-rename')) return;
     e.preventDefault();
-    const ownerKey = `tab-menu:${tab.id}`;
-    openMenu(e.currentTarget, menuOf(tab), { ownerKey, point: { x: e.clientX, y: e.clientY } });
-    if (desktopWindow()) readyWhileOpen(tab.id, ownerKey);
+    openMenu(e.currentTarget, menuOf(tab), { ownerKey: `tab-menu:${tab.id}`, point: { x: e.clientX, y: e.clientY } });
   };
 
   return (
@@ -451,7 +442,7 @@ export function TabBar({ pane, status, onCurrent, editing }: { pane?: PaneId; st
               data-key={tabKey(tab.target)}
               data-tip={said ? `${title} · ${said}` : title}
               data-sub={one.path || undefined}
-              data-tip-delay={600}
+              data-tip-delay={TIP_AFTER}
               onFocus={() => setFocused(tab.id)}
               onMouseDown={e => { if (e.button === 1) e.preventDefault(); }} // 中键：挡住 Windows 的自动滚动，抬起时（auxclick）关掉
               onAuxClick={e => { if (e.button === 1) { e.preventDefault(); close(tab); } }}

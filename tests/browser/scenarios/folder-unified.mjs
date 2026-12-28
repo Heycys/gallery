@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { folderKey, foldersOf } from "../../../src/shared/folders.mjs";
 import { writeOldWorkspace } from "../../fixtures/migration/old-workspace.mjs";
+import { openAddFolder } from "./folder-sidebar.mjs";
 import { asideStudio } from "./fresh-start.mjs";
 
 // Stage 3c of the unified folders (docs/folders.md "One entry"), the studio's server started again
@@ -124,11 +125,6 @@ async function typeInto(t, text) {
   if (text) await t.page.keyboard.type(text);
   else await t.page.keyboard.press("Backspace");
 }
-// 添加文件夹…'s card opened from column `column`'s menu.
-async function openCard(t, sideColumnMenu, column) {
-  await sideColumnMenu(t, column, "添加文件夹…");
-  await t.page.waitForSelector(box, { timeout: 5000 });
-}
 const cardState = (t) => t.page.evaluate((card) => {
   const node = document.querySelector(card);
   const preview = node?.querySelector(".folder-preview");
@@ -166,7 +162,7 @@ export async function folderUnifiedFirstStart(t, { waitFor, sideColumnMenu }) {
     t.check(await t.page.evaluate((selector) => document.querySelector(`${selector} .row-title`)?.textContent, row(id, STARTER)) === "开始使用 Gallery", "its starter document listed by its name");
     await shot(t, "first-start-light");
     const labels = await sideColumnMenu(t, id);
-    t.check(labels.includes("添加文件夹…") && !labels.includes("添加其他 Gallery 项目…") && !labels.includes("添加本地文件夹…"), "one entry: 添加文件夹…", JSON.stringify(labels));
+    t.check(!labels.some((label) => label.startsWith("添加")), "its menu is of the folder itself: no 添加文件夹… in it (新建文档's menu has it)", JSON.stringify(labels));
     // Opened: its page, editable, its title.
     const opened = await openRow(t, waitFor, id, STARTER);
     t.check(Boolean(opened.frame) && opened.current, "the starter document opens");
@@ -187,7 +183,7 @@ export async function folderUnifiedFirstStart(t, { waitFor, sideColumnMenu }) {
   }
 }
 
-export async function folderUnifiedAddCard(t, { waitFor, sideColumnMenu }) {
+export async function folderUnifiedAddCard(t, { waitFor }) {
   const zone = path.join(t.root, "zone-3c");
   const mine = path.join(zone, "我的文档");
   const library = path.join(t.root, "library-3c");
@@ -212,7 +208,7 @@ export async function folderUnifiedAddCard(t, { waitFor, sideColumnMenu }) {
     await fs.symlink(path.join(t.root, "data"), junction, "junction");
     const id = (await settingsOf(t)).defaultFolder?.id;
     await openUnified(t);
-    await openCard(t, sideColumnMenu, id);
+    await openAddFolder(t);
     const look = await t.page.evaluate((card) => {
       const node = document.querySelector(card);
       const confirm = node.querySelector(".folder-confirm");
@@ -295,7 +291,7 @@ export async function folderUnifiedG1(t, { waitFor, sideColumnMenu }) {
     const id = (await settingsOf(t)).defaultFolder?.id;
     await openUnified(t);
     // One entry: the folder added through 添加文件夹… (选择文件夹, then 添加).
-    await openCard(t, sideColumnMenu, id);
+    await openAddFolder(t);
     await t.page.click(`${card} .folder-pick`);
     t.check(await waitFor(t, async () => (await cardState(t)).preview === "1 篇 Markdown、2 个表格、2 个网页", 8000), "the mixed folder previewed", JSON.stringify(await cardState(t)));
     await t.page.click(`${card} .folder-confirm`);

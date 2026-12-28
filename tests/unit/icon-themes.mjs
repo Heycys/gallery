@@ -1,17 +1,19 @@
 import { removedAtExit } from "./workspace-env.mjs"; // (its temporary folder taken away however the test ends, but killed)
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { globalPlaces } from "../../src/shared/gallery-paths.mjs";
 import { iconThemeMatcher, languageOf } from "../../src/shared/icon-theme-match.mjs";
 import { NATIVE_THEME, SHIPPED_FILE, chooseIconTheme, currentIconTheme, iconThemeList, pageTheme, readThemeRecord, removeIconTheme, themePicture } from "../../src/shared/icon-themes.mjs";
 import { inLanguage, told } from "../../src/shared/i18n/index.mjs";
-import { SHIPPED_ICON_THEMES, createIconThemes, importIconTheme, installShippedIconThemes, packagePath, readJsonc } from "../../src/server/icon-themes.mjs";
+import { SHIPPED_ICON_THEMES, bringShippedIconThemes, createIconThemes, importIconTheme, installShippedIconThemes, packagePath, readJsonc } from "../../src/server/icon-themes.mjs";
 import { startProductionServer } from "../../src/server/production.mjs";
+import { ignoredIn } from "../../src/server/watch.mjs";
 import { shippedIconThemesDirectory } from "../../src/shared/paths.mjs";
 import { createRequestCheck } from "../../src/server/request-check.mjs";
 import { createZip, openZip } from "../../src/transfer/zip.mjs";
@@ -21,7 +23,8 @@ import { createWorkspaceService } from "../../src/workbench/service.mjs";
 // a file or a folder takes (shared/icon-theme-match.mjs: VS Code's order of its associations), the import of a VS Code extension's
 // theme (src/server/icon-themes.mjs: its resources read, never its code; what is not covered counted; what is refused, why), the
 // choice kept in settings.json (shared/icon-themes.mjs), the workbench service's commands and the gallery icon-theme command; the theme
-// Gallery ships (Material Icon Theme: its zip, and its import once as a server starts).
+// Gallery ships (Material Icon Theme: its zip, and its import once, after a server's first start listens: cut off half way, stopped,
+// two at once, the user's own meanwhile).
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 const fixture = path.join(root, "tests", "fixtures", "icon-themes", "material-subset");
@@ -368,7 +371,143 @@ const withManifest = (files, change) => files.map((file) => (file.name === "exte
   assert.ok(!existsSync(path.join(missing.assets, "icon-themes", SHIPPED_FILE)), "not recorded");
   assert.deepEqual((await start(missing)).themes[0].did, "imported", "the next start imports it");
 
-  // A server's start (production.mjs, the npm package's and the desktop app's) imports it, beside Gallery's block packs.
+  // ---------- cut off half way ----------
+  const folderOf = (where) => path.join(where.assets, "icon-themes");
+  const dots = (where) => readdirSync(folderOf(where)).filter((name) => name.startsWith(".") && name !== SHIPPED_FILE);
+  const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length;
+  const whole = (where, id = "material-icon-theme") => {
+    assert.equal(iconThemeList(where).themes.find((one) => one.id === id)?.icons, 1261);
+    assert.equal(filesIn(path.join(folderOf(where), id)), 1262, "every picture and theme.json");
+  };
+  // A program that imports it and is killed there: as it writes its 400th picture, as it would put the whole folder in its place, as
+  // it would record it.
+  const killed = async (where, point) => {
+    const script = `import fs from "node:fs/promises";
+      const [write, rename] = [fs.writeFile, fs.rename];
+      const end = () => process.kill(process.pid, "SIGKILL");
+      let written = 0;
+      fs.writeFile = (...args) => { if (${JSON.stringify(point)} === "pictures" && ++written === 400) end(); return write(...args); };
+      fs.rename = (from, to) => { if (String(to).endsWith(${JSON.stringify({ pictures: "never", folder: "material-icon-theme", record: SHIPPED_FILE }[point])})) end(); return rename(from, to); };
+      const { globalPlaces } = await import(${JSON.stringify(pathToFileURL(path.join(root, "src", "shared", "gallery-paths.mjs")).href)});
+      const { installShippedIconThemes } = await import(${JSON.stringify(pathToFileURL(path.join(root, "src", "server", "icon-themes.mjs")).href)});
+      await installShippedIconThemes({ places: globalPlaces(), env: {} });
+      console.log("not killed");`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: temporary, env: { ...process.env, GALLERY_ASSETS_DIR: where.assets, GALLERY_DATA_DIR: where.data }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+    });
+    let out = "";
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { out += text; });
+    await new Promise((resolve) => child.once("close", resolve));
+    assert.equal(out, "", `killed at ${point}`);
+    return child.pid;
+  };
+  // The next start of a server, waited for; the folders it told of.
+  const nextStart = async (where) => {
+    const told = [];
+    const packs = process.env.GALLERY_NO_PACKS;
+    delete process.env.GALLERY_NO_PACKS;
+    try {
+      return { ...(await bringShippedIconThemes({ places: where, log: (line) => lines.push(line), arrived: (folder) => told.push(folder), wait: 0 }).done), told };
+    } finally {
+      process.env.GALLERY_NO_PACKS = packs;
+    }
+  };
+  for (const point of ["pictures", "folder"]) {
+    const cut = newPlaces();
+    const pid = await killed(cut, point);
+    assert.deepEqual([dots(cut).length, dots(cut)[0].startsWith(`.import-${pid}-`)], [1, true], "what it had written is left, under a name of its process");
+    assert.ok(point === "pictures" ? filesIn(folderOf(cut)) < 400 : filesIn(folderOf(cut)) === 1262, `${filesIn(folderOf(cut))} files left at ${point}`);
+    assert.deepEqual([ids(cut), existsSync(path.join(folderOf(cut), SHIPPED_FILE))], [[NATIVE_THEME], false], "no theme of it, whole or not, and nothing recorded");
+    await assert.rejects(chooseIconTheme("material-icon-theme", cut), (error) => error.code === "missing");
+    const next = await nextStart(cut);
+    assert.deepEqual([next.themes[0].did, next.told], ["imported", [path.join(folderOf(cut), "material-icon-theme")]], "the next start imports it again, whole, and tells the workbench");
+    whole(cut);
+    assert.deepEqual(dots(cut), [], "and takes away what was left");
+  }
+  {
+    const cut = newPlaces();
+    await killed(cut, "record");
+    whole(cut);
+    assert.ok(!existsSync(path.join(folderOf(cut), SHIPPED_FILE)));
+    const next = await nextStart(cut);
+    assert.deepEqual([next.themes[0].did, next.told, recordOf(cut).themes["material-icon-theme"].did], ["there", [], "there"], "in its place already: recorded, not imported again");
+  }
+  // Nowhere to put it (a file where its folder would be; an asset folder that is only read ends the same way): said in one line, and
+  // the list is as it was, nothing on its way any more.
+  {
+    const closed = newPlaces();
+    await fs.mkdir(closed.assets, { recursive: true });
+    await fs.writeFile(folderOf(closed), "mine");
+    const from = lines.length;
+    const next = await nextStart(closed);
+    assert.deepEqual([next.told, lines.length - from, ids(closed), createIconThemes(() => closed).list().arriving, readFileSync(folderOf(closed), "utf8")], [[], 1, [NATIVE_THEME], undefined, "mine"], lines.slice(from).join("\n"));
+  }
+  // What it takes away: what a process that runs no more left, and an unnamed one (an older Gallery's) once it is an hour old.
+  {
+    const kept = newPlaces();
+    await start(kept);
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    const left = [`.import-${gone}-0a1b2c3d`, `.import-${process.pid}-0a1b2c3d`, ".import-0a1b2c3d"];
+    const stays = [".import-1a2b3c4d", `.import-${process.ppid}-0a1b2c3d`, ".old-0a1b2c3d", ".mine"];
+    for (const name of [...left, ...stays]) await fs.mkdir(path.join(folderOf(kept), name, "icons"), { recursive: true });
+    await fs.writeFile(path.join(folderOf(kept), `.upload-${gone}-0a1b2c3d.vsix`), "x");
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await fs.utimes(path.join(folderOf(kept), ".import-0a1b2c3d"), old, old);
+    await nextStart(kept);
+    assert.deepEqual(dots(kept).sort(), stays.sort());
+    whole(kept);
+  }
+
+  // ---------- two at once ----------
+  {
+    // Two starts at once: each writes a folder of its own, the first one whole stays, one record.
+    const both = newPlaces();
+    const answers = await Promise.all([start(both), start(both)]);
+    assert.deepEqual(answers.map((answer) => answer.themes[0].did).sort(), ["imported", "there"], JSON.stringify(answers));
+    whole(both);
+    assert.deepEqual([dots(both), ids(both)], [[], [NATIVE_THEME, "material-icon-theme"]]);
+    // The user's own import of the theme while Gallery's is being written: the user's stays.
+    const meanwhile = newPlaces();
+    const coming = start(meanwhile);
+    await importIconTheme({ source: path.join(temporary, "material.vsix"), use: true }, meanwhile);
+    assert.deepEqual((await coming).themes, [{ theme: "material-icon-theme", did: "there", id: "material-icon-theme" }]);
+    assert.deepEqual([iconThemeList(meanwhile).themes[1].icons, currentIconTheme(meanwhile).id, dots(meanwhile)], [32, "material-icon-theme", []]);
+  }
+
+  // ---------- while it comes, and stopped ----------
+  {
+    // Named by the settings before it is there (they came with the user from another computer): the list says it comes, not that it
+    // is missing; once there it is in use, with nothing done.
+    const waited = newPlaces();
+    await fs.mkdir(path.dirname(waited.settings), { recursive: true });
+    await fs.writeFile(waited.settings, JSON.stringify({ iconTheme: "material-icon-theme" }));
+    const service = createIconThemes(() => waited);
+    assert.deepEqual([service.list().missing, service.list().arriving], ["material-icon-theme", undefined]);
+    const coming = start(waited);
+    assert.deepEqual([service.list().missing, service.list().arriving, service.current().id], [undefined, true, NATIVE_THEME]);
+    await coming;
+    assert.deepEqual([service.list().missing, service.list().arriving, service.current().id], [undefined, undefined, "material-icon-theme"]);
+    // Stopped before it began (a server's import holds off a moment), and as the pictures are written: nothing of it left, nothing said, the next start imports it.
+    process.env.GALLERY_NO_PACKS = "";
+    try {
+      for (const writing of [false, true]) {
+        const stopped = newPlaces();
+        const said = [];
+        const bringing = bringShippedIconThemes({ places: stopped, log: (line) => said.push(line), arrived: () => said.push("arrived"), ...(writing ? { wait: 0 } : {}) });
+        while (writing && !(existsSync(folderOf(stopped)) && dots(stopped).length)) await new Promise((resolve) => setTimeout(resolve, 1));
+        await bringing.stop();
+        assert.deepEqual([said, existsSync(folderOf(stopped)) ? readdirSync(folderOf(stopped)) : []], [[], []]);
+        if (writing) assert.equal((await start(stopped)).themes[0].did, "imported");
+      }
+    } finally {
+      process.env.GALLERY_NO_PACKS = "1";
+    }
+  }
+  // What it writes before it is whole is nobody's news (the asset folder's watch: a thousand files).
+  const ignored = ignoredIn(places.assets);
+  assert.deepEqual([".import-12-0a1b2c3d", ".import-12-0a1b2c3d/icons/a.svg", "material-icon-theme", "material-icon-theme/theme.json", ""].map((name) => ignored(path.join(places.assets, "icon-themes", name))), [true, true, false, false, false]);
+
+  // A server's start (production.mjs, the npm package's and the desktop app's) imports it once it listens, beside Gallery's block packs.
   const before = { data: process.env.GALLERY_DATA_DIR, assets: process.env.GALLERY_ASSETS_DIR, home: process.env.GALLERY_DEFAULT_WORKSPACE, packs: process.env.GALLERY_NO_PACKS };
   const server = path.join(temporary, "server");
   Object.assign(process.env, { GALLERY_DATA_DIR: path.join(server, "data"), GALLERY_ASSETS_DIR: path.join(server, "assets"), GALLERY_DEFAULT_WORKSPACE: path.join(server, "home"), GALLERY_NO_PACKS: "" });
@@ -376,7 +515,33 @@ const withManifest = (files, change) => files.map((file) => (file.name === "exte
   try {
     await fs.mkdir(path.join(server, "home"), { recursive: true });
     running = await startProductionServer({ port: 0, web: null, watch: false, signals: false, log: { log() {}, warn() {}, error: console.error } });
-    assert.deepEqual(ids(globalPlaces()), [NATIVE_THEME, "material-icon-theme"], "the server's start imported it");
+    assert.deepEqual(ids(globalPlaces()), [NATIVE_THEME], "the server answers before it is there");
+    const at = `http://127.0.0.1:${running.port}/__gallery`;
+    const list = () => fetch(`${at}/workspace/icon-themes`).then((response) => response.json());
+    assert.equal((await list()).arriving, true, "its list says that it comes");
+    // An open workbench is told of it once it is there (its event stream's workspace: the settings' list and the sidebar read again).
+    const events = new AbortController();
+    const told = (async () => {
+      const stream = await fetch(`${at}/events?workspace=1`, { signal: events.signal });
+      let text = "";
+      for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) {
+        text += chunk;
+        const [happened, rest] = [text.slice(0, text.lastIndexOf("\n") + 1), text.slice(text.lastIndexOf("\n") + 1)];
+        text = rest;
+        if (/^data: workspace/m.test(happened) && (await list()).themes.length === 2) return true;
+      }
+      return false;
+    })();
+    // gallery icon-theme right after the start waits for it, so that the theme can be named.
+    const command = spawn(process.execPath, [path.join(root, "src", "cli", "bin.mjs"), "icon-theme", "list", "--json"], { cwd: temporary, env: { ...process.env, GALLERY_NO_BROWSER: "1" }, stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
+    let out = "";
+    command.stdout.setEncoding("utf8").on("data", (chunk) => { out += chunk; });
+    await new Promise((resolve) => command.once("close", resolve));
+    assert.deepEqual(JSON.parse(out).themes.map((one) => one.id), [NATIVE_THEME, "material-icon-theme"], out);
+    assert.deepEqual((await running.iconThemes).themes.map((theme) => theme.did), ["imported"]);
+    assert.equal(await Promise.race([told, new Promise((resolve) => setTimeout(resolve, 10_000, "nothing told in 10 s"))]), true);
+    events.abort();
+    assert.deepEqual([ids(globalPlaces()), (await list()).arriving], [[NATIVE_THEME, "material-icon-theme"], undefined], "the server's start imported it");
     assert.equal(currentIconTheme(globalPlaces()).id, NATIVE_THEME);
   } finally {
     await running?.close();
@@ -385,8 +550,8 @@ const withManifest = (files, change) => files.map((file) => (file.name === "exte
       else process.env[name] = before[key];
     }
   }
-  // The dev server's (src/server/index.mjs prepareHost) starts it the same way.
-  assert.match(readFileSync(path.join(root, "src", "server", "index.mjs"), "utf8"), /await installOfficialPacks\([^\n]*\n[^\n]*\n\s*await installShippedIconThemes\(/);
+  // The dev server (src/server/index.mjs) brings it the same way, once it listens.
+  assert.match(readFileSync(path.join(root, "src", "server", "index.mjs"), "utf8"), /routes\.listening\(port\)\.then\(\(\) => \{[^}]*bringShippedIconThemes\(/);
 }
 
-console.log("Checked the file icon themes: VS Code's order of a theme's associations (names, extensions, languages, parent folders, open folders, the light section, icons with no picture passed over), a .vsix, a zip and an extension's folder imported (its resources alone, what is not covered counted, refusals said), the choice in settings.json and its fallbacks, the workbench service's commands and the outline's theme, gallery icon-theme, and the theme Gallery ships (its zip the extension's resources alone, imported once as a server starts, not used, never put back once removed, none under GALLERY_NO_PACKS, the user's own import kept).");
+console.log("Checked the file icon themes: VS Code's order of a theme's associations (names, extensions, languages, parent folders, open folders, the light section, icons with no picture passed over), a .vsix, a zip and an extension's folder imported (its resources alone, what is not covered counted, refusals said), the choice in settings.json and its fallbacks, the workbench service's commands and the outline's theme, gallery icon-theme, and the theme Gallery ships (its zip the extension's resources alone, imported once after a server's first start listens, the workbench told, not used, whole or not there when its program is killed or stopped, two starts at once, never put back once removed, none under GALLERY_NO_PACKS, the user's own import kept).");

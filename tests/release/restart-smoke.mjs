@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 
 // The installed package's server and its keeper (src/server/supervisor.mjs), run last by the release
 // smoke test (./smoke.mjs) once the package's files were compared: a crash (GALLERY_TEST_CRASH_AFTER)
-// and the package replaced (its release.json changed) each bring a new server on the same port, which
+// and the package replaced (its release.json changed, its code away a few seconds) each bring a new server on the same port, which
 // answers; gallery stop stops it for good, the keeper with it; the keeper ended, its server stops too.
 // release.json is put back as it was installed at the end.
 export async function restartSmoke({ bin, installed, temp, env, port, cwd }) {
@@ -33,6 +33,14 @@ export async function restartSmoke({ bin, installed, temp, env, port, cwd }) {
   };
   const releaseFile = path.join(installed, "release.json");
   const releaseText = fs.readFileSync(releaseFile, "utf8");
+  // The package's code, taken away a while and put back (a rename may be refused a moment: an indexer, a scanner).
+  const parts = ["dist", "browser", "bin"].map((name) => path.join(installed, name));
+  const move = async (from, to) => {
+    for (let tries = 0; ; tries++) {
+      try { return fs.renameSync(from, to); } catch (error) { if (tries >= 40) throw error; }
+      await sleep(50);
+    }
+  };
   try {
     // A crash: the first worker throws out of a timer 3 s in; its keeper starts another on the same port.
     gallery(["open", "--no-browser"], { GALLERY_TEST_CRASH_AFTER: "3000" });
@@ -50,6 +58,13 @@ export async function restartSmoke({ bin, installed, temp, env, port, cwd }) {
 
     // The package replaced (an upgrade's new release.json): the server stops, its keeper starts the package's new one.
     fs.writeFileSync(releaseFile, `${releaseText.trimEnd()}\n\n`);
+    // Between the two there is no package (npm takes the old one away first): all the keeper runs is in its memory by then.
+    await until(() => !runs(second.pid), "the server stopped as its package was replaced", 30000);
+    for (const part of parts) await move(part, `${part}.away`);
+    await sleep(4000);
+    assert.equal(runs(keeper), true, `the keeper there while its package is not:\n${fs.readFileSync(log, "utf8").split("\n").slice(-20).join("\n")}`);
+    assert.equal(await answers(), false, "no server started without its package");
+    for (const part of parts) await move(`${part}.away`, part);
     await until(async () => { const now = announced(); return now && now.pid !== second.pid && runs(now.pid) && (await answers()); }, "the server started again after its package was replaced", 30000);
     const third = announced();
     assert.equal(keeperOf(third.pid), keeper, "by the same keeper");
@@ -75,6 +90,7 @@ export async function restartSmoke({ bin, installed, temp, env, port, cwd }) {
     await until(async () => { const now = announced(); return now && now.pid !== fourth.pid && runs(now.pid) && (await answers()); }, "gallery open starting a server again after that");
     gallery(["stop"]);
   } finally {
+    for (const part of parts) if (fs.existsSync(`${part}.away`)) await move(`${part}.away`, part);
     const now = announced();
     if (now && runs(now.pid)) spawnSync(process.execPath, [bin, "stop"], { cwd, env, encoding: "utf8", timeout: 60_000 });
     fs.writeFileSync(releaseFile, releaseText);

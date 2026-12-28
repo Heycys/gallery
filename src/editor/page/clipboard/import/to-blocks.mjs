@@ -39,7 +39,8 @@ import { allows } from "../../profile.mjs";
 //   html.mjs) → a flowchart of nodes (stepOf), where a box takes none its nodes' blocks;
 //   report_callout (Yuque's 提示, yuque.mjs and markdown.mjs) → the page's callout (提示块) of its
 //   blocks, its color a background; box (an AI answer's card, cards.mjs) → a highlight block of its
-//   blocks with no icon.
+//   blocks with no icon; titled_callout (markdown.mjs: `> [!info]- 标题`, `::: tip 标题`, `!!! note "标题"`) → Obsidian's
+//   callout of its type, title, fold sign and metadata, which a page of none makes what it has (src/shared/degrade.mjs).
 // Two of a whole Markdown document's, which the import makes (src/transfer/import.mjs; never a
 // paste): section → a section of its blocks; html (an HTML block kept as written) → a paragraph of
 // its `marker` alone, which the import writes the HTML in place of (fillReport).
@@ -312,6 +313,8 @@ function blockOf(s, options) {
         }
       };
       take([{ type: "paragraph", html: richHtml(s.title) }, ...children()]);
+      // (Nothing but what a quote here holds none of, a fold alone in it: that, no empty quote before it.)
+      if (after.length && !s.title.length && paragraphs.length === 1) return after;
       return [{ type: "quote", blocks: paragraphs }, ...after];
     }
     case "callout": case "box": {
@@ -333,6 +336,10 @@ function blockOf(s, options) {
       const blocks = children(made?.box).flatMap((block) => (made?.nests === false && BLOCK_TYPES[block.type] === made ? heldBy(block) : [block]));
       const name = typeof s.props?.color === "string" && s.props.color !== COLOR_DEFAULTS[made?.kind]?.background ? colorClass(`${s.props.color}_background`) : null;
       return [{ type: "callout", ...(isCalloutKind(s.props?.kind) ? { alert: s.props.kind } : {}), blocks: blocks.length ? blocks : [{ type: "paragraph", html: "" }], ...(name ? { color: name } : {}) }];
+    }
+    case "titled_callout": {
+      const { type = "note", fold, meta } = s.props ?? {};
+      return [{ type: "obsidianCallout", callout: type, html: richHtml(s.title), ...(typeof meta === "string" ? { meta } : {}), ...(fold ? { fold } : {}), blocks: children(BLOCK_TYPES.obsidianCallout?.box) }];
     }
     case "toggle": return [{ type: "details", html: richHtml(s.title), blocks: children(BLOCK_TYPES.details?.box) }];
     case "section": {

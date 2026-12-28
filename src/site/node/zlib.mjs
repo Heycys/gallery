@@ -16,6 +16,7 @@ export function crc32(bytes, start = 0) {
 const whole = (run) => () => { const parts = []; return new Transform({ transform(part, _encoding, next) { parts.push(part); next(); }, flush(next) { try { next(null, Buffer.over(run(Buffer.concat(parts)))); } catch (error) { next(error); } } }); };
 export const createInflateRaw = whole(inflate);
 export const createGunzip = whole(gunzip);
+export const createDeflateRaw = ({ level = 6 } = {}) => whole((bytes) => deflate(bytes, { level: level < 0 ? 6 : level }))(); // (a workbook's part written back: src/transfer/zip-splice.mjs)
 export const createInflate = whole((bytes) => inflate(bytes.subarray(2)));
 export const createBrotliDecompress = () => { throw new Error("brotli: not in a browser"); };
-export default { deflateRawSync, inflateRawSync, gunzipSync, crc32, createInflateRaw, createGunzip, createInflate, createBrotliDecompress };
+export default { createDeflateRaw, deflateRawSync, inflateRawSync, gunzipSync, crc32, createInflateRaw, createGunzip, createInflate, createBrotliDecompress };

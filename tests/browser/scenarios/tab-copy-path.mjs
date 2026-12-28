@@ -2,11 +2,11 @@
 // 左侧栏的灰色线拖拽线，缺了顶栏的那一段; docs/workbench.md "The tab bar" and "The title bar of the desktop app").
 // - tabCopyPath: in a browser, a folder of a Markdown file, a Gallery document, a CSV, a picture and a file to be deleted, a
 //   document opened by itself, a picture looked at by itself, an extension's web page and the home page, each in a tab of its own.
-//   A tab's menu ends with 复制路径, after a line, under 关闭其他标签页, and what it copies is what the sidebar's row of the same
+//   A tab's menu is 关闭标签页, 关闭其他标签页, a line, 向右分屏, 复制路径 (0.5.5, the owner's), and what 复制路径 copies is what the sidebar's row of the same
 //   file copies (the Markdown file's row, the home page's tab in the sidebar's head, the loose document's and the picture's rows in
-//   临时文件; the other documents and files of the folder: their full path); no 复制路径 for the extension's page (no path) and, once
+//   临时文件; the other documents and files of the folder: their full path); 复制路径 grey for the extension's page (no path) and, once
 //   its file is deleted, for the tab of the deleted one (as the sidebar lists no row of it). Then the same page told it is the desktop
-//   app's window: 在新窗口中打开 and 复制路径 side by side under one line, no line between them.
+//   app's window: the same menu.
 // - sidebarLineFull: the desktop app's window (as on Windows): the drag line's strip from the top of the window to the bottom,
 //   4px across the sidebar's edge, not a place that drags the window (nor the 2px of the top bar it covers); the pointer in the top
 //   bar's height is on it, its cursor that of a width, the line shows over the whole height, a press there drags the width; the
@@ -51,8 +51,8 @@ const catchCopies = (t) => t.page.evaluate(() => {
   navigator.clipboard.writeText = async (text) => { window.__copied = text; };
 });
 
-// The menu as drawn: each item's label, a line as "—".
-const menuShape = (t) => t.page.evaluate(() => [...document.querySelectorAll(".menu .menu-item, .menu .menu-sep")].map((node) => (node.classList.contains("menu-sep") ? "—" : node.querySelector(".mi-label")?.textContent ?? "")));
+// The menu as drawn: each item's label, " (off)" after one that is grey, a line as "—".
+const menuShape = (t) => t.page.evaluate(() => [...document.querySelectorAll(".menu .menu-item, .menu .menu-sep")].map((node) => (node.classList.contains("menu-sep") ? "—" : `${node.querySelector(".mi-label")?.textContent ?? ""}${node.classList.contains("off") ? " (off)" : ""}`)));
 
 const pick = (t, label) => t.page.evaluate((label) => {
   const item = [...document.querySelectorAll(".menu .menu-item")].find((each) => each.querySelector(".mi-label")?.textContent === label);
@@ -80,7 +80,7 @@ async function rightClick(t, waitFor, selector) {
   return menuShape(t);
 }
 
-// 复制路径 of the menu `selector` opens: what it writes (null when the menu has none).
+// 复制路径 of the menu `selector` opens: what it writes (null when the menu has none, or a grey one).
 async function copyFrom(t, waitFor, selector) {
   await catchCopies(t);
   const shape = await rightClick(t, waitFor, selector);
@@ -181,8 +181,8 @@ export async function tabCopyPath(t, { openHome, waitFor, workbenchPost }) {
     await t.page.mouse.move(900, 500);
     await t.sleep(600);
 
-    const tail = ["—", "关闭标签页", "关闭其他标签页", "—", "复制路径"];
-    const ends = (shape, tail_) => JSON.stringify(shape.slice(-tail_.length)) === JSON.stringify(tail_) || JSON.stringify(shape) === JSON.stringify(tail_.slice(1));
+    const four = ["关闭标签页", "关闭其他标签页", "—", "向右分屏", "复制路径"];
+    const same = (shape, expected) => JSON.stringify(shape) === JSON.stringify(expected);
     const full = (relative) => path.join(root, ...relative.split("/"));
     const cases = [
       ["a Markdown file", slugs.markdown, full("会议纪要.md")],
@@ -194,7 +194,7 @@ export async function tabCopyPath(t, { openHome, waitFor, workbenchPost }) {
     ];
     for (const [what, slug, expected] of cases) {
       const shape = await rightClick(t, waitFor, tabOf(slug));
-      t.check(ends(shape, tail), `${what}: its tab's menu ends with 复制路径, after a line`, JSON.stringify(shape));
+      t.check(same(shape, four), `${what}: its tab's menu`, JSON.stringify(shape));
       await closeMenu(t, waitFor);
       const copied = await copyFrom(t, waitFor, tabOf(slug));
       t.check(copied !== null && path.normalize(copied) === path.normalize(expected), `${what}: 复制路径 copies its full path`, JSON.stringify({ copied, expected }));
@@ -207,16 +207,16 @@ export async function tabCopyPath(t, { openHome, waitFor, workbenchPost }) {
     }
     const homeSelector = tabOf("@home");
     const homeShape = await rightClick(t, waitFor, homeSelector);
-    t.check(ends(homeShape, tail), "the home page's tab: a custom page has a path, 复制路径 last", JSON.stringify(homeShape));
+    t.check(same(homeShape, four), "the home page's tab: a custom page has a path, 复制路径 on", JSON.stringify(homeShape));
     await closeMenu(t, waitFor);
     const homeByTab = await copyFrom(t, waitFor, homeSelector);
     const homeBySidebar = await copyFrom(t, waitFor, ".sb-tabs .sb-page");
     t.check(homeByTab !== null && homeByTab === homeBySidebar && /page\.html$/.test(homeByTab), "…and the same text as the sidebar's tab of the page", JSON.stringify({ homeByTab, homeBySidebar }));
 
-    // An extension's page has no path: no 复制路径, no line after 关闭其他标签页.
+    // An extension's page has no path: 复制路径 grey.
     const extensionTab = `.topbar .doc-tab[data-key="~tabsite/site"]`;
     const extensionShape = await rightClick(t, waitFor, extensionTab);
-    t.check(extensionShape.length > 0 && !extensionShape.includes("复制路径") && extensionShape.at(-1) === "关闭其他标签页", "an extension's page: no 复制路径", JSON.stringify(extensionShape));
+    t.check(same(extensionShape, [...four.slice(0, -1), "复制路径 (off)"]), "an extension's page: 复制路径 grey", JSON.stringify(extensionShape));
     await closeMenu(t, waitFor);
 
     // The picture of the menu, of the Markdown tab.
@@ -228,21 +228,21 @@ export async function tabCopyPath(t, { openHome, waitFor, workbenchPost }) {
       await closeMenu(t, waitFor);
     }
 
-    // A file deleted while its tab is open: the tab greyed, its menu without 复制路径 (the sidebar lists no row of it).
+    // A file deleted while its tab is open: the tab greyed, its menu's 复制路径 grey (the sidebar lists no row of it).
     await fs.rm(path.join(root, "要删的.md"));
     t.check(await waitFor(t, () => t.page.evaluate((selector) => document.querySelector(selector)?.classList.contains("missing") ?? false, tabOf(slugs.gone)), 15000), "the deleted file's tab greyed");
     const goneShape = await rightClick(t, waitFor, tabOf(slugs.gone));
-    t.check(goneShape.length > 0 && !goneShape.includes("复制路径"), "a file no longer there: no 复制路径", JSON.stringify(goneShape));
+    t.check(goneShape.at(-1) === "复制路径 (off)", "a file no longer there: 复制路径 grey", JSON.stringify(goneShape));
     await closeMenu(t, waitFor);
 
-    // The desktop app's window: 在新窗口中打开 and 复制路径 side by side.
+    // The desktop app's window: the same menu.
     await fakeDesktop(t);
     await openHome(t);
     await call(t, "openReport", slugs.markdown);
     await call(t, "openReport", slugs.gallery, { intent: "new" });
     t.check(await waitFor(t, async () => (await keys()).length >= 2, 10000), "the desktop app's window: two tabs");
     const desktopShape = await rightClick(t, waitFor, tabOf(slugs.gallery));
-    t.check(JSON.stringify(desktopShape.slice(-4)) === JSON.stringify(["关闭其他标签页", "—", "在新窗口中打开", "复制路径"]), "the desktop app: 在新窗口中打开, then 复制路径, no line between", JSON.stringify(desktopShape));
+    t.check(same(desktopShape, four), "the desktop app: the same menu", JSON.stringify(desktopShape));
     await shoot(t, "tab-menu-desktop");
     await closeMenu(t, waitFor);
   } finally {

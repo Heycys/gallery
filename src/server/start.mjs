@@ -1,5 +1,4 @@
 import { fileURLToPath } from "node:url";
-import { startProductionServer } from "./production.mjs";
 import { EXIT_CRASHED, EXIT_REPLACED, packageWhole, startWorker, supervise } from "./supervisor.mjs";
 
 // The release's server process (dist/server.mjs, the bundle of this file: src/cli/release-build.mjs):
@@ -9,6 +8,8 @@ import { EXIT_CRASHED, EXIT_REPLACED, packageWhole, startWorker, supervise } fro
 // Started so, it is the keeper (./supervisor.mjs): the server itself runs as its child, the same file
 // with --worker, and is started again when it ends unexpectedly. The worker runs until POST
 // /__gallery/workspace/stop, a signal, its package replaced (./production.mjs) or its keeper gone.
+// The keeper loads the supervisor alone; the server's modules (./production.mjs, nearly all of Gallery's) are the worker's, imported
+// in its branch: loaded by both, one after the other, they were half a second of every cold start.
 
 const at = process.argv.indexOf("--port");
 const port = at === -1 ? Number.NaN : Number(process.argv[at + 1]);
@@ -38,6 +39,7 @@ if (!process.argv.includes("--worker")) {
   // The keeper gone (ended by another process, or the command that started it gave up on it): this worker stops too.
   process.once("disconnect", () => { keeperGone = true; routes?.stop(); });
   try {
+    const { startProductionServer } = await import("./production.mjs");
     const started = await startProductionServer({ port, exit: (code = 0, why) => process.exit(why === "replaced" ? EXIT_REPLACED : code) });
     routes = started.routes;
     console.log(`[gallery] ${stamp()} listening on http://127.0.0.1:${started.port}/ (pid ${process.pid}, keeper ${process.ppid})`);

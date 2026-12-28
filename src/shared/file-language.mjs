@@ -61,6 +61,8 @@ export const NEW_DESCRIPTION = { zh: "新文档", en: "New document" };
 export const COPY_SUFFIX = { zh: "（副本）", en: " (copy)" };
 /** What follows the name of a copy of a file in its folder (创建副本, gallery duplicate <path>: 周报 副本.html, " 2" after it when taken). */
 export const COPY_FILE = { zh: " 副本", en: " copy" };
+/** What follows the name of a workbook's copy as it was before the day's edits (src/server/sheet-originals.mjs: 报表 改之前.xlsx, " 2" after it when taken). */
+export const BEFORE_FILE = { zh: " 改之前", en: " before changes" };
 /** The name a copy of an untitled document takes its title from. */
 export const UNTITLED = { zh: "未命名文档", en: "Untitled" };
 /** The name of a Markdown file 新建 makes in a local folder, before its title names it (docs/folders.md "New documents"; `<name>.md`, ` 2` after it when taken). */

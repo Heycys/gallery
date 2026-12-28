@@ -63,7 +63,11 @@ const findingsOf = (text, dialect = {}) => {
   assert.deepEqual(mergedRanges([{ line: 12, endLine: 14 }, { line: 8, endLine: 8 }, { line: 13, endLine: 15 }, { line: 9, endLine: 9 }]), [{ line: 8, endLine: 9 }, { line: 12, endLine: 15 }], "touching and overlapping ranges are one");
   assert.deepEqual([placeSaid("memos/a.md", { line: 12, endLine: 15 }), placeSaid("a.md", { line: 3, endLine: 3 })], ["memos/a.md:12-15", "a.md:3"]);
   assert.equal(previewSaid({ documents: 312, folders: 41, gitignored: 120, obsidian: true }), "找到 312 篇 Markdown，分在 41 个文件夹里；按 .gitignore 跳过了 120 个；看起来是 Obsidian 库", "the card's preview, in its words");
-  assert.equal(previewSaid({ documents: 0 }), "这个文件夹里还没有 Markdown 文件");
+  assert.equal(previewSaid({ documents: 0 }), "这个文件夹里还没有能打开的文件");
+  // The pictures, PDFs, sounds and videos after the documents (0.5.5), alone where it has no document; Excel workbooks are tables.
+  assert.equal(previewSaid({ documents: 12, html: 3, folders: 5, media: { image: 340, pdf: 2 }, obsidian: true }), "找到 9 篇 Markdown 和 3 个网页，分在 5 个文件夹里，另有 340 张图片和 2 个 PDF；看起来是 Obsidian 库");
+  assert.equal(previewSaid({ documents: 0, folders: 2, media: { image: 3, audio: 1, video: 1 } }), "找到 3 张图片和 2 个音视频，分在 2 个文件夹里");
+  assert.equal(previewSaid({ documents: 5, data: 5, folders: 1 }), "找到 5 个表格，分在 1 个文件夹里");
   // The kinds by the unified card's words and order (表格, 网页: not 数据文件, HTML 文件), the old Gallery documents a kind of their own.
   assert.equal(previewSaid({ documents: 17, html: 3, data: 2, folders: 4 }), "找到 12 篇 Markdown、2 个表格和 3 个网页，分在 4 个文件夹里");
   assert.equal(previewSaid({ documents: 5, html: 5, folders: 1 }), "找到 5 个网页，分在 1 个文件夹里");
@@ -80,6 +84,8 @@ const findingsOf = (text, dialect = {}) => {
   assert.deepEqual(names, ["文本", "待办列表", "待办项", "HTML 块", "引用", "文本", "列表", "列表项", "代码块", "编号列表", "列表项", "提示块（note）", "文本", "HTML 块（只读）", "引用", "HTML 块（只读）", "脚注区", "脚注的定义", "文本", "脚注的定义", "文本", "文本"], names.join("、"));
   names = named("> [!tip] 标题\n> 内容\n", { wikilinks: true, obsidian: true });
   assert.deepEqual(names, ["Obsidian 标注（tip）", "文本"], names.join("、"));
+  names = named("> [!info]- 标题\n> 内容\n\n- 项\n\n  > [!注意]\n  > 字\n");
+  assert.deepEqual(names, ["提示块（info）", "文本", "列表", "列表项", "提示块（注意）", "文本"], `in a folder that is no vault: ${names.join("、")}`);
 
   // ** beside Chinese punctuation: bold by the CJK-friendly reading but not on GitHub, a note (md-syntax, 2026-12-13); a run that
   // makes no format even so, a pair said once (fix), a lone one a note; a bold that is one by CommonMark too, or escaped stars, nothing.

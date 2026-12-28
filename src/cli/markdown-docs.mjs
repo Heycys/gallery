@@ -297,8 +297,9 @@ export async function folderDocument(id, root, relative, { docs = null } = {}) {
 }
 
 // What a command says of a file of bytes (an Excel workbook, by its path or its folder's address) that is none of those it takes (fileNamed):
-// Gallery shows it read only, keeps no versions of it, has no 批注, no export; read, check, open and status take it (X5: ./sheet-docs.mjs).
-const BYTES_SAID = (file) => `${file} 是 Excel 工作簿：Gallery 只读显示它，不支持这条命令（没有历史版本、批注、导出，也不能改它）；认它的命令只有 read、check、open（--cell 表名!B12）和 status，要改它用 Excel、WPS 或你自己的工具。`;
+// Its cells are changed on the page and by gallery cells; no versions are kept of it, it has no 批注, no export; read, check, open and
+// status take it too (X5: ./sheet-docs.mjs).
+const BYTES_SAID = (file) => `${file} 是 Excel 工作簿：不支持这条命令（没有历史版本、批注、导出）。认它的命令是 read、check、open（--cell 表名!B12）、status 和改格子的 cells。`;
 /**
  * What `name` (a word of a command line) names of the local folders' Markdown: null when it names none of them (no .md,
  * no address of a folder's: the command reads it as it reads a document of its workspace); { refused } (what to say,
@@ -319,8 +320,8 @@ export async function markdownNamed(name, { cwd = process.cwd(), loose = false }
  * command that names a file there takes a text file's path too (MF-16c; MF-16a gave read, check and history it): open shows it,
  * set gives it an icon, and the others say what such a file has none of (批注, a review, an export). An Excel workbook (.xlsx, .xlsm:
  * bytes, never text) is a file word too: a command that takes none says so (fileNamed). `creating`: gallery new's
- * first word, a file to be: never a text file's (MF-1's second review: gallery new x.json must never go the way of a Gallery
- * document; Gallery makes only a Gallery document and a .md).
+ * first word, a file to be: never a text file's nor a workbook's here (MF-1's second review: gallery new x.json must never go the way of a
+ * Gallery document; ./new.mjs asks isTextName and isBytesName for those).
  */
 export const namesFile = (word, { creating = false } = {}) => {
   if (typeof word !== "string" || /^--?/.test(word)) return false;
@@ -329,7 +330,7 @@ export const namesFile = (word, { creating = false } = {}) => {
   return htmlWord(word, creating);
 };
 // A file of bytes' name (an Excel workbook's: a row of `binary`), a quote after it or not.
-const isBytesName = (word) => formatOf(word.trim().replace(/^["']|["']$/g, ""))?.binary === true;
+export const isBytesName = (word) => formatOf(word.trim().replace(/^["']|["']$/g, ""))?.binary === true;
 // A table's or records' name: an extension of a row of planner "data" (.csv, .tsv, .jsonl, .ndjson), a quote after it or not.
 const DATA_NAME = new RegExp(`(?:${extensionsOf(FORMATS.filter((row) => row.planner === "data")).map((extension) => extension.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})["']?$`, "i");
 // An .html's word: any but a page's whole address (http://…, an old workspace's /generated/<slug>.html) and an old document's
@@ -564,11 +565,16 @@ export const passedSaid = (why) => ({
   workspace: "它在一个 Gallery 工作区里（那个工作区自己的栏列出它的文档）",
 })[why] ?? why;
 
-/** The line that says where a document is: its local folder, or none (a .md Gallery does not show). */
+/**
+ * The line that says where a document is: its local folder, or none (a .md Gallery does not show). Of a file the sidebar does not list (in
+ * none of its folders, or left out of one) and nothing opened, no command that only reads it keeps a version (./markdown-edits.mjs
+ * keepFile: it has no file id): said, with what does, for an Agent that reads it before it changes it (a workbook has no versions anyway).
+ */
 export function folderLine(doc) {
   if (doc.scope === "loose") return `不在已添加的本地文件夹里：Gallery 单独打开了这一个文件（侧栏的「临时文件」；要整个文件夹：gallery folder add ${path.dirname(doc.file)}）。`;
-  if (!doc.root) return "不在已添加的本地文件夹里：Gallery 里看不到它（gallery folder add <文件夹> 添加，用户要时才添加）。";
-  return `本地文件夹：${doc.root}（${doc.id}）${doc.passed ? `；侧栏不列出这篇：${passedSaid(doc.passed)}` : ""}`;
+  const unkept = doc.docId || doc.format === "xlsx" ? "" : `没有存它的版本：改了以后要能退回去，就在改之前运行 gallery open ${fileArgument(doc)} --no-browser`;
+  if (!doc.root) return `不在已添加的本地文件夹里：Gallery 里看不到它（gallery folder add <文件夹> 添加，用户要时才添加）。${unkept ? `也${unkept}。` : ""}`;
+  return `本地文件夹：${doc.root}（${doc.id}）${doc.passed ? `；侧栏不列出这篇：${passedSaid(doc.passed)}${unkept ? `。也${unkept}` : ""}` : ""}`;
 }
 
 /** The status entry's document (~fp-<folder id>/<file id>) as folderDocument has it, or null (no such folder or document). */

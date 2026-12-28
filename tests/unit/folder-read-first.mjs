@@ -234,6 +234,23 @@ try {
     assert.deepEqual([done.body.renamed, done.body.updated, "partial" in done.body], [true, 2, false], JSON.stringify(done.body));
     assert.equal(await folder.text("远/四.md"), "[里](../项目二/深/更深/里.md)\n", "every link to it written");
     await folder.close();
+    // gallery move's `wait`: the read cut short is waited for some seconds more, so that every link is written; the sidebar's is not kept.
+    for (const wait of [false, true]) {
+      const slow = holder();
+      const waiting = await runtimeOf(root, { gate: slow.gate, holds: (dir) => dir.startsWith("远") });
+      await until(async () => (await waiting.get("level", { dir: "" })).body?.rows?.length);
+      setTimeout(slow.release, wait ? 700 : 3000);
+      const name = wait ? "项目四" : "项目三";
+      const answer = (await waiting.post("move", { dir: wait ? "项目三" : "项目二", to: "", name, make: true, links: "update", ...(wait ? { wait: true } : {}) })).body;
+      assert.deepEqual([answer.renamed, Boolean(answer.partial), Boolean(answer.reading)], [true, !wait, !wait], JSON.stringify(answer));
+      slow.release();
+      await until(() => waiting.runtime.side().unread() === null);
+      if (!wait) await fs.writeFile(path.join(root, "远", "四.md"), `[里](../${name}/深/更深/里.md)\n`);
+      else assert.equal(await waiting.text("远/四.md"), "[里](../项目四/深/更深/里.md)\n", "the one read meanwhile too");
+      await waiting.close();
+    }
+    await fs.rename(path.join(root, "项目四"), path.join(root, "项目二"));
+    await put(root, { "外.md": "[里](项目二/深/更深/里.md)\n", "远/四.md": "[里](../项目二/深/更深/里.md)\n" });
     // Asked past the route, which waits for the read by itself (the runtime's answer): it waits too, the server's turns going on (it
     // went round without one while levels were held and nothing took them in: a frozen server).
     const held = holder();

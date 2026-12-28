@@ -27,7 +27,7 @@ import { sqlite } from "./sqlite.mjs";
 // The database is a cache of the folder's (<data>/cache/mentions/<folder id>.db), opened to be read or written and closed after it, each row with a sum
 // over all of it: a row that is not whole is none, a database that is broken is made again.
 
-const VERSION = 1;
+const VERSION = 2; // (2: a Markdown file's marks hold its pieces of HTML as they are read, mentions.mjs readingsOf)
 const READ_AT_ONCE = 8;
 const PREPARE_AT_ONCE = 2;
 const PREPARE_SLICE = 200; // documents, before a question that came is looked for
@@ -216,7 +216,7 @@ function plainWays(root) {
 }
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 /**
- * The document at `relative`, whose stat was `stat` just now, read: { text (null: no text, which names nothing), row (what may be kept of it: null, nothing) },
+ * The document at `relative`, whose stat was `stat` just now, read: { text (null: no UTF-8, its marks none at all), row (what may be kept of it: null, nothing) },
  * or null for one that is not to be read here (the server says what it is).
  */
 async function read(root, volume, relative, kind, stat) {
@@ -230,7 +230,7 @@ async function read(root, volume, relative, kind, stat) {
   let text = null;
   try {
     text = decoder.decode(bytes);
-  } catch {} // (another encoding: the server reads no text of it either)
+  } catch {} // (another encoding: the server's to look at, which names it to who moves something: document-lifecycle.mjs relinkPlan)
   // Kept only where the stamp will tell the next change: a disk that has a time of the last change of any kind, and it is some seconds old.
   const latest = Number((stat.ctimeNs > stat.mtimeNs ? stat.ctimeNs : stat.mtimeNs) / 1_000_000n);
   const settled = stat.ctimeNs > 0n && stat.dev === volume && latest < began - SETTLED;
@@ -266,7 +266,7 @@ async function answer({ n, file, root, names, paths, kinds }) {
     const kept = known.get(relative);
     const stat = lookAt(`${root}/${relative}`);
     const same = Boolean(kept && stat && kept.html === Number(kinds[at] > 0) && kept.stamp === stampOf(stat));
-    if (!same || marksMay(kept.marks)) toRead.push({ at, relative, stat, same });
+    if (!same || !kept.marks.length || marksMay(kept.marks)) toRead.push({ at, relative, stat, same });
   }
   let rows = [];
   let held = 0; // bytes of marks not written yet
@@ -279,7 +279,7 @@ async function answer({ n, file, root, names, paths, kinds }) {
       return;
     }
     reads++;
-    if (got.text !== null && mentions(got.text, { html })) wanted[at] = 1;
+    if (got.text === null || mentions(got.text, { html })) wanted[at] = 1;
     if (!got.row || same) return;
     rows.push(got.row);
     held += got.row.marks.length;

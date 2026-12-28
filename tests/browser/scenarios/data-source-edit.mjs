@@ -9,8 +9,8 @@ import { pressIn } from "./folder-data.mjs";
 //     name: the file holds them, its mark and CRLF as they were; the table shows the new rows (none of the old) and the column renamed
 //     keeps the kind chosen for it;
 //   - an Agent's write while words wait to be sent: the 原文 view's conflict card, the Agent's bytes in the file, nothing written over;
-//   - a JSONL's line made one that does not read: written as typed; the table's line 原文第 3 行解析失败, its 在原文里看 the 原文 view
-//     at that line;
+//   - a JSONL's line made one that does not read: written as typed; the top bar's mark 1 处没读懂, its card's line the 原文 view at
+//     that line;
 //   - a CSV past 2 MB: its 原文 reads only, a key typed writes nothing;
 //   - the server away as the reader goes back to the table: the table held read only (?hold=raw, its line saying why, a key typed
 //     there writes nothing), its 回到原文视图写进去 the 原文 view, which writes the words; then the table edits.
@@ -142,12 +142,15 @@ export async function dataSourceEdit(t, { openHome, waitFor, workbenchPost }) {
   t.check(await toggle(t, "raw", true), "the records again");
   const records = await shownFrame(t, waitFor, log);
   if (!records) return void t.check(false, "the records");
-  const badSaid = () => records.evaluate(() => document.querySelector(".dv-line-bad")?.textContent ?? null).catch(() => null);
-  t.check(await waitFor(t, async () => /原文第 3 行解析失败/.test((await badSaid()) ?? ""), 8000), "its line: 原文第 3 行解析失败", String(await badSaid()));
+  const badSaid = () => t.page.evaluate(() => document.querySelector(".topbar .tb-mark-label")?.textContent ?? null);
+  t.check(await waitFor(t, async () => (await badSaid()) === "1 处没读懂", 8000), "its mark: 1 处没读懂", String(await badSaid()));
+  await t.page.click(".topbar .tb-mark");
+  await t.page.waitForSelector("body > .bar-mark-card .menu-item", { timeout: 3000 });
   await shots(t, "jsonl-bad-line", records);
-  await records.evaluate(() => document.querySelector(".dv-line-bad .dv-line-act")?.click());
+  const badRow = await t.page.evaluate(() => { const row = document.querySelector("body > .bar-mark-card .menu-item"); const words = row.textContent; row.click(); return words; });
+  t.check(/原文第 3 行/.test(badRow), "its card's line: 原文第 3 行", badRow);
   raw = await shownFrame(t, waitFor, log, "raw");
-  t.check(Boolean(raw), "在原文里看: the 原文 view");
+  t.check(Boolean(raw), "pressed: the 原文 view");
   if (raw) {
     let at = null;
     await waitFor(t, async () => (at = await selectionIn(raw))?.words?.length > 0, 8000);

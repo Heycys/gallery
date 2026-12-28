@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { BUTTONS, TOKENS } from "../editor/page/look.mjs";
-import { DELIMITERS, ENCODINGS, QUOTES, bomOf, cellText, cellsOf, detectDialect, detectEncoding, dialectOf, eolOf, lineEnding, numeric } from "../formats/csv/index.mjs";
+import { DELIMITERS, ENCODINGS, QUOTES, SAMPLE, bomOf, cellText, cellsOf, csvReading, dialectOf, eolOf, lineEnding, numeric } from "../formats/csv/index.mjs";
 import { encodeText } from "../formats/csv/encode.mjs";
 import { lineOf } from "../formats/jsonl/index.mjs";
 import { escapeAttribute, escapeText } from "../shared/escape.mjs";
@@ -64,8 +64,6 @@ export const WHOLE_BYTES = 512 * 1024;
 export const WHOLE_ROWS = 1000;
 /** Rows a window asks for at most. */
 export const WINDOW_MOST = 400;
-/** A CSV's dialect is detected from its first bytes, this many. */
-export const SAMPLE = 64 * 1024;
 /** A sort reads every row: not of a file larger than this, nor past this many rows. */
 export const SORT_BYTES = 512 * 1024 * 1024;
 export const SORT_MOST = 1_000_000;
@@ -255,11 +253,12 @@ export function sortOrder(keys, desc = false, typed = false) {
  * writes (the folder's mount's writePlan: its fence, the place and the grant checked, ./document-writes.mjs spliceFile's
  * branches): true, false (its fence did not hold), or an error with the disk's code; `receipts` ({ answered(docId, id,
  * digest), keep(docId, id, digest, answer) }: the DocumentService's, an edit sent again answered as it was; none: in memory);
+ * `reached(file)` whether that file may be read at all (the runtime's: one behind a link never is; none given: any);
  * `meta` (./folder-meta.mjs: a CSV's dialect kept as `csv`); `say(docId, line)` a line to its pages' stream ("data
  * <json>": how far its index has read); `logger`; `limits` ({ most, bytes }: the files kept open, OPEN_MOST and OPEN_BYTES unless
  * the tests' own).
  */
-export function createDataDocs({ fileOf, recordOf, meta, tables = null, write = null, receipts: given = null, say = () => {}, logger = console, platform = process.platform, limits = {} }) {
+export function createDataDocs({ fileOf, recordOf, reached = null, meta, tables = null, write = null, receipts: given = null, say = () => {}, logger = console, platform = process.platform, limits = {} }) {
   const { most: openMost = OPEN_MOST, bytes: openBytes = OPEN_BYTES, rewrite: rewriteMost = REWRITE_MOST } = limits; // the tests' (smaller) own
   const open = new Map(); // doc id -> entry (the one used last at the end)
   // What an entry put out of those kept open (above) leaves for the next one of its file: each generation's reading (an
@@ -403,17 +402,15 @@ export function createDataDocs({ fileOf, recordOf, meta, tables = null, write = 
       // (the dialect, its rule, its BOM and line ending as they were)
     } else if (entry.format === "csv") {
       const stored = (await meta.read([entry.docId]).catch(() => ({})))[entry.docId]?.csv ?? null;
-      const encoding = detectEncoding(sample, { cut: stat.size > SAMPLE });
-      const text = new TextDecoder(encoding).decode(sample.subarray(bomOf(sample, encoding)));
-      const found = { ...detectDialect(text, { name: entry.name, cut: stat.size > SAMPLE }), encoding, detected: true };
+      const reading = csvReading(sample, { size: stat.size, name: entry.name, held: stored?.detected === false ? stored : null });
+      const { detected: found, sample: decoded } = reading;
       entry.detected = found;
-      entry.dialect = stored?.detected === false ? dialectOf(stored) : found;
+      entry.dialect = reading.dialect;
       if (entry.dialect.detected && (!stored || JSON.stringify(dialectOf(stored)) !== JSON.stringify(found))) {
         await meta.change(entry.docId, { csv: found }).catch((error) => logger.warn?.(`[gallery] meta.json not written: ${error.message}`));
       }
       const { encoding: chosen, quote } = entry.dialect;
-      const decoded = chosen === encoding ? text : new TextDecoder(chosen).decode(sample.subarray(bomOf(sample, chosen)));
-      entry.bom = bomOf(sample, chosen);
+      entry.bom = reading.bom;
       entry.decoder = new TextDecoder(chosen, { ignoreBOM: true });
       entry.cut = rule({ unit: chosen.startsWith("utf-16") ? 2 : 1, big: chosen === "utf-16be", quote: quote ? QUOTE_CODES[quote] : null, eol: eolOf(decoded, quote) === "\r" ? 13 : 10 });
       entry.eol = encodeText(lineEndingOf(decoded, quote), chosen) ?? Buffer.from("\n");
@@ -608,6 +605,10 @@ export function createDataDocs({ fileOf, recordOf, meta, tables = null, write = 
   }
 
   async function entryOf(docId) {
+    // Reached through a link now (a folder on its way swapped for a junction to one outside, before the watcher's batch): none, one open
+    // before too, as a text there is none (the runtime's textOf).
+    const way = reached ? fileOf(docId) : null;
+    if (way && !(await reached(way))) return null;
     if (open.has(docId)) {
       const entry = open.get(docId);
       open.delete(docId);
@@ -933,7 +934,7 @@ export function createDataDocs({ fileOf, recordOf, meta, tables = null, write = 
   }
   async function noticedNow(entry) {
     const { docId } = entry;
-    const stat = await fs.stat(entry.file).catch(() => null);
+    const stat = !reached || (await reached(entry.file)) ? await fs.stat(entry.file).catch(() => null) : null; // (behind a link now: gone)
     if (!stat?.isFile()) {
       entry.index?.stop();
       open.delete(docId);

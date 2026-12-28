@@ -260,7 +260,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   assert.deepEqual([longestLine("ab\r\ncde\rf"), longestLine("一二\n😀a"), longestLine("é".repeat(10))], [3, 6, 20], "in UTF-8 bytes");
   assert.deepEqual(changeBetween("abc", "abc"), null);
   assert.deepEqual(changeBetween("a😀c", "a😁c"), { from: 1, to: 3, insert: "😁" }, "never half a pair");
-  assert.deepEqual(Object.keys(TEXT_PLUGINS), ["text", "json", "yaml", "latex", "code"], "a LaTeX source and a code file are text files of the surface (their language by their name: tests/unit/format-describe.mjs)");
+  assert.deepEqual(Object.keys(TEXT_PLUGINS), ["json", "yaml", "text", "latex", "code"], "a LaTeX source and a code file are text files of the surface (their language by their name: tests/unit/format-describe.mjs)");
   assert.deepEqual([TEXT_PLUGINS.text.edit, TEXT_PLUGINS.json.edit, TEXT_PLUGINS.yaml.edit], [true, true, true], "MF-7: a JSON edits; MF-8: a YAML edits");
   assert.deepEqual([TEXT_PLUGINS.text.tree, TEXT_PLUGINS.json.tree, TEXT_PLUGINS.yaml.tree], [undefined, true, undefined], "a .json's tree (MF-7)");
   assert.equal(SURFACE_ENTRY, "surface/surface.js");

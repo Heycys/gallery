@@ -3,7 +3,7 @@ import { KEYS, OLD_KEYS } from '../../../shared/renamed-storage.mjs';
 import { kindOf } from '../../../shared/import-types.mjs';
 import { namesIn, pictureName } from '../../../shared/dropped-files.mjs';
 import { pageStem } from '../../../shared/subpages.mjs';
-import { askText, choose } from '../components/Dialog';
+import { askChecks, askText, choose } from '../components/Dialog';
 import { createStore } from '../lib/store';
 import { hideToast, toast } from '../components/Toast';
 import { leaveReport, saveReport, savedIn } from '../session/guard';
@@ -11,6 +11,7 @@ import { can, sessionStore } from '../session/sessionStore';
 import { currentDocument, currentEntry, currentPage, goneQuietly, leaveForTrash, moveAddress, navStore, openCustomPage, openReport, revealShown } from '../state/navigation';
 import { bindFocused, focusedPane, type PaneId } from '../session/panes';
 import { bindPane, paneShowing, panesShown, paneState, waitForPane } from '../session/panes';
+import { paneFrame } from '../session/frames';
 import { leaveBeside, paneBeside } from '../state/splitNav';
 import { openSection, setExpandedKey, treeStore } from '../state/tree';
 import * as api from './api';
@@ -25,6 +26,7 @@ import type { Column, DocLook } from './types';
 import { lookOf } from '../../../shared/document-look.mjs';
 import { externalOf, formatById, formatOf } from '../../../shared/format-rows.mjs';
 import { renamePlan } from '../../../shared/conversions.mjs';
+import { SHEET_EDITS_KEPT } from '../../../shared/save-receipt.mjs';
 import { t, told } from '../../../shared/i18n/index.mjs';
 import { fileOfEntry, isPreviewGrantId } from '../../../shared/project-id.mjs';
 
@@ -43,8 +45,8 @@ export const placeFavorite = (slug: string, ref: string | null, pos: 'before' | 
   return updateMeta(m => M.placeFavorite(m, slug, ref, pos));
 };
 
-/** 「新建」能建的几种（服务器的 src/shared/new-kinds.mjs：Gallery 文档、Markdown、CSV、JSONL、文本、JSON、YAML；tests/unit/new-kinds.mjs 查两边一致） */
-export type NewFormat = 'gallery-html' | 'markdown' | 'csv' | 'jsonl' | 'text' | 'json' | 'yaml' | 'latex';
+/** 「新建」能建的几种（服务器的 src/shared/new-kinds.mjs：Gallery 文档、Markdown、CSV、JSONL、Excel 工作簿、文本、JSON、YAML、LaTeX；tests/unit/new-kinds.mjs 查两边一致） */
+export type NewFormat = 'gallery-html' | 'markdown' | 'csv' | 'jsonl' | 'xlsx' | 'text' | 'json' | 'yaml' | 'latex';
 
 /**
  * 本地文件夹的 ＋ 和「新建」菜单里选了一种以后（栏标题上的建在根目录，文件夹那一行上的建在那个文件夹里；docs/folders.md「New documents」）：
@@ -87,6 +89,12 @@ export async function createFolderDoc(id: string, dir: string, format: NewFormat
     await waitForPane(focusedPane(), s => s.slug === entry && s.connected, 8000); // 打开它的那一栏（等的时候焦点换走了也是它）
     return entry;
   } catch (error) { fail(error); return null; }
+}
+
+/** 键盘给显示着 entry 的那一页（没有显示着它的就不动）：工作簿的页面接过来放在选中的格子上（src/editor/page/sheet-view/index.mjs） */
+export function keysToPage(entry: string) {
+  const pane = paneShowing(entry);
+  if (pane) paneFrame(pane)?.focus({ preventScroll: true });
 }
 
 /**
@@ -566,6 +574,14 @@ export function copyPageContent(slug: string, sheet?: PaneId) {
   );
 }
 
+/** 另存一份改之前的…（Excel 工作簿的「更多」）：那一栏的页面请服务把留着的那一份放在工作簿旁边，放好了、没放成都由它说 */
+export function keepWorkbookOriginal(slug: string, sheet: PaneId) {
+  const page = bindPane(sheet);
+  const gone = () => toast(t('页面没有回应，再试一次'), { tone: 'error', pane: sheet });
+  if (page.slug !== slug || !page.alive()) return gone();
+  page.command('data-tool', { tool: 'original' }).then(reply => { if (reply.reason === 'timeout' || reply.reason === 'gone') gone(); }, gone);
+}
+
 /**
  * 复制为富文本（Gallery 文档、Markdown 的「更多」，docs/workbench.md「Import and export」）：整页转成别的程序能粘贴的 HTML 和文字，放进剪贴板
  * （src/transfer/rich/：标题、列表、表格、链接、代码照原样，图片和图表的图嵌在里面，公式有图就是图；粘贴到飞书、微信、Word、邮件）。
@@ -705,8 +721,8 @@ function copyText(text: string, done: string) {
   navigator.clipboard.writeText(text).then(() => toast(done), (error: Error) => toast(t('没有复制：{0}', error.message), { tone: 'error', duration: 5000 }));
 }
 
-/** 在文件夹中显示：一个自定义页的（page，pages/<slug>/）、写作偏好的（preference）或文件夹里的一处（folder，path），用系统的文件管理器打开 */
-export async function revealFolder(target: { page?: string; preference?: string; folder?: string; path?: string }) {
+/** 在文件夹中显示：一个自定义页的（page，pages/<slug>/）、写作偏好的（preference）、文件夹里的一处（folder，path）或预览说读不了的一个文件夹（preview，path），用系统的文件管理器打开 */
+export async function revealFolder(target: { page?: string; preference?: string; folder?: string; preview?: string; path?: string; inside?: true }) {
   try {
     const answer = await api.reveal(target);
     if (!answer.opened) toast(api.notRevealed(answer), { duration: 5000 });
@@ -715,7 +731,7 @@ export async function revealFolder(target: { page?: string; preference?: string;
 
 /**
  * 添加文件夹…（FolderForm.tsx 按了「添加」）：登记路径指的文件夹（POST folder-add：登记表和它的状态在 Gallery 的数据目录里，文件夹里什么都不放），
- * 它的栏放在 after 那一栏的下一个位置；已经添加过的只定位过去。读完列表，那一栏打开、滚到看得见。服务器拒绝的返回它的话和原因（卡片里说），成功返回 null。
+ * 它的栏放在 after 那一栏的下一个位置（撤销移除时；没有就排在最后）；已经添加过的只定位过去。读完列表，那一栏打开、滚到看得见。服务器拒绝的返回它的话和原因（卡片里说），成功返回 null。
  * added：登记好了、重新读列表之前（addLooseFolder 在这时把地址换过去）
  */
 export async function addLocalFolder(path: string, after: string | null, added?: (made: { id: string }) => void): Promise<{ message: string; reason?: string } | null> {
@@ -824,7 +840,10 @@ export function folderPathOf(id: string, relative: string) {
   // 单独查看的一个文件（预览授权，媒体查看 P7）：只有它自己的路径
   if (isPreviewGrantId(id)) return workspaceStore.get().previews?.find(grant => grant.id === id)?.file ?? null;
   const root = workspaceStore.get().folders[id]?.root;
-  if (!root) return null;
+  return root ? pathUnder(root, relative) : null;
+}
+/** 文件夹 root（完整路径）里的一个相对路径的完整路径 */
+export function pathUnder(root: string, relative: string) {
   const sep = root.includes('\\') ? '\\' : '/';
   return relative ? [root.replace(/[\\/]+$/, ''), ...relative.split('/')].join(sep) : root;
 }
@@ -919,7 +938,10 @@ export async function setTempFiles(change: { limit?: number; hidden?: boolean })
   if (change.hidden === true) toast(t('已隐藏临时文件：在侧栏空白处右键，选「显示临时文件」就能再显示'), { routine: true });
 }
 
-/** 在文件夹中显示（本地文件夹的一行或一栏）：系统的文件管理器打开它所在的文件夹并选中它 */
+/** 打开本地文件夹（一栏，或侧栏里文件夹那一行）：系统的文件管理器打开到这个文件夹里面，里面的东西直接看得到 */
+export const openFolderPath = (id: string, relative: string) => revealFolder({ folder: id, path: relative, inside: true });
+
+/** 在文件夹中显示（本地文件夹里的一个文件）：系统的文件管理器打开它所在的文件夹并选中它 */
 export const revealFolderPath = (id: string, relative: string) => (isPreviewGrantId(id) ? revealGrant(id) : revealFolder({ folder: id, path: relative }));
 
 /* ---------------- 单独查看的文件（预览授权，媒体查看 P7，docs/folders.md「A file looked at by itself」） ---------------- */
@@ -1133,7 +1155,8 @@ export async function moveFolderEntry(id: string, target: { doc?: string; dir?: 
   const said = page !== null
     ? (missed ? t('已成为「{0}」的子页面；{1} 篇文档里的链接没能更新', page, missed) : t('已成为「{0}」的子页面', page))
     : missed ? t('已移至 {0}；{1} 篇文档里的链接没能更新', folderWord(id, to), missed) : t('已移至 {0}', folderWord(id, to));
-  const props = [propsLeftSaid(answer.propsLeft), linksUnseenSaid(answer)].filter(Boolean).join(t('；')); // 属性里的链接留着没改的（ob-relink），文件夹还在读
+  // 没能更新的是哪几篇（改名的提示里也点名）；属性里的链接留着没改的（ob-relink），文件夹还在读
+  const props = [missed ? answer.missed!.join(t('、')) : '', propsLeftSaid(answer.propsLeft), linksUnseenSaid(answer)].filter(Boolean).join(t('；'));
   toast(said, { action: t('撤销'), duration: props ? 9000 : 5000, ...(props ? { detail: props } : {}), onAction: () => void undoFolderMove(id, undo, target) });
 }
 
@@ -1382,8 +1405,8 @@ async function unrecycleFolderEntry(id: string, undo: string, name: string) {
 
 /* ---------------- 转换为 ›（MF-18a，docs/folders.md「Converting」） ---------------- */
 
-/** 「转换为 ›」能转成的几种（服务器的 src/shared/conversions.mjs：文档三种、CSV 和 JSONL、JSON 和 YAML，MF-18b） */
-export type ConvertFormat = 'gallery-html' | 'markdown' | 'text' | 'csv' | 'jsonl' | 'json' | 'yaml';
+/** 「转换为 ›」能转成的几种（服务器的 src/shared/conversions.mjs：文档三种、CSV 和 Excel 工作簿、CSV 和 JSONL、JSON 和 YAML，MF-18b） */
+export type ConvertFormat = 'gallery-html' | 'markdown' | 'text' | 'csv' | 'xlsx' | 'jsonl' | 'json' | 'yaml';
 /**
  * 显示着文档 entry 的页面先把还在等的修改存进文件（转换为 › 和它的撤销）：焦点栏打开着它的，分屏的另一栏显示着它的（paneBeside）也是，
  * 每一栏的都等它存完（session/guard.ts savedIn：那一栏的页面还没连上时等它一会儿，一直没连上的页面里没有读者打的字）；
@@ -1396,12 +1419,17 @@ export async function savedFirst(entry: string): Promise<boolean> {
   for (const pane of panes) if (!(await savedIn(pane, entry))) return false;
   return true;
 }
+/** 工作簿 doc 有改动只留在这个浏览器里、还没写进文件：Excel 开着它、没连上服务时关掉了它的页面，下次打开由那一页写进去（editor/page/sheet-view/kept.mjs） */
+function wordsKept(doc: string): boolean {
+  try { return Object.keys(localStorage).some(key => key.startsWith(`${SHEET_EDITS_KEPT}${doc}:`)); } catch { return false; }
+}
 /** 转好以后提示条上的那一句 */
 const CONVERTED: Record<ConvertFormat, () => string> = {
   'gallery-html': () => t('已转换为 Gallery 文档'),
   markdown: () => t('已转换为 Markdown'),
   text: () => t('已转换为文本（TXT）'),
   csv: () => t('已转换为表格（CSV）'),
+  xlsx: () => t('已转换为 Excel 工作簿'),
   jsonl: () => t('已转换为 JSONL'),
   json: () => t('已转换为 JSON'),
   yaml: () => t('已转换为 YAML'),
@@ -1412,6 +1440,7 @@ const LOSSY: Record<ConvertFormat, () => string> = {
   markdown: () => t('转换为 Markdown 会丢掉一些内容'),
   text: () => t('转换为文本（TXT）会丢掉一些内容'),
   csv: () => t('转换为表格（CSV）会丢掉一些内容'),
+  xlsx: () => t('转换为 Excel 工作簿会丢掉一些内容'),
   jsonl: () => t('转换为 JSONL 会丢掉一些内容'),
   json: () => t('转换为 JSON 会丢掉一些内容'),
   yaml: () => t('转换为 YAML 会丢掉一些内容'),
@@ -1423,30 +1452,38 @@ const LOSSY: Record<ConvertFormat, () => string> = {
  * 这期间文件又变了就再问一次）。转好了：打开着的换成新文件（侧栏选中跟着走），收藏跟着换，提示「已转换为 …」带「撤销」。
  * as：改名时一起转换（renameFolderEntry），转换出的文件的整个名字（打的新名字；被占了服务器答 409，什么都不做）；不给就是原来的名字换上新格式的扩展名。
  * 改名转换时别的文档有链接指向它：先问和改名同一句「有 N 篇文档引用了它，要一并更新链接吗？」（askLinks；Esc、取消什么都不做），再问会丢的东西；
- * 对话框里说「原名」→「新名」；转好的提示下面一行说链接更新了几篇（或哪些没更新成），原文件有历史版本时说它们留在原文件上、撤销能拿回来
+ * 对话框里说「原名」→「新名」；转好的提示下面一行说链接更新了几篇（或哪些没更新成），原文件有历史版本时说它们留在原文件上、撤销能拿回来。
+ * Excel 工作簿转成 CSV：工作簿留在原处（bookConverted），有几个工作表时先问转哪几个（askSheets）
  */
 export async function convertFolderDoc(id: string, doc: string, to: ConvertFormat, name: string, { as }: { as?: string } = {}) {
   const entry = `~${id}/${doc}`;
   const open = currentEntry() === entry;
   if (!(await savedFirst(entry))) return;
+  // 工作簿没显示着、却有改动留在浏览器里：转出来的 CSV 会缺这几处，请读者先打开它
+  if (!open && !paneBeside(shown => shown.kind === 'document' && shown.slug === entry) && wordsKept(doc)) {
+    toast(t('「{0}」里有改动还没存进文件。先打开它，等存好以后再转换', name), { duration: 9000, action: t('打开'), onAction: () => void openReport(entry) });
+    return;
+  }
   let answer: api.FolderConverted;
   let links: 'update' | 'keep' | undefined;
   let pages = 0; // 问的时候说过的网页（askLinks.ts）
   let folder: 'with' | 'without' | undefined; // 改名带着子页面的文件夹、里面混着别的文件时读者的回答（askMixed）
+  // 大的要几秒（20 MB 的 CSV 转成工作簿约 6 秒）：过了 0.8 秒还没答，左下角说一句
+  const convert = (...asked: Parameters<typeof api.folderConvert>) => whileReading(api.folderConvert(...asked), t('正在转换…'));
   try {
-    answer = await api.folderConvert(id, doc, to, undefined, as);
+    answer = await convert(id, doc, to, undefined, as);
     if (answer.ask === 'mixed') {
       const chosen = await askMixed(answer);
       if (!chosen) return;
       folder = chosen;
-      answer = await api.folderConvert(id, doc, to, undefined, as, undefined, folder);
+      answer = await convert(id, doc, to, undefined, as, undefined, folder);
     }
     if (answer.ask === true) {
       const choice = await askLinks(answer, 'rename');
       if (!choice) return;
       links = choice;
       pages = choice === 'update' ? answer.pages ?? 0 : 0;
-      answer = await api.folderConvert(id, doc, to, undefined, as, links, folder);
+      answer = await convert(id, doc, to, undefined, as, links, folder);
     }
     for (let asked = 0; answer.ask === 'lossy' && asked < 3; asked++) {
       const choice = await choose({
@@ -1457,10 +1494,16 @@ export async function convertFolderDoc(id: string, doc: string, to: ConvertForma
         cancelId: 'cancel',
       });
       if (choice !== 'convert') return;
-      answer = await api.folderConvert(id, doc, to, answer.version, as, links, folder);
+      answer = await convert(id, doc, to, answer.version, as, links, folder);
+    }
+    if (answer.ask === 'sheets') {
+      const sheets = await askSheets(answer.sheets, open ? sessionStore.get().bar?.sheet : undefined);
+      if (!sheets) return;
+      answer = await convert(id, doc, to, undefined, as, undefined, undefined, sheets);
     }
   } catch (error) { fail(error); reloadLevels(id); return; }
   if (answer.ask) return;
+  if (answer.kept) return bookConverted(id, doc, answer, open);
   const made = answer.doc;
   // 改名转换带着子页面的文件夹改了名：展开着的那个文件夹跟着换键
   if (answer.folder) followFolderRename(id, answer.folder.from, answer.folder.to);
@@ -1483,10 +1526,37 @@ export async function convertFolderDoc(id: string, doc: string, to: ConvertForma
   toast(CONVERTED[to](), { detail: detail ?? (renamed || undefined), duration: detail ? 9000 : renamed ? 9000 : 7000, ...(detail ? { tone: 'error' as const } : {}), ...(undo ? { action: t('撤销'), onAction: () => void unconvertFolderDoc(id, undo, doc, made.id) } : {}) });
 }
 
+/** 工作簿的哪几个工作表转成 CSV：一张勾选的卡片，先勾着正看着的那个（shown；没打开着的是第一个），隐藏的写着「隐藏」。答它们的次序号，取消是 null */
+async function askSheets(sheets: api.BookSheet[], shown?: string): Promise<number[] | null> {
+  const first = sheets.find(sheet => sheet.name === shown) ?? sheets.find(sheet => !sheet.hidden) ?? sheets[0];
+  const { id, checked } = await askChecks({
+    title: t('把哪些工作表转换为 CSV？'),
+    message: t('每个工作表一个 CSV 文件，工作簿留在原处。'),
+    checks: { all: t('全部工作表'), rows: sheets.map(sheet => ({ id: String(sheet.index), label: sheet.name, ...(sheet.hidden ? { note: t('隐藏@sheet') } : {}), on: sheet === first })) },
+    actions: [{ id: 'convert', label: t('转换'), primary: true }], focus: 'dialog', // 和会丢东西时的那一个一样
+    cancelId: 'cancel',
+  });
+  return id === 'convert' ? checked.map(Number) : null;
+}
+/** 工作簿转成了 CSV，自己留在原处：侧栏列出来；打开着的是这个工作簿、只转出一个 CSV 时打开它（后退就回到工作簿），转出几个就留在工作簿上 */
+async function bookConverted(id: string, doc: string, answer: Extract<api.FolderConverted, { kept: true }>, open: boolean) {
+  const { docs, undo, uncalculated } = answer;
+  learnFolderDocs(id, null, docs);
+  if (open && docs.length === 1) await openReport(`~${id}/${docs[0].id}`, { skipGuard: true });
+  reloadLevels(id);
+  void refreshWorkspace();
+  toast(docs.length === 1 ? CONVERTED.csv() : t('已转换为 {0} 个 CSV 文件', docs.length), {
+    // （和工作簿页底下说的是同一个数：没有结果的公式；转出几个工作表时是它们一共的，那里说的是正看着的那一个）
+    detail: !uncalculated ? t('工作簿还在原处') : docs.length === 1 ? t('工作簿还在原处；有 {0} 个公式没有算好的结果，它们的格子在 CSV 里空着', uncalculated) : t('工作簿还在原处；这 {1} 个工作表一共有 {0} 个公式没有算好的结果，它们的格子在 CSV 里空着', uncalculated, docs.length),
+    duration: uncalculated ? 9000 : 7000, action: t('撤销'), onAction: () => void unconvertFolderDoc(id, undo, doc, docs[0].id),
+  });
+}
+
 /**
  * 撤销一次转换（提示条上的撤销；场景也直接调它）：原文件从系统回收站放回原处，转换出的文件删掉，收藏换回去，打开着的换回原文件。转换出的文件打开着
  * （焦点栏，或分屏的另一栏显示着它）：先存下页面上的修改（savedFirst；存下了就是改过了，服务器不撤销、说原因；存不进就不撤）；转换出的文件之后改过、或不在了，照实说（原文件可以在系统回收站里自己还原）。
- * 改名转换带着子页面的文件夹的：文件夹改回原来的名字，展开着的跟着换回去（folder）；改不回去（原来的名字这期间被别的程序占了，folderLeft）照实说它在哪，不当成日常的提示
+ * 改名转换带着子页面的文件夹的：文件夹改回原来的名字，展开着的跟着换回去（folder）；改不回去（原来的名字这期间被别的程序占了，folderLeft）照实说它在哪，不当成日常的提示。
+ * 工作簿转出的 CSV（kept）：只删没改过的 CSV，改过的留着、说名字；打开着的那个删掉了就回到工作簿
  */
 export async function unconvertFolderDoc(id: string, undo: string, original: string, made: string) {
   const madeEntry = `~${id}/${made}`;
@@ -1495,6 +1565,17 @@ export async function unconvertFolderDoc(id: string, undo: string, original: str
   if (!(await savedFirst(madeEntry))) return; // 分屏的另一栏显示着转换出的文件也是：它的字先写进去，服务器才知道它改过、不删它
   let back: Awaited<ReturnType<typeof api.folderUnconvert>>;
   try { back = await api.folderUnconvert(id, undo); } catch (error) { toast((error as Error).message || t('操作失败'), { duration: 7000 }); return; }
+  if (back.kept) {
+    const shown = currentEntry();
+    if (shown && back.gone.some(gone => shown === `~${id}/${gone}`)) {
+      goneQuietly();
+      await openReport(originalEntry, { skipGuard: true, push: false });
+    }
+    reloadLevels(id);
+    void refreshWorkspace();
+    toast(t('已撤销转换'), { routine: !back.left.length, ...(back.left.length ? { detail: t('「{0}」转换以后改过，留着没有删', back.left.join(t('、'))), duration: 7000 } : {}) });
+    return;
+  }
   if (open) goneQuietly();
   if (back.folder) followFolderRename(id, back.folder.from, back.folder.to);
   followFavorites(new Map([[made, originalEntry], [original, originalEntry]]));

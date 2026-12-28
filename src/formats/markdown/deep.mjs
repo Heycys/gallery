@@ -37,7 +37,7 @@ const MASK = "x";
 
 // Where the front matter ends (micromark-extension-frontmatter's: the first line --- or +++ alone, spaces and tabs after it,
 // and a line of the same closing it), else 0.
-function frontMatterEnd(md) {
+export function frontMatterEnd(md) {
   const open = /^(---|\+\+\+)[ \t]*(?:\r\n|\n|\r)/.exec(md);
   if (!open) return 0;
   const close = new RegExp(`(?:\\r\\n|\\n|\\r)${open[1] === "---" ? "---" : "\\+\\+\\+"}[ \\t]*(?=\\r\\n|\\n|\\r|$)`, "g");

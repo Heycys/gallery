@@ -20,7 +20,7 @@ import { createPaste } from "./paste.mjs";
 import { createHeld } from "./held.mjs";
 import { createFollow, roleGiven } from "../split-follow.mjs";
 import { answerTable } from "./table-here.mjs";
-import { createBadLine, createRaw } from "./raw.mjs";
+import { createBadMark, createRaw } from "./raw.mjs";
 import { createScroller } from "./scroller.mjs";
 import { slot } from "./parts-slot.mjs";
 import { HEAD, LINE, ROW, STYLE } from "./style.mjs";
@@ -32,8 +32,9 @@ import { createWriter } from "./writer.mjs";
 // /~fp-<id>/generated/<doc id>.html), on the page's own background as a document's (the reader's 2026-12-06 feedback):
 //   - the table straight at the top: its tools (记录 and 表格, 搜索, 筛选, 排序, 表格设置) are handed to the workbench's top
 //     bar (the session's `bar`, pressed there as the command `data-tool`), the file's facts (its rows, size, format,
-//     encoding) said at the foot of the top bar's 更多; a sort, filters and a search shown as chips in a row of their own
-//     over the table while there are any, the rows they leave counted beside them;
+//     encoding) said at the foot of the top bar's 更多; a sort and filters shown as chips in a row of their own over the
+//     table while there are any, the rows they leave counted beside them; the search's words in a field of the top bar's
+//     own, which records do not read a small mark in it;
 //   - a CSV as a table, a JSONL as a list of records (each opened into its tree) or as a table of its keys, drawn as a
 //     database of Gallery's is: the header standing still, a window of rows drawn however many there are (scroller.mjs);
 //   - edited where it shows, as a database's cells are (docs/folders.md "Writing a data file"): a cell pressed is its
@@ -114,6 +115,8 @@ const remember = () => {
   } catch {}
 };
 if (blankJsonl) remember();
+// The search's field in the top bar, while it is open: { words, focus (when it was asked to take the focus) }, else null.
+let finding = state.spec.search.trim() ? { words: state.spec.search, focus: 0 } : null;
 const specKey = () => JSON.stringify(state.spec);
 const active = () => Boolean(state.spec.sort || state.spec.filters.length || state.spec.search.trim());
 const narrowed = () => Boolean(state.spec.filters.length || state.spec.search.trim());
@@ -150,7 +153,7 @@ style.textContent = STYLE;
 document.head.append(style);
 const root = el("div", "dv");
 root.dataset.format = format;
-// A sort's, the filters' and the search's chips, in a row over the table while there are any, and what they leave.
+// A sort's and the filters' chips, in a row over the table while there are any, and what they leave.
 const chipsRow = el("div", "dv-chips-row");
 const chips = el("div", "dv-chips");
 const count = el("span", "dv-count");
@@ -189,10 +192,10 @@ body.append(scrollClip, status);
 root.append(chipsRow, body);
 document.body.append(root);
 // B4 (held.mjs): the table held read only while words of its 原文 view wait in this browser (the address's ?hold=raw: config.held),
-// till none do; and the line saying which records do not read (raw.mjs createBadLine: made with the raw records below).
+// till none do; and the top bar's mark saying which records do not read (raw.mjs createBadMark: made with the raw records below).
 const held = config.held ? createHeld({ held: config.held, slug, place: (node) => root.insertBefore(node, chipsRow), face: () => session?.face("raw"), onRelease: heldGone }) : null;
 const heldNow = () => Boolean(held?.now());
-let badLine = null;
+let badMark = null;
 function heldGone() {
   const add = headRow?.querySelector(":scope > .dv-th-add");
   if (add) add.hidden = false; // 新建一列 again (新建一行 by layout's foot)
@@ -265,12 +268,14 @@ function barOf() {
   return {
     views: format === "jsonl" ? [{ id: "records", label: t("记录"), icon: "listRows", on: state.mode === "records" }, { id: "grid", label: t("表格"), icon: "table", on: table }] : [],
     tools: [
-      { id: "search", label: t("搜索"), icon: "search", on: Boolean(state.spec.search.trim()) },
+      { id: "search", label: t("搜索"), icon: "search", on: Boolean(finding) },
       { id: "filter", label: t("筛选"), icon: "filter", on: table && state.spec.filters.length > 0, ...tableOnly },
       { id: "sort", label: t("排序"), icon: "sort", on: table && Boolean(state.spec.sort), ...tableOnly },
       { id: "settings", label: t("表格设置"), icon: "sliders", ...tableOnly },
     ],
     facts: factsOf(),
+    ...(finding ? { find: { words: finding.words, hint: t("搜索…"), said: foundSaid(), focus: finding.focus } } : {}),
+    ...(badMark?.now() ? { mark: badMark.mark() } : {}),
     ...(heldNow() ? { readOnly: held.words() } : {}),
   };
 }
@@ -651,7 +656,7 @@ function layout() {
     renumber();
   }
   root.style.setProperty("--num", `${numWidth}px`);
-  chipsRow.hidden = !active();
+  chipsRow.hidden = !chipped();
   if (!coverHeight()) calcFoot?.remove();
   else calcFoot.draw();
   scroller.set({ foot: footHeight(), cover: coverHeight(), under: railRoom() });
@@ -1077,14 +1082,16 @@ function took(answer, page, key) {
     // with its 撤销. The server holds each step to the bytes it left, never the page's stacks.)
     if (!writer.pending && !writer.saving) writer.forget();
     if (shown.key === key) shown.pages = new Map();
-    void badLine?.check(); // (B4) which records do not read, of the file as it is now
+    void badMark?.check(); // (B4) which records do not read, of the file as it is now
   }
   learn(answer);
   state.done = state.done || answer.done; // within a generation: once read whole, appended lines are counted, never reading again
   state.progress = answer.progress;
   const sortWaits = Boolean(answer.pending && state.spec.sort);
+  let before = scroller.count;
   if (!sortWaits) {
     if (shown.key !== key) {
+      before = answer.total; // another view's rows: more of them than the one before had are no new lines of the file
       finishEditing();
       shown = { key, gen: answer.gen, total: 0, pages: new Map(), pending: false, queried: 1, refused: null, capped: null };
       opened = new Set();
@@ -1106,7 +1113,7 @@ function took(answer, page, key) {
   } else if (answer.refused) {
     shown = { key, gen: answer.gen, total: 0, pages: new Map(), pending: false, queried: 1, refused: answer.refused, capped: null };
   }
-  rowsCame(scroller.count, shown.total, wasEnd);
+  rowsCame(before, shown.total, wasEnd);
   layout();
   drawCount();
   drawStatus();
@@ -1123,13 +1130,16 @@ function took(answer, page, key) {
 }
 
 // ---------- the count and what is still being read ----------
+// How many rows the search and the filters leave: beside the filters' chips, or in the search's field where words are looked for.
+const countKnown = () => shown.key === specKey() && !(shown.pending && state.spec.sort);
+const foundSaid = () => (!state.spec.search.trim() || !countKnown() ? "" : shown.total ? t("{0} 行", countSaid(shown.total)) : shown.pending ? "" : t("没有找到"));
 function drawCount() {
+  tellBar();
   count.replaceChildren();
-  if (shown.key !== specKey() || (shown.pending && state.spec.sort)) return;
-  if (narrowed()) {
-    count.textContent = t("筛选出 {0} 行", countSaid(shown.total));
-    if (shown.capped) count.append(document.createTextNode(t("（只显示前 {0} 行）", countSaid(shown.capped))));
-  }
+  chipsRow.hidden = !chipped();
+  if (!countKnown() || !narrowed()) return;
+  if (!state.spec.search.trim() || shown.capped) count.textContent = t("筛选出 {0} 行", countSaid(shown.total));
+  if (shown.capped) count.append(document.createTextNode(t("（只显示前 {0} 行）", countSaid(shown.capped))));
 }
 let following = true;
 // The rows that show went from `before` to `now`: once the whole file was read, more rows of the file as it is are lines
@@ -1205,12 +1215,12 @@ scroll.addEventListener("scroll", () => {
 // ---------- the tools (the workbench's top bar's) ----------
 // The tool whose menu or card is open (pressed again in the top bar: it closes).
 let openTool = null;
-// The bar as the top bar shows it: the tool whose card or menu is open now (useTool's) said so, 搜索 on (blue: the user's of
-// 2026-12-16, as with its words in effect) while its card is open, another open (grey, as a menu's button is while its menu is).
+// The bar as the top bar shows it: the tool whose card or menu is open now (useTool's) said so (grey, as a menu's button is while
+// its menu is; 搜索 is on, blue, while its field is open: barOf).
 function barWithOpen() {
   const bar = barOf();
   if (!openTool) return bar;
-  return { ...bar, tools: bar.tools.map((tool) => (tool.id !== openTool ? tool : tool.id === "search" ? { ...tool, on: true } : { ...tool, open: true })) };
+  return { ...bar, tools: bar.tools.map((tool) => (tool.id === openTool ? { ...tool, open: true } : tool)) };
 }
 function setMode(mode) {
   if (state.mode === mode) return;
@@ -1254,6 +1264,7 @@ function useTool(tool, anchor) {
     tellBar();
     return;
   }
+  if (tool === "search") return openFind();
   reader?.close();
   finishEditing();
   window.focus();
@@ -1262,56 +1273,56 @@ function useTool(tool, anchor) {
     if (openTool === tool) openTool = null;
     tellBar();
   };
-  if (tool === "search") searchCard(rect, done);
-  else if (tool === "filter" && state.mode === "grid" && filters) pickColumn(rect, (column) => filters.add(column), done);
+  if (tool === "filter" && state.mode === "grid" && filters) pickColumn(rect, (column) => filters.add(column), done);
   else if (tool === "sort" && state.mode === "grid") pickColumn(rect, (column) => setSpec({ ...state.spec, sort: { col: column.key, desc: false } }), done);
   else if (tool === "settings" && state.mode === "grid" && settingsUi) settingsUi.open(rect, done);
   else openTool = null;
   tellBar();
 }
 
-// 搜索: a card with its field (typed: the rows holding the words, 300 ms quiet; Esc clears it, Enter keeps it).
+// 搜索: its field stands in the top bar itself, in its button's place (the user's of 2026-12-28; the bar's `find`, drawn by the
+// workbench's FindField.tsx; from 2026-12-06 to then a card of this page's floating under the button). Typed: the rows holding
+// the words, 300 ms quiet; Enter goes to the table, the field and its words staying; Esc and × clear it and give the bar
+// back; Ctrl+F opens it. Open as long as words narrow the rows (a page made again with words this tab kept too), so
+// that nothing narrows them unseen.
 let searchTimer = 0;
-function searchCard(anchor, done) {
-  openCard(anchor, (card) => {
-    card.classList.add("dv-search-card");
-    const box = el("label", "dv-search");
-    box.insertAdjacentHTML("afterbegin", ICONS.search);
-    const field = el("input");
-    field.type = "search";
-    field.placeholder = t("搜索…");
-    field.setAttribute("aria-label", t("搜索"));
-    field.value = state.spec.search;
-    box.append(field);
-    card.append(box);
-    field.addEventListener("input", () => {
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => setSpec({ ...state.spec, search: field.value }), 300);
-    });
-    field.addEventListener("keydown", (event) => {
-      event.stopPropagation();
-      if (event.key === "Escape") {
-        event.preventDefault();
-        clearTimeout(searchTimer);
-        closeCard();
-        setSpec({ ...state.spec, search: "" });
-        focusTable();
-      } else if (event.key === "Enter") {
-        event.preventDefault();
-        clearTimeout(searchTimer);
-        setSpec({ ...state.spec, search: field.value });
-        closeCard();
-        focusTable();
-      }
-    });
-    requestAnimationFrame(() => {
-      field.focus();
-      field.select();
-    });
-  }, { align: "end", onClose: () => {
-    done?.();
-  } });
+function openFind() {
+  closeMenu();
+  closeCard();
+  settingsUi?.close();
+  reader?.close();
+  finishEditing();
+  finding = { words: finding?.words ?? "", focus: Date.now() };
+  window.parent.focus(); // (the field is the workbench's: a key pressed before it has the focus is none of the table's)
+  tellBar();
 }
+function useFind({ act, words = "", back = false }) {
+  const apply = () => {
+    clearTimeout(searchTimer);
+    const next = finding?.words ?? "";
+    if (next !== state.spec.search) setSpec({ ...state.spec, search: next });
+  };
+  if (act === "type") {
+    finding = { words: String(words), focus: finding?.focus ?? 0 };
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(apply, 300);
+  } else if (act === "enter") apply();
+  else if (act === "close") {
+    finding = null;
+    apply();
+  }
+  tellBar();
+  if (act === "enter" || (act === "close" && back)) {
+    window.focus();
+    focusTable();
+  }
+}
+addEventListener("keydown", (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f" || window.parent === window) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openFind();
+}, true);
 
 /** A column chosen from a menu (the top bar's 筛选 and 排序). */
 function pickColumn(anchor, then, done) {
@@ -1387,9 +1398,11 @@ function takeTable(table) {
   if (active() && readingKey() !== before) refresh(true);
 }
 
+// (Of a search's alone, only that not every row it found is shown.)
+const chipped = () => Boolean(state.spec.sort || state.spec.filters.length || (state.spec.search.trim() && countKnown() && shown.capped));
 function drawChips() {
   chips.replaceChildren();
-  chipsRow.hidden = !active();
+  chipsRow.hidden = !chipped();
   const all = allColumns();
   const typeAt = (key) => {
     const column = all.find((each) => String(each.key) === String(key));
@@ -1422,17 +1435,6 @@ function drawChips() {
     chip.addEventListener("click", toggleOf(chip, () => filters?.open(chip, at)));
     chips.append(chip);
   });
-  if (state.spec.search.trim()) {
-    const chip = el("button", "dv-chip");
-    chip.type = "button";
-    chip.dataset.chip = "search";
-    chip.insertAdjacentHTML("afterbegin", ICONS.search);
-    const words = el("span", "dv-chip-text");
-    words.append(el("b", "", t("搜索")), document.createTextNode(`：${state.spec.search.trim()}`));
-    chip.append(words);
-    chip.addEventListener("click", toggleOf(chip, () => searchCard(chip, null)));
-    chips.append(chip);
-  }
 }
 const toggleOf = (button, open) => (event) => {
   if (button.getAttribute("aria-expanded") === "true") {
@@ -2613,7 +2615,7 @@ const writer = createWriter({
   onAnswer(answer, task) {
     calcFoot?.ask(); // the rows changed (or not): what the calculation row works out asked for again
     if (answer.same) return;
-    if (badLine?.now()) void badLine.check(); // (B4: a line that did not read written whole again here, its record's line)
+    if (badMark?.now()) void badMark.check(); // (B4: a line that did not read written whole again here, its record's line)
     // The rows this write left, as they read now: a hash an earlier write of this page's was carried on from is no longer
     // to be carried once 撤销 has put a row's bytes back to it (carried() would name the row by bytes it no longer has: a
     // range cleared, 撤销, the same rows pasted again were refused as changed outside).
@@ -2904,9 +2906,12 @@ function ready() {
           return { ok: true, role, version: state.version };
         },
         // A tool of the top bar pressed (the session's bar): `tool` its id, `anchor` its button in this frame's coordinates.
-        "data-tool": async ({ tool, anchor = null }) => {
+        // (`find`: what is done in the search's field, which stands in the top bar itself; `row`: a line of the mark's card.)
+        "data-tool": async ({ tool, anchor = null, find = null, row = null }) => {
           if (typeof tool !== "string") return { ok: false, reason: "tool" };
-          useTool(tool, anchor);
+          if (tool === "mark") return showBad(row);
+          if (tool === "search" && find) useFind(find);
+          else useTool(tool, anchor);
           return { ok: true };
         },
       },
@@ -2929,12 +2934,16 @@ const raw = createRaw({
 
 // ---------- where the reader was ----------
 const handed = takeView(slug);
-// 在原文里看 on the line of the records that do not read (B4): the first of them handed to the 原文 view, its lines selected there.
-badLine = createBadLine({ raw, place: (node) => root.insertBefore(node, chipsRow), face: (record) => {
+// The records that do not read (B4), the top bar's mark: a line of its card hands its record to the 原文 view, its lines selected there.
+badMark = createBadMark({ raw, tell: tellBar });
+function showBad(row) {
+  const record = badMark.record(row);
+  if (!record) return { ok: false, reason: "row" };
   raw.pick(record);
   session?.face("raw");
-} });
-void badLine.check();
+  return { ok: true };
+}
+void badMark.check();
 window.__galleryViewNow = () => ({ x: scroll.scrollLeft, y: scroller.at, top: null, row: scroller.topRow(), record: raw.now() });
 addEventListener("pagehide", () => leaveView(slug, window.__galleryViewNow()));
 window.__galleryEditReload = async () => {

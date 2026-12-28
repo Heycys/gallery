@@ -20,9 +20,10 @@ const notWholeLines = (said: NotWhole): string[] => [said.reading || !said.unrea
 export const linksUnseenSaid = (done: NotWhole | undefined): string | null =>
   [done?.reading ? t('文件夹还在读取，没读到的文档里的链接没有改') : null, unreadSaid(done)].filter(Boolean).join(t('；')) || null;
 /** 改名、移动、删除一个还没读过的文件夹：服务器先把它读完再答（docs/folders.md「A folder never read」）。过了 0.8 秒还没答，左下角说「正在读取…」，答了就收起 */
-export async function whileReading<T>(asked: Promise<T>): Promise<T> {
+/** said：等的时候说什么（删除已经点了确认的说「正在移到回收站…」） */
+export async function whileReading<T>(asked: Promise<T>, said = t('正在读取…')): Promise<T> {
   let stop: (() => void) | null = null;
-  const timer = window.setTimeout(() => { stop = standToast(t('正在读取…')); }, 800);
+  const timer = window.setTimeout(() => { stop = standToast(said); }, 800);
   try {
     return await asked;
   } finally {

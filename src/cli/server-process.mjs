@@ -124,6 +124,9 @@ export const firstPort = (env = process.env) => {
   return Number.isInteger(named) && named > 0 && named < 65536 ? named : FIRST_PORT;
 };
 const STARTING = 60_000; // how long a server may take to answer
+// How often it is looked for meanwhile: a server started is there within a second or so, and what the last look missed is waited for
+// by the user, so the first five seconds are looked at closely (a small file read each time); one that takes longer, less often.
+const nextLook = (began) => (Date.now() - began < 5000 ? 40 : 300);
 const LOG_LIMIT = 5 * 1024 * 1024;
 const viteBin = path.join(projectRoot, "node_modules", "vite", "bin", "vite.js");
 /** The release's server (src/server/start.mjs bundled): node:http, no Vite. */
@@ -208,8 +211,8 @@ export async function serverFor({ command = "gallery open", ports = null, starti
     const findOnly = sandbox || process.env.GALLERY_NO_START === "1";
     const found = await previewServerFor({ ports: findOnly ? [] : candidates.slice(from), start: (port) => start(port, command),
       ...(findOnly ? { version: "0.0.0" } : {}) });
-    // How this one is updated: the desktop app's by its 设置 › 检查更新… (a new installer), the npm package's by npm.
-    const update = distribution === "desktop" ? "the desktop app: 设置 › 检查更新…" : "npm i -g @heycys/gallery@latest";
+    // How this one is updated: the desktop app's by its 设置 › 关于 Gallery (a new installer), the npm package's by npm.
+    const update = distribution === "desktop" ? "the desktop app: 设置 › 关于 Gallery › 检查更新" : "npm i -g @heycys/gallery@latest";
     if (found.busy?.newer) return { failed: { ok: false, reason: "newer", message: `A newer Gallery (${found.busy.version}) serves this Gallery data directory (port ${found.busy.port}, pid ${found.busy.pid}) and gave no answer in 10s; this is Gallery ${galleryVersion}. Update this one (${update}), or run ${again} again in a while.` } };
     if (found.busy) return { failed: { ok: false, reason: "busy", message: `The shared Gallery server (port ${found.busy.port}, pid ${found.busy.pid}) took the request and gave no answer in 10s: it is busy or stuck. Run ${again} again in a while, or stop that process first (gallery stop): a second server for this data directory is not started beside it.` } };
     if (found.incompatible) return { failed: { ok: false, reason: "protocol", message: found.incompatible } };
@@ -230,7 +233,7 @@ export async function serverFor({ command = "gallery open", ports = null, starti
     answer = !response ? "no answer" : `HTTP ${response.status}`;
     return Boolean(response?.ok);
   };
-  for (;; await sleep(300)) {
+  for (;; await sleep(nextLook(until - starting))) {
     if (Date.now() > until) {
       return { ok: false, reason: "timeout", message: `${addressOf(port)} did not answer in ${starting / 1000}s (${answer})${started ? `; the server's output is in ${previewLogFile}` : ""}.` };
     }

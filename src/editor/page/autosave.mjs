@@ -1345,14 +1345,20 @@ export function createAutosave({ map, commits, blocked, writes = () => true, cha
       if (closed) return true;
       reloading = true;
     }
-    storage.remove(bufferKey());
-    storage.remove(keptKey());
+    // What the reader typed while that write was on its way (nothing goes meanwhile, changed() only kept it) stays in the crash
+    // buffer, which the next page sends; nothing typed, nothing is left for it.
     storedFrom = null;
+    recount();
+    if (waiting() > 0 || drafts > 0) store();
+    else {
+      storage.remove(bufferKey());
+      storage.remove(keptKey());
+    }
     // The page knew the file it asked to be written as; a write landing before the page shown again is
     // served is asked of there. Not told which version that is, or with a question of its own not answered
     // yet, the next page asks whatever it opens on.
     seen = asking ? null : wrote;
-    keepJournal();
+    keepJournal(waiting() > 0 ? [buffer] : []);
     refresh();
     reloadView(map.slug, null, replaceHead ? notice() : null);
     return true;
@@ -1561,9 +1567,17 @@ const squeeze = (text) => String(text ?? "").replace(/<[^>]*>/g, " ").replace(/\
 // Add to what lostKey holds, all of it; false when it could not be written (the caller keeps what it would have listed:
 // the crash buffer stays, the card stands). It once kept the newest 100, the oldest dropped without a word while recover()
 // counted them listed and took the buffer away (GPT S1-1a).
-function keepLost(storage, slug, items) {
+export function keepLost(storage, slug, items) {
   const time = Date.now();
   return storage.set(lostKey(slug), JSON.stringify([...readLost(storage, slug), ...items.map((item) => ({ ...item, time }))])) !== false;
+}
+/** Take out of what lostKey holds the items `found` is true for: they are back on a page after all. */
+export function dropLost(storage, slug, found) {
+  const list = readLost(storage, slug);
+  const left = list.filter((item) => !found(item));
+  if (left.length === list.length) return;
+  if (left.length) storage.set(lostKey(slug), JSON.stringify(left));
+  else storage.remove(lostKey(slug));
 }
 
 /**

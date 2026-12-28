@@ -140,10 +140,15 @@ try {
     const before = await snapshot(at.root);
     const life = at.runtime.lifecycle;
     const side = at.runtime.side();
-    // The page's file not moved (another program holds it): its folder back where it was, the error said.
-    await assert.rejects(() => life.move(failing(side, { rename: async () => { throw busy(); } }), { fileId: plan, to: "归档", links: "keep" }), /EBUSY/);
+    // The page's file not moved (another program holds it): its folder back where it was, said so.
+    const kept = await life.move(failing(side, { rename: async () => { throw busy(); } }), { fileId: plan, to: "归档", links: "keep" });
+    assert.deepEqual([kept.reason, kept.message?.text], ["busy", "「{0}」没能移动：可能正被别的程序打开着（例如 Excel），或者没有权限。什么都没动，关掉那个程序再试"], "in the reader's words");
     assert.deepEqual(await snapshot(at.root), before, "the folder put back: nothing moved");
     assert.equal(at.idOf("方案/甲.md") !== null && at.idOf("方案.md"), plan, "the records where they were");
+    // gallery move's, a new name and the folders of the way in one: the same, and the folders made for it are gone again.
+    const named = await life.move(failing(side, { rename: async () => { throw busy(); } }), { fileId: plan, to: "新/深", make: true, name: "方案二.md", links: "keep" });
+    assert.equal(named.reason, "busy", JSON.stringify(named));
+    assert.deepEqual(await snapshot(at.root), before, "no folder left behind");
     // The folder not moved (a file in it held): nothing done.
     const held = await life.move(failing(side, { renameDir: async () => { throw busy(); } }), { fileId: plan, to: "归档", links: "keep" });
     assert.equal(held.reason, "busy", JSON.stringify(held));

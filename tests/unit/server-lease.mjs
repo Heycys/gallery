@@ -36,7 +36,7 @@ const kept = Object.fromEntries([...Object.keys(own), ...away].map((name) => [na
 Object.assign(process.env, own);
 for (const name of away) delete process.env[name];
 
-const { LEASE_ASK, announcePreviewServer, answerOf, findPreviewServer, portIsFree, processRuns, readAnnouncement } = await import("../../src/shared/preview-server.mjs");
+const { SERVER_KNOWS, LEASE_ASK, announcePreviewServer, answerOf, findPreviewServer, portIsFree, processRuns, readAnnouncement } = await import("../../src/shared/preview-server.mjs");
 const { askRecord, recordHolds } = await import("../../src/shared/server-record.mjs");
 
 const lease = path.join(data, "server.lock");
@@ -149,7 +149,7 @@ try {
   assert.ok(opened.said.includes(`http://127.0.0.1:${started.port}/`), opened.said);
   const info = await (await fetch(`http://127.0.0.1:${started.port}/__gallery/workspace/info`)).json();
   assert.deepEqual([info.token, info.server.pid], [started.token, started.pid], "it answers as its announcement says");
-  assert.deepEqual(await findPreviewServer(), { port: started.port, token: started.token, pid: started.pid, keeper: null }, "and is the one found");
+  assert.deepEqual(await findPreviewServer(), { port: started.port, token: started.token, pid: started.pid, keeper: null, knows: [...SERVER_KNOWS] }, "and is the one found, with what it knows");
   // A start beside it (npm run dev:local while it runs): refused, as ever.
   await assert.rejects(announcePreviewServer({ home: mine, port: 5, token: "5".repeat(32), every: 0 }), new RegExp(`^Error: Gallery already runs on port ${started.port} \\(pid ${started.pid}\\)\\.$`));
   assert.equal(JSON.parse(await read(lease)).nonce, started.nonce, "its lease kept");

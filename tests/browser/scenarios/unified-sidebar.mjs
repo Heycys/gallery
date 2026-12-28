@@ -9,7 +9,7 @@ import { registerOldWorkspaces, writeOldWorkspace } from "../../fixtures/migrati
 // unifiedSidebarPlaces: the sidebar's columns the folders' alone (no 默认文档, no tree of a workspace's documents), an old workspace
 //   registered beside them a section of its own where its column stood in the outline (as 4a-2 and the design v2) holding the small card; a
 //   folder's column dragged above the other while that old workspace is not migrated written (and kept after a reload); a folder's assets/ not listed; a folder's
-//   column menu without 新建栏 or 添加其他 Gallery 项目…; a Gallery document's row menu in four groups (重命名 first,
+//   column menu without 添加文件夹… (in it until the user's 2026-12-27), 新建栏 or 添加其他 Gallery 项目…; a Gallery document's row menu in four groups (重命名 first,
 //   创建副本 before 在右侧打开 and 移到回收区 alone, no 演示视图: the top bar's 更多 has it), a Markdown file's the same; 创建副本 writes 「<name> 副本」 beside it and opens
 //   it (its row selected); the top bar's 更多 › 演示视图 shows the page as a reader sees it (the folder's runtime's ?present: no editor), a Markdown file's 更多 has it too
 //   (Gallery and Markdown share the top bar's groups); a reload opens the same document again, the
@@ -161,7 +161,7 @@ export async function unifiedSidebarPlaces(t, { waitFor }) {
     // ---------- the column's menu ----------
     await rightClick(t, `.sec-head[data-folder="${folder}"]`);
     const columnMenu = await menuLabels(t);
-    t.check(columnMenu.includes("添加文件夹…") && !columnMenu.includes("新建栏") && !columnMenu.includes("添加其他 Gallery 项目…"), "the column's menu: no 新建栏, no 添加其他 Gallery 项目…", JSON.stringify(columnMenu));
+    t.check(columnMenu.includes("文件夹设置…") && columnMenu.at(-1) === "移除文件夹" && !["添加文件夹…", "新建栏", "添加其他 Gallery 项目…"].some((label) => columnMenu.includes(label)), "the column's menu: of its own folder alone (no 添加文件夹… since the user's 2026-12-27, no 新建栏, no 添加其他 Gallery 项目…)", JSON.stringify(columnMenu));
     // ---------- the rows' menus ----------
     await rightClick(t, at("报告.html"));
     const docMenu = await menuLabels(t);

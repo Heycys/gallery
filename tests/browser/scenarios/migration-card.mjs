@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { studioEnv } from "../harness.mjs";
+import { openAddFolder } from "./folder-sidebar.mjs";
 import { asideStudio } from "./fresh-start.mjs";
 import { moreState, toastGone, toastsSeen, watchToasts } from "./doc-notices.mjs";
 import { planMigration } from "../../../src/migrations/plan.mjs";
@@ -579,7 +580,7 @@ export async function migrationCardUnsaved(t, { waitFor }) {
 // 开始迁移 on a workspace with a document that will not migrate: planned, not run (the plan card with why: the documents named,
 // no 开始迁移, 复制给 Agent 的话 the main button), nothing moved; 添加文件夹… with its path: the old-format line's button is
 // 查看迁移 (a plan of it there), opening the card.
-export async function migrationCardBlocked(t, { waitFor, sideColumnMenu }) {
+export async function migrationCardBlocked(t, { waitFor }) {
   const zone = path.join(t.root, "zone-4a2-blocked");
   const mine = path.join(zone, "我的文档");
   const old = path.join(zone, "有坏的");
@@ -607,8 +608,7 @@ export async function migrationCardBlocked(t, { waitFor, sideColumnMenu }) {
     await t.page.click(`${CARD} .mig-close`);
     t.check(await waitFor(t, async () => (await cardOf(t)) === null, 3000), "put away");
     // 添加文件夹… with its path: 查看迁移 opens the card.
-    const mineColumn = await t.page.evaluate(() => [...document.querySelectorAll(".section[data-column]")].find((section) => section.querySelector(".sec-label")?.textContent === "我的文档")?.dataset.column);
-    await sideColumnMenu(t, mineColumn, "添加文件夹…");
+    await openAddFolder(t);
     await t.page.waitForSelector('.folder-form-one input[name="path"]', { timeout: 5000 });
     await t.page.evaluate(() => { const input = document.querySelector('.folder-form-one input[name="path"]'); input.focus(); input.select(); });
     await t.page.keyboard.type(old);

@@ -2,10 +2,13 @@ import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { inflateRawSync } from "node:zlib";
 import YAML from "yaml";
+import { sitePath } from "../../src/site/browser/site-path.mjs";
 import { edited } from "../../src/site/browser/edited.mjs";
 import { FEWEST } from "../../src/server/mention-index.mjs";
 import { INSTEAD, threadsAsked } from "../../src/site/checks.mjs";
+import zlib from "../../src/site/node/zlib.mjs";
 
 // What can be held of the website's window (src/site/, docs/internals.md "The site") without a browser: that what an act does can be done in its
 // sample, that a sample says the same in both languages and its files agree with each other, the threads its server knows, and the workflow that
@@ -99,6 +102,12 @@ assert.throws(() => threadsAsked(inSrc), /src\/server\/registry-store\.mjs start
 const files = fs.readdirSync(path.join(root, "src", "site", "samples"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
 assert.ok(files.length < FEWEST, "the samples are a small folder: no thread is asked which of their notes name a renamed one (NOT_HERE)");
 
+// Public pages and the live document server share one origin.
+for (const base of ["/", "/gallery/"]) {
+  for (const file of ["", "zh/", "manual/", "zh/manual/", "sw.js", "live/id/", "g/hash/app/file.js", "p/hash/page.js", "c/hash/chart-frame.html"]) assert.ok(sitePath(base + file, base), base + file);
+  for (const route of ["/assets/demo", "/kit/file.js", "/__gallery/edit/src/main.js", "/~fp-demo/file", "/vendor/thing.js"]) assert.ok(!sitePath(route, base), route);
+}
+
 // ---------- the workflow ----------
 const text = read(".github", "workflows", "site.yml");
 const { on, permissions, jobs, concurrency, env } = YAML.parse(text);
@@ -128,7 +137,25 @@ const order = ["npm ci --ignore-scripts", "npm run release:build", "node src/sit
 assert.deepEqual(order, [...order].sort((a, b) => a - b), "built, tried, handed on");
 const build = jobs.build.steps[order[2]].run;
 assert.ok(build.includes("--check") && build.includes('--address "$SITE"'), "only a site that was tried goes up");
+assert.equal(env.SITE, "https://gallerydocs.com/");
+assert.ok(jobs.build.steps.find((step) => step.env?.PAGES)?.run.includes('[ "${PAGES%/}/" = "$SITE" ]'), "Pages must agree with the published address");
 assert.equal(env.SITE, /option\("--address", "([^"]+)"\)/.exec(read("src", "site", "build-all.mjs"))[1], "the address the site is built for by itself");
 for (const file of ["probe.mjs", "manners.mjs", "page/check.mjs"]) assert.ok(read("src", "site", "build-all.mjs").includes(`"${file}"`) && fs.existsSync(path.join(root, "src", "site", file)), file);
+
+// ---------- what stands in for Node's zlib ----------
+// All that Gallery's zips ask of it is there: a workbook made or changed in the window is packed by it (docs/folders.md "A new workbook").
+for (const file of ["zip.mjs", "zip-splice.mjs"]) for (const [, name] of read("src", "transfer", file).matchAll(/\bzlib\.(\w+)\(/g)) assert.equal(typeof zlib[name], "function", `src/site/node/zlib.mjs has no ${name}, which src/transfer/${file} calls`);
+{
+  const words = Buffer.from("<row r=\"1\"><c r=\"A1\"/></row>".repeat(500));
+  const stream = zlib.createDeflateRaw({ level: 6, chunkSize: 1 << 17 });
+  const parts = [];
+  const done = new Promise((resolve, reject) => { stream.on("data", (part) => parts.push(part)); stream.on("end", resolve); stream.on("error", reject); });
+  stream.write(words.subarray(0, 700));
+  stream.write(words.subarray(700));
+  stream.end();
+  await done;
+  const packed = Buffer.concat(parts);
+  assert.ok(packed.length < words.length / 10 && inflateRawSync(packed).equals(words), "deflated as Node's inflate reads it");
+}
 
 console.log("ok site: the samples' acts in both languages, the server's threads, the workflow");

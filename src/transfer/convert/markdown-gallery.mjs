@@ -4,9 +4,10 @@ import { defaultTreeAdapter, parse as parseHtml, parseFragment } from "parse5";
 import { newNativeId } from "../../core/ids.mjs";
 import { headSplices, withSplices } from "../../formats/gallery-html/index.mjs";
 import { writePropertiesInto } from "../../formats/gallery-html/properties.mjs";
+import { titleIn } from "../../formats/markdown/folds.mjs";
 import { frontLines } from "../../formats/markdown/front-matter.mjs";
 import { hashText, parseMarkdown } from "../../formats/markdown/parse.mjs";
-import { renderView } from "../../formats/markdown/render.mjs";
+import { foldSource, renderView } from "../../formats/markdown/render.mjs";
 import { DROPPED, HTML_DEEPEST, elementsMost, sanitizeHtml } from "../../formats/markdown/sanitize.mjs";
 import { cardNote, embedTakes, ownFrame } from "../../formats/markdown/cards.mjs";
 import { backgroundTags } from "../../formats/markdown/ink.mjs";
@@ -16,6 +17,7 @@ import { readNote, readPictureCrops, readPictureSides } from "../../formats/mark
 import { withNeededKitTags } from "../../render/assets.mjs";
 import { starterPage } from "../../render/reports.mjs";
 import { escapeText } from "../../shared/escape.mjs";
+import { FORMULA_MARKS } from "../../shared/components/markdown.mjs";
 import { fileLanguage, htmlLang } from "../../shared/file-language.mjs";
 import { GALLERY_EDIT_LIMIT } from "../../shared/folders.mjs";
 import { guardedFragment } from "../../shared/guarded-parse.mjs";
@@ -38,7 +40,8 @@ import { randomBlockId } from "../../shared/ids.mjs";
 // source is data-md-src, byte for byte, showing what the page showed (an HTML block the sanitizer's safe preview, the editable
 // words of the page's left out). A wikilink, a format CommonMark leaves as words, a link of an address not let through and an
 // inline comment are such atoms too. A <kbd> holding words alone stays a <kbd>.
-// A <details> block and its </details> block are a fold of what stands between them. A picture of a badge or amid words is the
+// A fold (<details>, in any spelling the page reads: src/shared/markdown-folds.mjs) is the page's; one the page shows as its source (not
+// closed, or of a title it does not read) a read-only block of that source. A picture of a badge or amid words is the
 // picture; an embed of Obsidian's (![[图.png]]) is a picture of the path the folder found for its name (`wikiTargets`, the
 // server's: the worker has no index of the folder), its source in data-md-src. Footnotes defined in a quote or a list go to the
 // area at the end (the user's 2026-12-06: 脚注统一放在文档最后), in their numbers' order; a second definition of a label is kept
@@ -66,8 +69,6 @@ const CONTROLS = new RegExp("[" + String.fromCharCode(0) + "-" + String.fromChar
 const LIVE_SCHEME = /(?:^|[\s,])(?:javascript|vbscript|data|livescript):/i;
 const CONTEXT = defaultTreeAdapter.createElement("div", "http://www.w3.org/1999/xhtml", []);
 const PHRASING_PARENTS = new Set(["paragraph", "heading", "tableCell", "emphasis", "strong", "delete", "link", "linkReference"]);
-const DETAILS_OPEN = /^<details(\s+open(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)?\s*>\s*(?:<summary>([\s\S]*?)<\/summary>\s*)?$/i;
-const DETAILS_CLOSE = /^<\/details\s*>\s*$/i;
 const CHINESE = /[\u3400-\u9fff]/;
 const SHORTCODE = /:([a-z0-9_+-]+):/g;
 const WORD_CHAR = /[A-Za-z0-9]/;
@@ -174,6 +175,15 @@ function positionsOf(md) {
   };
 }
 
+// The highlights the parse read by the rule of no vault (obsidian-marks.mjs) put back to their characters, in place: readVault reads a
+// vault's by its own.
+function plainMarks(node) {
+  if (!node.children) return;
+  const mark = (offset) => ({ type: "text", value: "==", position: { start: { offset }, end: { offset: offset + 2 } } });
+  node.children = node.children.flatMap((child) => (child.type === "highlight" ? [mark(child.position.start.offset), ...child.children, mark(child.position.end.offset - 2)] : [child]));
+  for (const child of node.children) plainMarks(child);
+}
+
 /**
  * The vault's ==highlight==, %%comment%% and ^[inline footnote] read into `parsed`'s tree in place (Obsidian reads them; GitHub
  * shows their characters): a highlight a pair of HTML nodes <mark>, </mark> the view makes a highlight of; a comment one HTML node
@@ -183,6 +193,7 @@ function positionsOf(md) {
  */
 export function readVault(parsed) {
   const { md, tree } = parsed;
+  plainMarks(tree);
   const at = positionsOf(md);
   const place = (start, end) => ({ start: at(start), end: at(end) });
   const literal = (node) => node.type === "text" && node.position && md.slice(node.position.start.offset, node.position.end.offset) === node.value;
@@ -366,12 +377,10 @@ function skeleton(A, root, raw = () => null) {
   const flow = [];
   const notes = new Map();
   const walk = (A, node, depth, out) => {
-    let extra = 0;
     for (const child of A.kids(node)) {
       if (!A.isElement(child)) continue;
       const tag = A.tag(child);
       const classes = classesOf(A, child);
-      const level = depth + extra;
       if (tag === "header" || tag === "template") continue;
       if (classes.includes("doc-md-footnote")) {
         const own = [];
@@ -380,42 +389,38 @@ function skeleton(A, root, raw = () => null) {
         continue;
       }
       if (classes.includes("doc-md-footnotes")) {
-        walk(A, child, level, out);
+        walk(A, child, depth, out);
         continue;
       }
       if (classes.includes("doc-md-raw")) {
         if (COMMENTS.test(A.attr(child, "data-md-src") ?? "")) continue; // a comment between blocks read only (the view shows none)
         const stands = raw(child);
-        if (stands?.open !== undefined) {
-          out.push(`${level}:details${stands.open ? "[open]" : ""}`);
-          extra++;
-        } else if (stands?.close) extra = Math.max(0, extra - 1);
-        else if (stands?.nodes) for (const [B, each] of stands.nodes) walk(B, each, level, out);
-        else out.push(`${level}:raw`);
+        if (stands?.nodes) for (const [B, each] of stands.nodes) walk(B, each, depth, out);
+        else out.push(`${depth}:raw`);
         continue;
       }
       // A linked picture's figure the conversion writes as a paragraph (Gallery's image block holds no link).
       if (tag === "figure" && A.kids(child).some((each) => A.isElement(each) && A.tag(each) === "a")) {
-        out.push(`${level}:p`);
+        out.push(`${depth}:p`);
         continue;
       }
       if (classes.includes("doc-code") || classes.includes("doc-math-block") || tag === "figure" || tag === "pre") {
-        out.push(`${level}:${classes.includes("doc-code") ? "code" : classes.includes("doc-math-block") ? "math" : tag}`);
+        out.push(`${depth}:${classes.includes("doc-code") ? "code" : classes.includes("doc-math-block") ? "math" : tag}`);
         continue;
       }
       // An Obsidian callout's title row (no block: its words are the callout's, compared as words).
       if (classes.includes("doc-md-callout-title")) continue;
       if (tag === "details") {
-        out.push(`${level}:details${A.attr(child, "open") !== null ? "[open]" : ""}`);
+        out.push(`${depth}:details${A.attr(child, "open") !== null ? "[open]" : ""}`);
         const content = A.kids(child).find((each) => A.isElement(each) && classesOf(A, each).includes("doc-details-content"));
-        if (content) walk(A, content, level + 1, out);
+        if (content) walk(A, content, depth + 1, out);
         continue;
       }
       if (!BLOCK.has(tag)) {
-        walk(A, child, level, out);
+        walk(A, child, depth, out);
         continue;
       }
-      let token = `${level}:${tag}`;
+      let token = `${depth}:${tag}`;
       if (tag === "blockquote") {
         if (A.attr(child, "data-md-alert") !== null) token += `[alert=${A.attr(child, "data-md-alert")}]`;
         if (A.attr(child, "data-md-callout") !== null) token += `[callout=${A.attr(child, "data-md-callout")}][fold=${A.attr(child, "data-md-fold") ?? ""}]`;
@@ -427,7 +432,7 @@ function skeleton(A, root, raw = () => null) {
       if (tag === "ol" && A.attr(child, "start") !== null) token += `[start=${A.attr(child, "start")}]`;
       if (tag === "td" || tag === "th") token += `[${classes.filter((name) => name.startsWith("doc-align-")).join(" ")}${A.attr(child, "align") ?? ""}]`;
       out.push(token);
-      if (tag !== "hr") walk(A, child, level + 1, out);
+      if (tag !== "hr") walk(A, child, depth + 1, out);
     }
   };
   walk(A, root, 0, flow);
@@ -449,11 +454,19 @@ function skeletonDiff(a, b) {
 
 /**
  * The words of a Markdown syntax tree (its text, code and formulas), in order, each squeezed and its * _ ~ taken off; `emoji`:
- * words with a :shortcode: either way (its emoji, or as written where none is put: code, a key, HTML written as it is).
+ * words with a :shortcode: either way (its emoji, or as written where none is put: code, a key, HTML written as it is). `md`: its text.
  */
-function leavesOf(tree, emoji) {
+function leavesOf(tree, emoji, md) {
   const out = [];
+  const closings = new Set();
   const visit = (node, up) => {
+    // The two lines of a container of colons (`::: tip 标题`, `:::`): its title's words alone, the rest of them its spelling.
+    if (closings.has(node)) return;
+    if (node.box) {
+      closings.add(node.box.close);
+      for (const child of titleIn(md, node, node.box) ?? node.children) visit(child, [...up, node]);
+      return;
+    }
     if (node.type === "text" || node.type === "inlineCode" || node.type === "code" || node.type === "inlineMath" || node.type === "math") {
       let words = node.value ?? "";
       if (node.type === "text") {
@@ -601,8 +614,7 @@ const addressOf = (relative) => relative.replace(/[%#? "<>]/g, (char) => encodeU
  *
  * The last guard (writtenSound): a document that, as a browser reads it, would hold something of the Markdown's alive or a piece
  * written as it is that what follows completes (whatever the rule let through) is converted again with every piece of HTML read
- * only (no fold made of a <details> pair either; its answer says `strict: true`); when even that is not sound, the conversion
- * fails, nothing written.
+ * only (its answer says `strict: true`); when even that is not sound, the conversion fails, nothing written.
  */
 export async function markdownGallery(source, options = {}) {
   const first = await converted(source, options, false);
@@ -660,13 +672,14 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
     };
     // A read-only block of `text`, the Markdown's source, showing what the page shows (an HTML block the sanitizer's safe preview).
     const readOnly = (text, kind = "html", verdict = null) => {
-      const preview = verdict === "limited" || kind === "deep" ? null : sanitizeHtml(text, { words: false });
+      const limited = verdict === "limited" || kind === "deep";
+      const preview = limited || verdict === "source" ? null : sanitizeHtml(text, { words: false });
       const block = document.createElement("div");
       block.className = "doc-md-raw";
       block.setAttribute("data-md-kind", kind);
       block.setAttribute("data-md-src", text);
-      if (!preview || preview.limited) block.innerHTML = '<div class="doc-md-limit"></div>';
-      else if (preview.shows) block.innerHTML = `<div class="doc-md-html">${preview.html}</div>`;
+      if (limited || preview?.limited) block.innerHTML = '<div class="doc-md-limit"></div>';
+      else if (preview?.shows) block.innerHTML = `<div class="doc-md-html">${preview.html}</div>`;
       else block.innerHTML = `<pre>${escapeText(text)}</pre>`;
       return block;
     };
@@ -695,7 +708,7 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
     }
 
     // What each read-only block is written as (decided before anything changes, the structure check reads it).
-    const raws = new Map(); // element -> { kind: "verbatim" | "raw" | "open" | "close", source, summary?, open? }
+    const raws = new Map(); // element -> { kind: "verbatim" | "raw", source, verdict? }
     const sourceOf = (element) => {
       const unit = unitOf(element);
       const node = unit?.node;
@@ -709,29 +722,8 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
         raws.set(element, { kind: "raw", source: text });
         continue;
       }
-      const verdict = htmlVerdict(text);
+      const verdict = foldSource(unitOf(element)?.node) ? "source" : htmlVerdict(text);
       raws.set(element, { kind: !strict && verdict === "safe" ? "verbatim" : "raw", source: text, verdict });
-    }
-
-    // <details> and its </details>, blocks of HTML side by side in one container, a fold of what is between them.
-    const containers = strict ? new Set() : new Set([...raws.keys()].map((element) => element.parentElement));
-    for (const container of containers) {
-      const stack = [];
-      for (let child = container.firstElementChild; child; child = child.nextElementSibling) {
-        const raw = raws.get(child);
-        if (!raw || raw.kind === "verbatim") continue;
-        const opening = DETAILS_OPEN.exec(raw.source.trim());
-        if (opening) {
-          const summary = opening[2] ?? "";
-          if (!summary.includes("<") || htmlVerdict(summary, { inline: true }) === "safe") stack.push({ element: child, open: Boolean(opening[1]), summary });
-          continue;
-        }
-        if (DETAILS_CLOSE.test(raw.source.trim()) && stack.length) {
-          const start = stack.pop();
-          raws.set(start.element, { ...raws.get(start.element), kind: "open", open: start.open, summary: start.summary, close: child });
-          raws.set(child, { ...raw, kind: "close" });
-        }
-      }
     }
 
     // The footnotes: each definition's label (a second one of a label renamed), in the area's order.
@@ -768,8 +760,6 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
     const expected = skeleton(DOM, main, (element) => {
       const raw = raws.get(element);
       if (!raw) return null;
-      if (raw.kind === "open") return { open: raw.open };
-      if (raw.kind === "close") return { close: true };
       if (raw.kind === "verbatim") return { nodes: [[P5, fragmentOf(raw.source)]] };
       return null;
     });
@@ -893,27 +883,8 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
     }
 
 
-    // The read-only blocks: a fold, the HTML as it is, or a read-only block of its source.
+    // The read-only blocks: the HTML as it is, or a read-only block of its source.
     for (const [element, raw] of raws) {
-      if (raw.kind === "close") continue;
-      if (raw.kind === "open") {
-        const fold = document.createElement("details");
-        fold.className = "doc-details";
-        if (raw.open) fold.setAttribute("open", "");
-        const summary = document.createElement("summary");
-        const label = document.createElement("span");
-        label.className = "doc-details-summary-label";
-        label.innerHTML = raw.summary.trim();
-        summary.append(label);
-        const content = document.createElement("div");
-        content.className = "doc-details-content";
-        while (element.nextSibling && element.nextSibling !== raw.close) content.append(element.nextSibling);
-        if (!content.querySelector("*")) content.append(document.createElement("p"));
-        fold.append(summary, content);
-        raw.close.remove();
-        swapped(element, fold);
-        continue;
-      }
       if (raw.kind === "verbatim") {
         swapped(element, slot(raw.source));
         continue;
@@ -997,6 +968,7 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
 
     // What the view writes for the page alone.
     for (const element of main.querySelectorAll("[data-block-id]")) element.removeAttribute("data-block-id");
+    for (const formula of main.querySelectorAll(`[${FORMULA_MARKS}]`)) formula.removeAttribute(FORMULA_MARKS); // (the marks a Markdown file has: written back `$…$`)
     for (const element of main.querySelectorAll("[contenteditable]")) element.removeAttribute("contenteditable");
     for (const [element, id] of pointed) element.setAttribute("data-block-id", id);
     // A Gallery code block holds its title (empty: the kit shows 代码块). The view writes one for every fence since 0.5.2 (its
@@ -1073,7 +1045,7 @@ async function converted(source, { name = "", dialect = {}, lang = null, wikiTar
     });
     if (!sound) return { sound: false };
     const structure = outMain ? skeletonDiff(expected, skeleton(P5, outMain)) + unmatched : 1;
-    const dropped = outMain ? notFound(leavesOf(tree, emoji), documentWords(outMain)) : 1;
+    const dropped = outMain ? notFound(leavesOf(tree, emoji, md), documentWords(outMain)) : 1;
 
     if (dropped) add("dropped", dropped);
     if (structure) add("structure", structure);

@@ -498,7 +498,7 @@ export const sourceState = (anchor) => (anchor?.source ? (anchor.moved ? "moved"
 
 /** What the Markdown says, in the UI's language (the workbench passes them through t()). */
 export const WEB_MARKDOWN_WORDS = {
-  head: "以下是我对这个网页的批注，共 {0} 条。请逐条按“建议”修改源文件；每条给出批注的原文、它在源文件里的行号（页面脚本生成的字没有行号，按原文和前后文找）和批注 id。改完一条，运行 `gallery notes done <文件> <批注 id>`。",
+  head: "以下是我对这个网页的批注，共 {0} 条。请逐条按“建议”修改源文件；每条给出批注的原文、它在源文件里的行号（页面脚本生成的字没有行号，按原文和前后文找）和批注 id。改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。",
   headOne: "以下是我对这个网页的一条批注。请按“建议”修改源文件；它给出批注的原文、它在源文件里的行号（页面脚本生成的字没有行号，按原文和前后文找）和批注 id。改完运行 `gallery notes done <文件> <批注 id>`。",
   page: "网页",
   source: "源文件",

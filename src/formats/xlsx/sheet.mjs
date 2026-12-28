@@ -1,5 +1,6 @@
+import { createGroundReader, hexOfGround } from "./grounds.mjs";
 import { LimitError } from "./package.mjs";
-import { createRichText, createTextPool, poolBuffers } from "./strings.mjs";
+import { createRichText, createTextPool, poolBuffers, unescapeText } from "./strings.mjs";
 import { TEXT_MOST } from "./xml.mjs";
 
 // A worksheet's part read as it streams, into cells kept as columns of fixed-size numbers (docs/folders.md "Excel workbooks"):
@@ -9,17 +10,22 @@ import { TEXT_MOST } from "./xml.mjs";
 // of its cells (text in the cell, a formula's text result, an error, an ISO date) and its formulas as pools (./strings.mjs), and the
 // rows it hid. Only cells with a value or a formula are kept: a cell with a style alone, a row with a style alone, a column style to
 // the sheet's end (<col min="5" max="16384">) take no room and are no part of the sheet's extent; nothing is ever sized by the last
-// row and column (<dimension> is read for an estimate of the progress, never trusted).
+// row and column (<dimension> is read for an estimate of the progress, never trusted). The plain colours such cells stand on go beside
+// the cells, in areas (./grounds.mjs; the batch's `grounds`), where the workbook has any.
 //   - The head (what comes before <sheetData>: its dimension, the default widths, the columns with their widths and the hidden ones,
-//     the first view's frozen pane, state="frozen" or "frozenSplit") goes to onHead as <sheetData> starts.
+//     the first view's frozen pane, state="frozen" or "frozenSplit"; `transition`: its formulas are calculated as Lotus did) goes to onHead as <sheetData> starts.
 //   - A batch goes to onBatch (its buffers listed, to transfer) every BATCH_CELLS cells or BATCH_MS milliseconds, at a row's end
 //     (a row is never cut between two): the first screen does not wait for the sheet's end.
 //   - A row or a cell without r is where its order puts it (after the one before); a row's cells out of order are put in order
 //     at its end; rows out of order are said (`unordered`: the store orders them at the end).
-//   - An error's `vm` (the value's metadata) says one of the newer errors (`errors`: #SPILL!, #CALC!) its value says as #VALUE!.
-//   - A formula: its text (normal), a shared formula's anchor (its text and range) and the cells that point at it (only the anchor's
-//     place: the text is not moved by the reader), an array formula's anchor (its range); its cached result is the cell's value; a
-//     formula with no cached result (no <v>, or an empty one) is KIND.NONE: shown as not calculated, never as 0.
+//   - An error's `vm` (the value's metadata) says one of the newer errors (`errors`: #SPILL!, #CALC!) its value says as #VALUE!. Any
+//     other is no error at all but what an older Excel shows of a picture in a cell or a linked data type: the meta lists them (`rich`).
+//   - A formula: its text, Excel's escapes read (normal), a shared formula's anchor (its text and range) and the cells that point at it (only the anchor's
+//     place: the text is not moved by the reader), an array formula's anchor (its range; `cm` on it: a dynamic array, one that spills);
+//     its cached result is the cell's value; a formula with no cached result (no <v>, or an empty one) is KIND.NONE: shown as not
+//     calculated, never as 0. The other cells of an array's range, and of a data table's, are said only by the anchor's: they are
+//     formulas too ("part", their anchor's place; Excel writes some of them an <f/> with nothing in it), kept though they have no
+//     value (a result taken away: not calculated, not blank).
 //   - Past CELLS_MOST cells, or TEXTS_MOST bytes of the cells' own texts (looked at a cell at a time: one row may hold gigabytes of
 //     them), or BYTES_MOST bytes of the sheet as the store holds it (batchBytes: the cells' columns, their texts and formulas with
 //     where each ends, the hidden rows; a sheet of texts written in its cells reaches it before either: "cells"), the cells are no
@@ -39,6 +45,8 @@ export const COL_LAST = 16383;
 const ROW_CELLS = COL_LAST + 1;
 /** The shared formulas whose anchor is remembered, at most (a child past them says only its group). */
 const ANCHORS_MOST = 1_000_000;
+/** The cells of rich values listed (the sheet reader's meta), at most. */
+export const RICH_MOST = 100_000;
 
 /** Column letters (A, XFD) as a column from 0, or -1. */
 export function columnOf(letters) {
@@ -118,7 +126,7 @@ function createBatch(capacity) {
 }
 
 /** The buffers of batch `batch` (as onBatch has it), to transfer. */
-export const batchBuffers = (batch) => [batch.row.buffer, batch.col.buffer, batch.kind.buffer, batch.num.buffer, batch.xf.buffer, batch.f.buffer, batch.hidden.buffer, ...poolBuffers(batch.texts), ...poolBuffers(batch.formulas)];
+export const batchBuffers = (batch) => [batch.row.buffer, batch.col.buffer, batch.kind.buffer, batch.num.buffer, batch.xf.buffer, batch.f.buffer, batch.hidden.buffer, ...poolBuffers(batch.texts), ...poolBuffers(batch.formulas), ...(batch.grounds ? [batch.grounds.areas.buffer, batch.grounds.growing.buffer] : [])];
 
 /** The bytes of one cell's columns: row 4, col 2, kind 1, num 8, xf 2, f 4. */
 const CELL_BYTES = 21;
@@ -143,6 +151,11 @@ function utf8Bytes(text) {
 }
 
 const yes = (value) => value === "1" || value === "true";
+// The number of a cell format as s="…" says it (none, or one there cannot be: the default's).
+const styleOf = (text) => {
+  const xf = text === null ? 0 : Number(text);
+  return Number.isSafeInteger(xf) && xf >= 0 && xf <= 0xffff ? xf : 0;
+};
 // A number as a file writes one (Number() alone would read 0x1F, 0b1 and Infinity too).
 const numberOf = (text) => {
   const value = Number(text);
@@ -152,18 +165,21 @@ const numberOf = (text) => {
 };
 
 /**
- * The reader of one sheet (`errors`: the newer errors, [[vm, text]] of ./metadata.mjs): its XML handler (`handler`, for ./package.mjs parse), `degrade(reason)` (a limit reached: what was read
+ * The reader of one sheet (`errors`: the newer errors, [[vm, text]] of ./metadata.mjs; `grounds`: the colour of each cell format,
+ * ./grounds.mjs groundsOf, null where the workbook has none): its XML handler (`handler`, for ./package.mjs parse), `degrade(reason)` (a limit reached: what was read
  * stands) and `finish()` → the sheet's meta: { head, merges (Uint32Array, four to an area: top, left, bottom, right),
- * extent: { rows, cols } (of the cells with a value or a formula),
+ * extent: { rows, cols } (of the cells with a value or a formula), rich (Float64Array: row * 16384 + col of the cells whose error is
+ * only what stands for a picture or a linked data type; RICH_MOST of them at most, full: any other error may be one),
  * cells (how many were kept), rows (the rows read: one past the last row seen), unordered, dropped (formulas whose text was not
- * kept), degraded ({ reason: "cells" | "texts" | "order" | "time" | "inflate" | "merges", rows } or null) }.
+ * kept), fullCalc (sheetCalcPr: this sheet's results are not to be trusted), guarded (the sheet is protected), groundsCut (the row from which no blank cell's ground was
+ * kept, or null: no reason to call the sheet read in part), degraded ({ reason: "cells" | "texts" | "order" | "time" | "inflate" | "merges", rows } or null) }.
  */
-export function createSheetReader({ limits, errors = [], onHead = () => {}, onBatch = () => {}, now = () => Date.now() }) {
+export function createSheetReader({ limits, errors = [], grounds: groundOf = null, onHead = () => {}, onBatch = () => {}, now = () => Date.now() }) {
   const richErrors = new Map(errors);
   const capacity = limits.BATCH_CELLS + ROW_CELLS;
   let batch = createBatch(capacity);
   let lastEmit = now();
-  const head = { dimension: null, defaultColWidth: null, baseColWidth: null, defaultRowHeight: null, cols: [], frozen: null };
+  const head = { dimension: null, defaultColWidth: null, baseColWidth: null, defaultRowHeight: null, cols: [], frozen: null, transition: false };
   let headSent = false;
   let views = 0;
   let total = 0; // cells kept
@@ -178,12 +194,17 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
   let merges = new Uint32Array(1024);
   let mergeCount = 0;
   let hiddenCount = 0;
+  let fullCalc = false; // the sheet asks for its formulas to be calculated again on opening
+  let guarded = false; // the sheet is protected
   let textBytes = 0;
   let held = 0; // the bytes of the batches handed over (batchBytes)
   let rowFrom = 0; // heldNow() as the row's cells started
   let rowUpper = 0; // at least the bytes of the row's cells so far (three to a character of their texts)
   let rowMost = 0; // the bytes of the largest row so far
   const sharedAnchors = new Map(); // si -> row * 16384 + col of its anchor
+  const richCells = []; // row * 16384 + col of the errors that are none (above)
+  const grounds = groundOf ? createGroundReader(groundOf, limits.GROUNDS_MOST) : null;
+  let parts = null; // the array ranges over each column, the last one there: { top, bottom, anchor (as above) } of 16384 columns
   // where the reader is
   let inData = false;
   let inRow = false;
@@ -192,7 +213,7 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
   let rowSorted = true;
   let lastCol = -1;
   let inCell = false;
-  const cell = { row: 0, col: 0, type: "", vm: 0, xf: 0, value: null, hasValue: false, formula: null, inV: false, inF: false, inIs: false, inline: null };
+  const cell = { row: 0, col: 0, type: "", vm: null, dynamic: false, xf: 0, value: null, hasValue: false, formula: null, inV: false, inF: false, inIs: false, inline: null };
   const ref = { row: 0, col: 0 };
   let tokens = null;
   const rich = createRichText(() => tokens);
@@ -207,7 +228,8 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
   };
 
   const emit = () => {
-    if (batch.count === 0 && batch.hidden.length === 0) return;
+    const taken = grounds?.take() ?? null;
+    if (batch.count === 0 && batch.hidden.length === 0 && !taken) return;
     const count = batch.count;
     const out = {
       count,
@@ -224,6 +246,7 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
       lastRow: count ? batch.row[count - 1] : batch.hidden[batch.hidden.length - 1] ?? 0,
       maxCol: batch.maxCol,
       unordered, // whether rows have come out of their order so far (the store answers no window of it until finish)
+      ...(taken ? { grounds: taken } : {}),
     };
     formulaBytes += out.formulas.bytes.length;
     textBytes += out.texts.bytes.length;
@@ -251,6 +274,7 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
     inRow = false;
     if (!rowSorted) sortRow();
     rowSorted = true;
+    grounds?.end();
     const bytes = heldNow() - rowFrom;
     if (bytes > rowMost) rowMost = bytes;
     if (batch.count + batch.hidden.length >= limits.BATCH_CELLS || (batch.count > 0 && now() - lastEmit >= limits.BATCH_MS)) emit();
@@ -262,21 +286,34 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
       const anchor = sharedAnchors.get(formula.si);
       return anchor === undefined ? `c?${formula.si}` : `c${Math.floor(anchor / ROW_CELLS)},${anchor % ROW_CELLS}`;
     }
+    if (formula.type === "part") return `p${Math.floor(formula.anchor / ROW_CELLS)},${formula.anchor % ROW_CELLS}`;
     const text = formula.text ?? "";
     if (formula.type === "shared") return `s${formula.ref ?? ""}\u0001${text}`;
-    if (formula.type === "array") return `a${formula.ref ?? ""}\u0001${text}`;
+    if (formula.type === "array") return `${formula.dynamic ? "d" : "a"}${formula.ref ?? ""}\u0001${text}`;
     if (formula.type === "dataTable") return `t${formula.ref ?? ""}\u0001${text}`;
     return `n${text}`;
   };
 
+  // An array's (a data table's) range as its first cell is read: its other cells, in the rows and the row's cells to come, are its parts.
+  const startParts = (formula) => {
+    const range = rangeOf(formula.ref);
+    if (!range || (range[0] === range[2] && range[1] === range[3]) || cell.col > COL_LAST) return;
+    parts ??= { top: new Uint32Array(ROW_CELLS), bottom: new Uint32Array(ROW_CELLS), anchor: new Float64Array(ROW_CELLS) };
+    parts.top.fill(range[0], range[1], range[3] + 1);
+    parts.bottom.fill(range[2] + 1, range[1], range[3] + 1);
+    parts.anchor.fill(cell.row * ROW_CELLS + cell.col, range[1], range[3] + 1);
+  };
+
   const commit = () => {
+    if ((cell.formula === null || (cell.formula.type === "normal" && !cell.formula.text)) && parts !== null && cell.col <= COL_LAST && cell.row < parts.bottom[cell.col] && cell.row >= parts.top[cell.col]) cell.formula = { type: "part", anchor: parts.anchor[cell.col], text: null, ref: null, si: null };
     const formula = cell.formula;
     const type = cell.type;
     const value = cell.value;
     const hasValue = cell.hasValue || (type === "inlineStr" && cell.inline !== null);
-    if (!formula && !hasValue) return;
     const { row, col } = cell;
     if (row < 0 || row > ROW_LAST || col < 0 || col > COL_LAST) return;
+    if (!formula && !hasValue) return void grounds?.cell(col, cell.xf, true);
+    if (formula !== null && (formula.type === "array" || formula.type === "dataTable")) startParts(formula);
     let kind;
     let num = 0;
     let text = null;
@@ -293,7 +330,7 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
       }
       case "str":
         kind = KIND.TEXT;
-        text = value ?? "";
+        text = unescapeText(value ?? "");
         if (!cell.hasValue && formula) kind = KIND.NONE;
         break;
       case "inlineStr":
@@ -312,7 +349,8 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
         if (empty) kind = KIND.NONE;
         else {
           kind = KIND.ERROR;
-          text = (cell.vm > 0 ? richErrors.get(cell.vm) : null) ?? value.trim();
+          text = richErrors.get(cell.vm) ?? value.trim();
+          if (cell.vm !== null && !richErrors.has(cell.vm) && richCells.length < RICH_MOST) richCells.push(cell.row * ROW_CELLS + cell.col);
         }
         break;
       case "d":
@@ -324,7 +362,7 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
         break;
       default:
         if (empty) {
-          if (!formula) return;
+          if (!formula) return void grounds?.cell(col, cell.xf, true);
           kind = KIND.NONE;
         } else if (!Number.isNaN((num = numberOf(value)))) {
           kind = KIND.NUMBER;
@@ -334,7 +372,8 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
           text = value;
         }
     }
-    if (kind === KIND.NONE && !formula) return;
+    if (kind === KIND.NONE && !formula) return void grounds?.cell(col, cell.xf, true);
+    grounds?.cell(col, cell.xf, false);
     if (formula && formula.type === "shared" && formula.text && formula.si !== null && sharedAnchors.size < ANCHORS_MOST) sharedAnchors.set(formula.si, row * ROW_CELLS + col);
     if (skipping) return;
     if (text !== null && textBytes + batch.texts.size + text.length > limits.TEXTS_MOST) {
@@ -386,7 +425,7 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
           if (!tag.self) tokens.keepText = !skipping;
         } else if (name === "f") {
           const type = tag.get("t");
-          cell.formula = { type: type === "shared" || type === "array" || type === "dataTable" ? type : "normal", text: null, ref: tag.get("ref"), si: tag.get("si") };
+          cell.formula = { type: type === "shared" || type === "array" || type === "dataTable" ? type : "normal", text: null, ref: tag.get("ref"), si: tag.get("si"), dynamic: cell.dynamic };
           if (!tag.self) {
             cell.inF = true;
             tokens.keepText = !skipping;
@@ -405,11 +444,10 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
         cell.col = r !== null && cellRef(r, ref) && ref.col >= 0 ? ref.col : lastCol + 1;
         cell.row = rowIndex;
         lastCol = cell.col;
-        const s = tag.get("s");
-        const xf = s === null ? 0 : Number(s);
-        cell.xf = Number.isSafeInteger(xf) && xf >= 0 && xf <= 0xffff ? xf : 0;
+        cell.xf = styleOf(tag.get("s"));
         cell.type = tag.get("t") ?? "";
-        cell.vm = cell.type === "e" && richErrors.size > 0 ? Number(tag.get("vm")) || 0 : 0;
+        cell.dynamic = tag.get("cm") !== null;
+        cell.vm = cell.type === "e" && tag.get("vm") !== null ? Number(tag.get("vm")) || 0 : null;
         cell.value = null;
         cell.hasValue = false;
         cell.formula = null;
@@ -442,12 +480,16 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
           degraded = { reason: stop, rows: rowsBefore };
           emit();
         } else if (backward && !skipping) unordered = true;
-        if (yes(tag.get("hidden")) && !skipping && rowIndex <= ROW_LAST && hiddenCount <= ROW_LAST) {
+        // a height of 0 hides a row too, one said by hand (Excel passes over it in a SUBTOTAL(109 …) and writes it hidden)
+        const hidden = yes(tag.get("hidden")) || (yes(tag.get("customHeight")) && Number(tag.get("ht") ?? 1) === 0);
+        if (hidden && !skipping && rowIndex <= ROW_LAST && hiddenCount <= ROW_LAST) {
           batch.hidden.push(rowIndex);
           hiddenCount += 1;
         }
         rowFrom = heldNow();
         rowUpper = 0;
+        if (grounds !== null && skipping) grounds.stop();
+        else if (grounds !== null && rowIndex <= ROW_LAST) grounds.row(rowIndex, yes(tag.get("customFormat")) ? styleOf(tag.get("s")) : null);
         if (tag.self) endRow();
         return;
       }
@@ -456,6 +498,15 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
           sendHead();
           inData = !tag.self;
           rowIndex = -1;
+          break;
+        case "sheetPr":
+          head.transition = yes(tag.get("transitionEvaluation"));
+          break;
+        case "sheetCalcPr":
+          fullCalc = yes(tag.get("fullCalcOnLoad"));
+          break;
+        case "sheetProtection":
+          guarded = yes(tag.get("sheet"));
           break;
         case "dimension":
           head.dimension = tag.get("ref");
@@ -476,7 +527,9 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
           const max = Number(tag.get("max"));
           if (!(min >= 1 && max >= min)) break;
           const width = Number(tag.get("width"));
-          head.cols.push({ min: min - 1, max: Math.min(max, ROW_CELLS) - 1, width: Number.isFinite(width) && width >= 0 ? width : null, hidden: yes(tag.get("hidden")) });
+          const last = Math.min(max, ROW_CELLS) - 1;
+          const ground = grounds !== null && tag.get("style") !== null && min <= ROW_CELLS ? hexOfGround(grounds.col(min - 1, last, styleOf(tag.get("style"))) ?? undefined) : null;
+          head.cols.push({ min: min - 1, max: last, width: Number.isFinite(width) && width >= 0 ? width : null, hidden: yes(tag.get("hidden")), ...(ground ? { ground } : {}) });
           break;
         }
         case "sheetView":
@@ -526,7 +579,7 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
         } else if (name === "f") {
           cell.inF = false;
           tokens.keepText = false;
-          if (cell.formula && cell.formula.text === null) cell.formula.text = "";
+          if (cell.formula) cell.formula.text = unescapeText(cell.formula.text ?? "");
         } else if (name === "c") {
           inCell = false;
           commit();
@@ -570,11 +623,15 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
         head,
         merges: merges.slice(0, mergeCount * 4),
         extent: { rows: maxRow + 1, cols: maxCol + 1 },
+        rich: Float64Array.from(richCells),
         cells: total,
         rows: rowsSeen,
         unordered,
         dropped,
         degraded,
+        fullCalc,
+        guarded,
+        groundsCut: grounds?.cut ?? null,
       };
     },
   };
@@ -585,8 +642,8 @@ export function createSheetReader({ limits, errors = [], onHead = () => {}, onBa
  * onHead, its cells to onBatch(batch, buffers) as they are read; → the sheet's meta (createSheetReader's finish). A part that is not
  * XML, or whose bytes are not what the zip says, throws BookError "corrupt"; a cancel throws as the budget's check throws.
  */
-export async function readSheet(pkg, part, { limits, errors, onHead, onBatch, now }) {
-  const reader = createSheetReader({ limits, errors, onHead, onBatch, now });
+export async function readSheet(pkg, part, { limits, errors, grounds, onHead, onBatch, now }) {
+  const reader = createSheetReader({ limits, errors, grounds, onHead, onBatch, now });
   try {
     await pkg.parse(part, reader.handler);
   } catch (error) {

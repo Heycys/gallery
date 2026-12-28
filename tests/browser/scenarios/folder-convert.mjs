@@ -2,7 +2,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseHtml } from "parse5";
+import { STYLES, book, fx, inl, num, row as sheetRow, ws } from "../../fixtures/xlsx/book.mjs";
+import { zipBuffer } from "../../fixtures/xlsx/zipwrite.mjs";
 import { addByCommand } from "./folder-sidebar.mjs";
+import { badgeOf, holding, lineOf, textAt } from "./folder-sheet-edit.mjs";
+import { openBook, press } from "./folder-sheet-view.mjs";
 import { pageId } from "../../../src/shared/page-links.mjs";
 
 // 转换为 › (MF-18a; docs/folders.md "Converting"; the user's words: “三个点按钮里面有一个转换为选项……无损的不用确认”).
@@ -17,7 +21,15 @@ import { pageId } from "../../../src/shared/page-links.mjs";
 //   bytes and creates no .md. Explicit confirmation converts it.
 // folderConvertReadOnly: what Gallery does not convert has no 转换为: a .txt past 2 MB (its row's menu and its page's 更多操作: it
 //   edits up to 20 MB since the size tiers of 2026-12-12, 转换为 reads whole up to 2 MB alone), a plain web page; a Markdown file
-//   beside them has it, and a small CSV (MF-18b: into a JSONL).
+//   beside them has it, and a small CSV (MF-18b: into a workbook or a JSONL).
+// folderConvertSheets: a CSV's row menu › Excel 工作簿: 价目.xlsx where it was, opened with the codes as they were and Gallery's look of a
+//   table; 撤销 puts the CSV back. A workbook of three sheets (one hidden) open on its second, from the top bar › 表格（CSV）: the card asks
+//   which, the one on the page ticked, the hidden one said so, 转换 grey with none ticked; the CSV made has the words of the
+//   cell still open, and is opened, the workbook staying; 撤销 takes the CSV away and shows the workbook again. (Windows) Another program has the
+//   file open: words typed wait, so nothing is made and why is said, on its page and, with another file shown, from its row too; let go of and
+//   written, it converts. A sheet's name typed over its tab with no Enter is the CSV's. From its row, all of them: three CSV files right below it.
+//   A workbook whose formulas have no result (an array's over three cells among them): the page's foot and the toast say one number, the
+//   toast of both sheets that it is of both.
 // With GALLERY_MF18A_SHOTS=<folder> they save screenshots there, light and dark: the submenu, the dialog, the toast.
 
 const write = async (file, text) => {
@@ -285,10 +297,10 @@ export async function folderConvertReadOnly(t, { openHome, waitFor, workbenchPos
     const labels = await rowMenu(t, docRow(folder, "笔记.md"), true);
     await closeMenus(t);
     t.check(labels.includes("转换为其他格式"), "笔记.md beside them: 转换为", JSON.stringify(labels));
-    // A CSV converts since MF-18b (into a JSONL alone), a small one.
+    // A CSV converts since MF-18b, a small one.
     const table = await rowMenu(t, docRow(folder, "表.csv"));
     t.check(table.includes("转换为其他格式"), "表.csv: 转换为 (MF-18b)", JSON.stringify(table));
-    t.check(JSON.stringify(await convertSubmenu(t)) === JSON.stringify(["JSONL"]), "into a JSONL alone");
+    t.check(JSON.stringify(await convertSubmenu(t)) === JSON.stringify(["Excel 工作簿", "JSONL"]), "into a workbook or a JSONL");
     await closeMenus(t);
     // Its page (edited: past 2 MB, under 20 MB), no 转换为 in 更多操作.
     await t.page.click(docRow(folder, "大.txt"));
@@ -307,6 +319,184 @@ export async function folderConvertReadOnly(t, { openHome, waitFor, workbenchPos
     await t.page.waitForSelector(".menu-item", { timeout: 5000 });
     const more = await lastMenu(t);
     t.check(more.length > 0 && !more.includes("转换为"), "its 更多操作: no 转换为", JSON.stringify(more));
+  } finally {
+    await closeMenus(t);
+    await workbenchPost(t, "folder-remove", { id: folder.id }).catch(() => {});
+  }
+}
+
+export async function folderConvertSheets(t, { openHome, waitFor, workbenchPost }) {
+  if (SHOTS) await t.page.setViewport({ width: 1536, height: 864, deviceScaleFactor: 1.25 });
+  const PRICES = "编号,名称,单价,进货日\n007,螺丝,1.50,2026/1/5\n010,\"垫片,大\",12.00,2026/12/28\n1-2,=SUM(A1),0.35,2026/3/1\n";
+  const sheets = [
+    { name: "一月", xml: ws(sheetRow(1, [inl("A1", "项目", 5), inl("B1", "金额", 5)]) + sheetRow(2, [inl("A2", "房租"), num("B2", "3500", 4)])) },
+    { name: "二月", xml: ws(sheetRow(1, [inl("A1", "项目", 5), inl("B1", "金额", 5)]) + sheetRow(2, [inl("A2", "水电"), num("B2", "1234.5", 4)])) },
+    { name: "底稿", state: "hidden", xml: ws(sheetRow(1, [inl("A1", "草稿")])) },
+  ];
+  const workbook = zipBuffer(book({ sheets, styles: STYLES }));
+  const folder = await makeFolder(t, { openHome, workbenchPost }, "互转", { "价目.csv": PRICES, "账本.xlsx": workbook, "说明.md": "# 说明\n" });
+  const at = (name) => path.join(folder.root, name);
+  const checksNow = () => t.page.evaluate(() => [...document.querySelectorAll(".dialog .dialog-tick")].map((node) => [node.querySelector(".dialog-tick-name").textContent, node.getAttribute("aria-checked"), node.querySelector(".dialog-tick-note")?.textContent ?? ""]));
+  const tick = (name) => t.page.evaluate((name) => [...document.querySelectorAll(".dialog .dialog-tick")].find((node) => node.querySelector(".dialog-tick-name").textContent === name)?.click(), name);
+  const greyed = () => t.page.evaluate(() => document.querySelector(".dialog .dialog-btn.primary")?.disabled ?? null);
+  const crumb = () => t.page.evaluate(() => document.querySelector(".topbar .crumb[data-current] .t")?.textContent ?? "");
+  const said = async (words) => t.check(await waitFor(t, async () => (await toastNow(t))?.text === words, 8000), `the toast: ${words}`, JSON.stringify(await toastNow(t)));
+  try {
+    // ---------- a CSV into a workbook, and back ----------
+    await t.page.waitForSelector(docRow(folder, "价目.csv"), { timeout: 10000 });
+    await rowMenu(t, docRow(folder, "价目.csv"));
+    const targets = await convertSubmenu(t);
+    t.check(JSON.stringify(targets) === JSON.stringify(["Excel 工作簿", "JSONL"]), "a CSV's targets", JSON.stringify(targets));
+    await shot(t, "csv-menu");
+    await pickIn(t, "Excel 工作簿");
+    t.check(await waitFor(t, () => exists(at("价目.xlsx")), 15000), "价目.xlsx written", JSON.stringify(await dialogNow(t)));
+    await said("已转换为 Excel 工作簿");
+    t.check(!(await exists(at("价目.csv"))) && !(await dialogNow(t)), "价目.csv in the bin, nothing asked");
+    await shot(t, "csv-done");
+    let frame = await openBook(t, waitFor, folder, "价目.xlsx");
+    t.check(Boolean(frame), "it opens", JSON.stringify(openBook.seen));
+    if (!frame) return;
+    const cells = await Promise.all(["0:0", "1:0", "1:2", "1:3", "2:1", "3:0", "3:1"].map((place) => textAt(frame, place)));
+    t.check(JSON.stringify(cells) === JSON.stringify(["编号", "007", "1.50", "2026/1/5", "垫片,大", "1-2", "=SUM(A1)"]), "every word as the CSV had it", JSON.stringify(cells));
+    await shot(t, "csv-as-workbook");
+    await rowMenu(t, docRow(folder, "价目.xlsx"));
+    const of = await convertSubmenu(t);
+    t.check(JSON.stringify(of) === JSON.stringify(["表格（CSV）"]), "a workbook's target", JSON.stringify(of));
+    await shot(t, "xlsx-menu");
+    await closeMenus(t);
+    await clickToast(t, "撤销");
+    t.check(await waitFor(t, async () => (await fs.readFile(at("价目.csv"), "utf8").catch(() => "")) === PRICES && !(await exists(at("价目.xlsx"))), 8000), "撤销: the CSV back, the workbook gone", JSON.stringify(await toastNow(t)));
+    t.check(await waitFor(t, async () => (await crumb()) === "价目.csv", 8000), "the page back on it", await crumb());
+
+    // ---------- the sheet on the page, from the top bar ----------
+    frame = await openBook(t, waitFor, folder, "账本.xlsx");
+    t.check(Boolean(frame), "账本.xlsx opened", JSON.stringify(openBook.seen));
+    if (!frame) return;
+    await frame.evaluate(() => [...document.querySelectorAll(".sv-tab")].find((node) => node.textContent === "二月").click());
+    t.check(await waitFor(t, async () => (await textAt(frame, "1:0")) === "水电", 5000), "on 二月");
+    await press(t, frame, "1:1");
+    await t.page.keyboard.type("1300.25"); // (no Enter: the cell still open)
+    await t.page.click('.topbar .icon-btn[aria-label="操作"]');
+    await t.page.waitForSelector(".menu-item", { timeout: 5000 });
+    await convertSubmenu(t, true);
+    await shot(t, "xlsx-topbar");
+    await pickIn(t, "表格（CSV）");
+    t.check(await waitFor(t, async () => (await checksNow()).length === 4, 8000), "the card asks which", JSON.stringify(await checksNow()));
+    t.check(JSON.stringify(await checksNow()) === JSON.stringify([["全部工作表", "mixed", ""], ["一月", "false", ""], ["二月", "true", ""], ["底稿", "false", "隐藏"]]), "the one on the page ticked, the hidden one said so", JSON.stringify(await checksNow()));
+    await shot(t, "sheets");
+    await tick("二月");
+    t.check((await greyed()) === true, "none ticked: 转换 grey");
+    await tick("二月");
+    await clickDialog(t, "转换");
+    t.check(await waitFor(t, () => exists(at("账本-二月.csv")), 10000), "账本-二月.csv written", JSON.stringify(await toastNow(t)));
+    await said("已转换为表格（CSV）");
+    t.check((await fs.readFile(at("账本-二月.csv"), "utf8")) === "项目,金额\n水电,1300.25\n" && (await exists(at("账本.xlsx"))), "its values in full, the one just typed too; the workbook where it was", await fs.readFile(at("账本-二月.csv"), "utf8"));
+    t.check(await waitFor(t, async () => (await crumb()) === "账本-二月.csv", 8000), "the CSV on the page", await crumb());
+    await t.sleep(600);
+    await shot(t, "xlsx-as-csv");
+    await clickToast(t, "撤销");
+    t.check(await waitFor(t, async () => !(await exists(at("账本-二月.csv"))) && (await crumb()) === "账本.xlsx", 8000), "撤销: the CSV gone, the workbook on the page", await crumb());
+
+    const asCsv = async () => {
+      await t.page.click('.topbar .icon-btn[aria-label="操作"]');
+      await t.page.waitForSelector(".menu-item", { timeout: 5000 });
+      await convertSubmenu(t, true);
+      await pickIn(t, "表格（CSV）");
+    };
+    const csvs = async () => (await fs.readdir(folder.root)).filter((name) => /^账本-/.test(name)).join();
+    const second = async () => {
+      frame = await openBook(t, waitFor, folder, "账本.xlsx");
+      await frame.evaluate(() => [...document.querySelectorAll(".sv-tab")].at(-1).click());
+      return waitFor(t, async () => (await textAt(frame, "1:0")) === "水电", 8000);
+    };
+    // ---------- while another program has the file open ----------
+    if (process.platform === "win32") {
+      t.check(await second(), "on 二月 again");
+      const held = await holding(at("账本.xlsx"));
+      t.check(held.locked, "open in another program");
+      await press(t, frame, "1:1");
+      await t.page.keyboard.type("1400");
+      await asCsv();
+      await said("Excel 正开着这个文件，改动还没存进去。先关掉 Excel，再试一次");
+      t.check((await csvs()) === "" && !(await dialogNow(t)) && (await textAt(frame, "1:1")) === "1400" && (await lineOf(frame)) === "Excel 正开着", "nothing made, the words where they are", `${await csvs()} ${await textAt(frame, "1:1")} ${await lineOf(frame)}`);
+      await shot(t, "xlsx-held");
+      await t.page.click(docRow(folder, "价目.csv"));
+      t.check(await waitFor(t, async () => (await crumb()) === "价目.csv", 8000), "another file shown", await crumb());
+      await rowMenu(t, docRow(folder, "账本.xlsx"), true);
+      await convertSubmenu(t);
+      await pickIn(t, "表格（CSV）");
+      await said("「账本.xlsx」里有改动还没存进文件。先打开它，等存好以后再转换");
+      t.check((await csvs()) === "" && !(await dialogNow(t)), "from its row: nothing made either", await csvs());
+      await clickToast(t, "打开");
+      t.check(await waitFor(t, async () => (await crumb()) === "账本.xlsx", 8000), "opened from there", await crumb());
+      await held.free();
+      frame = await openBook(t, waitFor, folder, "账本.xlsx");
+      t.check(await waitFor(t, async () => (await badgeOf(t)).includes("已保存") && (await lineOf(frame)) === "", 15000), "let go: written by itself", `${await badgeOf(t)} ${await lineOf(frame)}`);
+    }
+
+    // ---------- a sheet's name typed over its tab, no Enter ----------
+    t.check(await second(), "二月 once more");
+    const last = await frame.evaluate(() => { const { left, top, width, height } = [...document.querySelectorAll(".sv-tab")].at(-1).getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
+    const outer = await (await frame.frameElement()).boundingBox();
+    await t.page.mouse.click(outer.x + last.x, outer.y + last.y, { count: 2 });
+    await waitFor(t, () => frame.evaluate(() => Boolean(document.querySelector(".sv-naming input"))), 3000);
+    await t.page.keyboard.type("水电费");
+    await asCsv();
+    t.check(await waitFor(t, async () => (await checksNow()).length === 4, 8000), "the card asks which", JSON.stringify(await toastNow(t)));
+    t.check(JSON.stringify((await checksNow()).filter(([, on]) => on === "true")) === JSON.stringify([["水电费", "true", ""]]), "by the name just typed, the sheet on the page ticked", JSON.stringify(await checksNow()));
+    await clickDialog(t, "转换");
+    t.check(await waitFor(t, async () => (await csvs()) === "账本-水电费.csv", 10000), "账本-水电费.csv written", await csvs());
+    const words = await fs.readFile(at("账本-水电费.csv"), "utf8").catch(() => "");
+    t.check(words === `项目,金额\n水电,${process.platform === "win32" ? "1400" : "1300.25"}\n`, "what waited for the other program in it", words);
+    await said("已转换为表格（CSV）");
+    await clickToast(t, "撤销");
+    t.check(await waitFor(t, async () => (await csvs()) === "" && (await crumb()) === "账本.xlsx", 8000), "撤销", `${await csvs()} ${await crumb()}`);
+
+    // ---------- every sheet, from its row ----------
+    await rowMenu(t, docRow(folder, "账本.xlsx"), true);
+    await convertSubmenu(t);
+    await pickIn(t, "表格（CSV）");
+    await waitFor(t, async () => (await checksNow()).length === 4, 8000);
+    await tick("全部工作表");
+    t.check((await checksNow()).every(([, on]) => on === "true"), "全部工作表 ticks them all", JSON.stringify(await checksNow()));
+    await shot(t, "sheets-all");
+    await clickDialog(t, "转换");
+    await said("已转换为 3 个 CSV 文件");
+    const wanted = ["账本.xlsx", "账本-一月.csv", "账本-水电费.csv", "账本-底稿.csv"];
+    t.check(await waitFor(t, async () => { const rows = await rowsOf(t, folder); return JSON.stringify(rows.slice(rows.indexOf("账本.xlsx"), rows.indexOf("账本.xlsx") + 4)) === JSON.stringify(wanted); }, 8000), "the three right below it", JSON.stringify(await rowsOf(t, folder)));
+    t.check((await crumb()) === "账本.xlsx", "the workbook stays on the page", await crumb());
+    await shot(t, "xlsx-as-csvs");
+    await clickToast(t, "撤销");
+    t.check(await waitFor(t, async () => (await fs.readdir(folder.root)).sort().join() === ["价目.csv", "账本.xlsx", "说明.md"].sort().join(), 8000), "撤销: all three gone", (await fs.readdir(folder.root)).join());
+
+    // ---------- formulas without a result: counted alike at the page's foot and after converting ----------
+    const none = (ref) => `<c r="${ref}"/>`;
+    await fs.writeFile(at("没算.xlsx"), zipBuffer(book({ sheets: [
+      { name: "甲", xml: ws([sheetRow(1, [num("A1", 3), '<c r="B1"><f t="array" ref="B1:B3">A1:A3*10</f></c>', fx("C1", "NOW()+A1", null)]), sheetRow(2, [num("A2", 4), none("B2")]), sheetRow(3, [num("A3", 5), none("B3")])].join("")) },
+      { name: "乙", xml: ws(sheetRow(1, [num("A1", 1), fx("B1", "NOW()", null)])) },
+    ] })));
+    await t.page.waitForSelector(docRow(folder, "没算.xlsx"), { timeout: 10000 });
+    frame = await openBook(t, waitFor, folder, "没算.xlsx");
+    t.check(Boolean(frame), "没算.xlsx opened", JSON.stringify(openBook.seen));
+    if (!frame) return;
+    const foot = () => frame.evaluate(() => { const node = document.querySelector(".sv-note"); return node && !node.hidden ? node.textContent : ""; });
+    t.check(await waitFor(t, async () => (await foot()) === "2 个公式还没有重新算，用 Excel 打开就会算", 4000), "its foot as it opens: two formulas", await foot());
+    const detail = () => t.page.evaluate(() => document.querySelector(".toast.show")?.textContent ?? "");
+    await asCsv();
+    await waitFor(t, async () => (await checksNow()).length === 3, 8000);
+    await clickDialog(t, "转换");
+    t.check(await waitFor(t, async () => (await detail()).includes("有 2 个公式没有算好的结果，它们的格子在 CSV 里空着"), 8000), "converted: the same two, their cells blank", await detail());
+    t.check((await fs.readFile(at("没算-甲.csv"), "utf8")) === "3\n4\n5\n", "blank in the CSV", await fs.readFile(at("没算-甲.csv"), "utf8"));
+    await clickToast(t, "撤销");
+    t.check(await waitFor(t, async () => !(await exists(at("没算-甲.csv"))) && (await crumb()) === "没算.xlsx", 8000), "撤销", await crumb());
+    await rowMenu(t, docRow(folder, "没算.xlsx"), true);
+    await convertSubmenu(t);
+    await pickIn(t, "表格（CSV）");
+    await waitFor(t, async () => (await checksNow()).length === 3, 8000);
+    await tick("全部工作表");
+    await clickDialog(t, "转换");
+    t.check(await waitFor(t, async () => (await detail()).includes("这 2 个工作表一共有 3 个公式没有算好的结果"), 8000), "both sheets: said to be of both", await detail());
+    await shot(t, "xlsx-uncalculated");
   } finally {
     await closeMenus(t);
     await workbenchPost(t, "folder-remove", { id: folder.id }).catch(() => {});
@@ -480,7 +670,7 @@ export async function folderConvertConfig(t, { openHome, waitFor, workbenchPost 
   try {
     await t.page.waitForSelector(docRow(folder, "配置.json"), { timeout: 10000 });
     // The targets of each format: its group's other alone.
-    for (const [name, expected] of [["配置.json", ["YAML"]], ["服务.yaml", ["JSON"]], ["表.csv", ["JSONL"]], ["记录.jsonl", ["表格（CSV）"]], ["笔记.md", ["Gallery 文档", "文本（TXT）"]]]) {
+    for (const [name, expected] of [["配置.json", ["YAML"]], ["服务.yaml", ["JSON"]], ["表.csv", ["Excel 工作簿", "JSONL"]], ["记录.jsonl", ["表格（CSV）"]], ["笔记.md", ["Gallery 文档", "文本（TXT）"]]]) {
       const labels = await rowMenu(t, docRow(folder, name));
       t.check(labels.includes("转换为其他格式"), `${name}: 转换为 in its menu`, JSON.stringify(labels));
       const targets = await convertSubmenu(t);
@@ -507,7 +697,7 @@ export async function folderConvertConfig(t, { openHome, waitFor, workbenchPost 
     t.check(await fs.readFile(path.join(folder.root, "配置.json"), "utf8") === JSON_TEXT, "the original as it was");
     t.check(await waitFor(t, async () => JSON.stringify(await rowsOf(t, folder)) === JSON.stringify(before), 8000), "the column as it was", JSON.stringify(await rowsOf(t, folder)));
     // A CSV and a YAML open: 转换为 in the top bar's 更多操作.
-    for (const [name, expected] of [["表.csv", ["JSONL"]], ["服务.yaml", ["JSON"]]]) {
+    for (const [name, expected] of [["表.csv", ["Excel 工作簿", "JSONL"]], ["服务.yaml", ["JSON"]]]) {
       await t.page.click(docRow(folder, name));
       const id = await idOfRow(t, docRow(folder, name));
       t.check(await waitFor(t, async () => (await opened(t, id)) && (await selectedRow(t)) === name, 10000), `${name} opened`);

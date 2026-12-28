@@ -369,11 +369,33 @@ try {
     // A document's own file, and the page of another format: nothing of it.
     await runtime.noticed(["plan.md", "memos/doc.html"]);
     await new Promise((resolve) => setTimeout(resolve, 600));
-    assert.deepEqual([reader.assets().length, other.assets()], [1, [`asset new memos/assets/shot.svg=${stamp}`]], "a document's file no file of a page's; the Markdown page told the picture by its own reference (0.5.4: a picture cropped in the picture view), once");
+    assert.deepEqual([reader.assets().length, other.said.filter((line) => !line.startsWith("report "))], [1, []], "a document's file no file of a page's; a Markdown page that asked about no picture told none");
+    // The pictures of an open page (docs/folders.md): asked about, answered as they are now, told by their names from then on.
+    const PICTURES = "/__gallery/folder/pictures";
+    const key = `${mdId}?src=${encodeURIComponent("memos/assets/shot.svg")}`;
+    const late = `${mdId}?src=late.svg`;
+    const answered = await ask(PICTURES, { slug: mdId, pictures: [key, late, `${mdId}?src=${encodeURIComponent("../outside.svg")}`, "junk", null] }, { token: null });
+    assert.equal(answered.status, 200, "no token: a page in 演示视图 has none, and nothing is written");
+    assert.deepEqual([answered.body.ok, answered.body.pictures.map((one) => one?.[0] ?? one)], [true, [stamp, null, null, null, null]], "its stamp; one not there, one out of the folder and what is no key told alike");
+    assert.deepEqual((await ask(PICTURES, { slug: docId, files: ["assets/shot.svg", "assets/none.svg", "../../outside.svg"] })).body.files.map((one) => one?.[0] ?? one), [stamp, null, null], "a Gallery document's references");
+    assert.equal((await ask(PICTURES, { slug: mdId, pictures: [key] }, { from: "http://evil.example" })).status, 403, "another site's page is answered nothing");
+    assert.equal((await ask(PICTURES, { slug: mdId, pictures: [key] }, { from: null })).status, 403);
+    assert.equal((await ask(PICTURES, { slug: "nobody", pictures: [key] })).body.ok, false, "a document that is none");
+    await fs.writeFile(shot, '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"></svg>');
+    await fs.writeFile(path.join(root, "late.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"></svg>');
+    await fs.writeFile(path.join(root, "nobody-asked.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"></svg>');
+    await runtime.noticed(["memos/assets/shot.svg", "late.svg", "nobody-asked.svg"]);
+    const named = () => other.said.filter((line) => line.startsWith("pictures ")).flatMap((line) => line.slice(9).split(","));
+    await until(() => named().length >= 2, "the page told of both", 4000);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.deepEqual(named().sort(), ["late.svg", "shot.svg"], "the names it asked about, each once; none of another");
+    await until(() => reader.assets().length > 1, "the Gallery document told its own", 4000);
+    assert.ok(reader.assets()[1].slice("asset new ".length).split(",").includes(`assets/shot.svg=${stampOfStat(await fs.stat(shot))}`), reader.assets()[1]);
+    assert.equal(reader.said.some((line) => line.startsWith("pictures ")), false, "by its reference, and by no name");
     // A page that connects after: told what was told.
     const later = lines(docId);
     await until(() => later.assets().length > 0, "a page that connects told");
-    assert.deepEqual(later.assets(), [`asset now assets/shot.svg=${stamp}`]);
+    assert.ok(later.assets().length === 1 && later.assets()[0].slice("asset now ".length).split(",").includes(`assets/shot.svg=${stampOfStat(await fs.stat(shot))}`), later.assets().join("; "));
     for (const each of [reader, other, later]) each.stop();
   }
 

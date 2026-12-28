@@ -8,8 +8,9 @@
    线是整物理像素粗（--hairline，Topbar.tsx 给：125%、150% 下 1 个物理像素），贴着取整过的顶栏底边，不带毛边。用渐变画在 1px 的盒子里：
    盒子本身的边在 125% 下落在半个物理像素上，Chrome 会在线上面多描一行淡淡的毛边（把盒子改成 0.8px 高也一样，2026-11-17 量过），渐变的分界落在整像素上 */
 .topbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(to top, var(--borSec) var(--hairline, 1px), transparent 0); opacity: 0; pointer-events: none; transition: opacity .15s ease-out; }
-/* 每栏独立判断。多个标签始终有分隔线，单个标签只在这一栏向下滚动时显示。 */
-.topbar.scrolled::after, .topbar.tb-tabbed::after { opacity: 1; }
+/* 单栏时只在页面往下滚过时有，开着几个标签都一样（用户 2026-12-28：“仍然按照如果向下滚动了，被挡住了才去显示那个顶栏的细横线，分屏的情况仍然默认都保存显示”）；
+   两栏并排时两条一直都有 */
+.topbar.scrolled::after, .topbar.tb-split::after { opacity: 1; }
 /* 两栏并排时每一条顶栏是它那一栏宽的容器（topbar）：拖中间的分隔线、窗口变窄时，各按各的宽收（下面 .edited、视图切换的字那两条；
    文件视图的工具照它们自己的 file-bar 容器收：preview.css、image-view.css、pdf.css）。单栏时照旧按窗口的宽（@media），样子不变 */
 .topbar.tb-split { container: topbar / inline-size; }
@@ -33,17 +34,15 @@
 /* 展开按钮从第一帧起就能接住从侧栏返回的焦点。仅在隐藏时延后 visibility。 */
 .app.sb-collapsed .tb-menu { width: 28px; margin: 0 4px 0 1px; opacity: 1; visibility: visible; transition-property: width, margin, opacity; }
 
-/* 面包屑：层级超过 4 级时中间折叠成 … ；窄屏只显示当前页 */
+/* 打开着的这一页的名字（一个标签时；两个以上是标签条，tab-bar.css） */
 .crumbs { display: flex; align-items: center; min-width: 0; overflow: hidden; }
 .crumb-wrap { display: contents; }
 .crumb {
-  min-width: 0; max-width: 220px; height: 24px; display: inline-flex; align-items: center; gap: 6px;
+  min-width: 0; max-width: min(480px, 45vw); height: 24px; display: inline-flex; align-items: center; gap: 6px;
   padding: 2px 6px; border-radius: var(--r-ctl); font-size: 14px; white-space: nowrap; color: var(--texPri);
 }
 .crumb:hover { background: var(--fillQuiet); }
 body:not(.dragging) .crumb:active { background: var(--fillStrong); }
-/* 最后一个（打开着的这页）有地方就多给：一个人在面包屑里时窗口里有几百 px 空着，标题不该在 220px 处就被切 */
-.crumb-wrap:last-child .crumb { max-width: min(480px, 45vw); }
 .crumb .t { overflow: hidden; text-overflow: ellipsis; }
 .crumb .emoji { font-size: 14px; line-height: 1; }
 /* 自定义页的标题在改名时（⋯ › 重命名）：标题就地能改（侧栏的原地改名，sidebar.css .row-rename：没有框，字不挪），面包屑的底色是打开着的样子，宽按面包屑的上限 */
@@ -62,7 +61,6 @@ body:not(.dragging) .crumb:active { background: var(--fillStrong); }
   font-size: 14px; line-height: 20px; color: var(--texPri); white-space: nowrap;
 }
 .tab-title-float .row-rename { flex: 1 1 auto; width: auto; min-width: 0; height: 20px; font-size: 14px; line-height: 20px; }
-.crumb-sep { flex: none; font-size: 13px; color: var(--crumbSep); margin: 0 1px; user-select: none; }
 
 .tb-right { flex: none; display: flex; align-items: center; gap: 2px; }
 .tb-right .icon-btn { color: var(--icoPri); }
@@ -178,11 +176,8 @@ body:not(.dragging) .tb-source-chip.on:not(.busy):active { background: linear-gr
   .tb-source-chip { padding: 0 4px 0 9px; }
 }
 /* 两栏并排、这一栏的顶栏不到 440px 时（拖分隔线、窗口窄：一栏最窄 360px，split.ts PANE_MIN）：右边的工具都还放得下（Markdown、Gallery 文档、普通网页、
-   CSV、JSONL、Excel、图片、PDF 在 360px 都量过），挤的是左边的名字。先收面包屑里前面的几级（只留打开着的这一页、这个文件，和上面说的“窄屏只显示当前页”一样；
-   所在的文件夹照旧在侧栏里，「···」里有在文件夹中显示），
-   再收平常的保存状态（已保存、待保存这种灰字；冲突、离线这些要留意的照旧在），名字留得出来。单栏照旧 */
+   CSV、JSONL、Excel、图片、PDF 在 360px 都量过），挤的是左边的名字。收平常的保存状态（已保存、待保存这种灰字；冲突、离线这些要留意的照旧在），名字留得出来。单栏照旧 */
 @container topbar (max-width: 440px) {
-  .topbar.tb-split .crumbs > .crumb-wrap:not(:last-child), .topbar.tb-split .crumbs > .crumb-wrap:last-child > .crumb-sep { display: none; }
   .topbar.tb-split .session-badge.muted:not([data-readonly]) { display: none; }
 }
 /* 分屏时这一栏的顶栏还是放不下（标签条横着滚、名字被挤短：Topbar.tsx useToolFold 量了写 data-fold）：页面给的工具收进「···」，这里不画 */

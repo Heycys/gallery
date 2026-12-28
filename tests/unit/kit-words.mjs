@@ -2,6 +2,7 @@ import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { loadKitFile } from "../../src/render/kit-build.mjs";
 import { KIT_LANGUAGES, STYLE_WORDS, UI_LANGUAGE, kitLanguage, kitWords, wordIn, wordsCss } from "../../src/render/kit/words.js";
@@ -168,8 +169,8 @@ assert.throws(() => wordIn(parts.code, "zh", "legend"), /no word "legend"/, "a p
 
 // ---------- Gallery's first script: the UI's language on the root, as the UI's modules read it ----------
 {
-  const run = ({ kept = {}, browser = "en-US" } = {}) => {
-    const dom = new JSDOM(`<!doctype html><html><head><script>${languageScript()}</script></head><body></body></html>`, {
+  const run = ({ kept = {}, browser = "en-US", script = languageScript() } = {}) => {
+    const dom = new JSDOM(`<!doctype html><html><head><script>${script}</script></head><body></body></html>`, {
       url: "https://gallery.test/generated/words.html",
       runScripts: "dangerously",
       beforeParse(window) {
@@ -188,6 +189,23 @@ assert.throws(() => wordIn(parts.code, "zh", "legend"), /no word "legend"/, "a p
   assert.equal(run({ kept: { [KEYS.language]: "zh" }, browser: "en-US" }).language, "zh", "Chinese chosen");
   assert.equal(run({ kept: { [OLD_KEYS.language]: "en" }, browser: "zh-CN" }).language, "en", "chosen under the old name");
   assert.equal(run({ kept: { [KEYS.language]: "fr" }, browser: "zh-CN" }).language, "zh", "no language of the UI's: the browser's");
+
+  // Bundled beside modules that name something of theirs as this one does (the development service's: a sheet's inUse, 2026-12-27), its own
+  // names are written otherwise (inUse2): the script, the text of its functions, names none of them.
+  const names = [...fs.readFileSync(path.join(projectRoot, "src/shared/i18n/index.mjs"), "utf8").matchAll(/^(?:export )?(?:const|let|function) (\w+)/gm)].map((found) => found[1]);
+  assert.ok(names.includes("inUse"));
+  const bundled = await build({
+    stdin: { contents: `import "./taken.mjs"; export { languageScript } from "./src/shared/i18n/index.mjs";`, resolveDir: projectRoot },
+    bundle: true, write: false, format: "esm", platform: "node", logLevel: "silent",
+    plugins: [{ name: "taken", setup(it) {
+      it.onResolve({ filter: /taken\.mjs$/ }, () => ({ path: "taken", namespace: "taken" }));
+      it.onLoad({ filter: /.*/, namespace: "taken" }, () => ({ contents: names.map((name) => `const ${name} = () => "${name}"; globalThis.${name}Taken = ${name};`).join("\n") }));
+    } }],
+  });
+  const text = bundled.outputFiles[0].text;
+  assert.match(text, /function inUse2\(/, "the bundle did write its own name otherwise");
+  const { languageScript: inBundle } = await import(`data:text/javascript;base64,${Buffer.from(text).toString("base64")}`);
+  assert.equal(run({ browser: "zh-CN", script: inBundle() }).language, "zh", "bundled beside the same names: it still says the language");
 }
 
 console.log(`Checked the kit's own words: ${partOf.size} in Chinese and English (the same placeholders) in ${Object.keys(parts).length} parts, each a script, a chart's reason or the stylesheet says in its bundle's part and none left unsaid; spoken in the UI's language when Gallery shows the page (data-ge-language, set first as the UI reads it) and in the page's lang in a file of its own (en: English, else Chinese).`);

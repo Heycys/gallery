@@ -856,8 +856,10 @@ export async function folderWebPickPicture(t, helpers) {
   const again = await pictureChooser(t, frames, "#chart");
   t.check(Boolean(again), "double-clicked again: the file picker");
   await again?.cancel();
-  await t.sleep(500);
+  await t.sleep(1000);
   t.check((await fs.readFile(file, "utf8")) === text, "none chosen: nothing written");
+  // (The watcher's news of the picture put comes some 150 ms after the write, the page having loaded it: the page was loaded again then.)
+  t.check((await frames.inner.evaluate(() => window.loadedAt).catch(() => null)) === before.loadedAt, "…nor loaded again once the news of the picture put has come");
   expectedErrors(t, "folderWebPickPicture");
 }
 

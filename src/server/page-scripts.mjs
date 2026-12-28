@@ -25,6 +25,29 @@ export const notAheadPage = `<!DOCTYPE html>
   })();
 </script></body></html>`;
 
+/** The files of its folder a page hears of, in either live script (`assets`: window.__galleryAssets, there already): `kind`, `next` and `ids` a line's words. */
+export const filesNews = `if (kind === "asset") {
+          const moved = {};
+          // Each name as the server wrote it in (asset-news.mjs newsName: a space, a comma, an "=" of it encoded), read back.
+          const named = (text) => { try { return decodeURIComponent(text); } catch { return text; } };
+          for (const pair of (ids ?? "").split(",")) {
+            const at = pair.lastIndexOf("=");
+            const file = named(pair.slice(0, at)), now = pair.slice(at + 1);
+            if (at > 0 && now && assets.stamps[file] !== now) moved[file] = assets.stamps[file] = assets.moved[file] = now;
+          }
+          if (Object.keys(moved).length) window.dispatchEvent(new CustomEvent("doc-files-written", { detail: { files: moved } }));
+          return;
+        }
+        if (kind === "pictures") {
+          const names = (next ?? "").split(",").map((name) => { try { return decodeURIComponent(name); } catch { return name; } });
+          return void window.dispatchEvent(new CustomEvent("doc-pictures-written", { detail: { names } }));
+        }`;
+/** A page's stream (`events`) there again after it was lost: what was said meanwhile was not heard. */
+export const picturesAgain = `{
+          let there = false;
+          events.addEventListener?.("open", () => { if (there) window.dispatchEvent(new CustomEvent("doc-pictures-written", { detail: { names: null } })); there = true; });
+        }`;
+
 // The script removes its own element after starting, so the page's
 // "导出当前视图副本" control (view copy) never copies it into an exported file. Messages are
 // "report <version>" (this report's source changed; a page already showing that version ignores
@@ -44,6 +67,9 @@ export const notAheadPage = `<!DOCTYPE html>
 // the page connects too for every file written again while this server ran: the stamps kept in window.__galleryAssets,
 // served with the ones the page names its files by, and the files whose stamp moved since told the page as
 // doc-files-written, which swaps the addresses it shows them by: editor/page/assets-live.mjs; never a reload),
+// "pictures <name>,…" (a picture of one of these names was made or written, those a page of the document asked about: ./page-pictures.mjs:
+// the page asks again about those it shows, doc-pictures-written, editor/page/pictures-live.mjs; of all, no names given, once its stream
+// is there again after it was lost; never a reload),
 // "assets" (the shared kit or the editor changed), "components <stamp> <ids>" (the catalog of
 // component packages and the packages that changed with it, with commas) or "settings <hidden>
 // <disabled> <shown> <consents> <unlisted> <packs off> <listed>" (what settings.json says of the components, by commas, which goes to the editor and costs
@@ -84,18 +110,7 @@ export const liveReloadScript = (slug, version, stamp, files = {}, { chips = "" 
         if (kind === "look") return void window.dispatchEvent(new CustomEvent("doc-look-request", { detail: { look: Object.fromEntries(new URLSearchParams(next ?? "")), from: "file" } }));
         if (kind === "settings") return void window.dispatchEvent(new CustomEvent("doc-settings-changed", { detail: { hidden: next ? next.split(",") : [], disabled: ids ? ids.split(",") : [], shown: more ? more.split(",") : [], net: consents ? consents.split(",") : [], unlisted: unlisted ? unlisted.split(",") : [], packsOff: packs ? packs.split(",") : [], listed: listed ? listed.split(",") : [] } }));
         if (kind === "data") return void window.dispatchEvent(new CustomEvent("doc-workspace-change", { detail: next ?? "" }));
-        if (kind === "asset") {
-          const moved = {};
-          // Each name as the server wrote it in (asset-news.mjs newsName: a space, a comma, an "=" of it encoded), read back.
-          const named = (text) => { try { return decodeURIComponent(text); } catch { return text; } };
-          for (const pair of (ids ?? "").split(",")) {
-            const at = pair.lastIndexOf("=");
-            const file = named(pair.slice(0, at)), now = pair.slice(at + 1);
-            if (at > 0 && now && assets.stamps[file] !== now) moved[file] = assets.stamps[file] = assets.moved[file] = now;
-          }
-          if (Object.keys(moved).length) window.dispatchEvent(new CustomEvent("doc-files-written", { detail: { files: moved } }));
-          return;
-        }
+        ${filesNews}
         if (kind !== "report" && kind !== "assets" && kind !== "components" && kind !== "again") return;
         if (kind === "components") {
           if (document.readyState === "loading") return void document.addEventListener("DOMContentLoaded", () => receive(event), { once: true });
@@ -118,6 +133,7 @@ export const liveReloadScript = (slug, version, stamp, files = {}, { chips = "" 
         events = new EventSource("${eventsRoute}?slug=${slug}" + (connected ? "&resume=1" : "") + (rest ? "&rest=" + rest : ""));
         connected = true;
         ${dataAgain}
+        ${picturesAgain}
         events.onmessage = receive;
         if (rest) {
           let stood = false;

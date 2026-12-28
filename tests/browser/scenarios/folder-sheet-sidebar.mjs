@@ -8,10 +8,10 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // docs/workbench.md "Local folder columns"): the places a workbook is seen before its page is.
 // folderSheetSidebar: a folder of workbooks (.xlsx, .xlsm, one in a folder, a CSV beside them) registered: each workbook's row listed
 //   with its own icon (the sheet's grid, not the CSV's page of four cells), the owner files Excel and WPS leave (~$, .~) not; the row's
-//   menu without 创建副本, 转换为, 演示视图 and (since the user's 2026-12-17) 在外部编辑器中打开; the folder's settings card hiding the
+//   menu with 转换为其他格式 (表格（CSV）), without 创建副本, 演示视图 and (since the user's 2026-12-17) 在外部编辑器中打开; the folder's settings card hiding the
 //   workbooks (Excel unticked: the rows leave, ticked: back with the same ids); a workbook opened: its top bar (the folder's name, the
-//   file's, 只读 with its tip, the star) and its 更多操作 (在外部编辑器中打开, the three path items, its facts at the foot: no 历史版本,
-//   no 转换为, no 导出); 全部文件: an old Excel file (.xls, .xlt, .xlsb: of tab-separated words, which are never read as text) listed with the
+//   file's, 已保存 by its name as any file that is edited, the star) and its 更多操作 (在外部编辑器中打开, the three path items, 转换为, its facts at the foot: no
+//   历史版本, no 导出); 全部文件: an old Excel file (.xls, .xlt, .xlsb: of tab-separated words, which are never read as text) listed with the
 //   workbook's icon and opened into its information page, saying what it is and how to see it here, with 复制路径 and 在文件夹中显示 and
 //   nothing registered, the file's bytes as they were.
 // GALLERY_XLSX_SHOTS=<folder> takes the pictures, light and dark: the sidebar, the top bar with its menu, the information page.
@@ -74,12 +74,12 @@ export async function folderSheetSidebar(t, { openHome, waitFor, workbenchPost, 
   t.check(csv?.format === "csv" && !csv.grid && csv.page, "the CSV beside it: its own icon, a page", JSON.stringify(csv));
   await t.page.mouse.move(700, 500);
 
-  // The row's menu: no copy, no conversion, no presentation, no external editor (the user's 2026-12-17: the top bar's 更多操作 has it).
+  // The row's menu: its conversion (a CSV: folderConvertSheets goes through it), no copy, no presentation, no external editor (the user's 2026-12-17: the top bar's 更多操作 has it).
   await t.page.hover(docRow(folder, "销售.xlsx"));
   await t.page.evaluate((selector) => document.querySelector(`${selector} .row-act[aria-label="更多操作"]`).click(), docRow(folder, "销售.xlsx"));
   await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
   const rowMenu = await menuLabels(t);
-  t.check(["创建副本", "转换为其他格式", "演示视图", "历史版本", "在外部编辑器中打开"].every((label) => !rowMenu.includes(label)) && rowMenu.includes("重命名") && rowMenu.includes("移到回收区"), "no 创建副本, 转换为, 演示视图 or 在外部编辑器中打开; 重命名 and 移到回收区 as any file's", JSON.stringify(rowMenu));
+  t.check(["创建副本", "演示视图", "历史版本", "在外部编辑器中打开"].every((label) => !rowMenu.includes(label)) && ["重命名", "转换为其他格式", "移到回收区"].every((label) => rowMenu.includes(label)), "no 创建副本, 演示视图 or 在外部编辑器中打开; 重命名, 转换为其他格式 and 移到回收区 as any file's", JSON.stringify(rowMenu));
   await t.press("Escape");
   await t.sleep(200);
 
@@ -101,18 +101,16 @@ export async function folderSheetSidebar(t, { openHome, waitFor, workbenchPost, 
 
   // A workbook opened: its top bar.
   await t.page.click(docRow(folder, "销售.xlsx"));
-  // (Its 只读 right of its name where 已保存 is, as the session's badge: none at the right, the user's 2026-12-17 item 26.)
-  t.check(await waitFor(t, () => has(".topbar .session-badge[data-readonly]") && has('.topbar [aria-label="操作"]'), 15000), "opened: the top bar has 只读 by its name and 更多操作");
+  const badge = () => t.page.evaluate(() => { const node = document.querySelector(".topbar .session-badge"); return node ? { words: node.textContent, readonly: node.hasAttribute("data-readonly") } : null; });
+  t.check(await waitFor(t, async () => (await badge())?.words === "已保存" && (await has('.topbar [aria-label="操作"]')), 15000), "opened: the top bar has 已保存 by its name and 更多操作", JSON.stringify(await badge()));
   const bar = await t.page.evaluate(() => ({
     crumbs: [...document.querySelectorAll(".topbar .crumb .t")].map((node) => node.textContent),
-    readonly: document.querySelector(".topbar .session-badge[data-readonly]")?.textContent ?? null,
-    tip: document.querySelector(".topbar .session-badge[data-readonly]")?.getAttribute("data-tip") ?? null,
+    readonly: Boolean(document.querySelector(".topbar .session-badge[data-readonly]")),
     right: Boolean(document.querySelector(".topbar .tb-readonly")),
     star: Boolean(document.querySelector('.topbar [aria-label="收藏"]')),
   }));
-  t.check(!bar.right, "no 只读 at the top bar's right", JSON.stringify(bar));
-  t.check(bar.crumbs.length === 2 && bar.crumbs[1].startsWith("销售"), "the crumbs: the folder, then the workbook", JSON.stringify(bar.crumbs));
-  t.check(bar.readonly === "只读" && bar.tip?.includes("只能看") && bar.tip.includes("Excel 或 WPS"), "只读, its tip saying to open it in Excel or WPS to change it", JSON.stringify(bar));
+  t.check(!bar.right && !bar.readonly, "no 只读, by its name or at the top bar's right", JSON.stringify(bar));
+  t.check(bar.crumbs.length === 1 && bar.crumbs[0].startsWith("销售"), "the workbook's name alone", JSON.stringify(bar.crumbs));
   t.check(bar.star, "the star of a document");
   // Its 更多操作 once the page has told its facts.
   t.check(await waitFor(t, async () => {
@@ -123,8 +121,8 @@ export async function folderSheetSidebar(t, { openHome, waitFor, workbenchPost, 
     return has;
   }, 15000), "更多操作 opened: the page's facts at its foot");
   const top = await menuLabels(t);
-  t.check(JSON.stringify(top.slice(0, 5)) === JSON.stringify(["复制内容", "复制路径", "—", "在文件夹中显示", "在外部编辑器中打开"]), "更多操作: copy path, then reveal and external editor", JSON.stringify(top));
-  t.check(["历史版本", "转换为", "导出", "字体与布局", "切换为源码视图"].every((label) => !top.includes(label)), "no 历史版本, 转换为, 导出, 字体与布局 or 切换为源码视图", JSON.stringify(top));
+  t.check(JSON.stringify(top.slice(0, 6)) === JSON.stringify(["复制内容", "复制路径", "—", "在文件夹中显示", "在外部编辑器中打开", "转换为"]), "更多操作: copy path, then reveal, external editor and its conversion", JSON.stringify(top));
+  t.check(["历史版本", "导出", "字体与布局", "切换为源码视图"].every((label) => !top.includes(label)), "no 历史版本, 导出, 字体与布局 or 切换为源码视图", JSON.stringify(top));
   const facts = await t.page.evaluate(() => document.querySelector(".menu .tb-data-facts")?.textContent ?? "");
   t.check(/Excel/.test(facts) && /\d+ 个工作表/.test(facts), "the foot: Excel and its sheets' count", facts);
   await shot("sheets-topbar-menu");

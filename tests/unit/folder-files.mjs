@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { labelsWritten, placesIn } from "../../src/server/folder-batch.mjs";
 import { createFolderRuntime } from "../../src/server/folder-runtime.mjs";
-import { movesOf, referencesTo, relinkMarkdown } from "../../src/server/folder-relink.mjs";
+import { movesOf, referencesTo, relinkHtml, relinkMarkdown } from "../../src/server/folder-relink.mjs";
 import { servedView } from "../../src/server/folder-view.mjs";
 import { REMOTE_OFF } from "../../src/shared/remote-picture.mjs";
 
@@ -97,7 +97,7 @@ const exists = (target) => fs.access(target).then(() => true, () => false);
     // A cropped picture written as HTML (a figure of its caption, an <img> of its width): moved across columns (`html`), its
     // line's address follows its src as written again (the review of 052-md-image: the line had kept the old one, the crop lost).
     const figure = `<figure>\n  <img src="memos/assets/c.png">\n  <figcaption>图注</figcaption>\n</figure>\n\n<img src="other.png" width="200">${note}`;
-    const across = relink(figure, { from: "a.md", to: "deep/a.md", html: true });
+    const across = relink(figure, { from: "a.md", to: "deep/a.md", html: true, exists: () => true });
     assert.equal(across.text, figure.replaceAll("memos/assets/", "../memos/assets/").replaceAll('"other.png"', '"../other.png"').replace('"p.png"', '"../p.png"'), "the figure, the <img> and their lines together");
   }
 
@@ -132,6 +132,71 @@ const exists = (target) => fs.access(target).then(() => true, () => false);
   const byName = (name) => (name === "p.png" ? "memos/assets/p.png" : null);
   assert.deepEqual(referencesTo(embed, { from: "memos/d.md", dialect: wiki, docs, exists: there, named: byName }).map(({ target, style }) => [target, style]), [["memos/assets/p.png", "bare"], ["memos/assets/p.png", "bare"]]);
   assert.equal(relinkMarkdown(embed, { from: "memos/d.md", to: "d.md", moved: (relative) => (relative === "memos/assets/p.png" ? "assets/p.png" : null), dialect: wiki, docsBefore: docs, exists: there, named: byName, platform: "linux" }).text, "![[assets/p.png|200]] ![[assets/p.png]]", "written as its path from the root once it moves");
+}
+
+// ---------- a Markdown file's pieces of HTML, renamed and moved within one folder (0.5.5) ----------
+// The figure a captioned picture is written as, an <img> of a width, an <a>: their addresses follow as a ![]()'s beside them does.
+{
+  const files = ["图", "图/一.png", "图/二.mp4", "图/12-18 周会.md", "计划.md", "笔记.md"];
+  const relink = (text, { from = "笔记.md", to = from, moves = [], there = files, ...options }) => {
+    const moved = movesOf(moves, { platform: "linux" });
+    return relinkMarkdown(text, { from, to, moved, html: true, exists: (relative) => there.includes(relative), platform: "linux", ...options });
+  };
+  const note = [
+    "# 笔记", "", "![普通的](图/一.png)", "",
+    "<figure>", "  <img src=\"图/一.png\" alt=\"示意\" width=\"300\">", "  <figcaption>图的说明 &amp; 别的</figcaption>", "</figure>", "",
+    "看 <a href=\"计划.md?x=1#二\">计划</a>，<img src='图/一.png' width=200>，<a href=\"图/\">都在这</a>", "",
+    "<video poster=\"图/一.png\" src=\"图/二.mp4\"></video> <img srcset=\"图/一.png 1x, 图/一.png 2x\" src=\"%E5%9B%BE/%E4%B8%80.png\">", "",
+  ];
+  // Never touched: a web address, one from the root as the note moves, code, a comment, a file not there, one out of the folder.
+  const still = [
+    "<img src=\"https://x.example/图/一.png\"> <img src=\"//x.example/图/一.png\"> <a href=\"#图/一.png\">x</a> <img src=\"data:image/png;base64,图/一.png\">", "",
+    "`<img src=\"图/一.png\">`", "", "```html", "<img src=\"图/一.png\">", "```", "", "    <img src=\"图/一.png\">", "", "<!-- <img src=\"图/一.png\"> -->", "",
+    "<img src=\"图/没有.png\"> <img src=\"../外面/二.png\">", "",
+  ];
+  for (const [bom, line] of [["", "\n"], ["\ufeff", "\r\n"]]) {
+    const text = bom + [...note, ...still].join(line);
+    // The note into a folder: each from where it stands now, and back the very bytes; what led out of the folder is not taken for a path of it.
+    const into = relink(text, { to: "子/笔记.md", moves: [{ from: "笔记.md", to: "子/笔记.md" }] });
+    const deeper = note.join(line).replace(/(["'( ])(图\/|计划\.md|%E5)/g, "$1../$2");
+    assert.equal(into.text, bom + [deeper, ...still].join(line), "every address of the note from its new place");
+    assert.equal(relink(into.text, { from: "子/笔记.md", to: "笔记.md", moves: [{ from: "子/笔记.md", to: "笔记.md" }] }).text, text, "and back, byte for byte");
+    // The pictures' folder renamed: the note stays, its addresses follow, a new space %20 as in a link's.
+    const renamed = relink(text, { moves: [{ from: "图", to: "图 片" }], there: files });
+    assert.equal(renamed.text, bom + [note.join(line).replaceAll("图/", "图%20片/").replaceAll("%E5%9B%BE/", "%E5%9B%BE%20%E7%89%87/"), ...still].join(line));
+    assert.equal(relink(renamed.text, { moves: [{ from: "图 片", to: "图" }], there: files.map((each) => each.replace(/^图(?=\/|$)/, "图 片")) }).text, text);
+  }
+  // Written as it was: ./ and a path from the root, an escaped space and a bare one, a character reference, no quotes in a block.
+  const again = (text, from, to, there) => relink(text, { moves: [{ from, to }], there }).text;
+  assert.equal(again("<img src=\"./图/一.png\"> <img src=\"/图/一.png\">", "图", "资料/图"), "<img src=\"./资料/图/一.png\"> <img src=\"/资料/图/一.png\">");
+  assert.equal(relink("<img src=\"/图/一.png\">", { to: "子/笔记.md" }).changes.length, 0, "a path from the root leads there from any place");
+  const named = "<img src=\"图%20片/一.png\"> <img src=\"图 片/一 二.png\">";
+  const without = again(named, "图 片", "图片", ["图 片/一.png", "图 片/一 二.png"]);
+  assert.equal(without, "<img src=\"图片/一.png\"> <img src=\"图片/一 二.png\">");
+  assert.equal(again(without, "图片", "图 片", ["图片/一.png", "图片/一 二.png"]), named, "a new space as the address has its others");
+  assert.equal(again("<img src=\"R&amp;D/一.png\">", "R&D", "Q&A", ["R&D/一.png"]), "<img src=\"Q&amp;A/一.png\">");
+  // The "#" of a character reference begins no fragment: a "'" written &#39; is found again by the next rename (it was left behind), a Gallery
+  // document's too. Between double quotes a "'" stands as it is, so that a folder renamed and back gives the bytes back.
+  const quoted = "<img src=\"图/一.png?v=1&#38;w=2#a\" width=\"200\">";
+  assert.equal(again(quoted, "图", "Tom's"), quoted.replace("图", "Tom's"));
+  assert.equal(again("<img src='图/一.png'>", "图", "Tom's"), "<img src='Tom&#39;s/一.png'>");
+  assert.equal(again(quoted.replace("图", "Tom&#39;s"), "Tom's", "图", ["Tom's/一.png"]), quoted);
+  assert.equal(relinkHtml(quoted.replace("图", "Tom&#39;s"), { from: "页.html", moved: movesOf([{ from: "Tom's", to: "图" }]) }).text, quoted);
+  assert.equal(again("<p align=\"center\"><img src=图/一.png></p>", "图", "图=片"), "<p align=\"center\"><img src=\"图=片/一.png\"></p>");
+  // A vault's address from its root, from a note in a folder; into another registered folder, from the note's new place.
+  const vault = { dialect: { wikilinks: true, obsidian: true }, from: "日记/a.md", there: ["附件/图.png"] };
+  assert.equal(relink("<img src=\"附件/图.png\" width=\"200\"> ![](附件/图.png)", { ...vault, moves: [{ from: "附件", to: "资源" }] }).text, "<img src=\"资源/图.png\" width=\"200\"> ![](资源/图.png)");
+  assert.equal(relink("<img src=\"附件/图.png\">", { ...vault, to: "b/c/a.md" }).changes.length, 0);
+  const home = "<a href=\"../家/清单.md\">清单</a> <a href=\"../外/清单.md\">外</a>";
+  const beyond = (loose) => loose.startsWith("../家/");
+  assert.equal(relink(home, { to: "子/笔记.md", beyond }).text, "<a href=\"../../家/清单.md\">清单</a> <a href=\"../外/清单.md\">外</a>");
+  // An address with a bare space makes no link: never written, said (`spaced`) where it led to what moves, or no more does as its note moves.
+  const words = "[周会](图/12-18 周会.md)、![图](图/12-18 周会.md \"题\")、[别的](图/没有 的.md)、`[周会](图/12-18 周会.md)`、[周会](<图/12-18 周会.md>)";
+  const said = relink(words, { moves: [{ from: "图/12-18 周会.md", to: "图/例会.md" }] });
+  assert.equal(said.text, words.replace("<图/12-18 周会.md>", "<图/例会.md>"), "the characters it is stay");
+  assert.deepEqual(said.spaced.map(({ start, end, before, target }) => [words.slice(start, end), before, target]), Array(2).fill(["图/12-18 周会.md", "图/12-18 周会.md", "图/12-18 周会.md"]));
+  assert.equal(relink(words, { to: "子/笔记.md" }).spaced.length, 2);
+  assert.deepEqual([relink(words, { moves: [{ from: "计划.md", to: "x.md" }] }).spaced, relink(words, { to: "二.md" }).spaced], [[], []], "nothing said of one that leads where it did");
 }
 
 // ---------- a vault's front matter and a link's text (ob-relink: Obsidian's "frontmatter links replaced in place", "markdown

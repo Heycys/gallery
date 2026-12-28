@@ -275,6 +275,10 @@ for (const asked of [null, "x", 7, {}, { symbolColor: "red" }, { symbolColor: "#
 assert.deepEqual(rules.titleBarAsked({ symbolColor: "#000000", height: 2000 }), { symbolColor: "#000000" }, "what is wrong is left out, the rest taken");
 // The workbench's look, which the app takes for its own (nativeTheme.themeSource), kept in desktop.json.
 for (const theme of ["light", "dark", "system"]) assert.deepEqual(rules.titleBarAsked({ theme }), { theme }, `theme ${theme}`);
+// A menu of the page's own for a right click on what drags the window: only a plain yes.
+assert.deepEqual(rules.titleBarAsked({ symbolColor: "#fff", menu: true }), { symbolColor: "#fff", menu: true });
+assert.deepEqual(rules.titleBarAsked({ symbolColor: "#fff", menu: false }), { symbolColor: "#fff" });
+for (const menu of [1, "true", {}, null]) assert.equal(rules.titleBarAsked({ menu }), null, `menu ${JSON.stringify(menu)} is none`);
 for (const theme of ["Light", "auto", "", 1, null]) assert.equal(rules.titleBarAsked({ theme }), null, `theme ${JSON.stringify(theme)} is none`);
 assert.equal(rules.lookOf("dark"), "dark");
 assert.equal(rules.lookOf(undefined), null, "nothing kept yet");

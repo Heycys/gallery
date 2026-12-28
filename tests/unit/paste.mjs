@@ -128,6 +128,19 @@ assert.equal(shown({ "text/html": '<p>令 <span class="MathJax">x</span><script 
 assert.equal(shown({ "text/html": "<p>公式 <b>$a^2$</b> 和 \\(b_1\\)，价格 $5 和 $6</p><p>$$\\sum_i x_i$$</p><p><code>$keep$</code></p>", "text/plain": "a\nb" }),
   "text:公式 [a^2] 和 [b_1]，价格 $5 和 $6 / equation:\\sum_i x_i / text:$keep$", "TeX in HTML text");
 
+// Markdown text (0.5.5): \( … \) and \[ … \] a formula where they hold TeX, as a Markdown page reads them (src/shared/inline-formula.mjs), else the
+// parentheses and brackets they escape; GitHub's $`x`$ and ```math; a $$ that closes nowhere its line, what comes after it left alone.
+for (const [text, expected] of [
+  ["设 \\(x^2\\) 和 $`y_1`$\n\n**粗**", "text:设 [x^2] 和 [y_1] / text:粗"],
+  ["正则 \\(foo\\) 和 \\(见下\\)\n\n**粗**", "text:正则 (foo) 和 (见下) / text:粗"],
+  ["\\[1\\]\n\n\\[注\\] 说明\n\n\\[ x = 1 \\]", "text:[1] / text:[注] 说明 / equation:x = 1"],
+  ["\\[1] 说明\n\n正文\n\n**粗**", "text:[1] 说明 / text:正文 / text:粗"],
+  ["```math\nx^2\n```\n\n尾", "equation:x^2 / text:尾"],
+  ["$$\nx^2\n\n正文\n\n**粗**", "text:$$ / text:x^2 / text:正文 / text:粗"],
+  ["$$\nx^2\n$$\n\n正文\n\n**粗**", "equation:x^2 / text:正文 / text:粗"],
+]) assert.equal(shown({ "text/plain": text }), expected, text);
+assert.equal(shown({ "text/html": "<p>函数 <b>粗</b> \\(foo\\)</p>", "text/plain": "a\nb" }), "text:函数 粗 [foo]", "HTML's own words escape nothing");
+
 // Colors onto the page's nine (import/colors.mjs): the nearest for sources whose styles are meant
 // (Word, Google Docs), black text and a white or transparent fill none; from a web page only the page's own.
 assert.equal(textColor("rgb(255, 0, 0)", { nearest: true }), "red", "pure red");
@@ -170,6 +183,8 @@ for (const file of ["foreign-html-1.mjs", "foreign-html-2.mjs"]) {
 // What the page makes of them (import/to-blocks.mjs): blocks made to fit the page, which the clipboard's
 // own check takes as it takes any (so what it makes is valid by construction, not by being checked).
 const { toBlocks } = await import("../../src/editor/page/clipboard/import/to-blocks.mjs");
+const { degradeBlocks } = await import("../../src/shared/degrade.mjs");
+const { profileOf } = await import("../../src/shared/profiles.mjs");
 // Preserve deep levels on Markdown pages without widening Gallery’s own heading menu.
 for (const input of [{ "text/plain": "##### Five\n\n###### Six" }, { "text/plain": "Five\nSix", "text/html": "<h5>Five</h5><h6>Six</h6>" }]) {
   const { specs } = kindOf(input);
@@ -476,12 +491,84 @@ assert.deepEqual(callout, [{ type: "highlight", blocks: [{ type: "icon", icon: "
   }
   assert.deepEqual(paste("> [!callout]\n> 字"), [{ type: "callout", blocks: [{ type: "paragraph", html: "字" }] }], "[!callout]: one of no type");
   assert.deepEqual(paste("> [!callout] 一行\n> 字"), [{ type: "callout", blocks: [{ type: "paragraph", html: "一行" }, { type: "paragraph", html: "字" }] }], "words after it: its first block's (a line each, as this reader reads them)");
-  for (const mark of ["[!NOTE] words", "[!unknown]", "[!NOTE]-", "\\[!NOTE]"]) {
+  for (const mark of ["\\[!NOTE]", "[!NOTE]words", '[!div class="tip"]', "[!INCLUDE [a](b.md)]"]) {
     const [quote] = paste(`> ${mark}\n> 字`);
-    assert.equal(quote.type, "quote");
-    assert.equal(quote.blocks[0].html, mark.replace("\\", "") + "<br>字");
+    assert.equal(quote.type, "quote", mark);
+    assert.ok(quote.blocks[0].html.endsWith("<br>字"), mark);
   }
   assert.deepEqual(paste("> [!NOTE]\n>"), [{ type: "quote", blocks: [{ type: "paragraph", html: "[!NOTE]" }] }], "a marker alone remains literal");
+  assert.equal(paste("> [!info]\n>")[0].type, "quote", "of any type");
+}
+// What other tools and Agents write besides (0.5.5: src/shared/markdown-forms.mjs), pasted as the page of a Markdown file reads it: a callout
+// with a title, containers between colons and by their indentation, Notion's <aside> in any spelling, ==words==.
+{
+  const said = (blocks) => (blocks ?? []).map((block) => {
+    const name = `${block.type}${block.alert ? `.${block.alert}` : ""}${block.callout ? `.${block.callout}` : ""}${block.fold ?? ""}${block.meta !== undefined ? `|${block.meta}` : ""}`;
+    const held = block.blocks ?? block.lists;
+    return `${name}(${block.html ?? block.icon ?? block.text ?? ""})${held?.length ? `[${said(held)}]` : ""}`;
+  }).join(" ");
+  const read = (text, options = {}) => toBlocks(readExternal(clipboard({ "text/plain": text }), { base: BASE, ...options }).specs, null, { held: true });
+  const paste = (text, options) => said(read(text, options));
+  const lit = (words) => `<span class="doc-highlight-yellow">${words}</span>`;
+  for (const [text, expected] of [
+    ["> [!info]- 标题 **粗**\n> 正文\n>\n> - 项", "obsidianCallout.info-(标题 <strong>粗</strong>)[paragraph(正文) bullets()[item(项)]]"],
+    ["> [!NOTE] 标题\n> 正文", "obsidianCallout.note(标题)[paragraph(正文)]"],
+    ["> [!warning|wide]+\n> 正文", "obsidianCallout.warning+|wide()[paragraph(正文)]"],
+    ["> [!决定] 就这样\n> 正文", "obsidianCallout.决定(就这样)[paragraph(正文)]"],
+    ["- 项\n  > [!info] 标题\n  > 正文", "bullets()[item(项)[obsidianCallout.info(标题)[paragraph(正文)]]]"],
+    // Between two lines of colons, blank lines around them or none.
+    ["前\n::: tip 标题\n正文\n- 项\n:::\n后", "paragraph(前) obsidianCallout.tip(标题)[paragraph(正文) bullets()[item(项)]] paragraph(后)"],
+    [":::warning\n正文\n:::", "callout.warning()[paragraph(正文)]"],
+    [":::note[标题]\n正文\n:::", "obsidianCallout.note(标题)[paragraph(正文)]"],
+    ["::: info\n正文\n:::", "obsidianCallout.info()[paragraph(正文)]"],
+    ["::: details 标题 {open}\n正文\n:::", "details(标题)[paragraph(正文)]"],
+    [":::: tip 外\n::: danger 里\n正文\n:::\n尾\n::::", "obsidianCallout.tip(外)[obsidianCallout.danger(里)[paragraph(正文)] paragraph(尾)]"],
+    ["- 项\n\n  ::: tip 标题\n  正文\n  :::\n- 二", "bullets()[item(项)[obsidianCallout.tip(标题)[paragraph(正文)]] item(二)]"],
+    ["- ::: tip 标题\n  正文\n  :::\n- 二", "bullets()[item()[obsidianCallout.tip(标题)[paragraph(正文)]] item(二)]"],
+    ["<details><summary>折</summary>\n::: tip 里\n甲\n:::\n</details>\n后", "details(折)[obsidianCallout.tip(里)[paragraph(甲)]] paragraph(后)"],
+    // By their indentation.
+    ["!!! note \"标题\"\n    正文\n\n    - 项\n        - 子\n后", "obsidianCallout.note(标题)[paragraph(正文) bullets()[item(项)[bullets()[item(子)]]]] paragraph(后)"],
+    ["!!! warning\n    正文", "callout.warning()[paragraph(正文)]"],
+    ["??? note \"标题\"\n    ```js\n    a\n      b\n    ```\n后", "details(标题)[code(a\n  b)] paragraph(后)"],
+    ["???+ tip\n    正文", "details(Tip)[paragraph(正文)]"],
+    ["!!! tip Use this\n    正文", "obsidianCallout.tip(Use this)[paragraph(正文)]"],
+    ["??? How do I install it\n    正文", "details(How do I install it)[paragraph(正文)]"],
+    ["> 引\n> !!! note \"标题\"\n>     正文\n> 后", "quote()[paragraph(引)] obsidianCallout.note(标题)[paragraph(正文)] paragraph(后)"],
+    // Notion's callout.
+    ["<aside>\n💡\n\n文字\n\n</aside>", "highlight()[icon(💡) paragraph(文字)]"],
+    ["前\n<aside>💡 一行</aside>\n后", "paragraph(前) highlight()[icon(💡) paragraph(一行)] paragraph(后)"],
+    ["<aside>\n- 一\n- 二\n</aside>", "highlight()[bullets()[item(一) item(二)]]"],
+    // What none of them is: its words.
+    ["::: tip 没有关\n正文\n后", "paragraph(::: tip 没有关) paragraph(正文) paragraph(后)"],
+    ["::: code-group\n正文\n:::", "paragraph(::: code-group) paragraph(正文) paragraph(:::)"],
+    ["!!! 注意 \"标题\"\n正文", "paragraph(!!! 注意 \"标题\") paragraph(正文)"],
+    ["<aside>\n没有关\n后", "paragraph(&lt;aside&gt;) paragraph(没有关) paragraph(后)"],
+    ["```\n::: tip\n<aside>甲</aside>\n!!! note\n    ==乙==\n```\n后", "code(::: tip\n<aside>甲</aside>\n!!! note\n    ==乙==) paragraph(后)"],
+  ]) assert.equal(paste(text), expected, text);
+  // A vault's page reads a vault's brackets.
+  assert.equal(paste('> [!my type] 标题\n> 正文', { statuses: true }), "obsidianCallout.my-type(标题)[paragraph(正文)]");
+  assert.equal(paste('> [!my type] 标题\n> 正文').split("(")[0], "quote");
+  // ==words==: by the page's rule outside a vault, anywhere a line's Markdown is read.
+  for (const [line, html] of [
+    ["按==重点==看", `按${lit("重点")}看`],
+    ["==甲====乙==", `${lit("甲乙")}`],
+    ["**==甲==** ==**乙**==", `<strong>${lit("甲")}</strong> <strong>${lit("乙")}</strong>`],
+    ["a == b，x==1，y==2", "a == b，x==1，y==2"],
+    ["若 ==a== 则 ==b", `若 ${lit("a")} 则 ==b`],
+    ["`==甲==` $x==y==$ \\==乙==", '<code>==甲==</code> <span class="doc-math-inline">\\(x==y==\\)</span> ==乙=='],
+    ["[甲](https://e.com/?a==b==) ==乙==", `<a href="https://e.com/?a==b==">甲</a> ${lit("乙")}`],
+  ]) assert.equal(said(toBlocks(readExternal(clipboard({ "text/plain": `${line}\n尾` }), { base: BASE }).specs)), `paragraph(${html}) paragraph(尾)`, line);
+  assert.deepEqual(kindOf({ "text/plain": "只有==一行==" }), { kind: "rich", title: [["只有"], ["一行", [["h", "yellow_background"]]]] }, "one line at the caret");
+  assert.equal(kindOf({ "text/plain": "if (a == b)" }).kind, "plain");
+  assert.equal(paste("::: tip ==重点==标题\n正文\n:::"), `obsidianCallout.tip(${lit("重点")}标题)[paragraph(正文)]`, "in a title");
+  assert.equal(paste("| 甲 | 乙 |\n| --- | --- |\n| ==一== | 二 |"), "table()");
+  assert.deepEqual(read("| 甲 | 乙 |\n| --- | --- |\n| ==一== | 二 |")[0].rows[1], [lit("一"), "二"], "in a cell");
+  // What each page makes of them (src/shared/degrade.mjs): out of a vault GitHub's nearest type, its title bold; a vault keeps all of it.
+  const all = "> [!info]- 标题\n> 正文\n\n::: danger 危险\n甲\n:::\n\n??? note \"折\"\n    乙";
+  assert.equal(said(degradeBlocks(read(all), profileOf("markdown")).blocks),
+    "callout.note()[paragraph(<strong>标题</strong>) paragraph(正文)] callout.caution()[paragraph(<strong>危险</strong>) paragraph(甲)] details(折)[paragraph(乙)]");
+  assert.equal(said(degradeBlocks(read(all), profileOf("markdown", { obsidian: true })).blocks),
+    "obsidianCallout.info-(标题)[paragraph(正文)] obsidianCallout.danger(危险)[paragraph(甲)] details(折)[paragraph(乙)]");
 }
 // The kit's own flowchart copied from a reader's page (kit-flowchart.html: Chrome's HTML of a
 // selection across one in an exported report, each element with its computed style, a step's own

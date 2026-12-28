@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { rowGroup } from './rowGroup';
-import { FileIcon, Icon, parentName } from '../../components/Icon';
+import { FileIcon, Icon, parentName, pictureIconUrl } from '../../components/Icon';
 import type { MenuEntry } from '../../components/Menu';
 import { openMenu, usePopoverOwner } from '../../components/Popover';
 import { useStore } from '../../lib/store';
@@ -21,8 +21,6 @@ import { RenameInput, renameOnF2, secondClick, startRename, useRenaming } from '
 import { openIconPicker, useIconPicking } from './iconPicker';
 import { DatabaseRows, leaveFull, useDatabaseRows } from './SidebarDatabases';
 import { fileOfEntry, isFolderEntry } from '../../../../shared/project-id.mjs';
-import { projectBase } from '../../../../shared/workspace-address.mjs';
-import { folderPictureUrl } from '../../../../shared/media.mjs';
 import { t } from '../../../../shared/i18n/index.mjs';
 
 /**
@@ -125,7 +123,7 @@ export function FavoriteFileRow({ entry, ws, current }: { entry: string; ws: Wor
     if (!anchor) return;
     void openIconPicker({ anchor, owner: ownerKey, value: icon, pictures: false, onPick: value => void changeIcon({ kind: 'document', slug: entry }, value) });
   };
-  const pictureSrc = (value: string) => (gallery ? `${projectBase(folder!)}${folderPictureUrl(file, value)}` : `${projectBase(folder!)}/__gallery/folder/icon?value=${encodeURIComponent(value)}`);
+  const picture = pictureIconUrl(icon, { folder, file, format });
   const selected = missing ? shownMissing : entry === current && !shownMissing && databases.full === null;
   const why = view.why === 'trashed' ? t('在回收站里') : view.why === 'folder' ? t('所在的文件夹已从侧栏移除') : view.why === 'away' ? t('所在的文件夹现在找不到') : t('文件不在原处了');
   return (
@@ -150,7 +148,7 @@ export function FavoriteFileRow({ entry, ws, current }: { entry: string; ws: Wor
         <button className="row-icon" tabIndex={-1} aria-label={missing ? t('打开') : t('更换图标')} data-tip={missing ? undefined : t('更换图标')} onClick={e => { e.stopPropagation(); onChangeIcon(); }}>
           <span className="pg-icon">{missing
             ? <Icon name="fileMissing" />
-            : icon?.startsWith('assets/') ? <img className="page-icon" src={pictureSrc(icon)} alt="" draggable={false} /> : <FileIcon icon={icon ?? undefined} fallback={FORMAT_ICONS[format ?? ''] ?? 'page'} file={{ name: name || title, parent: parentName(path) }} />}</span>
+            : picture ? <img className="page-icon" src={picture} alt="" draggable={false} /> : <FileIcon icon={icon ?? undefined} fallback={FORMAT_ICONS[format ?? ''] ?? 'page'} file={{ name: name || title, parent: parentName(path) }} />}</span>
         </button>
         {renaming
           ? <RenameInput title={name} label={t('文件名')} selection={[0, stem.length]} onSave={value => void renameFolderEntry(folder!, { doc: file }, value, name).then(() => loadFavoriteFiles())} />

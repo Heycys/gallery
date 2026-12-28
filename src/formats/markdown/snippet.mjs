@@ -1,6 +1,6 @@
 import { defaultTreeAdapter, parseFragment } from "parse5";
 import { escapeAttribute, escapeText } from "../../shared/escape.mjs";
-import { parseTree } from "./parse.mjs";
+import { foldedText, parseTree } from "./parse.mjs";
 
 // Markdown words that are not a file, as safe HTML to read (MF-10, docs/folders.md "Reading long words"): a JSONL's long
 // string, read in the data viewer's panel. The words are read as the Markdown files are (parse.mjs: CommonMark, GFM, the
@@ -184,7 +184,7 @@ function holdsWords(node) {
 export function snippetHtml(markdown) {
   const source = String(markdown ?? "");
   const most = outMost(source);
-  const tree = parseTree(source, [blocks]);
+  const tree = parseTree(foldedText(source), [blocks]);
   const definitions = new Map();
   let nodes = 0;
   let shown = 0; // the words and pictures made of the HTML the words write (a block that makes none shows its source)

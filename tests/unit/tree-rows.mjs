@@ -1,6 +1,6 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
-import { ANCHORS_MOST, BUFFER, END, HEAD, LEVEL_PAGE, WINDOW_FROM, allIn, anchorsFrom, buildRows, columnWindow, createTreeModel, gapNotes, heldIn, kidsDirOf, docRef, levelKey, levelOrder, mergeLevelPage, namelessPages, refKey, pagesWanted, pickFact, rowCount, rowTops, shownLevels, waitsAt } from "../../src/shared/tree-rows.mjs";
+import { ANCHORS_MOST, BUFFER, END, HEAD, LEVEL_PAGE, WINDOW_FROM, allIn, anchorsFrom, buildRows, columnWindow, createTreeModel, gapKind, gapNotes, heldIn, kidsDirOf, docRef, levelKey, levelOrder, mergeLevelPage, namelessPages, refKey, listsAny, pagesWanted, pickFact, rowCount, rowTops, shownLevels, viewByDefault, waitsAt } from "../../src/shared/tree-rows.mjs";
 import { withoutCovered } from "../../src/shared/selection.mjs";
 
 // The rows of a local folder's column as one flat list (src/shared/tree-rows.mjs, the file tree's step ④, 0.5.2;
@@ -83,6 +83,7 @@ assert.deepEqual(keys(rows), ["dir:a", "note:gaps-denied:", "note:gaps-other:"],
 assert.ok(rows.slice(1).every((row) => row.coverage === coverage), "each line carries what the read did not reach, its words' facts");
 assert.deepEqual(gapNotes({ state: "partial", reasons: { denied: 1 }, gaps: [{ path: "", reason: "denied" }] }), ["gaps-root"]);
 assert.deepEqual(gapNotes({ state: "partial", reasons: { cancelled: 3 } }), ["gaps-other"]);
+assert.deepEqual(["budget", "denied", "changed", "offline", "io", "cancelled"].map(gapKind), ["budget", "denied", "other", "other", "other", "other"]);
 assert.deepEqual(gapNotes({ state: "partial", cut: true, reasons: { budget: 40 }, gaps: [{ path: "Z", reason: "budget" }] }), []);
 
 // On their way to the bin (trashingAt): the row and what it holds not drawn.
@@ -415,6 +416,25 @@ assert.ok(win.units.every((unit) => unit.index === holeAt) && win.units[0].slot 
 const withNote = [{ key: "note:gaps-denied:", kind: "note", note: "gaps-denied", depth: 0 }, ...longRows.slice(1, 400), { key: "note:loading:big/x", kind: "note", note: "loading", depth: 1 }];
 tops = rowTops(withNote, pitch, new Map([["note:gaps-denied:", 44]]));
 assert.deepEqual([tops[1], tops[2], tops[withNote.length] - tops[withNote.length - 1]], [44, 44 + pitch, pitch]);
+
+// ---- what a column lists while its reader has not said (the user's, 2026-12-27) ----
+{
+  const root = (level) => ({ folders: [], documents: [], extras: "yes", ...level });
+  const paged = (total) => root({ pages: { version: "v", total, rows: [], loaded: 0, seq: 1 } });
+  // Something of 文档's own: a document, a folder holding one, a file of the folder's own formats.
+  for (const level of [{ documents: [doc("d1", "a.md")] }, { folders: [dir("笔记")] }, { files: [{ name: "x.vsix", path: "x.vsix" }] }]) {
+    assert.ok(listsAny(root(level)));
+    assert.equal(viewByDefault(root(level)), "documents");
+  }
+  assert.equal(viewByDefault(paged(3)), "documents", "by pages: its rows counted");
+  // Nothing of it, and other files on the disk: 全部文件. An assets/ folder and a page's paired folder are no rows of 文档.
+  for (const level of [root({}), root({ folders: [dir("assets"), dir("p", { paired: true })] }), paged(0), root({ coverage: { state: "partial" } })]) assert.equal(viewByDefault(level), "all");
+  assert.ok(!listsAny(root({ documents: [doc("d1", "a.md")] }), () => true), "on its way to the bin: not drawn");
+  // Not known yet, or nothing at all to list: not said.
+  for (const level of [undefined, "loading", { error: "x" }, root({ pending: true }), root({ unsettled: true, folders: [dir("空")] }), root({ coverage: { direct: "pending" } }), root({ extras: "unknown" }), root({ extras: "no" }), root({ extras: undefined })]) {
+    assert.equal(viewByDefault(level), null, JSON.stringify(level));
+  }
+}
 
 // ---- the rows that hold a column's place (0.5.4: the row on top may be an empty folder, gone when its level settles) ----
 {

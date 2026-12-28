@@ -2,8 +2,8 @@ import { escapeMarkup, escapeText } from "../../../../shared/escape.mjs";
 import { iconMarkup, oneEmoji } from "../../../../shared/emoji/icon-value.mjs";
 import { BLOCK_LEVEL } from "../../../../shared/html-tree.mjs";
 import { fenceInfo } from "../../../../shared/code-fence.mjs";
-import { HIGHLIGHT_COLORS, calloutBrackets, calloutName, highlightLine, isTaskStatus } from "../../../../shared/components/markdown.mjs";
-import { CALLOUT_WORD, calloutKindOf, calloutNested, isCalloutKind } from "../../../../shared/components/callout.mjs";
+import { HIGHLIGHT_COLORS, calloutBrackets, calloutName, highlightLine, isTaskStatus, titleGap } from "../../../../shared/components/markdown.mjs";
+import { CALLOUT_WORD, calloutKindOf, isCalloutKind } from "../../../../shared/components/callout.mjs";
 import { BLOCK_TYPES, TEXT_TYPES, clipboardOf, unitClipboard } from "../../../components/registry.mjs";
 import { cardTakes, noteOf } from "../../../../shared/markdown-cards.mjs";
 
@@ -150,9 +150,10 @@ function entry(item, marker, how) {
 // that space as no words (import/markdown.mjs).
 const lineOf = (words, held) => words || (held.length > 0 ? "&nbsp;" : "");
 
-// An Obsidian callout's lines: `[!type]` (its metadata after a `|` in the brackets; the empty type `[! ]`), its fold sign and
-// its title (one line), then its blocks, all under the quote's mark.
-const calloutLines = (type, meta, fold, title, blocks) => [`${calloutBrackets(type, meta)}${fold === "-" || fold === "+" ? fold : ""}${title ? ` ${title.replace(/\s*\n\s*/g, " ")}` : ""}`, ...blocks]
+// The lines of a callout with a title: `[!type]` (its metadata after a `|` in the brackets; the empty type `[! ]`), its fold sign and
+// its title (one line; none on one of GitHub's types outside a vault: the space that keeps its title row, titleGap), then its
+// blocks, all under the quote's mark.
+const calloutLines = (type, meta, fold, title, blocks, how) => [`${calloutBrackets(type, meta)}${fold === "-" || fold === "+" ? fold : ""}${title ? ` ${title.replace(/\s*\n\s*/g, " ")}` : how.vault ? "" : titleGap(type, { meta, fold })}`, ...blocks]
   .map((line) => (line ? `> ${line}` : ">"));
 // A callout's `[!TYPE]` line (`kind`: GitHub's type, null for none): `[!WARNING]`, `[!callout]`; in an Obsidian vault the same
 // words in small letters.
@@ -202,6 +203,24 @@ const asideHtml = {
 
 // A disclosure's lines: its title's HTML (`summary`, on one line) in <summary>, then its blocks between empty lines.
 const detailsLines = (open, summary, blocks) => [`<details${open ? " open" : ""}><summary>${summary.replace(/\s*\n\s*/g, " ")}</summary>`, "", ...(blocks.length ? [...blocks, ""] : []), "</details>"];
+
+// A disclosure's title as the HTML in its <summary>. A program that shows Markdown shows it as HTML, a Markdown page of Gallery's reads
+// Markdown's marks in it too, as people write them there (src/formats/markdown/parse.mjs readTitle): so what would read as one in its words is
+// a character reference (`&#42;`), which both show as the character, and a formula of its is `$…$`. `through`: what its HTML goes
+// through between (how.portable).
+const REFERENCE = String.fromCharCode(0xe0c2); // an & of one of ours, meanwhile
+const TITLE_FORMULA = /<span\b[^<>]*\bclass="doc-math-inline"[^<>]*>\\\(([^<&$]*?)\\\)<\/span>/g;
+function summaryHtml(html, through = (written) => written) {
+  const pieces = html.replace(TITLE_FORMULA, (_, tex) => `<$${tex.trim()}$>`).split(/(<\$[^$]*\$>|<(?:"[^"]*"|'[^']*'|[^"'<>])*>)/);
+  const words = pieces.filter((_, index) => index % 2 === 0).join("");
+  const twice = (mark) => (words.match(mark) ?? []).length > 1;
+  const risky = [
+    twice(/(?<=\S)\*|\*(?=\S)/g) && "\\*", twice(/`/g) && "`", twice(/~/g) && "~", twice(/==/g) && "(?<==)=|=(?==)", twice(/%%/g) && "(?<=%)%|%(?=%)",
+    (/\$(?=\S)[^$]*(?<=\S)\$(?!\d)/.test(words) || (words.includes("$") && pieces.some((piece) => piece.startsWith("<$")))) && "\\$", /\[[^\]]*\][([]|\[[[^]/.test(words) && "\\[",
+  ].filter(Boolean);
+  const escaped = risky.length ? pieces.map((piece, index) => (index % 2 ? piece : piece.replace(new RegExp(risky.join("|"), "g"), (mark) => `${REFERENCE}#${mark.charCodeAt(0)};`))) : pieces;
+  return through(escaped.map((piece) => (piece.startsWith("<$") ? piece.slice(1, -1) : piece)).join("")).replaceAll(REFERENCE, "&");
+}
 
 // A footnote's definition: `[^label]: ` and its first paragraph (`[^label]:` alone where it has no words), each block after
 // it an empty line before it and 4 spaces in, as GFM reads a footnote's blocks.
@@ -476,14 +495,13 @@ export const WRITERS = {
   // A callout (提示块, 0.5.2): one of a type GitHub's alert of it (`> [!WARNING]`), one of none `> [!callout]` (Gallery's word:
   // GitHub shows a quote, `[!callout]` its first line; Obsidian a callout drawn as a note, its title "Callout"); in an Obsidian
   // vault (`how.vault`) Obsidian's callout of the same words in small letters (`> [!warning]`); its blocks under it, as a
-  // Markdown page writes one (src/formats/markdown/blocks.mjs); its color none. An element of a type where GitHub reads no alert
-  // (`calloutNested`: in a list item, a quote, another callout…) `> [!callout]` out of a vault, as a Markdown page writes it there
-  // (else GitHub and a Markdown page read a quote whose first line is `[!WARNING]`; 转换为 says the type lost, `callout-nested`).
+  // Markdown page writes one (src/formats/markdown/blocks.mjs); its color none. One in a list item, a quote or
+  // another callout is written the same: a Markdown page reads its type there (0.5.5), GitHub the words of either.
   // For other programs one of a type is a quote,
   // its label (Warning) a line in bold first, as a quote marked with it was; one of none the aside it is.
   callout: {
     copied: (block, how) => markedQuote(calloutMark(isCalloutKind(block.alert) ? block.alert : null, how), partsOf(block.blocks, how)),
-    exported: (unit, how) => markedQuote(calloutMark(how.vault || !calloutNested(unit) ? calloutKindOf(unit) : null, how), unitPartsOf(how.unitsOf(unit).filter((child) => !unitLeads(child)), how)),
+    exported: (unit, how) => markedQuote(calloutMark(calloutKindOf(unit), how), unitPartsOf(how.unitsOf(unit).filter((child) => !unitLeads(child)), how)),
     rich(unit, how) {
       const kind = calloutKindOf(unit);
       return kind ? [`<blockquote>${boldLine(escapeText(labelOf(kind)))}${how.lines(how.unitsOf(unit)).join("")}</blockquote>`] : asideHtml.rich(unit, how);
@@ -494,20 +512,19 @@ export const WRITERS = {
   },
   // A disclosure (折叠列表): <details>, its title in <summary> on the same line, an empty line, its blocks, an empty line,
   // </details> (GitHub folds it, its blocks drawn inside; Obsidian shows an empty fold and the blocks under it). A Markdown page
-  // reads it back as a disclosure, its blocks editable in it, where its title is plain words (0.5.2's notes 6.5:
-  // src/formats/markdown/wraps.mjs); of one whose title holds a format (how.portable's tags in its <summary>) the two HTML
-  // blocks are read-only there, the blocks between them the page's own, outside any disclosure. `open` where its file has it (a copy's `open`, never the reader's). An Obsidian callout (`callout` its type, `meta` its metadata, `fold` its sign):
+  // reads it back as a disclosure, its blocks editable in it (0.5.2's notes 6.5: src/formats/markdown/wraps.mjs), its title with its
+  // formats (summaryHtml). `open` where its file has it (a copy's `open`, never the reader's). An Obsidian callout (`callout` its type, `meta` its metadata, `fold` its sign):
   // `> [!type]± title`, its blocks under the quote's mark, a callout in it under two.
   disclosure: {
     underHead: true, // right under a quote's `[!type]` line (markedQuote): <details> ends a paragraph there, as a nested quote does
     copied: (block, how) => (typeof block.callout === "string"
-      ? calloutLines(block.callout, block.meta, block.fold, how.inline(block.html ?? ""), how.lines(block.blocks))
-      : detailsLines(block.open === true, how.portable(block.html ?? ""), how.lines(block.blocks))),
+      ? calloutLines(block.callout, block.meta, block.fold, how.inline(block.html ?? ""), how.lines(block.blocks), how)
+      : detailsLines(block.open === true, summaryHtml(block.html ?? "", how.portable), how.lines(block.blocks))),
     exported(unit, how, clip) {
       const { title, content, callout, meta, fold, open } = clip.read(unit);
       const blocks = content ? how.lines(how.unitsOf(content)) : [];
-      if (typeof callout === "string") return calloutLines(callout, meta, fold, title ? how.inline(how.serializeInner(title)) : "", blocks);
-      return detailsLines(open, title ? how.serializeInner(title) : "", blocks);
+      if (typeof callout === "string") return calloutLines(callout, meta, fold, title ? how.inline(how.serializeInner(title)) : "", blocks, how);
+      return detailsLines(open, title ? summaryHtml(how.serializeInner(title)) : "", blocks);
     },
     // Open for good (pasted, nothing opens it again): its title a line in bold, its blocks. An Obsidian callout a quote (it is
     // one: ob-callout-shell), its title (or, of none, its type's name) a line in bold first in it, as a GitHub alert's label.

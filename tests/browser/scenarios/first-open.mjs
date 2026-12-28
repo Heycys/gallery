@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { MEDIA_DIR } from "../../fixtures/media/index.mjs";
 import { galleryDocument } from "../../probes/workbench-roots.mjs";
 import { addByCommand } from "./folder-sidebar.mjs";
 
@@ -7,6 +8,9 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // firstOpenEarlyPress (docs/editor.md "Starting after the page is drawn"): a page whose editor has not come yet pressed in a
 // word: the caret there once it edits, what is typed next in the file at that place; a word picked by a double click then
 // typed over; a press on nothing the page edits leaves the caret nowhere, as before.
+// firstOpenEarlyLink (the same place): a link clicked before the editor has come, in the workbench: the document stays (the browser
+// followed the bare address in its place), and the link leads where it should as soon as the page edits; nowhere where the reader
+// pressed elsewhere since; a web address opens in a tab of its own at once.
 // firstOpenTables (docs/render.md "Table layout internals"): a page of many tables, those far below the window laid out
 // after its first frame: every one near the window laid out in it, the page not said drawn before the last is, each then as
 // a layout of its own makes it, nothing in the window moved; the window sent far down while some wait: those there laid out.
@@ -121,6 +125,120 @@ export async function firstOpenEarlyPress(t, context) {
   } finally {
     await release().catch(() => {});
     await apart.close().catch(() => {});
+    await t.page.bringToFront();
+  }
+}
+
+export async function firstOpenEarlyLink(t, context) {
+  const { waitFor } = context;
+  const { folder, ids } = await folderOf(t, context, "early-link", {
+    ".obsidian/app.json": "{}",
+    "README.md": "# 说明\n\n季度的数在 [季度报告](docs/report.pdf) 里，也看 [笔记](笔记.md)、[[笔记|双链]] 和 [网站](https://site.invalid/a)。\n\n另外一段话。\n",
+    "笔记.md": "# 笔记\n\n笔记的一段话。\n",
+    "page.html": galleryDocument(3, 4 * 1024).replace("</main>", '<p data-block-id="earlylk1">See <a href="笔记.md">the note</a>.</p>\n</main>'),
+    "docs/report.pdf": await fs.readFile(path.join(MEDIA_DIR, "pdf", "outline-3pages.pdf")),
+  });
+  if (!ids["README.md"] || !ids["page.html"] || !ids["笔记.md"]) return;
+  // The editor's module held on its way until `release()`, in a context of its own each time (a browser's memory may hold the module,
+  // which no interception reaches).
+  let apart = null;
+  let page = null;
+  let waiting = [];
+  let held = true;
+  const release = async () => {
+    held = false;
+    for (const request of waiting.splice(0)) await request.continue();
+  };
+  const fresh = async () => {
+    await release().catch(() => {});
+    await apart?.close().catch(() => {});
+    apart = await t.page.browser().createBrowserContext();
+    page = await apart.newPage();
+    await page.setViewport({ width: 1200, height: 800 });
+    held = true;
+    await page.setRequestInterception(true);
+    page.on("request", (request) => (held && /\/src\/editor\/page\/editor\.mjs/.test(request.url()) ? waiting.push(request) : request.continue()));
+  };
+  const hash = () => page.evaluate(() => decodeURIComponent(location.hash.slice(1)));
+  // The document's frame in the workbench, shown, its editor not there yet.
+  const opened = async (name) => {
+    await fresh();
+    await page.goto(`${new URL(t.home()).origin}/#~${folder.id}/${ids[name]}`, { waitUntil: "load" });
+    let frame = null;
+    await waitFor(t, async () => {
+      const node = await page.$("iframe.report-frame:not([data-pending]):not([data-warm])");
+      frame = await node?.contentFrame();
+      return Boolean(frame?.url().includes(`/generated/${ids[name]}`) && (await frame.evaluate(() => document.documentElement.hasAttribute("data-doc-ready"))));
+    }, 20000);
+    t.check(Boolean(frame) && !(await frame.evaluate(() => document.documentElement.hasAttribute("data-ge-editing"))), `${name} shown, not edited yet`);
+    await t.sleep(200);
+    return frame;
+  };
+  const click = async (frame, words, options = {}) => {
+    const box = await frame.evaluate((words) => {
+      const link = [...document.querySelectorAll("main a, main [data-md-href], main p")].find((node) => node.textContent === words);
+      link.scrollIntoView({ block: "center" });
+      const { left, top, width, height } = link.getBoundingClientRect();
+      return { x: left + Math.min(width / 2, 30), y: top + height / 2 };
+    }, words);
+    const around = await (await frame.frameElement()).boundingBox();
+    await page.mouse.click(around.x + box.x, around.y + box.y, options);
+  };
+  const stays = async (frame, address, label) => {
+    await t.sleep(400);
+    t.check((await hash()) === address && !frame.isDetached() && (await frame.evaluate(() => Boolean(document.querySelector("main")))), `${label}: the document still there`, await hash());
+  };
+  const edits = (frame) => waitFor(t, () => frame.evaluate(() => document.documentElement.hasAttribute("data-ge-editing")), 15000);
+  try {
+    let frame = await opened("README.md");
+    const readme = await hash();
+    await click(frame, "季度报告");
+    await stays(frame, readme, "the PDF's link clicked early");
+    await release();
+    t.check(await waitFor(t, async () => (await hash()) === `~${folder.id}?file=docs/report.pdf`, 15000), "…once the page edits: the PDF opened", await hash());
+    t.check(await waitFor(t, () => page.evaluate(() => Boolean(document.querySelector('.file-view[data-file="docs/report.pdf"][data-kind="pdf"]'))), 10000), "…its file view");
+
+    const leadsToNote = async (name, words) => {
+      frame = await opened(name);
+      const at = await hash();
+      await click(frame, words);
+      await stays(frame, at, `${name}, ${words}`);
+      await release();
+      t.check(await waitFor(t, async () => /^笔记-/.test(await hash()), 15000), `${name}, ${words}: the note opened once the page edits`, await hash());
+    };
+    await leadsToNote("README.md", "双链");
+    await leadsToNote("page.html", "the note");
+
+    frame = await opened("README.md");
+    await click(frame, "笔记");
+    await click(frame, "另外一段话。");
+    await release();
+    t.check(await edits(frame), "a link clicked, then other words pressed: the page edits");
+    await stays(frame, readme, "…");
+    t.check(await frame.evaluate(() => document.activeElement?.textContent === "另外一段话。"), "…the caret where the last press was");
+
+    frame = await opened("README.md");
+    await page.keyboard.down("Control");
+    await click(frame, "笔记");
+    await page.keyboard.up("Control");
+    await stays(frame, readme, "with Ctrl");
+    const tabs = () => page.evaluate(() => [...document.querySelectorAll(".topbar .doc-tab .doc-tab-name")].map((node) => node.textContent));
+    await release();
+    t.check(await waitFor(t, async () => (await tabs()).length === 2, 15000), "with Ctrl: a tab of the workbench's once the page edits", JSON.stringify(await tabs()));
+    t.check((await apart.pages()).length === 1, "…none of the browser's", String((await apart.pages()).length));
+
+    frame = await opened("README.md");
+    const tab = new Promise((resolve) => { apart.once("targetcreated", resolve); setTimeout(() => resolve(null), 5000); });
+    await click(frame, "网站");
+    t.check(Boolean(await tab), "a web address: a tab of the browser's at once, before the page edits");
+    await stays(frame, readme, "the web address");
+    await release();
+    t.check(await edits(frame), "…the page edits");
+    await t.sleep(300);
+    t.check((await apart.pages()).length === 2, "…no second tab once it does", String((await apart.pages()).length));
+  } finally {
+    await release().catch(() => {});
+    await apart?.close().catch(() => {});
     await t.page.bringToFront();
   }
 }

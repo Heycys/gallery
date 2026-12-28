@@ -3,8 +3,9 @@
 // frozen pane's edges one line of the CSV's frozen edge (1 px, a step darker than the grid's, no shadow), the line after hidden rows
 // and columns the same, a range a pale blue (its address at its bottom-right corner), the cell the keys are at framed in
 // the data viewer's blue, the find's hits pale yellow (the one gone to darker: the editor's find's), the workbook's sheets as tabs
-// along the bottom (Excel's place for them) after the button of them all, the find a line floating over the grid's top right, the
-// cell's card (cellcard.mjs) under a cell, Gallery's small floating card, 表格设置's card the table core's (.sv-core); in
+// along the bottom (Excel's place for them) after the button of them all, the find in the workbench's top bar (find.mjs), the
+// cell's card (cellcard.mjs) under a cell, Gallery's small floating card, a cell being edited a field over it in the same blue frame
+// (field.mjs), the sentence at a cell a card's too, 表格设置's card the table core's (.sv-core); in
 // the editor's tokens (look.mjs: light and dark through light-dark(), as the workbench's theme says), on a document's background
 // (the data viewer's PAGE_BG). Flat: no button has a line, a gray under the pointer; the tab shown a darker gray.
 
@@ -28,23 +29,15 @@ export const STYLE = `
        the editor's --ge-line-strong), a step darker than the grid's lines (the user's 2026-12-17 item 29: it was 28% and over the
        grid's own line, 9% under it, and thick to the eye). */
     --sv-freeze: var(--ge-line-strong);
-    --sv-hit: light-dark(rgba(255, 203, 0, .26), rgba(255, 196, 0, .2)); --sv-hit-now: light-dark(rgba(255, 203, 0, .55), rgba(255, 196, 0, .42));
+    --sv-hit: light-dark(rgba(255, 203, 0, .26), rgba(255, 196, 0, .2)); --sv-hit-now: light-dark(rgba(255, 203, 0, .55), rgba(255, 196, 0, .42)); --sv-hit-ring: light-dark(#c98f00, #e0b13a);
     position: fixed; inset: 0; display: flex; flex-direction: column; box-sizing: border-box; color: var(--ge-tx); background: var(--sv-page);
     font: 13px/1.4 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Helvetica, "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
     -webkit-font-smoothing: antialiased; }
   .sv *, .sv-trouble * { box-sizing: border-box; }
 
-  /* A line over the grid: an old version shown while the new one does not read, a sheet shown in part (a pale blue band, as a
-     read-only document's line; a sheet that does not read a pale red one). */
-  .sv-line { flex: none; display: flex; align-items: center; gap: 10px; margin: 8px 12px 0; padding: 6px 12px; border-radius: 8px; font-size: 13px; line-height: 20px;
-    background: light-dark(#eef4fb, #1e2834); color: var(--ge-tx); }
-  .sv-line[hidden] { display: none; }
-  .sv-line.bad { background: light-dark(rgb(235 87 87 / 8%), rgb(255 104 92 / 13%)); }
-
   /* The grid: one scroller both ways, its stage standing still (sticky) while a spacer as tall and as wide as the sheet scrolls
      under it (../data-view/scroller.mjs), the cells in view drawn in it where the scroll says. */
   .sv-main { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
-  .sv-line:not([hidden]) ~ .sv-main { margin-top: 8px; }
   .sv-scroll-clip { flex: 1 1 auto; min-width: 0; }
   .sv-scroll { position: relative; overflow: auto; outline: none; }
   /* No bounce past either end, down or across (the user's 2026-12-17: 表格类的都不能出现这种橡皮筋过度滚动), and the
@@ -86,34 +79,69 @@ ${SCROLLBAR_STYLE}
   .sv-cell { line-height: ${LINE}px; }
   .sv-cell.v-top { align-items: flex-start; }
   .sv-cell.v-bottom { align-items: flex-end; }
+  /* What a cell stands on in its file (colours.mjs): under the find's hits and the cells, whose lines go on over it. */
+  .sv-ground { position: absolute; pointer-events: none; }
   .sv-hit { position: absolute; background: var(--sv-hit); pointer-events: none; }
   .sv-hit.now { background: var(--sv-hit-now); }
+  /* (On a ground, a yellow one above all, a frame: the words keep what they were made to read on.) */
+  .sv-hit.over { background: none; box-shadow: inset 0 0 0 2px var(--sv-hit-ring); }
+  .sv-hit.over.now { box-shadow: inset 0 0 0 5px var(--sv-hit-ring); }
   .sv-sel { position: absolute; z-index: 2; background: var(--sv-sel); pointer-events: none; }
+  .sv-sel.over { border: 1px solid var(--sv-ring); } /* (its pale blue alone is lost on a ground) */
   .sv-cursor { position: absolute; z-index: 3; border: 2px solid var(--sv-ring); pointer-events: none; }
-  .sv-cursor.open-top { border-top: 0; }
-  .sv-cursor.open-bottom { border-bottom: 0; }
-  .sv-cursor.open-left { border-left: 0; }
-  .sv-cursor.open-right { border-right: 0; }
+  :is(.sv-cursor, .sv-sel).open-top { border-top: 0; }
+  :is(.sv-cursor, .sv-sel).open-bottom { border-bottom: 0; }
+  :is(.sv-cursor, .sv-sel).open-left { border-left: 0; }
+  :is(.sv-cursor, .sv-sel).open-right { border-right: 0; }
   .sv-cell { padding: 0 6px; font-variant-numeric: tabular-nums; }
   .sv-cell > span { overflow: hidden; text-overflow: clip; min-width: 0; }
+  .sv-cell.tight { padding: 0 2px; }
+  .sv-ruler { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; white-space: pre; font-variant-numeric: tabular-nums; }
+  .sv-ruler.b { font-weight: 600; }
   .sv-cell.al-right { justify-content: flex-end; }
   .sv-cell.al-center { justify-content: center; }
   .sv-cell.al-fill, .sv-cell.al-justify, .sv-cell.al-distributed { justify-content: flex-start; }
   .sv-cell.b { font-weight: 600; }
   .sv-cell.i { font-style: italic; }
   .sv-cell.y-error { color: var(--sv-bad); }
-  .sv-cell.s-uncalculated, .sv-cell.s-missing, .sv-cell.s-unread { color: var(--ge-tx3); }
+  .sv-cell.s-uncalculated, .sv-cell.s-missing, .sv-cell.s-unread, .sv-cell.s-typing { color: var(--ge-tx3); }
   .sv-cell.s-uncalculated { font-style: italic; }
   .sv-col, .sv-rownum, .sv-corner { z-index: 2; justify-content: center; background: var(--sv-band); color: var(--sv-num); font-size: 11.5px; font-variant-numeric: tabular-nums; user-select: none; cursor: default; }
   .sv-col { top: 0; height: ${HEAD}px; }
+  /* The edge a column's width is drawn by (widths.mjs), as a data file's (.dv-grip); its cursor everywhere while one is drawn. */
+  .sv-grip { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; }
+  .sv-grip:hover, .sv-grip.on { background: var(--ge-guide-hot); }
+  .sv.sv-sizing, .sv.sv-sizing * { cursor: col-resize; }
+  .sv-sizing .sv-grip:not(.on):hover { background: none; }
   .sv-rownum { left: 0; justify-content: flex-end; padding-right: 8px; }
   .sv-corner { z-index: 3; top: 0; left: 0; height: ${HEAD}px; }
+  .sv-numend { position: absolute; left: 0; top: 0; bottom: 0; background: var(--sv-band); border-right: 1px solid var(--sv-grid); }
   .sv-col.on, .sv-rownum.on { background-image: linear-gradient(var(--sv-head-on), var(--sv-head-on)); color: var(--ge-tx); }
   /* Where hidden rows or columns are (the numbers and letters skip, as Excel shows them): the line at their place the frozen edge's,
      1 px over the line before it (grid.mjs: the number a pixel up, the letter a pixel left), its tip how many are hidden. It was a
      bar of 2 px under the grid's line (inset), the bold line under some numbers the user saw (item 29). */
   .sv-col.after-hidden { border-left: 1px solid var(--sv-freeze); }
   .sv-rownum.after-hidden { border-top: 1px solid var(--sv-freeze); }
+
+  /* A cell being edited (field.mjs): its field over it, its words where the cell's are (the same padding, the frame inside it), a pane's
+     part of the view its bounds; the mirror measures them on one line. */
+  .sv-field-layer { position: absolute; z-index: 4; overflow: hidden; pointer-events: none; }
+  .sv-field-layer[hidden] { display: none; }
+  .sv-field, .sv-type-catch, .sv-field-mirror { box-sizing: border-box; margin: 0; padding: ${(ROW - 1 - LINE) / 2}px 6px; border: 0; font: inherit; line-height: ${LINE}px; font-variant-numeric: tabular-nums; }
+  .sv-field { position: absolute; resize: none; outline: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; background: var(--sv-under, var(--sv-page)); color: var(--sv-ink, var(--ge-tx)); caret-color: var(--sv-ink, var(--ge-tx));
+    box-shadow: inset 0 0 0 2px var(--sv-ring); pointer-events: auto; }
+  .sv-field::placeholder { color: inherit; opacity: 1; }
+  .sv-field.b, .sv-field-mirror.b, .sv-field-ink.b { font-weight: 600; }
+  .sv-field.i, .sv-field-mirror.i, .sv-field-ink.i { font-style: italic; }
+  .sv-field-mirror { position: absolute; left: 0; top: 0; width: max-content; white-space: pre; visibility: hidden; }
+  /* The sheet's own field (src/shared/type-catch.mjs): unseen on the cell the keys are at; drawn there as an input method composes in it. */
+  .sv-type-catch { position: absolute; left: 0; top: 0; z-index: 3; width: 0; min-height: 0; resize: none; outline: 0; overflow: hidden; white-space: pre; background: var(--sv-under, var(--sv-page)); color: var(--sv-ink, var(--ge-tx));
+    box-shadow: inset 0 0 0 2px var(--sv-ring); opacity: 0; pointer-events: none; caret-color: transparent; }
+  .sv-type-catch.is-shown.is-composing { opacity: 1; caret-color: auto; }
+  /* Why something is not done, at the cell (field.mjs createSaid): one or two lines, a card's look. */
+  .sv-say { position: fixed; z-index: 7; width: max-content; max-width: min(360px, calc(100vw - 16px)); padding: 6px 10px; border-radius: var(--ge-r-card); background: var(--ge-bg); color: var(--ge-tx);
+    box-shadow: var(--ge-shadow-card); font-size: 13px; line-height: 20px; pointer-events: none; }
+  .sv-say[hidden] { display: none; }
 
   /* What shows instead of a sheet's cells (a chart sheet, an empty sheet, one still being read in order). */
   .sv-empty { position: absolute; z-index: 4; left: 0; right: 0; top: 30%; display: flex; justify-content: center; padding: 0 24px; color: var(--ge-tx2); font-size: 14px; text-align: center; pointer-events: none; }
@@ -139,6 +167,7 @@ ${SCROLLBAR_STYLE}
     box-shadow: 0 0 0 1px var(--ge-outline), 0 1px 3px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 40%));
     font-size: 12px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; user-select: none; }
   .sv-range[hidden] { display: none; }
+  .sv:has(.sv-say:not([hidden])) .sv-range { visibility: hidden; } /* (a sentence at the cells takes its place for the while) */
   /* 表格设置's card (settings.mjs): the table core's (src/shared/grid/style.mjs, scoped to .sv-core) on a CSV's tokens
      (../data-view/style.mjs .dv: the same names for the editor's). Its note of why some are gray (窗口太矮…) stands at the card's
      bottom while its rows scroll (a short window cut it off: the visual check of 2026-12-17), on the card's fill, over the card's
@@ -160,31 +189,19 @@ ${SCROLLBAR_STYLE}
     --gallery-accent: light-dark(#4084cf, #508fd6); --gallery-accent-soft: var(--ge-btn-primary); --gallery-accent-ink: var(--ge-btn-primary-text);
     --db-fill: var(--ge-hover); --db-mark: light-dark(rgb(55 53 47 / 9%), rgb(255 255 255 / 10%)); --db-ink: var(--ge-tx2); }
 
-  /* The find: one line floating over the grid's top right, a card's look. */
-  .sv-find { position: absolute; z-index: 5; top: ${HEAD + 8}px; right: 20px; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--ge-r-card);
-    background: var(--ge-bg); box-shadow: var(--ge-shadow-card); }
-  .sv-find[hidden] { display: none; }
-  .sv-find-field { width: 220px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--ge-r-ctl); outline: none; background: var(--ge-field); color: var(--ge-tx); font: inherit; font-size: 13px; }
-  .sv-find-field::placeholder { color: var(--ge-tx3); }
-  .sv-find-count { min-width: 52px; padding: 0 6px; color: var(--ge-tx2); font-size: 12.5px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .sv-find-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--ge-r-ctl); box-shadow: none;
-    background: transparent; color: var(--ge-ico2); cursor: pointer; }
-  .sv-find-btn svg { width: 16px; height: 16px; }
-  .sv-find-btn:hover:not(:disabled) { background: var(--ge-hover); }
-  .sv-find-btn:active:not(:disabled) { background: var(--ge-press); }
-  .sv-find-btn:disabled { color: var(--ge-ico3); cursor: default; }
-
   /* The sheets' tabs along the bottom (the hidden ones not there) after the button of them all, their own scroll (their ends
      fading where more are past them); the sheet's facts at the right. */
+  /* The cards (../data-view/conflicts.mjs) stand over the foot: the sheets' tabs stay in reach, for a card may be another sheet's. */
+  .dv-conflicts.ge-conflicts { bottom: ${FOOT + 12}px; }
   .sv-foot { flex: none; display: flex; align-items: center; gap: 12px; height: ${FOOT}px; padding: 0 12px 0 6px; border-top: 1px solid var(--ge-line); background: var(--sv-page); }
   .sv-tabbar { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; }
-  .sv-all { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--ge-r-ctl); box-shadow: none;
+  .sv-all, .sv-add { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--ge-r-ctl); box-shadow: none;
     background: transparent; color: var(--ge-ico2); cursor: pointer; }
-  .sv-all[hidden] { display: none; }
-  .sv-all svg { width: 16px; height: 16px; }
-  .sv-all:hover, .sv-all[aria-expanded="true"] { background: var(--ge-hover); }
-  .sv-all:active { background: var(--ge-press); }
-  .sv-tabs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; overscroll-behavior: none; scrollbar-width: none; }
+  .sv-all[hidden], .sv-add[hidden] { display: none; }
+  .sv-all svg, .sv-add svg { width: 16px; height: 16px; }
+  .sv-all:hover, .sv-add:hover, .sv-all[aria-expanded="true"] { background: var(--ge-hover); }
+  .sv-all:active, .sv-add:active { background: var(--ge-press); }
+  .sv-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; overscroll-behavior: none; scrollbar-width: none; }
   .sv-tabs::-webkit-scrollbar { display: none; }
   .sv-tabbar.more-after .sv-tabs { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
   .sv-tabbar.more-before .sv-tabs { mask-image: linear-gradient(to right, transparent, #000 28px); }
@@ -195,7 +212,20 @@ ${SCROLLBAR_STYLE}
   .sv-tab:hover { background: var(--ge-hover); color: var(--ge-tx); }
   .sv-tab:active { background: var(--ge-press); }
   .sv-tab[aria-selected="true"] { background: var(--ge-press); color: var(--ge-tx); font-weight: 500; }
-  .sv-tab:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ge-focus); }
+  .sv-tab:focus-visible, .sv-add:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ge-focus); }
+  /* The tab of a sheet more, or of one renamed (newtab.mjs): being named, a field as wide as its words (written unseen behind it) and no frame, as a name in the
+     sidebar is typed over (2 px under it, or its words stand a pixel lower than the other tabs'); on its way to the file, a gray name. */
+  .sv-naming, .sv-naming:hover, .sv-naming:active { display: inline-grid; max-width: 320px; background: var(--ge-hover); color: var(--ge-tx); cursor: text; }
+  .sv-naming::after { content: attr(data-words); grid-area: 1 / 1; visibility: hidden; white-space: pre; overflow: hidden; min-width: 24px; }
+  .sv-naming > input { grid-area: 1 / 1; box-sizing: border-box; width: 0; min-width: 100%; height: 26px; margin: 0; padding: 0 0 2px; border: 0; border-radius: 0; outline: none; box-shadow: none; background: transparent; color: inherit; font: inherit; }
+  .sv-naming.shown, .sv-naming.shown:hover, .sv-naming.shown:active { background: var(--ge-press); font-weight: 500; }
+  .sv-coming, .sv-coming:hover, .sv-coming:active { background: transparent; color: var(--ge-tx3); cursor: default; }
+  /* The formulas left without a result: said in the facts' gray, a press goes to the first. */
+  .sv-note { flex: none; height: 26px; margin: 0 -4px 0 0; padding: 0 8px; border: 0; border-radius: var(--ge-r-ctl); box-shadow: none; background: transparent; color: var(--ge-tx2); font: inherit; font-size: 12.5px;
+    white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
+  .sv-note[hidden] { display: none; }
+  .sv-note:hover, .sv-note:focus-visible { background: var(--ge-hover); color: var(--ge-tx); outline: none; }
+  .sv-note:active { background: var(--ge-press); }
   .sv-status { flex: none; color: var(--ge-tx2); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
   /* A workbook that does not open: the info page's look (the workbench's file-info.css): its icon, the sentence, the path, the

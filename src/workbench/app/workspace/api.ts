@@ -1,5 +1,5 @@
 import { trashLimitMB } from '../../../shared/preferences.mjs';
-import type { CollectionCandidate, CollectionInfo, Column, ComponentSettings, DocLook, ExtensionMeta, FavoriteFile, FolderCoverage, FolderEntryDoc, FolderInfo, FolderLevel, FolderNamedDoc, LevelPages, Migration, MigrationCardState, MigrationFound, MigrationStatus, PageMeta, Report, TabFile, TrashEntry, UnifiedFacts } from './types';
+import type { CollectionCandidate, CollectionInfo, Column, ComponentSettings, DocLook, ExtensionMeta, FavoriteFile, FolderCoverage, FolderEntryDoc, FolderInfo, FolderLevel, FolderNamedDoc, LevelPages, Migration, MigrationCardState, MigrationFound, MigrationStatus, PageMeta, Report, TabFile, TrashEntry, UnifiedFacts, UnreadFolders } from './types';
 import { language, t, told } from '../../../shared/i18n/index.mjs';
 import { projectBase, projectItem } from '../../../shared/workspace-address.mjs';
 import { fileOfEntry, isPreviewGrantId } from '../../../shared/project-id.mjs';
@@ -172,6 +172,8 @@ const folderListeners = new Set<(id: string) => void>();
 const entriesListeners = new Set<(message: string) => void>();
 const updateListeners = new Set<(key: string) => void>();
 const migrationListeners = new Set<() => void>();
+const openedListeners = new Set<() => void>();
+const settingsListeners = new Set<(id: string, set: Record<string, string>) => void>();
 let stopWorkspaceEvents: (() => void) | null = null;
 
 function followWorkspaceEvents() {
@@ -193,10 +195,13 @@ function followWorkspaceEvents() {
     events.onmessage = ({ data }) => {
       const message = String(data);
       if (message.startsWith('workspace ')) tell('workspace');
-      else if (message.startsWith('extensions ') || message.startsWith('updated ') || message.startsWith('folder ') || message.startsWith('entries ') || message === 'migration') tell(message);
+      else if (message.startsWith('window-settings ')) {
+        const [, id, set] = message.split(' ');
+        settingsListeners.forEach(heard => heard(id, JSON.parse(decodeURIComponent(set))));
+      } else if (message.startsWith('extensions ') || message.startsWith('updated ') || message.startsWith('folder ') || message.startsWith('entries ') || message === 'migration') tell(message);
     };
     events.onerror = () => { lost = true; };
-    events.onopen = () => { if (lost) { lost = false; tell('workspace'); tell('extensions'); tell('migration'); } };
+    events.onopen = () => { if (lost) { lost = false; tell('workspace'); tell('extensions'); tell('migration'); } else openedListeners.forEach(heard => heard()); };
     return () => events.close();
   };
   if (!shared) return listen(false);
@@ -216,7 +221,7 @@ function followWorkspaceEvents() {
 }
 
 function stopIfUnused() {
-  if (workspaceListeners.size || extensionListeners.size || updateListeners.size || folderListeners.size || entriesListeners.size || migrationListeners.size) return;
+  if (workspaceListeners.size || extensionListeners.size || updateListeners.size || folderListeners.size || entriesListeners.size || migrationListeners.size || settingsListeners.size) return;
   stopWorkspaceEvents?.();
   stopWorkspaceEvents = null;
 }
@@ -247,6 +252,11 @@ export function onFolderChange(heard: (id: string) => void) {
   return () => { folderListeners.delete(heard); stopIfUnused(); };
 }
 
+/** 事件流第一次连上了：在这以前说的都没听到（连着别的事件一起听，自己不开事件流） */
+export function onEventsOpened(heard: () => void) {
+  openedListeners.add(heard);
+}
+
 /**
  * 本地文件夹「全部文件」读过的几层里有变了的（同一条事件流的 entries <id>[ <层>…]，A4：src/server/app-routes.mjs entriesChanged；层是编码过的相对路径，
  * 根写作 .，没有层时是读过的每一层）：state/folders.ts 重新读那几层。断开期间的不补
@@ -265,6 +275,16 @@ export function onMigrationChange(heard: () => void) {
   migrationListeners.add(heard);
   stopWorkspaceEvents ??= followWorkspaceEvents();
   return () => { migrationListeners.delete(heard); stopIfUnused(); };
+}
+
+/**
+ * gallery settings 请开着的窗口改只存在浏览器里的设置（同一条事件流的 window-settings <编号> <JSON>，src/server/window-settings.mjs）：开着事件流的那个标签页
+ * 改并回答，不转告别的标签页（它们照 storage 事件跟上），所以一个浏览器只答一次
+ */
+export function onSettingsAsked(heard: (id: string, set: Record<string, string>) => void) {
+  settingsListeners.add(heard);
+  stopWorkspaceEvents ??= followWorkspaceEvents();
+  return () => { settingsListeners.delete(heard); stopIfUnused(); };
 }
 
 /** Extension IDs received on the shared workspace stream; null means reconnect and re-read all. */
@@ -288,8 +308,8 @@ export const setLookDraft = async (ws: string, slug: string, field: keyof DocLoo
 export const setGlobalLookDraft = (ws: string, slug: string) => draftCommand<{ look: DocLook }>(ws, 'looks', { slug });
 /** 批注删除的撤销：放回它的 annotations.json */
 export const restoreAnnotationsDraft = (ws: string, slug: string, items: unknown[]) => draftCommand(ws, 'annotations', { slug, restore: items });
-/** 在文件夹中显示：一个自定义页（page）、写作偏好（preference）或文件夹里的一处（folder、path）；opened 为 false 时 message 用读者的话说原因（why 是内部代码，不给读者看） */
-export const reveal = (target: { page?: string; preference?: string; folder?: string; path?: string }) => post<RevealAnswer>('reveal', target);
+/** 在文件夹中显示：一个自定义页（page）、写作偏好（preference）、文件夹里的一处（folder、path），或还没添加的文件夹的预览说读不了的一个（preview 是预览答的 root，加 path）；inside（打开本地文件夹，只给 folder 的）：打开到这个文件夹里面，不是在上一层选中它；opened 为 false 时 message 用读者的话说原因（why 是内部代码，不给读者看） */
+export const reveal = (target: { page?: string; preference?: string; folder?: string; preview?: string; path?: string; inside?: true }) => post<RevealAnswer>('reveal', target);
 /** 在文件夹中显示的回答：ok 是请求收到了、目标在；opened 是文件管理器的程序启动了（有没有选中它，没有哪个进程会说）；没启动时 why 是内部的代码，message、text、values 是读者的话（said） */
 export type RevealAnswer = { path: string; opened: boolean; why?: string; message?: string; text?: string; values?: unknown[] };
 /** 在文件夹中显示没打开时提示的那一句：服务器用读者的话说的原因（told），从不露出 why 里的内部代码（0.5.1 的侧栏直接显示过 GALLERY_NO_BROWSER is set） */
@@ -355,8 +375,8 @@ export const changePreferences = (change: object) => post<{ items: PreferenceDoc
 /* ---------------- 本地文件夹（docs/folders.md，src/server/folder-runtime.mjs） ---------------- */
 
 /** 添加文件夹… 的预览：路径指的文件夹里有几篇 Markdown、分在几个文件夹、按 .gitignore 跳过几个、像不像 Obsidian 库；已经添加过的答 existing */
-/** workspaces：下面有几个旧版 Gallery 工作区（整个跳过，没有计入；卡片说可以迁移）；coverage：没数到的文件夹（①：没有权限、读不出来，卡片在计数下面说） */
-export interface FolderPreview { root: string; existing?: boolean; counted?: boolean; documents?: number; html?: number; data?: number; text?: number; legacy?: number; folders?: number; gitignored?: number; obsidian?: boolean; cut?: boolean; coverage?: FolderCoverage; workspaces?: number }
+/** workspaces：下面有几个旧版 Gallery 工作区（整个跳过，没有计入；卡片说可以迁移）；coverage：没数到的文件夹（①：没有权限、读不出来，卡片在计数下面说），unread：它们各是哪些；media：图片、PDF、音频、视频各有几个（0.5.5；附件文件夹里的不算，一个也没有时没有这一项）；一篇文档也没有时 folders 是它们分在几个文件夹里 */
+export interface FolderPreview { root: string; existing?: boolean; counted?: boolean; documents?: number; html?: number; data?: number; text?: number; legacy?: number; media?: { image?: number; pdf?: number; audio?: number; video?: number }; folders?: number; gitignored?: number; obsidian?: boolean; cut?: boolean; coverage?: FolderCoverage; unread?: UnreadFolders; workspaces?: number }
 export const folderPreview = (path: string, signal?: AbortSignal) => post<FolderPreview>('folder-preview', { path }, true, { signal });
 /** 登记这个文件夹，它的栏放在 after 那一栏的下一个位置；已经添加过的答 existing（只定位过去） */
 /** 单独打开的文件（2b）从侧边栏移除：它的登记去掉，Gallery 存的东西放到一边（文件本身不动） */
@@ -373,6 +393,8 @@ async function folderGet<T>(id: string, route: string): Promise<T> {
   if (!body.ok) throw Object.assign(new Error(told(body) ?? t('读取失败（{0}）', body.reason)), { reason: body.reason });
   return body;
 }
+/** 没读到的文件夹是哪些（0.5.5，docs/folders.md「What a read did not reach」）：没有权限的、读不出来的，各最多 200 个 */
+export const folderGaps = (id: string) => folderGet<{ unread: UnreadFolders }>(id, 'gaps');
 /** 本地文件夹的一层：dir 是它在文件夹里的相对路径（/ 分隔，根是空字符串） */
 export const folderTree = (id: string, dir: string) => folderGet<FolderLevel & { dir: string }>(id, `tree?dir=${encodeURIComponent(dir)}`);
 /**
@@ -547,25 +569,34 @@ export const folderDuplicate = async (id: string, slug: string) => (await post<{
 /**
  * 转换为 ›（MF-18a，src/server/document-lifecycle.mjs convert；docs/folders.md「Converting」）：文件夹里一篇文档原地转成 to 格式
  * （新文件放在旁边、扩展名换掉，重名加 2、3；原文件进系统回收站）。会丢东西时什么都不做，答 ask lossy、会丢的东西（losses，服务器说的话）
- * 和问的时候文件的版本；读者同意后带 confirm（那个版本）再问一次才转，这期间文件变了就再问。转好了答新文件（doc）、原文件的 id（from）和撤销用的 undo
+ * 和问的时候文件的版本；读者同意后带 confirm（那个版本）再问一次才转，这期间文件变了就再问。转好了答新文件（doc）、原文件的 id（from）和撤销用的 undo。
+ * Excel 工作簿转成 CSV：工作簿留在原处（kept），答转换出的 CSV（docs，一个工作表一个）和 uncalculated（没有结果的公式，在 CSV 里空着的格数）；
+ * 有几个工作表时先答 ask 'sheets'（sheets：index 是它在工作簿里的次序，hidden 是在 Excel 里隐藏着的），读者选好以后带 sheets 再问一次
  */
+export interface BookSheet { index: number; name: string; hidden: boolean }
 export type FolderConverted =
+  | { ask: 'sheets'; sheets: BookSheet[]; active: number }
+  | { ask?: undefined; kept: true; docs: (FolderEntryDoc & { dir: string })[]; from: string; undo: string; uncalculated: number }
   | { ask: 'lossy'; losses: { message: string; text?: string; values?: unknown[] }[]; version: string }
   | ({ ask: true; count: number; names: string[]; pages?: number } & PropsLinks)
   | FolderMixed
-  | ({ ask?: undefined; doc: FolderEntryDoc & { dir: string }; from: string; undo: string | null; lost?: boolean; lossless: boolean; updated?: number; missed?: string[]; versions?: number; folder?: SubfolderMoved } & PropsLinks);
+  | ({ ask?: undefined; kept?: undefined; doc: FolderEntryDoc & { dir: string }; from: string; undo: string | null; lost?: boolean; lossless: boolean; updated?: number; missed?: string[]; versions?: number; folder?: SubfolderMoved } & PropsLinks);
 /**
  * name：改名时一起转换（docs/folders.md「A rename that converts」），转换出的文件的整个名字；不给就是原来的名字换上新格式的扩展名。
  * 改名时别的文档有链接指向它：服务器先答 ask: true（count、names、pages，和改名的一样），links 是读者的回答（'update' 一并更新 / 'keep' 只改名）；
  * 转好以后 updated、missed 是链接更新了几篇、哪些没更新成，propsLeft 是 Obsidian 库里属性的链接留着没改的几篇（和改名的一样，PropsLinks），versions 是原文件有几个历史版本（留在原文件上）。
  * 改名带着子页面的文件夹时和改名一样：混着放先答 ask 'mixed'，folder 是读者的回答；转好以后 folder 是文件夹从哪儿改到哪儿
  */
-export const folderConvert = (id: string, slug: string, to: string, confirm?: string, name?: string, links?: 'update' | 'keep', folder?: 'with' | 'without') => post<FolderConverted>('convert', { slug, to, ...(confirm ? { confirm } : {}), ...(name ? { name } : {}), ...(links ? { links } : {}), ...(folder ? { folder } : {}) }, true, folderScope(id));
+export const folderConvert = (id: string, slug: string, to: string, confirm?: string, name?: string, links?: 'update' | 'keep', folder?: 'with' | 'without', sheets?: number[]) => post<FolderConverted>('convert', { slug, to, ...(sheets ? { sheets } : {}), ...(confirm ? { confirm } : {}), ...(name ? { name } : {}), ...(links ? { links } : {}), ...(folder ? { folder } : {}) }, true, folderScope(id));
 /**
  * 撤销一次转换：原文件从系统回收站放回原处（id、历史、批注跟着回来），转换出的文件删掉；转换出的文件之后改过、或不在了时不撤销，抛出原因。
- * 改名转换带着子页面的文件夹时：改回去了 folder 是文件夹从哪儿改回到哪儿；没能改回去（原来的名字这期间被占了）folderLeft 是它现在在哪
+ * 改名转换带着子页面的文件夹时：改回去了 folder 是文件夹从哪儿改回到哪儿；没能改回去（原来的名字这期间被占了）folderLeft 是它现在在哪。
+ * 工作簿转成的 CSV（kept）：只删转换出的 CSV（gone 是删掉的 id），改过的留着（left 是它们的名字）
  */
-export const folderUnconvert = (id: string, undo: string) => post<{ doc: FolderEntryDoc & { dir: string }; from: string; left?: boolean | 'changed'; keptAt?: string; folder?: SubfolderMoved; folderLeft?: string }>('unconvert', { undo }, true, folderScope(id));
+export type FolderUnconverted = {
+  kept?: undefined; doc: FolderEntryDoc & { dir: string }; from: string; left?: boolean | 'changed'; keptAt?: string; folder?: SubfolderMoved; folderLeft?: string;
+} | { kept: true; from: string; gone: string[]; left: string[] };
+export const folderUnconvert = (id: string, undo: string) => post<FolderUnconverted>('unconvert', { undo }, true, folderScope(id));
 /** 新建文件夹：在 dir 里建一个「新建文件夹」（重名加 2、3，也避开旁边页面的名字），答它的相对路径；under 是建在这一篇的子页面文件夹里（madeDir：为它新建的那个文件夹） */
 export const folderMkdir = (id: string, dir: string, under?: string) => post<{ dir: string; name: string; madeDir?: string }>('mkdir', { dir, ...(under ? { under } : {}) }, true, folderScope(id));
 /**
@@ -666,6 +697,14 @@ export interface BatchResult { key: string; state: 'done' | 'skipped' | 'failed'
 export type BatchRan = { ask: 'links'; count: number; names: string[]; pages?: number; props?: number; propsOnly?: number } | { ask: 'mixed'; folder?: string; others?: number; names?: string[]; cut?: boolean } | { ask?: undefined; results: BatchResult[]; undo: boolean; binAsk?: { key: string; reason: string; confirm: string }[]; partial?: boolean; reading?: boolean; updated?: number; missed?: string[]; propsLeft?: string[] };
 export interface BatchUndone { results: { key: string; state: 'undone' | 'failed'; reason?: string; message?: string; text?: string; values?: unknown[]; retry?: boolean; from?: string; to?: string; docs?: { id: string; from?: string; to?: string }[] }[]; kept: string[]; retry: boolean; undo: boolean }
 export const folderBatchPlan = (id: string, op: 'move' | 'trash', items: BatchItem[], to?: string) => post<BatchPlan>('batch-plan', { op, items, ...(to !== undefined ? { to } : {}) }, true, folderScope(id));
+/**
+ * 删除的预检：能不能删、各有什么，查清楚了马上答；哪些文档链接到它们（links）、系统回收站收不收（bin）另外查，folderBatchImpact 各问一次，
+ * 查到了才答（大文件夹里要问遍所有笔记，Windows 上系统回收站的 PowerShell 也要先启动）
+ */
+export type BatchLinks = BatchImpact['links'];
+export type BatchTrashPlan = Omit<BatchPlan, 'impact'> & { impact: Omit<BatchImpact, 'links' | 'bin'> };
+export const folderBatchTrashPlan = (id: string, items: BatchItem[]) => post<BatchTrashPlan>('batch-plan', { op: 'trash', items, later: true }, true, folderScope(id));
+export const folderBatchImpact = <Of extends 'links' | 'bin'>(id: string, batch: string, of: Of) => post<Pick<Required<BatchImpact>, Of>>('batch-impact', { batch, of }, true, folderScope(id)).then(answer => answer[of]);
 export const folderBatchRun = (id: string, batch: string, options: { links?: 'update' | 'keep'; gallery?: boolean; confirms?: Record<string, string>; only?: string[]; folder?: 'with' | 'without' } = {}) => post<BatchRan>('batch-run', { batch, limitMB: trashLimitMB(), ...options }, true, folderScope(id));
 /** 进度：发出 batch-run 以后每 400 ms 问一次 */
 export const folderBatchStatus = (id: string, batch: string) => folderGet<{ batch: string; op: string; total: number; done: number; running: boolean; cancelled: boolean }>(id, `batch?id=${encodeURIComponent(batch)}`);
@@ -699,12 +738,12 @@ export const folderDirs = (id: string, q = '') => folderGet<{ dirs: string[]; cu
 /** hidden：侧栏、搜索、@ 提及里不列的格式（MF-1「显示哪些格式」，格式注册表的 id；Gallery 文档不在其中）。subpages：同名文件夹作为子页面（默认开，只在关掉时存 false，docs/folders.md「Subpages」） */
 /** 文件夹自己添加的一种格式（0.5.2，显示的格式 › 添加新格式；src/shared/custom-formats.mjs）：id、名字、后缀（小写、带点） */
 export interface FolderFormat { id: string; name: string; extensions: string[] }
-export interface FolderSettings { attachments: string; exclude: string[]; gitignore: boolean; remoteImages: boolean; trust: 'restricted' | 'trusted'; hidden: string[]; subpages?: boolean; formats?: FolderFormat[] }
+export interface FolderSettings { exclude: string[]; gitignore: boolean; remoteImages: boolean; trust: 'restricted' | 'trusted'; hidden: string[]; subpages?: boolean; formats?: FolderFormat[] }
 /**
  * unread：文件夹自己的设置文件（.gitignore、Obsidian 的 .obsidian/app.json）太大（超过 1 MB）、指到文件夹外面或读不了，按没有处理的那几个。
  * leftovers：迁移留在这个文件夹里的旧资料（只在有的时候，或读者说过收不收的时候）：卡片里「收起迁移留下的旧资料」那个开关
  */
-export interface FolderSettingsAnswer { settings: FolderSettings; defaults: { attachments: string; obsidian: boolean; up?: number }; unread?: { file: string; problem: 'large' | 'outside' | 'unreadable' }[]; leftovers?: { state: LeftoversState; count: number } }
+export interface FolderSettingsAnswer { settings: FolderSettings; unread?: { file: string; problem: 'large' | 'outside' | 'unreadable' }[]; leftovers?: { state: LeftoversState; count: number } }
 export const folderSettings = (id: string) => folderGet<FolderSettingsAnswer>(id, 'settings');
 export const setFolderSettings = (id: string, change: Partial<FolderSettings>) => post<FolderSettingsAnswer>('settings', change, true, folderScope(id));
 /**

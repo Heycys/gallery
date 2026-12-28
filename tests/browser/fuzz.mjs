@@ -99,7 +99,7 @@ import { createStudio } from "./harness.mjs";
 // With `--obsidian` (S5 of the Obsidian alignment) the folder is an Obsidian vault and the note's words mix its ==highlights==, ~ and ~~,
 // wikilinks and callouts: the same checks, the vault's view; with `--tags` too (S6) its #tags, and a third of the reader's words typed as one.
 //
-//   npm run test:fuzz -- [first seed] [how many] [steps] [--more] [--agent] [--instances] [--changes] [--words|--structure] [--markdown [--source] [--notes] [--obsidian [--tags]]]
+//   npm run test:fuzz -- [first seed] [how many] [steps] [--more] [--agent] [--instances] [--changes] [--words|--structure] [--markdown [--source] [--notes] [--folds] [--dialects] [--obsidian [--tags]]]
 //
 // Every session runs in the studio the browser scenarios run in (harness.mjs, docs/testing.md "The folder studio"): a plain folder
 // registered as 我的文档, as a user of 0.5.0 has it, the report the studio's sample, one .html of it (and --markdown's and
@@ -1426,7 +1426,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     for (let seed = first; seed < first + count; seed++) {
       const t = await studio.begin();
-      const { problem, ops, file, notes } = galleryHtml ? await galleryHtmlSession(t, seed, steps) : markdown ? await markdownSession(t, seed, steps, { source: flags.includes("--source"), notes: flags.includes("--notes"), obsidian: flags.includes("--obsidian"), tags: flags.includes("--tags") }) : await session(t, seed, steps, start, options);
+      const { problem, ops, file, notes } = galleryHtml ? await galleryHtmlSession(t, seed, steps) : markdown ? await markdownSession(t, seed, steps, { source: flags.includes("--source"), notes: flags.includes("--notes"), obsidian: flags.includes("--obsidian"), tags: flags.includes("--tags"), folds: flags.includes("--folds"), dialects: flags.includes("--dialects") }) : await session(t, seed, steps, start, options);
       console.log(`seed ${seed}: ${problem ? "FAIL" : "ok"}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`);
       if (problem) {
         failed.push(seed);

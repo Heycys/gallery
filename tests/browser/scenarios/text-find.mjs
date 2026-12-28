@@ -75,7 +75,7 @@ const layoutOf = (frame) => frame.evaluate(() => {
   const content = document.querySelector(".cm-content").getBoundingClientRect();
   const number = document.querySelector(".cm-lineNumbers .cm-gutterElement:not([style*='height: 0'])")?.getBoundingClientRect() ?? gutters;
   const line = document.querySelector(".cm-line").getBoundingClientRect();
-  return { width: innerWidth, gutterLeft: Math.round(gutters.left), gutterRight: Math.round(gutters.right), numberRight: Math.round(number.right), contentLeft: Math.round(content.left), contentRight: Math.round(content.right), lineLeft: Math.round(line.left), font: document.querySelector(".tv")?.dataset.font ?? "" };
+  return { width: innerWidth, gutterLeft: Math.round(gutters.left), gutterRight: Math.round(gutters.right), numberRight: Math.round(number.right), contentLeft: Math.round(content.left), contentRight: Math.round(content.right), strip: parseFloat(getComputedStyle(document.querySelector(".tv")).getPropertyValue("--tv-strip")) || 0, lineLeft: Math.round(line.left), font: document.querySelector(".tv")?.dataset.font ?? "" };
 });
 
 export async function textFindWidth(t, { openHome, waitFor, workbenchPost }) {
@@ -88,7 +88,7 @@ export async function textFindWidth(t, { openHome, waitFor, workbenchPost }) {
   const seen = await layoutOf(text);
   // The numbers at the window's left edge, the text right after them (a gap of the numbers' own padding, never the page's margin), and on to the right edge.
   t.check(seen.font === "sans" && seen.gutterLeft <= 16 && seen.lineLeft - seen.numberRight <= 40, "the .txt: its line numbers at the left edge, its text right after them", JSON.stringify(seen));
-  t.check(seen.contentRight >= seen.width - 24, "the .txt: its text runs to the window's right edge, no measure", JSON.stringify(seen));
+  t.check(seen.contentRight + seen.strip >= seen.width - 24, "the .txt: its text runs to the window's right edge (to the preview strip's), no measure", JSON.stringify(seen));
   await shot(t, "1-txt-width");
   const code = await openText(t, waitFor, folder, "运行.log");
   t.check(Boolean(code), "the .log's page shows", code ? "" : await framesSaid(t));
@@ -245,17 +245,17 @@ export async function textFindToggleData(t, helpers) {
   const frame = await open(t, helpers, folder, "orders.csv");
   t.check(Boolean(frame), "the CSV's viewer shows");
   if (!frame) return;
-  const card = () => frame.evaluate(() => Boolean(document.querySelector(".dv-search-card .dv-search input"))).catch(() => false);
+  const field = () => t.page.evaluate(() => Boolean(document.querySelector(".topbar .tb-find input")));
   await t.page.click(SEARCH_TOOL);
-  t.check(await waitFor(t, card, 6000), "搜索 opens its card");
+  t.check(await waitFor(t, field, 6000), "搜索 opens its field in the top bar");
   await t.sleep(300);
-  const ring = await frame.evaluate(() => { const field = document.querySelector(".dv-search-card .dv-search input"); return { focused: document.activeElement === field, shadow: getComputedStyle(field).boxShadow, outline: getComputedStyle(field).outlineStyle }; });
-  t.check(ring.focused && ring.shadow === "none" && ring.outline === "none", "its focused field has no blue line round it", JSON.stringify(ring));
+  const ring = await t.page.evaluate(() => { const field = document.querySelector(".topbar .tb-find input"); return { focused: document.activeElement === field, shadow: getComputedStyle(field).boxShadow, outline: getComputedStyle(field).outlineStyle }; });
+  t.check(ring.focused && ring.shadow === "none" && ring.outline === "none", "focused, no blue line round it", JSON.stringify(ring));
   await shot(t, "5-data-search");
   await t.page.click(SEARCH_TOOL);
-  t.check(await waitFor(t, async () => !(await card()), 6000), "a second press closes it");
+  t.check(await waitFor(t, async () => !(await field()), 6000), "a second press closes it");
   await t.sleep(300);
   await t.page.click(SEARCH_TOOL);
-  t.check(await waitFor(t, card, 6000), "and a third opens it again");
+  t.check(await waitFor(t, field, 6000), "and a third opens it again");
   t.check(t.takeErrors().length === 0, "no page error");
 }

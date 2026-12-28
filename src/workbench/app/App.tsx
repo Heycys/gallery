@@ -21,6 +21,7 @@ import { MigrationHost } from './features/migration/MigrationCard';
 import { WelcomeHost } from './features/welcome/WelcomeTour';
 import { followWelcome } from './features/welcome/welcome';
 import { Sidebar } from './features/sidebar/Sidebar';
+import { onBarBlankMenu } from './features/topbar/barMenu';
 import { useStore } from './lib/store';
 import { cls } from './lib/util';
 import { anyPending } from './session/panes';
@@ -28,6 +29,7 @@ import { useGlobalShortcuts } from './shortcuts';
 import { sidebarStore } from './state/sidebar';
 import { followUpdates } from './state/updates';
 import { followWorkspace } from './workspace/live';
+import { followWindowSettings } from './features/preferences/windowSettings';
 import { followDesktop } from './desktop';
 import { miniWindow } from './windowKind';
 import { refreshWorkspace, workspaceStore } from './workspace/store';
@@ -85,10 +87,13 @@ export function App() {
     const unfollowDesktop = followDesktop();
     // 别的标签页、桌面版的别的窗口换了界面的语言（设置 › 语言）：这一页也照新的语言重新载入（workspace/commands.ts followLanguage）
     const unfollowLanguage = followLanguage();
+    // 用户请 Agent 改只存在这个浏览器里的设置（主题、列表密度……）：gallery settings 经服务器请这一页改（features/preferences/windowSettings.ts）
+    const unfollowSettings = followWindowSettings();
     // 入门引导：这台电脑上还没看过这一版的，工作台画出来以后在正中出一次（features/welcome/welcome.ts）
     const unfollowWelcome = followWelcome();
     return () => {
       unfollowWelcome();
+      unfollowSettings();
       unfollowLanguage();
       unfollowDesktop();
       unfollow();
@@ -104,7 +109,7 @@ export function App() {
     <>
       <div className={cls('app', collapsed && 'sb-collapsed', !mini && !sb.mobile && !sb.expanded && 'peekable')}>
         {!mini && <Sidebar />}
-        <main className="main">
+        <main className="main" onContextMenu={onBarBlankMenu}>
           {sandbox && <div className="sandbox-banner" title={sandbox}>{t('沙盒')}</div>}
           <ReportView />
           <CollectionMissing />

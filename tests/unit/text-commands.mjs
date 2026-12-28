@@ -233,7 +233,7 @@ try {
   for (const name of ["new.json", "new.yaml", "new.txt"]) {
     result = await gallery(["new", path.join(folder, "conf", name), "标题"]);
     assert.equal(result.code, 1, `new ${name}: ${result.stdout}`);
-    assert.match(result.stderr, /Gallery 只新建 Gallery 文档（\.html）和 Markdown（\.md）：.* 用文件工具写好，再 gallery open .* 交给用户。/, result.stderr);
+    assert.match(result.stderr, /Gallery 只新建 Gallery 文档（\.html）、Markdown（\.md）和 Excel 工作簿（\.xlsx）：.* 用文件工具写好，再 gallery open .* 交给用户。/, result.stderr);
     assert.ok(!existsSync(path.join(folder, "conf", name)), `new ${name}: nothing made`);
   }
   assert.equal((await fileNamed(path.join(folder, "conf", "app.json")))?.format, "json", "fileNamed of a text file's path: its file (every command's)");

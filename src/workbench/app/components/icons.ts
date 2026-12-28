@@ -109,8 +109,6 @@ export const ICONS = {
   tabNew: '<svg viewBox="0 0 20 20"><rect x="2.75" y="4.25" width="14.5" height="11.5" rx="3"/><path d="M2.75 8.25h5.75V4.25"/></svg>',
   // 在右侧打开、分屏（分屏 SV5，桌面版、浏览器版都有）：一扇窗，竖着分成两半，右半边里一个小点（点的是新开的那一栏）：自绘，20 格，和 sidebar、tabNew 同一个框
   splitRight: '<svg viewBox="0 0 20 20"><rect x="2.75" y="4.25" width="14.5" height="11.5" rx="3"/><path d="M10 4.25v11.5"/><path d="M13.1 10h.01" stroke-width="2.2" stroke-linecap="round"/></svg>',
-  // 取消分屏：同一扇窗，不分了（只有一个框）
-  splitOff: '<svg viewBox="0 0 20 20"><rect x="2.75" y="4.25" width="14.5" height="11.5" rx="3"/></svg>',
   // 导入、导出：箭头进出一只托盘（自绘，20 格）
   importIn: '<svg viewBox="0 0 20 20"><path d="M10 3.5V12M7.3 9.4 10 12.1l2.7-2.7"/><path d="M4.5 12.5V15A1.5 1.5 0 0 0 6 16.5h8a1.5 1.5 0 0 0 1.5-1.5v-2.5"/></svg>',
   exportOut: '<svg viewBox="0 0 20 20"><path d="M6.75 8.5H6A1.5 1.5 0 0 0 4.5 10v5A1.5 1.5 0 0 0 6 16.5h8a1.5 1.5 0 0 0 1.5-1.5v-5A1.5 1.5 0 0 0 14 8.5h-.75"/><path d="M10 12V3.6M7.3 6.2 10 3.5l2.7 2.7"/></svg>',

@@ -18,6 +18,7 @@ const WORDS = {
     addFolder: "添加文件夹…",
     // TB4: the window's document tabs (menu.cjs)
     newTab: "在新标签页中打开…",
+    reopenTab: "重新打开关闭的标签页",
     quickOpen: "快速打开…",
     closeTab: "关闭标签页",
     nextTab: "下一个标签页",
@@ -116,6 +117,7 @@ const WORDS = {
     openFile: "Open File…",
     addFolder: "Add Folder…",
     newTab: "Open in New Tab…",
+    reopenTab: "Reopen Closed Tab",
     quickOpen: "Quick Open…",
     closeTab: "Close Tab",
     nextTab: "Next Tab",

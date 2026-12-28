@@ -6,10 +6,10 @@
 // - splitEntries: one pane: the shell's 向右分屏… is heard, its other four (交换两侧, 取消分屏, 聚焦左侧, 聚焦右侧) are not; the row's menu says
 //   在右侧打开 (灰 on the document that is shown, a card of Gallery's own, never the system's), on another document it opens the second pane;
 //   split: the five heard, the tab of the pane without the focus drawn with a quiet fill (.aside) and its tip saying 显示在左侧; Alt+click on a
-//   row opens a third document to the side (the pane without the focus, the focus on it); the tab's menu: a tab shown in no pane 在右侧打开 and
-//   取消分屏, a tab shown in a pane 交换两侧, 关闭这一侧 and 取消分屏, all 关闭标签页, 关闭其他标签页, 在新窗口中打开, 复制路径; 交换两侧 puts the sides the
-//   other way round with no page loaded again; the shell's commands (向右分屏… opens the quick open with a placeholder naming the side, Alt+Enter
-//   opens the file to the side; 交换两侧, 聚焦左侧, 聚焦右侧, 取消分屏); Ctrl+1 and Ctrl+2 typed in the workbench and forwarded from a page's frame
+//   row opens a third document to the side (the pane without the focus, the focus on it); the tab's menu: the same four whichever tab (0.5.5, the
+//   owner's: 关闭标签页, 关闭其他标签页, 向右分屏, 复制路径), 向右分屏 on a tab of the left strip moving it to the right one and showing it there; the
+//   shell's commands (交换两侧 puts the sides the other way round with no page loaded again; 向右分屏… opens the quick open with a placeholder
+//   naming the right, what is picked opens there; 交换两侧, 聚焦左侧, 聚焦右侧, 取消分屏); Ctrl+1 and Ctrl+2 typed in the workbench and forwarded from a page's frame
 //   (the pages told the keys when the split begins and ends), Ctrl+\ still the sidebar's and Ctrl+Shift+\ the split's; the divider's handle (shown
 //   only when the pointer is on the divider, a click or a right click on the divider the same menu: 交换两侧, 关闭左侧, 关闭右侧, 恢复一半一半 off while
 //   the ratio is half, a drag from the handle still moves the divider); 关闭其他标签页 last: one tab left, no strip, one pane.
@@ -114,7 +114,7 @@ export async function splitEntries(t, helpers) {
   // the aside tab's menu (a tab shown in a pane): the picture of it
   t.check(await rightClick(await tabAt(甲), "甲's tab (aside)"), "the aside tab's menu opens");
   items = await menu();
-  t.check(say(items.map((item) => item.label)) === say(["交换两侧", "关闭这一侧", "取消分屏", "关闭标签页", "关闭其他标签页", "在新窗口中打开", "复制路径"]), "a tab shown in the other pane: 交换两侧, 关闭这一侧, 取消分屏, 关闭标签页, 关闭其他标签页, 在新窗口中打开, 复制路径", say(items));
+  t.check(say(items.map((item) => item.label)) === say(["关闭标签页", "关闭其他标签页", "向右分屏", "复制路径"]), "a tab shown in the other pane: the four", say(items));
   await shots(t, "split-entries-tab-menu");
   await closeMenu();
 
@@ -143,9 +143,9 @@ export async function splitEntries(t, helpers) {
   // ---------- the tab's menu ----------
   t.check(await rightClick(await tabAt(甲), "甲's tab"), "甲's tab: a menu opens");
   items = await menu();
-  t.check(say(items.map((item) => item.label)) === say(["在右侧打开", "取消分屏", "关闭标签页", "关闭其他标签页", "在新窗口中打开", "复制路径"]), "a tab shown in no pane: 在右侧打开, 取消分屏, 关闭标签页, 关闭其他标签页, 在新窗口中打开, 复制路径", say(items));
-  t.check(await pick("在右侧打开"), "在右侧打开 pressed on 甲's tab");
-  t.check(await shownIn("b", f.ids["甲.md"]), "甲 shown in the pane without the focus (b)");
+  t.check(say(items.map((item) => item.label)) === say(["关闭标签页", "关闭其他标签页", "向右分屏", "复制路径"]) && items.every((item) => !item.off), "a tab shown in no pane: the four, 向右分屏 on", say(items));
+  t.check(await pick("向右分屏"), "向右分屏 pressed on 甲's tab");
+  t.check(await shownIn("b", f.ids["甲.md"]), "甲 shown on the right (b)");
   now = await state(t);
   t.check(now.focus === "b" && now.current === 甲 && now.other?.slug === 丙 && now.tabs.length === 3, "甲 the focus pane, 丙 the other", say(now));
 
@@ -158,8 +158,10 @@ export async function splitEntries(t, helpers) {
     "three tabs: a stale command cannot open 甲's source over 丙", say(after));
   t.check(await rightClick(await tabAt(甲), "甲's tab"), "甲's tab (in a pane): a menu opens");
   items = await menu();
-  t.check(say(items.map((item) => item.label)) === say(["交换两侧", "关闭这一侧", "取消分屏", "关闭标签页", "关闭其他标签页", "在新窗口中打开", "复制路径"]), "three tabs: the active tab offers all split and tab actions except a paired source", say(items));
-  t.check(await pick("交换两侧"), "交换两侧 pressed");
+  t.check(say(items.map((item) => item.label)) === say(["关闭标签页", "关闭其他标签页", "向右分屏", "复制路径"]), "three tabs: the active tab, the four", say(items));
+  t.check(items.find((item) => item.label === "向右分屏")?.off === true, "on the right already: 向右分屏 grey", say(items));
+  await closeMenu();
+  t.check(await fire("swap-split"), "交换两侧 heard");
   await t.sleep(300);
   t.check((await state(t)).left === "b" && (await sideOf(f.ids["甲.md"])) === 0 && (await sideOf(f.ids["丙.md"])) === 1, "the sides swapped: 甲 on the left, 丙 on the right", say([await state(t), await bySide(t)]));
   t.check((await panes(t)).every((pane) => !pane.pending), "no page loaded again by the swap");

@@ -136,7 +136,7 @@ export async function folderDataCsv(t, helpers) {
     title: Boolean(document.querySelector(".dv-title, .dv-facts")),
   }));
   const crumbs = await t.page.evaluate(() => [...document.querySelectorAll(".topbar .crumb .t")].map((node) => node.textContent).join(" / "));
-  t.check(crumbs === "sheets / orders.csv" && head.columns.join("|") === "订单|城市|金额|备注", "the top bar says its folder and its name; its header's columns", JSON.stringify({ crumbs, head }));
+  t.check(crumbs === "orders.csv" && head.columns.join("|") === "订单|城市|金额|备注", "the top bar says its name; its header's columns", JSON.stringify({ crumbs, head }));
   t.check(head.top === 0 && !head.title, "the table straight at the page's top, no block of facts over it", JSON.stringify(head));
   const first = await rowsOf(frame);
   t.check(first[0]?.[4] === "发票, 抬头" && first[1]?.[4] === "多 ↵ 行" && first[2]?.[4] === '他说"好"', "RFC 4180: a quoted comma, a line break (shown ↵), a doubled quote", JSON.stringify(first.slice(0, 3)));

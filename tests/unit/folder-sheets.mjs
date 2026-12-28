@@ -57,6 +57,33 @@ const settled = async (sheets, docId, query) => {
   assert.equal(rowOfShown(new Uint32Array(), 5), 5);
 }
 
+// ---------- an array's cells: each with the array's formula, and none a blank where the file keeps no result ----------
+{
+  files.set("array", await write("array.xlsx", book({ sheets: [{ name: "一", xml: ws('<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f t="array" ref="B1:B3">A1:A3*10</f><v>20</v></c></row><row r="2"><c r="A2"><v>3</v></c><c r="B2"><v>30</v></c></row><row r="3"><c r="B3"/></row>') }] })));
+  const sheets = createFolderSheets({ fileOf, say, limits: base, timers });
+  await settled(sheets, "array", { sheet: 0, from: 0, to: 5 });
+  const cells = [];
+  for (const [r, c] of [[0, 1], [1, 1], [2, 1], [1, 0]]) cells.push((await sheets.cell("array", { sheet: 0, r, c }))[1]);
+  assert.deepEqual(cells.map(({ text, state, formula }) => [text, state ?? null, formula?.type ?? null, formula?.text ?? null]), [["20", null, "array", "A1:A3*10"], ["30", null, "array", "A1:A3*10"], ["", "uncalculated", "array", "A1:A3*10"], ["3", null, null, null]]);
+  sheets.close();
+}
+
+// ---------- the formulas without a result, said with a sheet's facts as it is read; a workbook calculated by hand ----------
+{
+  const none = ws('<row r="1"><c r="A1"><v>2</v></c></row><row r="2"><c r="B2"><f>NOW()</f></c><c r="C2"><f t="array" ref="C2:C3">A1:A2*10</f></c></row><row r="3"><c r="C3"/></row>');
+  const whole = ws('<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*2</f><v>4</v></c></row>');
+  files.set("none", await write("without.xlsx", book({ sheets: [{ name: "一", xml: none }, { name: "二", xml: whole }] })));
+  files.set("anew", await write("anew.xlsx", book({ sheets: [{ name: "一", xml: whole }], calc: 'calcId="191029" fullCalcOnLoad="1"' })));
+  files.set("hand", await write("hand.xlsx", book({ sheets: [{ name: "一", xml: whole }], calc: 'calcId="191029" calcMode="manual"' })));
+  const sheets = createFolderSheets({ fileOf, say, limits: base, timers });
+  const factsAt = async (docId, sheet) => (await settled(sheets, docId, { sheet, from: 0, to: 5 })).sheet;
+  assert.deepEqual((await factsAt("none", 0)).uncalculated, { count: 2, first: { row: 1, col: 1 } }, "an array's formula is one");
+  assert.equal((await factsAt("none", 1)).uncalculated, undefined, "a sheet with none says nothing");
+  assert.deepEqual((await factsAt("anew", 0)).uncalculated, { count: 1, first: { row: 0, col: 1 } }, "a workbook to be calculated anew: every formula");
+  assert.deepEqual([(await sheets.page("hand")).book.manual, (await sheets.page("none")).book.manual], [true, undefined]);
+  sheets.close();
+}
+
 // ---------- a workbook: its catalog, its windows ----------
 const rows = [];
 for (let r = 1; r <= 300; r++) rows.push(row(r, [inl(`A${r}`, `行${r}`), num(`B${r}`, r), inl(`C${r}`, `藏${r}`), num(`D${r}`, r * 10)], r === 3 || r === 4 ? ' hidden="1"' : ""));
@@ -113,6 +140,15 @@ const sheets = createFolderSheets({ fileOf, say, limits: { ...base, IDLE: 400 },
   await sheets.page("a", { view: "page-1" });
   assert.equal(sheets.version("a"), version, "the same bytes: the same version");
   assert.ok(!said.some(([, line]) => line.kind === "version"), "no new version said");
+  // The same while a sheet is read, which breaks its read off: read again, not left in part for good.
+  files.set("t", await write("t.xlsx", sheetsOf()));
+  await sheets.page("t", { view: "page-t" });
+  await new Promise((resolve) => setTimeout(resolve, 300)); // (its hash)
+  await fs.utimes(fileOf("t"), touched, touched);
+  assert.ok(await until(async () => {
+    const { sheet, rows: got } = (await sheets.rows("t", { sheet: 2, from: 0, to: 4, view: "page-t" }))[1];
+    return sheet?.done && !sheet.degraded && got[0]?.cells[0].t === "第二张";
+  }, 4000), "a sheet whose read a touched time broke off, read again");
   // Its bytes changed: read again, its pages told, the new sheets read as asked.
   await fs.writeFile(fileOf("a"), zipBuffer(sheetsOf("（新）")));
   said.length = 0;

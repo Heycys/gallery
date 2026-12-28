@@ -23,9 +23,10 @@ function lineEndAt(md, at) {
 
 /**
  * An mdast text node's value (a paragraph's, a heading's, a cell's, an emphasis's…) against its source md[start,
- * end): { from, to } (arrays, one entry a value unit), or null.
+ * end): { from, to } (arrays, one entry a value unit), or null. `escapes`: whether a backslash escapes there (none does in a
+ * fold's title: parse.mjs readTitle).
  */
-export function alignText(md, start, end, value) {
+export function alignText(md, start, end, value, { escapes = true } = {}) {
   const from = new Array(value.length);
   const to = new Array(value.length);
   let at = start;
@@ -35,7 +36,7 @@ export function alignText(md, start, end, value) {
     const ch = md[at];
     const wanted = value[index];
     // An escaped ASCII punctuation character reads as itself.
-    if (ch === "\\" && at + 1 < end && PUNCTUATION.test(md[at + 1]) && md[at + 1] === wanted) {
+    if (escapes && ch === "\\" && at + 1 < end && PUNCTUATION.test(md[at + 1]) && md[at + 1] === wanted) {
       from[index] = at;
       to[index++] = at + 2;
       at += 2;
@@ -61,6 +62,9 @@ export function alignText(md, start, end, value) {
       if (after < 0) return null;
       next = after;
       while (next < end && (md[next] === " " || md[next] === "\t" || md[next] === ">")) next++;
+      // (Those the value goes on with are words: a > past its quotes' at a line's start in a fold's title, where no quote opens.)
+      const words = value[index + 1] === ">" ? /^[ \t>]*/.exec(value.slice(index + 1))[0] : "";
+      if (words && md.slice(after, next).endsWith(words)) next -= words.length;
       from[index] = at;
       to[index++] = next;
       at = next;
@@ -125,19 +129,22 @@ export function alignInlineCode(md, start, end, value, { table = false } = {}) {
  */
 export function skipPrefix(md, at, containers) {
   let next = at;
+  let column = 0;
+  const take = () => {
+    column += md[next] === "\t" ? 4 - (column % 4) : 1;
+    next++;
+  };
   for (const container of containers) {
     if (container.type === "blockquote") {
       let spaces = 0;
       while (spaces < 3 && md[next + spaces] === " ") spaces++;
       if (md[next + spaces] !== ">") return next;
       next += spaces + 1;
-      if (md[next] === " ") next++;
+      column += spaces + 1;
+      if (md[next] === " ") take();
     } else if (container.type === "listItem") {
-      let spaces = 0;
-      while (spaces < container.indent && md[next] === " ") {
-        next++;
-        spaces++;
-      }
+      const stop = column + container.indent;
+      while (column < stop && (md[next] === " " || (md[next] === "\t" && column + 4 - (column % 4) <= stop))) take();
     }
   }
   return next;
@@ -153,17 +160,20 @@ export function lineStart(md, at) {
 /**
  * A fenced or indented code block's value (or a $$ formula block's: `fenced`) against its source md[start, end):
  * each line's container prefix and indentation (the fence's, up to `indent` spaces; four for indented code) left out,
- * each "\n" the line ending and the next line's prefix. `containers` as skipPrefix.
+ * each "\n" the line ending and the next line's prefix. `containers` as skipPrefix. `from`: where the value starts on the opening line
+ * itself (a formula beside its mark, `$$x$$`: math-block.mjs formulaForm), null for the line after.
  */
-export function alignCodeBlock(md, start, end, value, { fenced, containers = [] }) {
+export function alignCodeBlock(md, start, end, value, { fenced, containers = [], from: beside = null }) {
   const from = new Array(value.length);
   const to = new Array(value.length);
   const first = lineStart(md, start);
   const content = skipPrefix(md, first, containers);
-  const indent = fenced ? start - content : 4;
+  // (An opening on the line of its item's marker, `- ```js`, is at the item's own indentation.)
+  const indent = !fenced ? 4 : /[^ \t]/.test(md.slice(content, start)) ? 0 : start - content;
   if (indent < 0 || indent > (fenced ? 3 : 4)) return null;
   let at;
-  if (fenced) {
+  if (beside !== null) at = beside;
+  else if (fenced) {
     // The content starts on the line after the opening fence.
     at = start;
     while (at < end && !isLineEnd(md.charCodeAt(at))) at++;
@@ -183,7 +193,7 @@ export function alignCodeBlock(md, start, end, value, { fenced, containers = [] 
     return next;
   };
   if (value === "") return { from, to };
-  at = lineContent(at);
+  if (beside === null) at = lineContent(at);
   if (at === null) return null;
   let index = 0;
   while (index < value.length) {

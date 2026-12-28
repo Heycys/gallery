@@ -3,10 +3,11 @@ import { LIMITS } from "../formats/xlsx/index.mjs";
 
 // Where Excel workbooks are read (docs/folders.md "Excel workbooks"): WORKERS workers of ./sheet-worker.mjs at most, a job at a
 // time each, as parse-pool (src/formats/web-html/parse-pool.mjs) does for plain pages. A job is a workbook's catalog ("book"), a
-// sheet's cells ("sheet") or the file's hash ("hash"); jobs of one workbook (their `key`) one after another, of two workbooks at
-// once. What waits goes by kind (a catalog first: a page waits for it; then a sheet, the one asked last first: the one a page
-// switched to; a hash last) and then the newest first.
-//  - Time: a job is given its time (a catalog BOOK_TIME, a sheet SHEET_TIME, START_TIME more when its worker starts for it). The
+// sheet's cells ("sheet"), the file's hash ("hash"), or an edit's: what may be changed and the formulas ("formulas"), a cell's format
+// ("styles"), the new file worked out ("edit"); its sheets as CSV files ("csv"); jobs of one workbook (their `key`) one after another, of two workbooks at
+// once. What waits goes by kind (an edit's first: somebody typed; then a catalog: a page waits for it; then a sheet, the one asked
+// last first: the one a page switched to; a hash last) and then the newest first.
+//  - Time: a job is given its time (a catalog BOOK_TIME, a sheet SHEET_TIME, an edit's EDIT_TIME, START_TIME more when its worker starts for it). The
 //    worker keeps to it itself (its reading stops at the deadline and says so: what it read stands); one that does not answer by
 //    then and GRACE more is ended, the job answered { timedOut: true }.
 //  - The worker's heap is HEAP_OLD and HEAP_YOUNG: past it the worker dies, its job answered { failed }. A sheet's batches
@@ -22,7 +23,8 @@ import { LIMITS } from "../formats/xlsx/index.mjs";
 const GRACE = 2000;
 /** A worker with nothing to do is ended after this (ms). */
 const WORKER_IDLE = 60_000;
-const ORDER = { book: 3, sheet: 2, hash: 1 };
+const ORDER = { edit: 4, styles: 4, formulas: 4, csv: 4, book: 3, sheet: 2, hash: 1 };
+const TIME = { book: "BOOK_TIME", sheet: "SHEET_TIME", hash: "SHEET_TIME", edit: "EDIT_TIME", styles: "EDIT_TIME", formulas: "EDIT_TIME", csv: "EDIT_TIME" };
 
 const slots = []; // { worker, job, idleTimer, fresh }
 const waiting = []; // jobs not started
@@ -143,7 +145,7 @@ function run(slot, job) {
   }
   const startTime = slot.fresh ? job.limits.START_TIME : 0;
   slot.fresh = false;
-  const time = (job.type === "book" ? job.limits.BOOK_TIME : job.limits.SHEET_TIME) + startTime;
+  const time = job.limits[TIME[job.type]] + startTime;
   const payload = { ...job.payload, limits: job.limits, deadline: Date.now() + time };
   job.timer = setTimeout(() => {
     if (slot.job !== job) return;
@@ -154,7 +156,7 @@ function run(slot, job) {
   slot.worker.postMessage({ id: job.id, type: job.type, payload, cancel: job.flag.buffer });
 }
 
-/** Job `type` ("book", "sheet", "hash") with `payload` (./sheet-worker.mjs) for workbook `key`: { done, cancel() } (above). */
+/** Job `type` ("book", "sheet", "hash", "formulas", "styles", "edit", "csv") with `payload` (./sheet-worker.mjs) for workbook `key`: { done, cancel() } (above). */
 export function runSheet(type, payload, { key = "", limits = LIMITS, onEvent = () => {}, grace = GRACE } = {}) {
   if (!(type in ORDER)) throw new Error(`no sheet job ${type}`);
   let resolve;

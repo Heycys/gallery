@@ -78,7 +78,7 @@ export async function lookAt(at) {
  * "@<slug>" a custom page's) changed, was made or was taken away; `tell(key, file, stamp)` tells its pages,
  * once it is whole and quiet (or quiet for `patience`). `quiet`, `patience` as QUIET and PATIENCE; `look(at)`
  * as lookAt (a test's own). news.told(key): { file: stamp } of what was told of `key`'s files that are still
- * there. close() drops what waits.
+ * there. news.forget(key): nothing of what `key` names waits or is kept as told any more. close() drops what waits.
  */
 export function createAssetNews({ tell, quiet = QUIET, patience = PATIENCE, look = lookAt }) {
   const waiting = new Map(); // `${key} ${file}` -> { timer, since }
@@ -109,6 +109,14 @@ export function createAssetNews({ tell, quiet = QUIET, patience = PATIENCE, look
     wait();
   };
   news.told = (key) => Object.fromEntries(told.get(key) ?? []);
+  news.forget = (key) => {
+    told.delete(key);
+    for (const [name, { timer }] of waiting) {
+      if (!name.startsWith(`${key} `)) continue;
+      clearTimeout(timer);
+      waiting.delete(name);
+    }
+  };
   news.close = () => {
     for (const { timer } of waiting.values()) clearTimeout(timer);
     waiting.clear();

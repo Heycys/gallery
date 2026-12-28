@@ -3,6 +3,7 @@ import { diskFiles } from "../shared/disk-files.mjs";
 import { escapeAttribute } from "../shared/escape.mjs";
 import { attr, hasClass, walk } from "../shared/html-tree.mjs";
 import { cssReferences } from "../shared/css-references.mjs";
+import { srcsetCandidates } from "../shared/srcset.mjs";
 import { needPlace } from "../core/documents/place.mjs";
 import { PURPOSE, ROUTE_PURPOSES, fileReference, isFileReference, locateResource, resolveResource, resourceProblem, resourceRule, resourcesIn } from "../core/resources.mjs";
 import { iconImageStarts } from "./emoji.mjs";
@@ -55,37 +56,6 @@ import { lineAt, parseReport } from "./report-tree.mjs";
 // a media block's, or beyond the first where no media block holds the file, as the data: URL it is):
 // about what a report's own source may hold (pipeline.mjs SIZE_LIMIT).
 const REPEAT_BUDGET = 1_000_000;
-
-// The candidates of a srcset as a browser reads them (the HTML standard's parse: an address may hold
-// commas, a data: URL's among them): { url, descriptor, size (its width by a "w" descriptor, else its
-// density, 1 when it gives none), wide (a width) }.
-function srcsetCandidates(value) {
-  const candidates = [];
-  let at = 0;
-  while (at < value.length) {
-    while (at < value.length && /[\s,]/.test(value[at])) at++;
-    if (at >= value.length) break;
-    let end = at;
-    while (end < value.length && !/\s/.test(value[end])) end++;
-    let url = value.slice(at, end);
-    let descriptor = "";
-    if (url.endsWith(",")) {
-      url = url.replace(/,+$/, "");
-      at = end;
-    } else {
-      let close = end;
-      for (let depth = 0; close < value.length && (value[close] !== "," || depth > 0); close++) {
-        if (value[close] === "(") depth++;
-        else if (value[close] === ")") depth--;
-      }
-      descriptor = value.slice(end, close).trim();
-      at = close + 1;
-    }
-    const size = descriptor.split(/\s+/).find((part) => /^\d*\.?\d+[wx]$/i.test(part));
-    candidates.push({ url, descriptor, size: size ? parseFloat(size) : 1, wide: /w$/i.test(size ?? "") });
-  }
-  return candidates;
-}
 
 // The candidate a browser on the densest screen would take: the widest of those given a width, else the densest.
 function largestOf(candidates) {

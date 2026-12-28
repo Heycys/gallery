@@ -1,3 +1,4 @@
+import { READ_SLOTS } from "./file-threads.mjs";
 import { withinAny } from "./folder-look.mjs";
 import { MOST_FOLDERS, readLevel, tooDeep } from "./folder-scan.mjs";
 
@@ -22,12 +23,8 @@ export const RETRY_AFTER = Object.freeze([1000, 5000, 30_000]);
 export const BUSY_CODES = new Set(["EBUSY", "EIO", "EAGAIN", "EMFILE", "ENFILE"]);
 /** How many levels the background of one discovery reads at once (each through the gate as well): eight since 0.5.4, four before. */
 export const READS_AT_ONCE = 8;
-/**
- * The levels read at once for all the folders of a server (the gate's slots), and how many of them a read asked for takes at most.
- * Each holds a thread of the system's (libuv's pool) while the disk answers, seconds where a network drive went away: the server is
- * started with as many threads more than node's own four (./supervisor.mjs startWorker), so that a page's file, a save, is never behind them.
- */
-export const READ_SLOTS = 8;
+/** The levels read at once for all the folders of a server (the gate's slots: ./file-threads.mjs), and how many of them a read asked for takes at most. */
+export { READ_SLOTS };
 export const USER_SLOTS = READ_SLOTS - 1;
 
 const parentOf = (relative) => (relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "");

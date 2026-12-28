@@ -1,5 +1,5 @@
 import { documentKey, workspaceAddress } from "../../../shared/workspace-address.mjs";
-import { CARD, RAIL, cardTops, markerLeft, markerTop, newAnnotationId, sameWords, squash, stackItems, tidy } from "../../../shared/annotations.mjs";
+import { CARD, RAIL, cardTop, cardTops, markerLeft, markerTop, newAnnotationId, sameWords, squash, stackItems, tidy } from "../../../shared/annotations.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { statusFields, statusOf } from "../../../shared/note-status.mjs";
 import { MD_CALLOUT, RECORD_BODY, SURFACE, SURFACE_BODY, SURFACE_MARKS } from "../../components/kit.mjs";
@@ -64,8 +64,8 @@ import { prepareAll } from "../later.mjs";
 // blocks the pointer opened places none. Resting on a marker (or clicking it) shows its card again
 // where it was written, by its words, which light up, and it stays while the pointer goes over to it.
 // The button at a card's right deletes it (the square beside it, 标为已完成, resolves an open one: sayStand, never on one written for the
-// first time; its check is drawn, then the card and what marks it fade out and it is put away: resolveHere), and so does emptying it, or its words or blocks going. One card shows at a time, and starting on the words of an annotation already there shows its
-// card rather than a second one. The workbench's list asks for the page's annotations (rows()) and
+// first time; its check is drawn, then the card and what marks it fade out and it is put away: resolveHere), and so does emptying it, or its words or blocks going. One card shows at a time, and starting on the words of an open annotation already there shows its
+// card rather than a second one (a resolved one's left as it is, a new one made: sameAs). The workbench's list asks for the page's annotations (rows()) and
 // goes to one (goTo()): what hides it opened, the page scrolled to put it at the middle of what shows of it (centre), its card
 // shown as resting on its marker shows it, until a press elsewhere or the words leave the window (the list stays open meanwhile). Markers stack without
 // overlapping (shared/annotations.mjs stackItems), never past the page's end. While the page has one,
@@ -538,7 +538,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // Whether a block has an annotation, of its words or of it whole (or one being written): it takes
   // none of its own. Its marker is how to reach what is there; words in it can
   // still be selected and annotated. A resolved one (已完成) is put away (tucked): the block's button is
-  // back, and pressed on the same blocks it brings that one's card (begin, sameAs).
+  // back, and a press on it starts a new one (sameAs).
   function annotated(unit) {
     if (items.size === 0) return false;
     if (!resolved) resolveAll();
@@ -612,10 +612,13 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // Whether the reader can see a mark of it: its words' mark, a press or the pointer over them (one put away has none).
   const marked = (id) => !going.has(id) && !tucked(id);
 
-  // The annotation already on `selection` (the same words or blocks), or undefined.
+  // The open annotation already on `selection` (the same words or blocks), or undefined: never a resolved one (已完成), nor one
+  // whose 标为已完成 was just pressed: a new one is made beside it, and it is brought back from the workbench's list alone (the
+  // user's 2026-12-28: “都标记为已完成了，那么重新点击那个的批注的时候就不需要显示旧的批注了，就直接是新的空白批注即可”).
   function sameAs(selection) {
     if (!resolved) resolveAll();
     return [...items.values()].find((item) => {
+      if (resolvedOne(item.id) || going.has(item.id)) return false;
       const view = views.get(item.id);
       const quote = view?.excerpt?.quote ?? item.anchor?.quote;
       return view && item.anchor?.kind === selection.kind && squash(quote) === squash(selection.excerpt.quote)
@@ -624,7 +627,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   }
 
   // An annotation started on `selection`: its words keep the hot mark, its card the field with the
-  // caret; on the words of one already there, its card. A card being written closes first. Blocks
+  // caret; on the words of an open one already there, its card. A card being written closes first. Blocks
   // selected and text selected across blocks give way to it (the status line that names them goes
   // with them). False when the field could not take the focus (show).
   function begin(selection, { keys = false } = {}) {
@@ -1404,9 +1407,13 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   // the heading itself, which has none.
   const titleOf = (closed) => closed.querySelector(`:scope > summary, ${MD_CALLOUT.head}`) ?? closed;
 
+  // The middle of a line of words, down the window: what a card in the margin has its own first line level with (standCards).
+  const middleOf = (rect) => rect.top + rect.height / 2;
+
   // The first line of `node` (window coordinates): { top, height, left }: of its first words; where a
   // picture standing as a block comes before them, the picture's top (as the handle's first line,
-  // handle/: not its caption, far from there); its box's top where it holds neither.
+  // handle/: not its caption, far from there); its box's top where it holds neither. `level`: what a card's first line is level
+  // with (middleOf); beside what has no line, where the card's top is at its top (one less tall than the card's line, their middles).
   function firstLine(node) {
     const first = (each) => (each.nodeType === 3
       ? /\S/.test(each.data) && !each.parentElement?.closest("[data-doc-dev], [aria-hidden='true']")
@@ -1423,17 +1430,18 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       range.setStart(text, at);
       range.setEnd(text, at + 1);
       const rect = [...range.getClientRects()].find((each) => each.width > 0 && each.height > 0);
-      if (rect) return { top: rect.top, height: rect.height, left: rect.left };
+      if (rect) return { top: rect.top, height: rect.height, left: rect.left, level: middleOf(rect) };
     }
     const rect = top.getBoundingClientRect();
     const lineHeight = parseFloat(getComputedStyle(node).lineHeight) || 26;
     const height = Math.min(lineHeight, rect.height || lineHeight);
-    return { top: rect.top, height, left: rect.left };
+    return { top: rect.top, height, left: rect.left, level: rect.top + Math.min(rect.height / 2, CARD.line) };
   }
 
-  // The line a view's marker stands by (window coordinates): { top, height, left, bottom (of all it
+  // The line a view's marker stands by (window coordinates): { top, height, left, level, bottom (of all it
   // holds), box (what it stands for as shown) }, or null when it does not show: its first line, or all
-  // of them for several blocks, from the first's top to the last's bottom, the marker at their middle.
+  // of them for several blocks, from the first's top to the last's bottom, the marker at their middle
+  // (`level`, a card's in the margin, the first one's first line's: firstLine).
   // In a closed disclosure (laid out though hidden), its title's line: checked first, as the hidden
   // text still has boxes; in a folded heading's section (fold/), the heading's.
   function lineOf(view) {
@@ -1449,7 +1457,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (view.range) {
       const rects = [...view.range.getClientRects()].filter((each) => each.width > 0 && each.height > 0);
       const rect = rects[0];
-      return rect ? { top: rect.top, height: rect.height, left: rect.left, bottom: Math.max(...rects.map((each) => each.bottom)) } : null;
+      return rect ? { top: rect.top, height: rect.height, left: rect.left, level: middleOf(rect), bottom: Math.max(...rects.map((each) => each.bottom)) } : null;
     }
     const units = view.units.filter((unit) => unit.isConnected && unit.getClientRects().length);
     if (units.length === 0) return null;
@@ -1457,7 +1465,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     const last = units.at(-1).getBoundingClientRect();
     const left = Math.min(...units.map((unit) => unit.getBoundingClientRect().left));
     const right = Math.max(...units.map((unit) => unit.getBoundingClientRect().right));
-    const line = units.length > 1 ? { top: first.top, height: last.bottom - first.top, left } : firstLine(units[0]);
+    const line = units.length > 1 ? { top: first.top, height: last.bottom - first.top, left, level: firstLine(units[0]).level } : firstLine(units[0]);
     return { ...line, box: { top: first.top, bottom: last.bottom, left, right }, bottom: last.bottom };
   }
 
@@ -1764,27 +1772,30 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     for (const card of cards.values()) Object.assign(card, { width: null, left: null, top: null, height: 0 });
   }
 
-  // What a card is laid out by, down the layer: its anchor's first line, a new one's further down, or
-  // the place in the window it was given as it opened.
-  const laidBy = (id, view) => (shown?.id === id ? shown.within ?? view.top + (shown.begun ? CARD.draft : 0) : view.top);
+  // What a card is laid out by, down the layer: its anchor's first line (lineOf's `level`), its own first line level with it, or
+  // the place in the window it was given as it opened. A new one stands where it will once left (until 2026-12-28 it opened 14
+  // further down and went up as it was left).
+  const laidBy = (id, view) => (shown?.id === id ? shown.within ?? view.level : view.level);
 
-  // A card opened for writing stands where the reader is looking: with its place out of the window (a
+  // A card opened for writing stands where the reader is looking: with its place above the window (a
   // caret at the end of a long block, blocks selected across screens) it stands as far in as a card
-  // pressed brings its anchor, and the page does not move for it, so that its first key does not either.
+  // pressed brings its anchor, by the window's foot only as high as shows it whole, and the page does not move for it, so that its
+  // first key does not either.
   // `origin`: the layer's top in the window. Returns whether that changed where it is laid out.
   function standWithin(origin) {
     const view = views.get(shown.id);
-    if ((view?.top ?? null) === null) return false;
+    if ((view?.level ?? null) === null) return false;
     const was = shown.within;
     shown.opening = false;
     shown.within = null;
-    const top = laidBy(shown.id, view) - CARD.above + origin;
-    if (top < 0 || top > document.documentElement.clientHeight - REVEAL) shown.within = REVEAL + CARD.above - origin;
+    const top = cardTop(laidBy(shown.id, view)) + origin;
+    const lowest = document.documentElement.clientHeight - (cards.get(shown.id)?.height || 2 * CARD.line) - EDGE;
+    if (top < 0 || top > lowest) shown.within = (top < 0 ? REVEAL : lowest) + CARD.line - origin;
     return shown.within !== was;
   }
 
-  // With room: each annotation the page shows as a card right of the column, beside what it is about
-  // (cardTops). What a key did not move is left alone: only those found again are measured until the
+  // With room: each annotation the page shows as a card right of the column, its first line level with the first line of what it
+  // is about (cardTops). What a key did not move is left alone: only those found again are measured until the
   // page's size or structure changed, and the cards are laid out only when a place, a height or the one
   // in front did. Their left is where the column is going, not where a slide has it now. Those a surface shows
   // (`inside`: drawSurfaces) are none of them.
@@ -1796,8 +1807,8 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       const view = views.get(id);
       if (!view) continue;
       if (inside.has(id)) {
-        if (view.top != null) moved = true;
-        view.top = null;
+        if (view.level != null) moved = true;
+        view.level = null;
         if (view.bar?.parentNode === layer) view.bar.remove();
         continue;
       }
@@ -1805,14 +1816,14 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       seen(view, line);
       // The blocks' left where the column is going (`left`), not where a slide has it now: their place in the column now.
       placeBar(id, view, tucked(id) ? null : line, line?.box ? left + blocksLeft(view, line) - columnLeft : 0, origin);
-      const top = line && !view.units?.some(inDialog) ? line.top - origin : null;
-      if (top !== view.top) moved = true;
-      view.top = top;
+      const level = line && !view.units?.some(inDialog) ? line.level - origin : null;
+      if (level !== view.level) moved = true;
+      view.level = level;
     }
     remeasure = false;
     stale.clear();
     for (const [id, card] of cards) {
-      if (inside.has(id) || ((views.get(id)?.top ?? null) !== null && !tucked(id))) continue;
+      if (inside.has(id) || ((views.get(id)?.level ?? null) !== null && !tucked(id))) continue;
       card.node.remove();
       cards.delete(id);
       moved = true;
@@ -1820,10 +1831,10 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
     if (shown && !inside.has(shown.id) && !cards.has(shown.id) && !focused()) shown = null;
     if (shown?.opening && !inside.has(shown.id) && standWithin(origin)) moved = true;
     for (const [id, view] of views) {
-      if ((view.top ?? null) === null || tucked(id)) continue;
+      if ((view.level ?? null) === null || tucked(id)) continue;
       const card = cardOf(id);
       if (card.node.parentNode !== layer) {
-        card.node.style.top = `${Math.round(laidBy(id, view) - CARD.above)}px`;
+        card.node.style.top = `${Math.round(cardTop(laidBy(id, view)))}px`;
         layer.append(card.node);
         if (moves && !quiet) fadeIn(card.node);
       }
@@ -1847,7 +1858,7 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
       return;
     }
     laid = { front, left: across, aside: asideKey };
-    const entry = ([id, card]) => ({ id, height: card.height, created: items.get(id)?.created ?? "", top: laidBy(id, views.get(id)) });
+    const entry = ([id, card]) => ({ id, height: card.height, created: items.get(id)?.created ?? "", line: laidBy(id, views.get(id)) });
     const order = cardTops([...cards].filter(([id]) => !inside.has(id)).map(entry), front);
     order.forEach(({ id, top }, index) => {
       const card = cards.get(id);
@@ -1896,10 +1907,9 @@ export function createAnnotate({ slug, token, isEditing, picked, unpick = () => 
   function asideOf(id, across, width) {
     const card = cards.get(id);
     const view = views.get(id);
-    if (!listOver || !shown?.located || shown.id !== id || !card || !view || (view.top ?? null) === null) return null;
+    if (!listOver || !shown?.located || shown.id !== id || !card || !view || (view.level ?? null) === null) return null;
     const origin = layer.getBoundingClientRect();
-    const ideal = laidBy(id, view);
-    const top = (ideal >= CARD.above ? ideal - CARD.above : ideal) + origin.top;
+    const top = cardTop(laidBy(id, view)) + origin.top;
     // Once aside it stays so while the list is open (the page scrolled under the list: no to and fro).
     if (!shown.aside && !overList({ left: across + origin.left, right: across + origin.left + width, top, bottom: top + card.height })) return null;
     shown.aside = true;

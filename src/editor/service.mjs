@@ -1,4 +1,5 @@
 import { documentKey } from "../shared/workspace-address.mjs";
+import { viewKey as keptViewKey } from "../shared/session.mjs";
 import { serviceLocation } from "../shared/service-location.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -34,6 +35,7 @@ import { HOST_NAMES, KIND_NAMES } from "./components/registry.mjs";
 import { TOKENS } from "./page/look.mjs";
 import { MARGIN_STYLE, earlyMarginScript } from "./page/margin.mjs";
 import { editorStartScript } from "./page/early-start.mjs";
+import { earlyKeysScript } from "./page/early-keys.mjs";
 
 // Local endpoints behind in-place editing in `npm run dev:local`: the page's commits (autosave)
 // and an export's hand-in of a report (what the export is made of, in memory: nothing written since 2a), which gallery export asks for while this
@@ -622,12 +624,13 @@ export function createEditEngine({ mount, base = "", token: serviceToken = null,
   <script data-doc-dev>${emptyWordsScript()}</script>
   <script data-doc-dev>document.currentScript.remove(); document.documentElement.setAttribute("data-ge-order", "file");</script>
   <script data-doc-dev>document.currentScript.remove(); ${earlyMoveScript}</script>
+  <script data-doc-dev>document.currentScript.remove(); ${earlyKeysScript(keptViewKey(documentKey(slug, base)), `${slug}:document`)}</script>
   <style data-doc-dev data-ge-margin-style>${MARGIN_STYLE}</style>
   <script data-doc-dev>document.currentScript.remove(); ${earlyMarginScript(documentKey(slug, base), { notes: format.notes && existsSync(notesFileOf(slug)) })}</script>`;
     // How many scripts each snippet holds, said to the server, which gives each the nonce and refuses one that holds another
     // number (src/server/trusted-page.mjs nonced): the map and the entry; the empty blocks' words, the tables' order, the
-    // early move and the margin.
-    return { html: showEmpty(html), snippet, head, scripts: { snippet: 2, head: 4 } };
+    // early move, the early keys and the margin.
+    return { html: showEmpty(html), snippet, head, scripts: { snippet: 2, head: 5 } };
   }
 
   /**

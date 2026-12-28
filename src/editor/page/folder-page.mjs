@@ -6,6 +6,8 @@ import { receiptFor } from "../../shared/save-receipt.mjs";
 import { revealText } from "./find/index.mjs";
 import { dropLeft, leftOf, openEditorTabs } from "./folder-left.mjs";
 import { keptPrefix, openTextPages, textLeftOf } from "./drafts.mjs";
+import { followFiles } from "./assets-live.mjs";
+import { followPictures } from "./pictures-live.mjs";
 import { followFolderLinks, paintFolderLinks } from "./folder-links.mjs";
 import { showFolderEmbeds } from "./folder-embeds.mjs";
 import { createFrontBar } from "./front-bar/index.mjs";
@@ -38,6 +40,9 @@ import { addStyle, still } from "./ui.mjs";
 // 丢掉, 复制全文, 下载成文件), GPT's cross-check S4-9c, its other half (2026-12-13).
 
 const slug = decodeURIComponent(/^\/generated\/([^/]+)\.html$/.exec(localPath(location.pathname))?.[1] ?? "");
+// Its pictures as their files are, as an editing page's (nothing where its live script keeps none: ./pictures-live.mjs).
+followFiles({ slug });
+followPictures({ slug });
 const IDLE = { editing: false, pending: false, saving: false, offline: false, conflicts: 0, unfit: 0, changed: false };
 // Nothing stands over the page as a modal.
 const NO_MODALS = { open: () => [], listen() {}, closeTop: () => false };

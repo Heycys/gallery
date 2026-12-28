@@ -22,7 +22,7 @@ import { cellText, richHtml, toBlocks } from "./import/to-blocks.mjs";
 import { listsIn, placeInCell } from "../table/lists.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { degradeBlocks, degradeCell, degradeInline } from "../../../shared/degrade.mjs";
-import { allows, pageProfile, takesFile, taskStatuses } from "../profile.mjs";
+import { allows, pageProfile, quoteFamily, takesFile, taskStatuses } from "../profile.mjs";
 
 // Copying, cutting and pasting (docs/editor.md, "Copying blocks", "Copying text" and "Pasting").
 // The clipboard's own format is own/ (selected blocks and text described, checked, made again,
@@ -206,7 +206,7 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
   const payloadOf = (own) => {
     const project = projectOf();
     const footnotes = notesPage()?.copiedNotes(own) ?? [];
-    return JSON.stringify({ v: 1, report: reportOf(document), ...(project ? { project } : {}), ...own, ...(footnotes.length > 0 ? { footnotes } : {}) });
+    return JSON.stringify({ v: 1, report: reportOf(document), ...(project ? { project } : {}), ...(pageProfile() && quoteFamily() === "github" ? { markdown: "github" } : {}), ...own, ...(footnotes.length > 0 ? { footnotes } : {}) });
   };
 
   // The clipboard's own data and what other programs read of it. Returns that data.
@@ -359,14 +359,16 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
   }
 
   // The report the clipboard's own data was copied from (`from`, of the workspace `project`), and whether
-  // that is this one (`same`: their links' icons its files, their pictures' files its own); `notes`, the footnotes it
+  // that is this one (`same`: their links' icons its files, their pictures' files its own), or its Markdown is written as this one's
+  // may be (`alike`: a Markdown page of no vault, whose callouts with titles another such page holds: degrade.mjs `own`); `notes`, the footnotes it
   // carries (the page object's `carriedNotes`, checked: [] for none, or where the page has no footnotes).
   const origin = (own) => {
     try {
       const value = JSON.parse(own);
       const from = typeof value?.report === "string" ? value.report : null;
       const project = projectName(value?.project) ? value.project ?? "" : null;
-      return { from, project, same: project !== null && sameDocument(document, from, project), notes: notesPage()?.carriedNotes(value) ?? [] };
+      const same = project !== null && sameDocument(document, from, project);
+      return { from, project, same, alike: same || value?.markdown === "github", notes: notesPage()?.carriedNotes(value) ?? [] };
     } catch {
       return { from: null, project: null, same: false, notes: [] };
     }
@@ -956,14 +958,14 @@ export function createClipboard({ editing, blocks, struct, recordText, say, load
     let dropped = 0;
     const profile = pageProfile();
     if (profile && content.kind === "blocks") {
-      const degraded = degradeBlocks(content.blocks, profile);
+      const degraded = degradeBlocks(content.blocks, profile, { own: Boolean(content.alike) });
       dropped = degraded.dropped;
       if (degraded.blocks.length === 0) return void say(t("复制的内容在 Markdown 里没有对应的写法，没有粘贴。"), "note", 6000);
       content = { ...content, blocks: degraded.blocks };
     } else if (profile && content.kind === "rich") content = { ...content, html: degradeInline(content.html, profile) };
     // The footnotes it carries the same (what of them is left out said with the rest once they are put in: placeNotes).
     if (profile && content.notes?.length > 0) content = { ...content, notes: content.notes.map((note) => {
-      const degraded = degradeBlocks(note.blocks, profile);
+      const degraded = degradeBlocks(note.blocks, profile, { own: Boolean(content.alike) });
       return { ...note, blocks: degraded.blocks, dropped: degraded.dropped };
     }) };
     // (On a page of no profile, a Gallery document, a Markdown page's GitHub alert or Obsidian callout comes in as it is: a quote of its type.)

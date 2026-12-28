@@ -10,7 +10,7 @@ import { asKind, choose, makeData, open, pressIn, rowsOf } from "./folder-data.m
 // other byte the same (folderDataEditCell); a cell whose words its width cuts or of more than a line, and a JSONL's
 // object, edited on its card (a value and a key of its tree), a record opened edited in its tree (folderDataEditCard);
 // 新建一行, a row's ⋯ 删除, a CSV's header + and 重命名, a JSONL's bad line written as a line (folderDataEditRows); the
-// top bar's folder / file, its tools and the facts at the foot of 更多, the page's own background in light and dark
+// top bar's name, its tools and the facts at the foot of 更多, the page's own background in light and dark
 // (folderDataTopbar); someone else's write of the row's other cells taken in, of the very cell a conflict card, 保留我的
 // (folderDataConflict).
 
@@ -426,7 +426,7 @@ export async function folderDataTopbar(t, helpers) {
     tools: [...document.querySelectorAll(".tb-data .tb-data-tool")].map((node) => `${node.dataset.tool}${node.getAttribute("aria-disabled") === "true" ? "-" : ""}`).join(","),
   }));
   const csvBar = await bar();
-  t.check(csvBar.crumbs === "sheets / orders.csv" && csvBar.tools === "search,filter,sort,settings" && csvBar.views === "", "a CSV's top bar: its folder (the column's name at the root) and its name; 搜索, 筛选, 排序, 表格设置", JSON.stringify(csvBar));
+  t.check(csvBar.crumbs === "orders.csv" && csvBar.tools === "search,filter,sort,settings" && csvBar.views === "", "a CSV's top bar: its name; 搜索, 筛选, 排序, 表格设置", JSON.stringify(csvBar));
   // Its facts at the foot of 更多.
   await t.page.evaluate(() => document.querySelector(".topbar .tb-right > .icon-btn[aria-haspopup='menu']").click());
   const facts = await waitFor(t, () => t.page.evaluate(() => [...document.querySelectorAll(".menu .tb-data-facts div")].map((node) => node.textContent)), 3000);
@@ -458,12 +458,12 @@ export async function folderDataTopbar(t, helpers) {
   t.check(await waitFor(t, () => frame.evaluate(() => document.querySelector(".dv-count")?.textContent === "筛选出 100 行" && !document.querySelector(".dv-chips-row").hidden), 6000), "the chips row over the table, what it leaves counted");
   await t.page.keyboard.press("Escape");
   t.check(await waitFor(t, async () => (await t.page.evaluate(() => document.querySelector('.tb-data [data-tool="filter"]')?.classList.contains("on"))), 3000), "the top bar's 筛选 blue while a filter is on");
-  // A JSONL in a folder: the folder's name; 记录 and 表格; 筛选, 排序 and 表格设置 working in 表格 alone (faded in 记录, there all the same:
+  // A JSONL in a folder: its name; 记录 and 表格; 筛选, 排序 and 表格设置 working in 表格 alone (faded in 记录, there all the same:
   // nothing moves as the views change, ./topbar-source.mjs).
   await t.page.evaluate(() => document.querySelector('.section .row.folder-dir[data-path="数据"]')?.click());
   await waitFor(t, () => t.page.evaluate(() => Boolean(document.querySelector('.section .row.folder-doc[data-path="数据/服务日志.jsonl"]'))), 5000);
   await t.page.evaluate(() => document.querySelector('.section .row.folder-doc[data-path="数据/服务日志.jsonl"]').click());
-  t.check(await waitFor(t, async () => (await bar()).crumbs === "数据 / 服务日志.jsonl", 8000), "数据 / 服务日志.jsonl", JSON.stringify(await bar()));
+  t.check(await waitFor(t, async () => (await bar()).crumbs === "服务日志.jsonl", 8000), "its name: 服务日志.jsonl", JSON.stringify(await bar()));
   const records = await bar();
   t.check(records.views === "记录*,表格" && records.tools === "search,filter-,sort-,settings-", "a JSONL's: 记录 and 表格, 搜索; 筛选, 排序 and 表格设置 faded (the table's)", JSON.stringify(records));
   await t.page.evaluate(() => document.querySelector('.tb-data [data-tool="grid"]').click());

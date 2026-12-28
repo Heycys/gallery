@@ -686,6 +686,15 @@ export async function spliceFile(target, cut, { expect, live = false, atomic = f
   }
 }
 
+// What Windows keeps beside a file that came from elsewhere (its Zone.Identifier stream: a download, a mail's attachment), put beside
+// `temp` too: a workbook without it opens in Excel with its macros and links no longer held back. A file with none, a disk that keeps
+// none: nothing.
+async function markedAs(absolute, temp, platform) {
+  if (platform !== "win32") return;
+  const mark = await fs.readFile(`${absolute}:Zone.Identifier`).catch(() => null);
+  if (mark) await fs.writeFile(`${temp}:Zone.Identifier`, mark);
+}
+
 /**
  * A data file's whole-file rewrite (docs/folders.md "Changing a data file's structure": a CSV's column put in, moved or
  * taken out, a JSONL's key renamed or taken out, an option renamed): `edit({ handle, size, copy, skip, read, put })` says the
@@ -698,7 +707,9 @@ export async function spliceFile(target, cut, { expect, live = false, atomic = f
  * `expect` { size, mtimeMs }: the file it was planned on; `digest`: the sha256 the file must have (a journal's step that
  * undoes one: the file as that one left it; else none). `live` (a file seen appended to a moment ago): refused at once,
  * HELD. What `edit` throws (a row it cannot write: `refusal`) goes to the caller, nothing written. `progress({ done, total })`
- * as it copies. Resolves { size, digest (the new file's), read (the old one's) } or false.
+ * as it copies. Resolves { size, digest (the new file's), read (the old one's), mtimeMs, ino (the new file's own, looked at before its
+ * rename: a file at the path with others is another program's, written since) } or false. What Windows noted of where the file came
+ * from goes over with it (markedAs).
  */
 export async function rewriteFile(target, edit, { expect, digest = null, live = false, tmp = null, progress = null, guard = null, platform = process.platform, heldWait = HELD_WAIT_MS } = {}) {
   const absolute = path.resolve(target);
@@ -795,7 +806,9 @@ export async function rewriteFile(target, edit, { expect, digest = null, live = 
     // The file a journal's step was kept for (the one the rewrite it undoes left): else no step of it.
     if (digest && read.digest !== digest) return false;
     if (read.digest !== first.digest) return false;
-    if ((await fs.stat(temp)).size !== made.size) throw Object.assign(new Error(`${temp}: ${made.size} bytes were to be written`), { code: "SHORT" });
+    await markedAs(absolute, temp, platform);
+    const own = await fs.stat(temp);
+    if (own.size !== made.size) throw Object.assign(new Error(`${temp}: ${made.size} bytes were to be written`), { code: "SHORT" });
     await fs.chmod(temp, before.mode).catch(() => {});
     if (await heldElsewhere(absolute, { platform })) {
       await pause(heldWait);
@@ -809,7 +822,7 @@ export async function rewriteFile(target, edit, { expect, digest = null, live = 
       try {
         await fs.rename(temp, absolute);
         renamed = true;
-        return { ...made, read: read.digest };
+        return { ...made, read: read.digest, mtimeMs: own.mtimeMs, ino: Number(own.ino) || 0 };
       } catch (error) {
         if (attempt >= 9 || !BUSY.includes(error.code)) throw error;
         await pause(40 * (attempt + 1));

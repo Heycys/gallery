@@ -35,6 +35,8 @@ export const TEXT_INLINE_LIMIT = 1_000_000;
 export const TEXT_HISTORY_LIMIT = 2_000_000;
 /** Up to this many bytes a plain text file converts (转换为 reads the whole file); past it the sidebar lists it `large`. */
 export const TEXT_CONVERT_LIMIT = 2_000_000;
+/** Up to this many bytes a CSV converts into an Excel workbook (its other conversions: TEXT_CONVERT_LIMIT). */
+export const SHEET_CONVERT_LIMIT = 20_000_000;
 /** Up to this many bytes a plain text file is drawn as one page of its text where it has no editor (a <pre>: src/formats/text/index.mjs plainView); past it, a line saying it is large. */
 export const TEXT_PAGE_LIMIT = 2_000_000;
 /** A line is shown up to this many characters. */

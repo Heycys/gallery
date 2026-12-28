@@ -150,7 +150,9 @@ try {
   // stand among its documents (Latin names before Han ones, as the tree sorts them); each folder's own right under it.
   const rootDirs = dirs.body.dirs.filter((dir) => !dir.includes("/"));
   const drawn = [...top.folders.filter((each) => !each.paired).map((each) => each.path), ...top.documents.filter((each) => each.kids).map((each) => each.kids.dir)];
-  assert.deepEqual(rootDirs, drawn, JSON.stringify({ dirs: dirs.body.dirs, drawn }));
+  // (0.5.5: 图/ holds a picture alone, which the column lists too; its page 图.md stands after 媒体.md)
+  assert.deepEqual(rootDirs, [...drawn, "图"], JSON.stringify({ dirs: dirs.body.dirs, drawn }));
+  assert.equal(pages["图"]?.name, "图.md", "a folder of pictures beside its page is said as that page too");
   const planAt = dirs.body.dirs.indexOf("计划");
   const grandAt = dirs.body.dirs.indexOf("计划/孙");
   assert.ok(planAt >= 0 && grandAt > planAt && dirs.body.dirs.slice(planAt + 1, grandAt).every((dir) => dir.startsWith("计划/")), `a folder's own right under it: ${JSON.stringify(dirs.body.dirs)}`);

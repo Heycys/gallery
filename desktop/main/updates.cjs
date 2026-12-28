@@ -1,7 +1,7 @@
 "use strict";
 // 检查更新… in the desktop app's window (docs/desktop.md "Check for updates"):
-// the main process asks GitHub for Gallery's latest release with Electron's net.fetch, which goes through the system's proxy (often
-// needed for GitHub from China; Node's fetch in the server does not), compares it with the app's own version (app.getVersion(): the
+// the main process asks GitHub for Gallery's latest release with Electron's net (./update-net.cjs), which goes through the system's proxy
+// (often needed for GitHub from China; Node's fetch in the server does not), compares it with the app's own version (app.getVersion(): the
 // shell's, which the installer updates, not the server's, which may be npm's and newer) and looks for this platform's installer by
 // name. The window's workbench asks through the preload (window.galleryDesktop.checkUpdates) and shows the answer; a workbench
 // without that function asks the server (GET /__gallery/updates), which does the same with Node's fetch. GitHub's API allows an address
@@ -256,12 +256,12 @@ function createUpdates({ version, platform = process.platform, arch = process.ar
 /**
  * Wires the checker to the window (what D1's main process calls once, after ready): ipcMain.handle(UPDATES_CHANNEL) answers
  * window.galleryDesktop.checkUpdates({ now }) for a frame `trusted` says is the workbench's (the server's origin, the top frame);
- * any other sender is answered { ok: false, reason: "sender" }. GitHub is asked with `net.fetch` (Electron's: the system's proxy),
- * the app's version is `app.getVersion()`, the kept answer is <userData>/update-check.json. Returns the checker (createUpdates).
+ * any other sender is answered { ok: false, reason: "sender" }. GitHub is asked with `net` ({ fetch, hop }:
+ * update-net.cjs's), the app's version is `app.getVersion()`, the kept answer is <userData>/update-check.json. Returns the checker
+ * (createUpdates).
  */
 function registerUpdates({ ipcMain, app, net, trusted, env = process.env, prepare, platform, arch }) {
-  const hop = typeof net.request === "function" ? netHop(net) : undefined;
-  const updates = createUpdates({ version: app.getVersion(), platform, arch, env, fetchImpl: (url, init) => net.fetch(url, init), hop, file: path.join(app.getPath("userData"), "update-check.json") });
+  const updates = createUpdates({ version: app.getVersion(), platform, arch, env, fetchImpl: (url, init) => net.fetch(url, init), hop: net.hop, file: path.join(app.getPath("userData"), "update-check.json") });
   // Only a trusted background check can start a silent download. A shared cached
   // answer (many windows, reloads) gets one attempt, even when verification fails.
   // The installer looks up the official asset again and accepts no URL from here.

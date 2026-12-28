@@ -9,11 +9,11 @@ import path from "node:path";
 //   1. scanFolder counts the names the column cannot list (`extra`) and gives the folders it read (`dirs`): by the same accounting
 //      as 全部文件 lists a level (every name is a document, an extra, or a folder read), a link, a dot name, a build folder, a
 //      file of no format and a workspace's folder among the extras; Gallery's own temp file none.
-//   2. the root's tree answer: Markdown alone, with a subpage's folder: "no"; a file of no format, a folder holding no document or
-//      one of pictures alone, a dot file, node_modules, a link, a folder of a Gallery workspace: "yes"; a format the settings hide:
+//   2. the root's tree answer: Markdown alone, with a subpage's folder, a folder of pictures (0.5.5: listed): "no"; a file of no format, a
+//      folder holding no document or one of attachments alone, a dot file, node_modules, a link, a folder of a Gallery workspace: "yes"; a format the settings hide:
 //      "yes" (and "no" again once shown); no other level carries it.
 //   3. a read that did not reach every folder (the `budget` knob, ③), nothing found: "unknown"; one found: "yes".
-//   4. news of the folder (what its watcher says): a picture added, a folder made, a dot file made (the watcher's names it passes
+//   4. news of the folder (what its watcher says): an archive added, a folder made, a dot file made (the watcher's names it passes
 //      over), a link: "yes", the workbench told (onTree); a file removed again does not take "yes" back, a whole read (refresh)
 //      does; Gallery's own temp file is never one.
 
@@ -76,17 +76,18 @@ try {
     });
     await fs.mkdir(path.join(root, "empty"));
     const read = await scanFolder(root, { settings });
-    // pic.png, .env, node_modules, p.png (in assets, which is read), ws (a workspace's folder), package-lock.json (a lockfile) = 6
+    // .env, node_modules, ws (a workspace's folder), package-lock.json (a lockfile) = 4; the pictures apart (0.5.5: `custom`, p.png's folder read)
+    assert.deepEqual([...read.custom], [["pic.png", "image"], ["assets/p.png", "image"]]);
     assert.deepEqual([...read.docs.keys()].sort(), ["a.md", "docs/b.md"]);
-    assert.equal(read.extra, 6, `the names 全部文件 lists and the column cannot: ${read.extra}`);
+    assert.equal(read.extra, 4, `the names 全部文件 lists and the column cannot: ${read.extra}`);
     assert.deepEqual([...read.dirs].sort(), ["assets", "docs", "empty"], "the folders it read: the root is none of them, node_modules and a workspace are passed over");
-    // The accounting of the root level: every name 全部文件 lists is a document, an extra or a folder read (the temp file aside).
+    // The accounting of the root level: every name 全部文件 lists is a document, a picture, an extra or a folder read (the temp file aside).
     const level = await listEntries(root, "");
     const names = [...level.folders, ...level.files].map((entry) => entry.name).filter((name) => !isWriteTemp(name));
     const rootDocs = [...read.docs.keys()].filter((relative) => !relative.includes("/")).length;
     const rootDirs = read.dirs.filter((relative) => !relative.includes("/")).length;
-    const rootExtras = ["pic.png", ".env", "node_modules", "ws", "package-lock.json"].length;
-    assert.equal(names.length, rootDocs + rootExtras + rootDirs, "every name listed is a document, an extra or a folder read");
+    const rootExtras = [".env", "node_modules", "ws", "package-lock.json"].length;
+    assert.equal(names.length, rootDocs + ["pic.png"].length + rootExtras + rootDirs, "every name listed is a document, a picture, an extra or a folder read");
     assert.equal(isWriteTemp(".a.md.1234.1700000000000.abcdef.tmp"), true);
     assert.equal(isWriteTemp(".env"), false);
     assert.equal(isWriteTemp("a.md.1234.1700000000000.abcdef.tmp"), false, "Gallery's own is a dot name");
@@ -114,7 +115,9 @@ try {
     assert.equal(await said(archive), "yes", "a file of no format: yes");
 
     const pictures = await open({ files: { "a.md": "# a\n", "pics/x.png": PNG } });
-    assert.equal(await said(pictures), "yes", "a folder of pictures alone: yes");
+    assert.equal(await said(pictures), "no", "a folder of pictures alone, listed: no");
+    const attached = await open({ files: { "a.md": "# a\n", "assets/x.png": PNG } });
+    assert.equal(await said(attached), "yes", "one of a document's attachments alone: yes");
 
     const empty = await open({ files: { "a.md": "# a\n" } });
     assert.equal(await said(empty), "no");
@@ -180,12 +183,12 @@ try {
     const at = await open({ files: { "a.md": "# a\n", "sub/b.md": "# b\n" } });
     assert.equal(await said(at), "no");
     const before = at.told.length;
-    await at.write("pic.png", PNG); // a picture made by another program
-    assert.equal(await said(at), "yes", "a picture added: yes");
+    await at.write("pack.zip", "PK"); // an archive made by another program
+    assert.equal(await said(at), "yes", "an archive added: yes");
     assert.ok(at.told.length > before, "the workbench told the folder changed");
-    await fs.rm(path.join(at.root, "pic.png"));
-    await at.runtime.noticed(["pic.png"]);
-    assert.equal(await said(at), "yes", "the picture gone: yes stays until the next whole read");
+    await fs.rm(path.join(at.root, "pack.zip"));
+    await at.runtime.noticed(["pack.zip"]);
+    assert.equal(await said(at), "yes", "the archive gone: yes stays until the next whole read");
     await at.runtime.refresh();
     assert.equal(await said(at), "no", "a whole read: no again");
 

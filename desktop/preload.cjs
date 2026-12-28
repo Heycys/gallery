@@ -127,11 +127,13 @@ const frame = {
   /**
    * The look of the window's buttons: { symbolColor: "#rrggbb" (the color of their symbols, the page's light or dark look),
    * height: the top bar's height in CSS pixels (both Windows only), theme: "light", "dark" or "system" (the page's look, which
-   * the app takes for its own: the window's frame, the menus; Windows and macOS) }. Elsewhere nothing happens.
+   * the app takes for its own: the window's frame, the menus; Windows and macOS), menu: true when the page has a menu of its own for a
+   * right click on what drags the window (Windows, where the system's window menu came up there and the page heard nothing: it gets a
+   * `contextmenu` instead) }. Elsewhere nothing happens.
    */
   setTitleBar: (options) => {
     const text = (value) => (typeof value === "string" ? value.slice(0, 16) : undefined);
-    const plain = options && typeof options === "object" ? { symbolColor: text(options.symbolColor), height: Number(options.height), theme: text(options.theme) } : null;
+    const plain = options && typeof options === "object" ? { symbolColor: text(options.symbolColor), height: Number(options.height), theme: text(options.theme), menu: options.menu === true } : null;
     if (plain) ipcRenderer.send("desktop:title-bar", plain);
   },
 };
@@ -340,7 +342,7 @@ if (!opaque) contextBridge.exposeInMainWorld("galleryDesktop", {
   restartServer: () => ipcRenderer.invoke("desktop:restart-server"),
   /**
    * Listens for a command of the app's menu: "new-document", "add-folder", "check-updates", "go-back", "go-forward", "quick-open", and the
-   * window's tabs' "new-tab", "close-tab", "next-tab", "prev-tab", and the split view's "split-right", "swap-split", "close-split", "focus-left", "focus-right". The item is on only while the page listens for it. Returns the function
+   * window's tabs' "new-tab", "reopen-tab", "close-tab", "next-tab", "prev-tab", and the split view's "split-right", "swap-split", "close-split", "focus-left", "focus-right". The item is on only while the page listens for it. Returns the function
    * that stops listening.
    */
   onCommand: (command, handler) => {

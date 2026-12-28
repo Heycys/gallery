@@ -1,6 +1,7 @@
 import { trashLimitMB } from '../../../shared/preferences.mjs';
-import { choose } from '../components/Dialog';
-import { toast } from '../components/Toast';
+import { blockedOf } from '../../../shared/selection.mjs';
+import { choose, type OpenDialog } from '../components/Dialog';
+import { detailToast, toast } from '../components/Toast';
 import { createStore } from '../lib/store';
 import { leaveReport } from '../session/guard';
 import { hideTrashing, revealFolderDoc, settleTrashing, showTrashing } from '../state/folders';
@@ -18,8 +19,8 @@ import { t, told } from '../../../shared/i18n/index.mjs';
 /**
  * 侧栏里选中的几项一起移动、移到回收站（docs/workbench.md「Moving several」，批量文件计划 3.7，batch-ui）。整批由服务器管（src/server/folder-batch.mjs、
  * folder-batch-across.mjs：预检、逐项按身份再核、一次链接计划、结果逐项、整批撤销），界面只管选中的、确认、进度和结果：
- * 1. 预检（folderBatchPlan / folderBatchAcrossPlan）：每一项能不能做、影响；
- * 2. 要问的先问：移到回收站两项以上一律确认一次（计划 D9，单项照旧不确认），移动只在有链接要问时问（askLinks.ts，和单项同一句话），跨栏照单项问「仍然移动」；
+ * 1. 预检（folderBatchTrashPlan / folderBatchPlan / folderBatchAcrossPlan）：每一项能不能做、影响；
+ * 2. 要问的先问：移到回收站两项以上一律确认一次（计划 D9，单项照旧不确认；马上问，不等预检：askTrash），移动只在有链接要问时问（askLinks.ts，和单项同一句话），跨栏照单项问「仍然移动」；
  * 3. 删除、跨栏之前，所有栏里显示着这一批里的页面各离开一次（leaveInside）；
  * 4. 执行：发出以后 600 ms 还没回答，选择条换成「正在移动 3/40…」和「停止」（SidebarPicks.tsx，batchProgress），每 400 ms 问一次进度；
  * 5. 结果：全做成了是一条提示（带撤销），有没做成的是一张结果卡（逐项写原因；「重试失败的」只把没做成的再预检一次，「撤销已完成的」），
@@ -29,7 +30,8 @@ import { t, told } from '../../../shared/i18n/index.mjs';
 
 /** 一批里的一项：交给服务器的（item），和说它用的（种类、在那一栏里的路径、名字；灰着的原因、是不是链接：确认卡里说为什么不能做） */
 /** kids：一页的同名文件夹（子页面，S3）：「移动到…」里它和它里面的灰着（不能移进它自己的子页面里） */
-export interface BatchPick { item: api.BatchItem; kind: PickKind; path: string; name: string; dim?: string; link?: boolean; kids?: string }
+/** blocked：侧栏自己就知道不能移动、删除的（blockedOf：灰着的、链接、旧版文档），预检还没答时确认卡先照它说 */
+export interface BatchPick { item: api.BatchItem; kind: PickKind; path: string; name: string; dim?: string; link?: boolean; blocked?: string; kids?: string }
 /** 一批：在哪一栏（文件夹 id）选的、选了哪几项；picked：是侧栏的多选里选的（做完退出多选；单项菜单的不碰别处的多选） */
 export interface BatchSet { column: string; picks: BatchPick[]; picked?: boolean }
 /** 移到哪里：哪一栏（文件夹 id）的哪个文件夹（相对路径，根是 ''） */
@@ -69,7 +71,8 @@ export function pickedSet(): BatchSet | null {
   const picks = state.keys.flatMap((key): BatchPick[] => {
     const fact = state.facts[key];
     const item = keyItem(key);
-    return fact && item ? [{ item, kind: fact.kind, path: fact.path, name: fact.name, ...(fact.dim ? { dim: fact.dim } : {}), ...(fact.link ? { link: true } : {}), ...(fact.kids ? { kids: fact.kids } : {}) }] : [];
+    const blocked = blockedOf(fact);
+    return fact && item ? [{ item, kind: fact.kind, path: fact.path, name: fact.name, ...(fact.dim ? { dim: fact.dim } : {}), ...(fact.link ? { link: true } : {}), ...(blocked ? { blocked } : {}), ...(fact.kids ? { kids: fact.kids } : {}) }] : [];
   });
   return picks.length ? { column: state.column, picks, picked: true } : null;
 }
@@ -183,7 +186,7 @@ function kindsSaid(impact: { docs: number; dirs: number; files: number; inside: 
 }
 
 /** 不能做的一项为什么，说短一点（确认卡的「其中 1 项不能删除：.git（版本库）」）：版本库、依赖或构建、链接、旧版文档、硬链接，别的照服务器的话 */
-function whyShort(item: api.BatchPlanItem, pick: BatchPick | undefined) {
+function whyShort(item: Pick<api.BatchPlanItem, 'reason' | 'message' | 'text' | 'values'>, pick: BatchPick | undefined) {
   if (item.reason === 'readonly' || (item.reason === 'dim' && pick?.dim === 'vcs')) return t('版本库');
   if (item.reason === 'dim') return t('依赖或构建的文件夹');
   if (item.reason === 'link') return t('链接');
@@ -236,65 +239,108 @@ async function nothingToDo(plan: { items: api.BatchPlanItem[] }, title: string, 
 
 /* ---------------- 移到回收站 ---------------- */
 
+/** 确认卡等预检多久才先弹出来（毫秒）：小文件夹里这时候都已经答了，卡片一次说全；没答完的先弹，查到的再补上 */
+const ASK_WITHIN = 80;
+const soon = (ms: number) => new Promise<undefined>(resolve => { window.setTimeout(() => resolve(undefined), ms); });
+
+/** 删除的预检：plan 马上答；链接（links）和系统回收站（bin）另外查，查到了才答，查不到时照「没看全」「没说不行」算 */
+interface TrashAsked { plan: Promise<api.BatchTrashPlan>; links: Promise<api.BatchLinks>; bin: Promise<{ ok: boolean }> }
+function askTrashPlan(set: BatchSet): TrashAsked {
+  const plan = api.folderBatchTrashPlan(set.column, set.picks.map(pick => pick.item));
+  const links = plan.then(({ batch }) => api.folderBatchImpact(set.column, batch, 'links')).catch((): api.BatchLinks => ({ count: 0, names: [], partial: true }));
+  const bin = plan.then(({ batch }) => api.folderBatchImpact(set.column, batch, 'bin')).catch(() => ({ ok: true }));
+  return { plan, links, bin };
+}
+
+/** 确认卡上说的。plan、links、bin 是查到了的，还没有的照侧栏自己知道的说；early：卡片先弹出来了，链接那一条占着一行等（查完没有也说一声，卡片不缩） */
+function trashSaid(set: BatchSet, { plan, links, bin }: { plan?: api.BatchTrashPlan; links?: api.BatchLinks; bin?: { ok: boolean } }, early: boolean) {
+  const picks = new Map(set.picks.map(pick => [pick.path, pick]));
+  // 选中的文件夹里又选了的随它一起，不另算（和服务器的 covered 一样）
+  const dirs = set.picks.filter(pick => pick.kind === 'dir' && !pick.blocked).map(pick => pick.path);
+  const own = set.picks.filter(pick => !dirs.some(dir => pick.path.startsWith(`${dir}/`)));
+  const live = own.filter(pick => !pick.blocked);
+  const count = (kind: PickKind) => live.filter(pick => pick.kind === kind).length;
+  const impact = plan?.impact ?? { docs: count('doc'), dirs: count('dir'), files: count('file'), inside: 0 };
+  const refused = plan ? plan.items.filter(item => !item.covered && item.verdict !== 'ok') : own.filter(pick => pick.blocked).map(pick => ({ name: pick.name, path: pick.path, reason: pick.blocked }));
+  const many = plan ? plan.items.filter(item => !item.covered && item.verdict === 'ok').length : live.length;
+  const linked = links?.count ? t('{0} 篇别的文档链接到它们：{1}', links.count, links.count > links.names.length ? t('{0} 等', links.names.join(t('、'))) : links.names.join(t('、'))) : null;
+  const unread = links && (links.count ? notWholeSaid(links) : links.reading ? t('文件夹还在读取，可能还有文档链接到它们') : null);
+  const inside = links && unreadSaid(links);
+  const open = openIn(set);
+  const items = [
+    ...(early ? [{ line: links ? linked ?? t('没有找到链接到它们的文档') : t('正在查找链接到它们的文档…'), waiting: !links }] : linked ? [linked] : []),
+    ...(unread ? [unread] : []),
+    ...(inside ? [inside] : []),
+    ...(plan?.impact.favorites ? [t('{0} 项在收藏里：删掉以后那里显示为找不到', plan.impact.favorites)] : []),
+    ...(plan?.impact.collections ?? []).map(collection => t('{0} 项在合集「{1}」里：删掉以后那里显示为找不到', collection.count, collection.title || t('未命名合集'))),
+    ...(open ? [t('{0} 项开着，会先存好', open)] : []),
+    ...(refused.length ? [t('其中 {0} 项不能删除：{1}', refused.length, namesSaid(refused.map(item => t('{0}（{1}）', item.name, whyShort(item, picks.get(item.path))))))] : []),
+  ];
+  const limit = trashLimitMB();
+  const where = limit === 0 ? (bin?.ok === false ? t('这里用不了系统回收站：删之前会再问一次，要不要放进 Gallery 自己的回收区。') : t('进系统回收站，可以撤销，也能在系统回收站里还原。')) : bin?.ok === false
+    ? t('这里用不了系统回收站。单项超过 {0} MB 时，会先询问是否保留在 Gallery。', limit)
+    : t('单项超过 {0} MB 时移到系统回收站，其余先留在 Gallery 回收区。', limit);
+  return { title: t('把 {0} 项移到回收站？', many), message: t('{0}。{1}', kindsSaid(impact), where), items };
+}
+
 /**
- * 把这一批移到回收站：预检，两项以上（读者选了几项，计划 D9）先确认一次（几篇文档、几个文件夹、几个其他文件，几篇别的文档链接到它们，在收藏、合集里的，
- * 开着的，不能删的和为什么），离开显示着它们的页面，执行。confirm：要不要确认（单项菜单、单独一项不确认，和单项删除一样）
+ * 两项以上移到回收站先确认一次（几篇文档、几个文件夹、几个其他文件，几篇别的文档链接到它们，在收藏、合集里的，开着的，不能删的和为什么）。
+ * 不等查完（用户 2026-12-27：“点击删除，会一直显示“正在读取...”然后停留很久，才弹出删除确认窗口”）：过了 ASK_WITHIN 就先弹，按钮马上能按，
+ * 查到的再补进开着的卡片里；进了回收站都能撤销，没查完就按下也可以。答要不要往下做：点了「移到回收站」，或者预检说一项都不能做、出了错（往下由
+ * trashRun 说为什么），是 true
  */
+async function askTrash(set: BatchSet, asked: TrashAsked): Promise<boolean> {
+  const known: { plan?: api.BatchTrashPlan; links?: api.BatchLinks; bin?: { ok: boolean } } = {};
+  let over = false;
+  const none = () => over || Boolean(known.plan && !known.plan.items.some(item => !item.covered && item.verdict === 'ok'));
+  let card: OpenDialog | null = null;
+  const tell = () => { if (none()) card?.close(); else card?.update(trashSaid(set, known, early)); };
+  const planned = asked.plan.then(plan => { known.plan = plan; tell(); }, () => { over = true; tell(); });
+  const linked = asked.links.then(links => { known.links = links; tell(); });
+  void asked.bin.then(bin => { known.bin = bin; tell(); });
+  // 选中的一项都不能删时没有什么可先问的：等预检说为什么
+  await (set.picks.every(pick => pick.blocked) ? planned : Promise.race([Promise.all([planned, linked]), soon(ASK_WITHIN)]));
+  if (none()) return true;
+  const early = !known.links;
+  const choice = await choose({
+    ...trashSaid(set, known, early),
+    actions: [{ id: 'cancel', label: t('取消') }, { id: 'trash', label: t('移到回收站'), primary: true, danger: true }],
+    cancelId: 'cancel',
+  }, dialog => { card = dialog; });
+  card = null;
+  return choice === 'trash' || none();
+}
+
+/** 把这一批移到回收站：两项以上（读者选了几项，计划 D9）先确认（askTrash），离开显示着它们的页面，执行。confirm：要不要确认（单项菜单、单独一项不确认，和单项删除一样） */
 export function trashPicks(set: BatchSet, { confirm = set.picks.length > 1 }: { confirm?: boolean } = {}) {
   return once(() => trashRun(set, confirm));
 }
 
 async function trashRun(set: BatchSet, confirm: boolean) {
-  // 侧栏上先拿掉（tree-place，用户 2026-12-17 第 36 条；state/folders.ts trashingStore）：不确认的（单项）点了就拿掉，要确认的点了确认才拿掉；
-  // 预检就不能删的、没删成的放回来，删成了的等那一栏读过再去掉记号
-  const early = confirm ? [] : set.picks.map(pick => pick.path);
+  const asked = askTrashPlan(set);
+  if (confirm && !(await askTrash(set, asked))) return;
+  // 侧栏上先拿掉（tree-place，用户 2026-12-17 第 36 条；state/folders.ts trashingStore）：点了（要确认的点了确认）就拿掉，不等预检；
+  // 预检说不能删的、没删成的放回来，删成了的等那一栏读过再去掉记号
+  const early = set.picks.map(pick => pick.path);
   const earlyMark = hideTrashing(set.column, early);
-  let plan: api.BatchPlan;
-  try { plan = await whileReading(api.folderBatchPlan(set.column, 'trash', set.picks.map(pick => pick.item))); } catch (error) { showTrashing(set.column, early, earlyMark); fail(error); return; }
-  const own = plan.items.filter(item => !item.covered);
-  const live = own.filter(item => item.verdict === 'ok');
-  const refused = own.filter(item => item.verdict !== 'ok');
-  if (!live.length) { showTrashing(set.column, early, earlyMark); await nothingToDo(plan, t('这几项都不能删除'), null); return; }
-  if (confirm) {
-    const picks = new Map(set.picks.map(pick => [pick.path, pick]));
-    const { impact } = plan;
-    const items: string[] = [];
-    if (impact.links.count) items.push(t('{0} 篇别的文档链接到它们：{1}', impact.links.count, impact.links.count > impact.links.names.length ? t('{0} 等', impact.links.names.join(t('、'))) : impact.links.names.join(t('、'))));
-    const unread = impact.links.count ? notWholeSaid(impact.links) : impact.links.reading ? t('文件夹还在读取，可能还有文档链接到它们') : null;
-    if (unread) items.push(unread);
-    const inside = unreadSaid(impact.links);
-    if (inside) items.push(inside);
-    if (impact.favorites) items.push(t('{0} 项在收藏里：删掉以后那里显示为找不到', impact.favorites));
-    for (const collection of impact.collections ?? []) items.push(t('{0} 项在合集「{1}」里：删掉以后那里显示为找不到', collection.count, collection.title || t('未命名合集')));
-    const open = openIn(set);
-    if (open) items.push(t('{0} 项开着，会先存好', open));
-    if (refused.length) items.push(t('其中 {0} 项不能删除：{1}', refused.length, namesSaid(refused.map(item => t('{0}（{1}）', item.name, whyShort(item, picks.get(item.path)))))));
-    const limit = trashLimitMB();
-    const bin = limit === 0 ? (impact.bin?.ok === false ? t('这里用不了系统回收站：删之前会再问一次，要不要放进 Gallery 自己的回收区。') : t('进系统回收站，可以撤销，也能在系统回收站里还原。')) : impact.bin?.ok === false
-      ? t('这里用不了系统回收站。单项超过 {0} MB 时，会先询问是否保留在 Gallery。', limit)
-      : t('单项超过 {0} MB 时移到系统回收站，其余先留在 Gallery 回收区。', limit);
-    const choice = await choose({
-      title: t('把 {0} 项移到回收站？', live.length),
-      message: t('{0}。{1}', kindsSaid(impact), bin),
-      ...(items.length ? { items } : {}),
-      actions: [{ id: 'cancel', label: t('取消') }, { id: 'trash', label: t('移到回收站'), primary: true, danger: true }],
-      cancelId: 'cancel',
-    });
-    if (choice !== 'trash') return;
-  }
+  // 多选也收起来（tree-place 检查：在途时选择条不再停在「已选 0 项」、行前的勾选框也收起）；没删时照原样放回
+  const saved = set.picked ? selectionStore.get() : null;
+  if (set.picked) stopPicking();
+  const stay = () => { showTrashing(set.column, early, earlyMark); if (saved) resumePicking(saved); };
+  let plan: api.BatchTrashPlan;
+  try { plan = await whileReading(asked.plan, t('正在移到回收站…')); } catch (error) { stay(); fail(error); return; }
+  const live = plan.items.filter(item => !item.covered && item.verdict === 'ok');
+  if (!live.length) { stay(); await nothingToDo(plan, t('这几项都不能删除'), null); return; }
   // 页面的子页面文件夹里混着别的文件（docs/folders.md「Subpages」）：先问一次，答案对这一批的页面都算
   let folder: 'with' | 'without' | undefined;
   if (plan.mixed?.length) {
     const chosen = await askMixed(plan.mixed[0], 'trash');
-    if (!chosen) { showTrashing(set.column, early, earlyMark); return; }
+    if (!chosen) { stay(); return; }
     folder = chosen;
   }
   const hidden = live.map(item => item.path);
   showTrashing(set.column, early.filter(path => !hidden.includes(path)), earlyMark);
   const mark = hideTrashing(set.column, hidden);
-  // 多选收起来（tree-place 检查：在途时选择条不再停在「已选 0 项」、行前的勾选框也收起）；整批没删成（出错）时照原样放回
-  const saved = set.picked ? selectionStore.get() : null;
-  if (set.picked) stopPicking();
   const focused = await leaveInside(set);
   // 打开着的是其中一项（或在其中的文件夹里）：存好以后马上换走（navigation.ts leaveForTrash），没删成的换回来
   const away: Away | null = focused ? { left: leaveForTrash(focused), key: keyOver(plan, focused) } : null;
@@ -307,13 +353,13 @@ async function trashRun(set: BatchSet, confirm: boolean) {
     fail(error);
     return;
   }
-  await afterTrash(set, plan, ran, focused, hidden, away, mark);
+  await afterTrash(set, { plan, links: asked.links }, ran, focused, hidden, away, mark);
 }
 
 /** 移到回收站时打开着的那一篇（trashRun）：leaveForTrash 的收尾，和它在这一批里是哪一项（它自己，或装着它的文件夹） */
 interface Away { left: (ok: boolean) => void; key: string | null }
 /** 这一批里装着条目 slug 的那一项（它自己那一行，或它在里面的文件夹），没有时 null */
-function keyOver(plan: api.BatchPlan, slug: string) {
+function keyOver(plan: api.BatchTrashPlan, slug: string) {
   const rel = workspaceStore.get().reports[slug]?.rel;
   if (rel === undefined) return null;
   return plan.items.find(item => !item.covered && (item.path === rel || rel.startsWith(`${item.path}/`)))?.key ?? null;
@@ -323,7 +369,8 @@ function keyOver(plan: api.BatchPlan, slug: string) {
  * hidden：侧栏上先拿掉的那几行（trashRun），这一栏读过一遍以后去掉记号：删成了的已经不在读到的里面，没删成的回来（结果卡出来之前）。
  * 系统回收站收不下、要问的那几项问的时候照旧不画（tree-place 检查：先放回来再拿掉会闪一下），不移了才放回来。away：打开着的那一篇，删成了才算离开，别的换回来
  */
-async function afterTrash(set: BatchSet, plan: api.BatchPlan, ran: api.BatchRan, focused: string | null, hidden: string[], away: Away | null, mark: number) {
+async function afterTrash(set: BatchSet, trash: { plan: api.BatchTrashPlan; links: Promise<api.BatchLinks> }, ran: api.BatchRan, focused: string | null, hidden: string[], away: Away | null, mark: number) {
+  const { plan } = trash;
   if (ran.ask) { showTrashing(set.column, hidden, mark); away?.left(false); return; } // 删除不问链接
   // 打开着的是其中一项、还没换走（开着两个以上标签时它的标签留着，TB7）：侧栏读到它没了时不说「没有找到这个页面」盖掉下面的提示和撤销
   if (focused && currentEntry() === focused && ran.results.some(result => result.state === 'done')) goneQuietly();
@@ -361,7 +408,7 @@ async function afterTrash(set: BatchSet, plan: api.BatchPlan, ran: api.BatchRan,
     try {
       again = await watched(set.column, 'trash', only.length, api.folderBatchRun(set.column, plan.batch, { gallery: true, only, confirms }), () => api.folderBatchStatus(set.column, plan.batch), () => api.folderBatchCancel(set.column, plan.batch));
     } catch (error) { kept?.left(false); void settleTrashing(set.column, retried, undefined, mark); fail(error); return; }
-    await afterTrash(set, plan, { ...again, binAsk: [] } as api.BatchRan, null, retried, kept, mark);
+    await afterTrash(set, trash, { ...again, binAsk: [] } as api.BatchRan, null, retried, kept, mark);
     return;
   }
   const lost = done.filter(result => result.lost).length;
@@ -377,9 +424,15 @@ async function afterTrash(set: BatchSet, plan: api.BatchPlan, ran: api.BatchRan,
     const said = gallery > 0 && gallery < done.length ? t('{0} 项已移至 Gallery 回收区，{1} 项已移到系统回收站', gallery, done.length - gallery) : gallery === done.length
       ? (one !== null ? t('「{0}」已移至回收区', one) : t('已把 {0} 项移至回收区', done.length))
       : (one !== null ? t('已把「{0}」移到系统回收站', one) : t('已把 {0} 项移到系统回收站', done.length));
-    const detail = [...notes, ...(impactSaid(plan.impact) ? [impactSaid(plan.impact)!] : [])].join(t('；')) || undefined;
     const warn = lost > 0 || partial > 0;
-    toast(said, { ...(detail ? { detail } : {}), duration: warn ? 9000 : detail ? 7000 : 5000, ...(warn ? { tone: 'error' as const } : {}), ...(undo ? { action: t('撤销'), onAction: undo } : {}) });
+    const saying = (links: api.BatchLinks | undefined) => {
+      const detail = [...notes, impactSaid(plan.impact, links)].filter(Boolean).join(t('；')) || undefined;
+      return { detail, duration: warn ? 9000 : detail ? 7000 : 5000 };
+    };
+    // 链接还没查完（大文件夹里刚点了删除）：提示先出来，撤销马上能按，留到查完，再说哪些链接会失效
+    const links = await Promise.race([trash.links, soon(0)]);
+    const shown = toast(said, { ...saying(links), ...(links ? {} : { duration: Infinity }), ...(warn ? { tone: 'error' as const } : {}), ...(undo ? { action: t('撤销'), onAction: undo } : {}) });
+    if (!links) void trash.links.then(found => { const { detail, duration } = saying(found); detailToast(shown, detail, duration); });
     return;
   }
   const choice = await choose({
@@ -393,10 +446,10 @@ async function afterTrash(set: BatchSet, plan: api.BatchPlan, ran: api.BatchRan,
 }
 
 /** 删掉以后受影响的引用，说成一句小字（单项的 referencesSaid 的说法，几项一起） */
-function impactSaid(impact: api.BatchImpact) {
+function impactSaid(impact: api.BatchTrashPlan['impact'], links: api.BatchLinks | undefined) {
   const parts: string[] = [];
-  if (impact.links.count) parts.push(t('有 {0} 篇文档链接到它们（{1}），这些链接会失效', impact.links.count, impact.links.count > impact.links.names.length ? t('{0} 等', impact.links.names.join(t('、'))) : impact.links.names.join(t('、'))));
-  const unread = unreadSaid(impact.links);
+  if (links?.count) parts.push(t('有 {0} 篇文档链接到它们（{1}），这些链接会失效', links.count, links.count > links.names.length ? t('{0} 等', links.names.join(t('、'))) : links.names.join(t('、'))));
+  const unread = unreadSaid(links);
   if (unread) parts.push(unread);
   if (impact.favorites) parts.push(t('{0} 项在收藏里', impact.favorites));
   for (const collection of impact.collections ?? []) parts.push(t('合集「{0}」里有 {1} 个引用显示缺失', collection.title || t('未命名合集'), collection.count));

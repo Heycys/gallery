@@ -24,3 +24,6 @@ tests/fixtures/xlsx/samples/** binary
 tests/fixtures/xlsx/excel/** binary
 tests/fixtures/xlsx/answers/** text eol=lf
 tests/fixtures/obsidian-look/vault/CRLF*.md -text
+# The workbooks of the edit cases are Excel's bytes; its answers about the edited files are JSON with LF
+tests/fixtures/xlsx/edit/*.xlsx binary
+tests/fixtures/xlsx/edit/answers/** text eol=lf

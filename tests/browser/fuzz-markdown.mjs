@@ -68,6 +68,13 @@ import { unopenedCode } from "./fuzz-codes.mjs";
 // `--tags` with it (S6, ob-tags: { tags: true }): its words a #tag now and then too (#苹果, #苹果/子: the first word of a block's words
 // one, a later one right after a Chinese character words, as Obsidian reads both), and a third of the reader's words typed as one
 // (` #r3x`: a tag, written as typed). Another session than the seed's with --obsidian alone (its words' choices one more).
+// `--folds` (0.5.5: { folds: true }): two to four folds more among the note's blocks in the spellings others write them in (FOLD_FORMS: on one
+// line, tight, in by four columns, tags and Markdown in the title, one right after another, in a list item, never closed), by a generator
+// of its own: the seed's other blocks as they were, the session another (its caret goes among more blocks).
+// `--dialects` (0.5.5: { dialects: true }): two to four blocks more in the spellings other programs and Agents have of what Gallery has a
+// block for (DIALECT_FORMS: callouts with a title, folded or not, of any type, nested, in a list item, in a fold; containers between two lines of colons, and those written by their indentation; formulas in every spelling;
+// ==…== of an ordinary folder; a fence with {1,3}, [a.js] or :line-numbers; Notion's <aside>), so too by a generator of its own; a callout's type, title and
+// fold, a code block's title and a highlight block's icon are part of what the page and the file's view are compared in (shape). With `--obsidian` a vault's.
 
 const generator = (seed) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -101,6 +108,81 @@ const MARK_WORDS = [
   (word) => `<mark>${word}</mark>`,
 ];
 
+// The spellings of a fold `--folds` draws from: `title` its title, `word()` a paragraph's words, each call others.
+const FOLD_FORMS = [
+  (title, word) => `<details><summary><b>${title}</b></summary>${word()}</details>`,
+  (title, word) => `<details open>\n<summary><strong>${title}</strong></summary>\n${word()}\n\n${word()}\n</details>`,
+  (title, word) => `<details open class="note">\n<summary>\n  **${title}** 与 \`代码\`\n</summary>\n- ${word()}\n- [ ] ${word()}\n</details>`,
+  (title, word) => `<details open>\n    <summary>${title}</summary>\n\n    ${word()}\n\n    <details open>\n        <summary><em>${title}里</em></summary>\n        ${word()}\n    </details>\n</details>`,
+  (title, word) => `<details open>\n<summary>${title}</summary>\n| 甲 | 乙 |\n| --- | --- |\n| ${word()} | ${word()} |\n</details>\n<details>\n<summary>${title}后</summary>\n${word()}\n</details>`,
+  (title, word) => `- ${word()}\n  <details open><summary>*${title}*</summary>\n  ${word()}\n  </details>\n- ${word()}`,
+  (title, word) => `> ${word()}\n> <details open><summary>${title}</summary>\n> ${word()}\n> </details>`,
+  (title, word) => `<details open><summary><code>${title}</code></summary>\n${word()}\n\`\`\`html\n</details>\n\`\`\`\n</details>`,
+  (title, word) => `<details open>\n\n<summary><h3>${title}</h3></summary>\n\n${word()}</details>`,
+  (title) => `<details>\n<summary>${title}没写完</summary>`,
+];
+
+// What `--dialects` draws from, each called as a fold's form is.
+const DIALECT_FORMS = [
+  // Callouts (docs/folders.md "The page" *Callouts*).
+  (title, word) => `> [!warning] ${title}\n> ${word()}`,
+  (title, word) => `> [!info]- ${title}\n> ${word()}\n>\n> ${word()}`,
+  (title, word) => `> [!NOTE]+ **${title}** 与 \`代码\`\n> - ${word()}\n> - [ ] ${word()}`,
+  (title, word) => `> [!faq]\n> ${word()}\n\n> [!NOTE]\n> ${word()}`,
+  (title, word) => `> [!注意] ${title}\n${word()}`,
+  (title) => `> [!important] ${title}`,
+  (title, word) => `> [!TIP] \n> ${word()}`,
+  (title, word) => `- ${word()}\n\n  > [!tip] ${title}\n  > ${word()}\n- ${word()}`,
+  (title, word) => `> ${word()}\n>\n> > [!warning]- ${title}\n> > ${word()}`,
+  (title, word) => `> [!question]+ ${title}\n> ${word()}\n>\n> > [!quote] ${title}里\n> > ${word()}\n>\n> ${word()}`,
+  (title, word) => `<details open>\n<summary>${title}</summary>\n\n> [!bug|wide]- ${title}里\n> ${word()}\n\n</details>`,
+  // Containers between two lines of colons (*A container's spellings*), one of a name Gallery does not know and one never closed too.
+  (title, word) => `::: tip ${title}\n${word()}\n:::`,
+  (title, word) => `:::note[**${title}**]{.wide}\n\n${word()}\n\n- ${word()}\n\n:::`,
+  (title, word) => `::: info\n${word()}\n\n${word()}\n:::\n${word()}`,
+  (title, word) => `:::caution\n- ${word()}\n- [ ] ${word()}\n:::`,
+  (title, word) => `::: details ${title} {open}\n${word()}\n::: danger ${title}里\n${word()}\n:::\n:::`,
+  (title, word) => `:::: spoiler ${title}\n| 甲 | 乙 |\n| - | - |\n| ${word()} | 二 |\n::::`,
+  (title, word) => `- ${word()}\n  ::: warning ${title}\n  ${word()}\n  :::\n- ${word()}`,
+  (title, word) => `> ${word()}\n>\n> ::: important ${title}\n> ${word()}\n> :::`,
+  (title, word) => `<details open>\n<summary>${title}</summary>\n::: tip\n${word()}\n:::\n</details>`,
+  (title, word) => `::: code-group\n\n${word()}\n\n:::`,
+  (title, word) => `::: tip ${title}没有收尾\n\n${word()}`,
+  // Those written by their indentation (`!!! note "标题"`): in by spaces, by a tab, with code, a list and each other in them, words right under one, in an
+  // item, a quote and between two lines of colons, and one of no body.
+  (title, word) => `!!! tip "${title}"\n    ${word()}\n\n    - ${word()}\n    - [ ] ${word()}\n${word()}`,
+  (title, word) => `???+ warning "**${title}** 与 \`代码\`"\n\n    ${word()}\n\n    ???+ note\n        ${word()}\n    ${word()}`,
+  (title, word) => `!!! info inline end\n\t${word()}\n\n\t\`\`\`js\n\t${title}\n\t\`\`\``,
+  (title, word) => `- ${word()}\n\n    !!! faq "${title}"\n        ${word()}\n\n- ${word()}`,
+  (title, word) => `> !!! note "${title}"\n>     ${word()}\n>\n>     > ${word()}`,
+  (title, word) => `::: tip ${title}\n??? bug "${title}里"\n    ${word()}\n:::`,
+  (title, word) => `!!! note "${title}没有正文"\n${word()}`,
+  // Formulas (*A formula block's spellings*, *Inline formulas*), one that closes nowhere and words in escaped marks too.
+  (title, word) => `${word()}\n$$x^2 + y$$\n${word()}`,
+  (title, word) => `$$ E = mc^2\n$$\n\n${word()}`,
+  (title, word) => `\\[\n\\frac{1}{2}\n\\]\n\n${word()}`,
+  (title, word) => `\`\`\`math\nx_1 = 2\n\`\`\`\n\n${word()}`,
+  (title, word) => `$$\nx^2\n\n${word()}`,
+  (title, word) => `${word()}其中 \\(x^2\\) 与 $\`y_1\`$ 和 $z$，\\(见下\\) ${word()}`,
+  (title, word) => `- ${word()} \\(a_1\\)\n  $$b^2$$\n- **\\(c^2\\)** ${word()}`,
+  (title, word) => `> \\[ a = b \\]\n> ${word()}`,
+  // ==…== (docs/folders.md "Highlights outside a vault"): highlights, and what is none.
+  (title, word) => `${word()}==${title}==，==**粗** 和 \`码\`== ${word()}`,
+  (title, word) => `- ${word()} ==${title}==\n- if (a == b && c == d) 和 a==b==c ${word()}`,
+  (title) => `| 甲 | 乙 |\n| --- | --- |\n| ==${title}== | \\==不亮== |`,
+  // Beside a fence's language (docs/folders.md "A fence's other words").
+  (title, word) => `\`\`\`js{1,3} [${title}.js]\nconst a = "${word()}";\n\`\`\``,
+  (title, word) => `~~~ts:line-numbers {2} title=${title.split(" ")[0]}.ts\nlet b = "${word()}";\n~~~`,
+  (title, word) => `- ${word()}\n  \`\`\`sh [${title}]\n  ${word()}\n  \`\`\``,
+  // Notion's <aside> (docs/folders.md "Notion's <aside>").
+  (title, word) => `<aside>\n💡 ${title}\n\n${word()}\n\n</aside>`,
+  (title, word) => `<aside>\n📌\n\n- ${word()}\n- ${title}\n\n</aside>`,
+  (title, word) => `<aside>\n**${title}：** ${word()}\n</aside>`,
+  (title, word) => `<aside>💡 ${title}</aside>\n\n<aside>\n\n📌 ${word()}\n\n</aside>`,
+  (title, word) => `- ${word()}\n\n  <aside>\n  💡 ${title}\n\n  ${word()}\n  </aside>`,
+  (title, word) => `<details open>\n<summary>${title}</summary>\n\n<aside>\n💡 ${word()}\n\n</aside>\n</details>`,
+];
+
 // A note of six to eleven blocks, each of words of its own (段3 …), so that two of them are rarely alike. In a vault (`obsidian`) a
 // word in two of them as its dialect writes it (VAULT_WORDS), one more draw for each block's words, and a callout among the blocks.
 // A table among them now and then (052-md-table-merge): a merged cell or its header row off, said in the note of the tables' looks at
@@ -116,7 +198,7 @@ const MARK_WORDS = [
 // keeping it byte for byte): a card with its <style> and a blank line in it, an SVG, or one holding a fence of its own (````gallery),
 // put among the blocks by `more`, a generator of their own, so that the note's other blocks and the session's steps are a
 // seed's as they were before them (the seeds that failed once still the same note, but for these).
-function noteOf(random, obsidian = false, tags = false, more = null) {
+function noteOf(random, obsidian = false, tags = false, more = null, folds = null, dialects = null) {
   const pick = (items) => items[Math.floor(random() * items.length)];
   let count = 0;
   const word = () => {
@@ -231,6 +313,16 @@ function noteOf(random, obsidian = false, tags = false, more = null) {
     ][Math.floor(more() * 3)];
     blocks.splice(Math.floor(more() * (blocks.length + 1)), 0, visual.join("\n"));
   }
+  for (let left = folds ? 2 + Math.floor(folds() * 3) : 0; left > 0; left--) {
+    const any = (items) => items[Math.floor(folds() * items.length)];
+    const form = any(FOLD_FORMS)(`折叠${++count} ${any(FILLER)}`, () => `段${++count} ${any(FILLER)}和${any(FILLER)}。`);
+    blocks.splice(Math.floor(folds() * (blocks.length + 1)), 0, form);
+  }
+  for (let left = dialects ? 2 + Math.floor(dialects() * 3) : 0; left > 0; left--) {
+    const any = (items) => items[Math.floor(dialects() * items.length)];
+    const form = any(DIALECT_FORMS)(`标题${++count} ${any(FILLER)}`, () => `段${++count} ${any(FILLER)}和${any(FILLER)}。`);
+    blocks.splice(Math.floor(dialects() * (blocks.length + 1)), 0, form);
+  }
   const noted = [...tables, ...images];
   return `# 随机笔记\n\n${blocks.join("\n\n")}\n${noted.length ? `\n<!-- gallery\n${noted.join("\n")}\n-->\n` : ""}`;
 }
@@ -239,6 +331,9 @@ function noteOf(random, obsidian = false, tags = false, more = null) {
 // the page holds until it has words is none of the file's); a paragraph's and a heading's alignment and indent (052-md-align).
 function shape() {
   const HELD = "p, h1, h2, h3, h4, h5, h6, ul, ol, div, figure, blockquote, details, hr, table, pre";
+  // Words, each formula in them its TeX, drawn or not.
+  const tex = (node) => (node.querySelector('annotation[encoding="application/x-tex"], .doc-math-tex')?.textContent ?? node.textContent.replace(/^\s*\\[([]|\\[)\]]\s*$/g, "")).replace(/\s+/g, " ").trim();
+  const words = (node) => (node.nodeType !== 1 ? node.textContent : node.matches(".doc-math-inline") ? `⟨${tex(node)}⟩` : node.querySelector(".doc-math-inline") ? [...node.childNodes].map(words).join("") : node.textContent);
   const walk = (node) => {
     const out = [];
     for (const child of node.children) {
@@ -247,7 +342,7 @@ function shape() {
       if (["p", "h1", "h2", "h3", "h4", "li", "pre"].includes(tag)) {
         // (A code block's gutter, the editor's, drawn once the block is edited: none of its words. Its white space neither: the
         // lines the kit draws of one not opened have no line breaks between them.)
-        const own = [...child.childNodes].filter((kid) => !(kid.nodeType === 1 && (kid.matches(HELD) || kid.matches("[data-doc-dev]")))).map((kid) => kid.textContent).join("").replace(/\xa0/g, " ").replace(/\s+/g, tag === "pre" ? "" : " ").trim();
+        const own = [...child.childNodes].filter((kid) => !(kid.nodeType === 1 && (kid.matches(HELD) || kid.matches("[data-doc-dev]")))).map(words).join("").replace(/\xa0/g, " ").replace(/\s+/g, tag === "pre" ? "" : " ").trim();
         const kids = walk(child);
         const look = tag === "li" || tag === "pre" ? "" : [...child.classList].filter((name) => /^doc-(?:align-(?:center|right)|indent-[1-8])$/.test(name)).sort().join(" ");
         if (own || kids.length) out.push(`${tag}${look ? `{${look}}` : ""}:${own}${kids.length ? `[${kids.join(",")}]` : ""}`);
@@ -259,6 +354,15 @@ function shape() {
         const content = child.querySelector(":scope > .doc-details-content");
         const kids = content ? walk(content) : [];
         out.push(`details(${title})[${kids.join(",")}]`);
+      } else if (tag === "blockquote" && child.hasAttribute("data-md-callout")) {
+        // A callout: its type, its title's words (none: its type's name, drawn), which way it is written to fold and what it holds.
+        const title = (child.querySelector(":scope > .doc-md-callout-title > .doc-md-callout-label")?.textContent ?? "").replace(/\xa0/g, " ").replace(/\s+/g, " ").trim();
+        out.push(`callout(${child.getAttribute("data-md-callout")}${child.getAttribute("data-md-fold") ?? ""}|${title})[${walk(child).join(",")}]`);
+      } else if (child.matches(".doc-math-block")) {
+        out.push(`math:${tex(child)}`);
+      } else if (child.matches(".doc-code-title, .doc-icon")) {
+        const own = child.textContent.replace(/\xa0/g, " ").replace(/\s+/g, " ").trim();
+        if (own) out.push(`${child.classList[0].slice(4)}:${own}`);
       } else if (["ul", "ol", "section", "blockquote", "div"].includes(tag)) {
         const kids = walk(child);
         if (kids.length > 0) out.push(`${tag}[${kids.join(",")}]`);
@@ -269,7 +373,7 @@ function shape() {
   return walk(document.querySelector("main")).join(" ");
 }
 
-export async function markdownSession(t, seed, steps = 40, { source = false, notes: annotating = false, obsidian = false, tags = false } = {}) {
+export async function markdownSession(t, seed, steps = 40, { source = false, notes: annotating = false, obsidian = false, tags = false, folds = false, dialects = false } = {}) {
   const random = generator(seed);
   const pick = (items) => items[Math.floor(random() * items.length)];
   const { page } = t;
@@ -287,7 +391,7 @@ export async function markdownSession(t, seed, steps = 40, { source = false, not
     await fs.writeFile(path.join(root, ".obsidian", "app.json"), "{}\n");
   }
   await fs.writeFile(path.join(root, PICTURE), PIXEL);
-  await fs.writeFile(target, noteOf(random, obsidian, obsidian && tags, generator(seed * 7919 + 17))); // its 可视化块 by a generator of their own
+  await fs.writeFile(target, noteOf(random, obsidian, obsidian && tags, generator(seed * 7919 + 17), folds ? generator(seed * 104729 + 5) : null, dialects ? generator(seed * 15485863 + 11) : null)); // its 可视化块, --folds' folds and --dialects' blocks by generators of their own
   await fs.mkdir(path.join(root, "assets"), { recursive: true });
   for (const name of ["p.svg", "c.svg"]) await fs.writeFile(path.join(root, "assets", name), FIGURE_FILE);
   for (const [name, text] of Object.entries(CARD_FILES)) await fs.writeFile(path.join(root, "assets", name), text);

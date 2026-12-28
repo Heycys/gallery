@@ -35,7 +35,7 @@ export const BUILT_IN_EXTENSIONS = (() => {
 })();
 
 /** The names of the built-in cards (the workbench's 显示的格式), by format id, as the server says one in a refusal (the card says its own, in its language). */
-export const BUILT_IN_NAMES = Object.freeze({ markdown: "Markdown", "web-html": "网页", csv: "CSV", jsonl: "JSONL", xlsx: "Excel", text: "文本", json: "JSON", yaml: "YAML", latex: "LaTeX" });
+export const BUILT_IN_NAMES = Object.freeze({ markdown: "Markdown", "web-html": "网页", xlsx: "Excel", csv: "CSV", json: "JSON", jsonl: "JSONL", yaml: "YAML", text: "文本", latex: "LaTeX" });
 
 /**
  * The extensions typed in `text`: apart by spaces, commas (半角 or 全角), 顿号 or semicolons; the dot before each written or not, a `*`

@@ -362,7 +362,8 @@ export async function isolatedPreviewKept(t, { topbarMenu, waitFor }) {
   t.check(!/frame-src[^;]*https:/.test(policy), "a page with no embed block of the web: no frame of the web", policy);
   // Opened from the workbench: a key once, the document's page under the outer page of the sandbox.
   await page.goto(`${t.home()}#${t.link("leaky")}`, { waitUntil: "load" });
-  await waitFor(t, () => Boolean(page.frames().find((frame) => frame.url().includes(leakyPath))), 10000);
+  // (更多 has 隔离预览 once the page told the workbench what it does not run, after its kit and its editor are there: what openHome waits for.)
+  await waitFor(t, async () => Boolean(await page.frames().find((frame) => frame.url().includes(leakyPath))?.evaluate(() => Boolean(document.querySelector("[data-doc-ready]") && document.querySelector("html[data-ge-save]"))).catch(() => false)), 20000);
   await t.sleep(800);
   await topbarMenu(t, "隔离预览");
   const shown = () => page.frames().find((frame) => /\/p\/[\w-]+\/doc$/.test(frame.url()));

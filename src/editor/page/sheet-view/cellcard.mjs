@@ -6,11 +6,10 @@ import { t } from "../../../shared/i18n/index.mjs";
 // formula), only where the grid cannot show it:
 //   - the cell's words cut by its cell (longer than its column, of more than one line, past the 1,000 characters a window sends):
 //     its value whole (a number at 15 digits, a date as 2026-12-15, a text whole, its words selectable);
-//   - a formula: its text (=A2*2, an array's {=…}, the _xlfn. prefixes taken off), read only; the result the file keeps under it
+//   - a formula: its text as it is typed (=A2*2, an array's {=…}, a shared one's as it reads in this cell), read only; the result the file keeps under it
 //     only where the cell cuts it (the cell shows it whole otherwise: the user's “只显示内容”, the visual check of 2026-12-17);
-//     none kept: said so, Gallery calculates nothing; a workbook that asks for its formulas to be calculated again: the result
-//     it kept, said as old; a shared formula's cell, its group's text as its first cell has it, its references not moved to
-//     this cell: said so; a formula past what is kept of them: its result, the formula not kept;
+//     none kept (Excel calculates it as it opens the workbook): said so; a workbook that asks for its formulas to be calculated
+//     again: the result it kept, said as old; a formula past what is kept of them: its result, the formula not kept;
 //   - F2 or a double click: the card of any cell with something in it, held (its words selectable, its own scroll: `held`; Esc:
 //     gone, as a press elsewhere, the keys moving on).
 // A card that comes by itself is a look alone: a press on it is the cell's under it (the cells under it as near as ever). Never
@@ -21,7 +20,6 @@ import { t } from "../../../shared/i18n/index.mjs";
 // never on the scrollbar and the foot under the cells (the visual check of 2026-12-17: at the view's bottom it sat on the
 // scrollbar). `ask(sheet, r, c)` the cell's answer (the sheet's own row and column).
 
-const formulaShown = (text) => `=${String(text).replace(/_xl(fn|ws|udf)\./g, "")}`;
 const GAP = 4; // px between the card and the cell
 const EDGE = 8; // px the card keeps from the window's edges
 const INSET = 3; // px the range's chip keeps from its last row's edges where it stands in that row (a row of 26 px, the chip of 20)
@@ -33,22 +31,13 @@ export function saidOf(answer) {
   const shown = answer.value ?? answer.text ?? "";
   if (formula) {
     if (formula.type === "dropped") return { value: shown, result: "", note: t("公式太多，Gallery 没有留下这一格的公式原文；显示的是文件里保存的结果"), formula: false, has: true };
-    let text = formula.text;
-    let extra = "";
-    if (formula.type === "child") {
-      if (formula.anchorText) {
-        text = formula.anchorText;
-        extra = t("共享公式：这是 {0} 里写的原文，引用没有换算到这一格", formula.anchor);
-      } else {
-        return { value: shown, result: "", note: t("共享公式，原文没有找到；显示的是文件里保存的结果"), formula: false, has: true };
-      }
-    }
-    const written = formula.type === "array" ? `{${formulaShown(text)}}` : formulaShown(text);
+    if (!formula.typed) return { value: shown, result: "", note: t("共享公式，原文没有找到；显示的是文件里保存的结果"), formula: false, has: true };
+    const written = formula.type === "array" ? `{${formula.typed}}` : formula.typed;
     if (answer.state === "uncalculated") {
-      const note = answer.stored !== null && answer.stored !== undefined ? t("工作簿要求打开时重新计算，Gallery 不计算公式；文件里保存的结果是 {0}", answer.stored) : t("文件里没有保存这个公式的结果，Gallery 不计算公式");
-      return { value: written, result: "", note: [extra, note].filter(Boolean).join(" · "), formula: true, has: true };
+      const note = answer.stored !== null && answer.stored !== undefined ? t("工作簿要求打开时重新计算，用 Excel 打开就会算；文件里保存的结果是 {0}", answer.stored) : t("这个公式还没有结果，用 Excel 打开就会算");
+      return { value: written, result: "", note, formula: true, has: true };
     }
-    return { value: written, result: answer.text ?? "", note: extra, formula: true, has: true };
+    return { value: written, result: answer.text ?? "", note: "", formula: true, has: true };
   }
   if (answer.state === "missing") return { value: "⋯", result: "", note: t("这段文字在工作簿的共享文字表里找不到"), formula: false };
   if (answer.state === "unread") return { value: "⋯", result: "", note: t("这段文字没有读进来（工作簿的文字太多）"), formula: false };
@@ -82,7 +71,8 @@ export function createCellCard({ root, ask, cellNow, rangeNow, cutNow, areaNow =
   chip.setAttribute("aria-hidden", "true");
   root.append(card, chip);
 
-  let wanted = null; // { key, forced, dismissed, answer, said, shows }
+  let wanted = null; // { key, cell, forced, dismissed, answer, said, shows }
+  let hushed = null; // the cell whose card was put away: none by itself again till the keys were at another
   let rangeLabel = "";
   let timer = 0;
   const cache = new Map(); // `${version}:${sheet}:${r}:${c}` -> answer
@@ -179,19 +169,22 @@ export function createCellCard({ root, ask, cellNow, rangeNow, cutNow, areaNow =
     /** The card of the cell the keys are at, whatever it holds (F2, a double click): false where there is none to show. */
     expand() {
       if (!wanted) return false;
+      hushed = null;
       wanted.forced = true;
       wanted.dismissed = false;
       draw();
       return true;
     },
-    /** Its card gone (Esc); false where none showed. */
+    /** Its card gone (Esc; the cell opened), one whose words are still on their way too; false where none showed. */
     collapse() {
-      if (!wanted?.shows) return false;
+      if (!wanted) return false;
+      const showed = wanted.shows;
+      hushed = wanted.cell;
       wanted.forced = false;
       wanted.dismissed = true;
       wanted.shows = false;
       card.hidden = true;
-      return true;
+      return showed;
     },
     /**
      * The selection now: `at` { sheet, r, c (the sheet's own: its value asked), version, one (one cell, or one merged area), label
@@ -214,12 +207,16 @@ export function createCellCard({ root, ask, cellNow, rangeNow, cutNow, areaNow =
         card.hidden = true;
         return;
       }
-      const key = `${at.version}:${at.sheet}:${at.r}:${at.c}`;
+      const cell = `${at.sheet}:${at.r}:${at.c}`;
+      const key = `${at.version}:${cell}`;
       // The same cell said again (a double click's second press, the grid drawn again): its question, if asked, left to come.
       if (wanted?.key === key) return void draw();
       clearTimeout(timer);
-      wanted = { key, forced: false, dismissed: false, answer: null, said: null, shows: false };
-      card.hidden = true;
+      // The same cell in the file as it is now (a change of the reader's written): its card stands till the new answer is here.
+      const same = wanted?.cell === cell ? wanted : null;
+      if (hushed !== cell) hushed = null;
+      wanted = { key, cell, forced: same?.forced ?? false, dismissed: hushed === cell, answer: same?.answer ?? null, said: same?.said ?? null, shows: same?.shows ?? false };
+      if (!same) card.hidden = true;
       const kept = cache.get(key);
       if (kept) {
         wanted.answer = kept;

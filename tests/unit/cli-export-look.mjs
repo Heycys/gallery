@@ -83,7 +83,7 @@ const documentHtml = (slug, title, body) => `<!doctype html>
   const more = await fileGallery(["set", "weekly.html", "--size", "large", "--spacing", "compact", "--width", "wide", "--full", "on"]);
   assert.equal(more.code, 0, more.stderr);
   assert.deepEqual(await lookOf("weekly"), { font: "serif", size: "large", spacing: "compact", width: "wide", full: "full" }, "the font stays");
-  assert.match(more.stdout, /  look: size large, spacing compact, width wide, full width on \(<head>'s gallery:look\)/);
+  assert.match(more.stdout, /  look: size 18px \(large\), spacing compact, width wide, full width on \(<head>'s gallery:look\)/);
   const wide = await fileGallery(["set", "weekly.html", "--wide-tables", "on"]);
   assert.equal(wide.code, 0, wide.stderr);
   assert.equal((await lookOf("weekly")).tables, "wide");
@@ -98,12 +98,12 @@ const documentHtml = (slug, title, body) => `<!doctype html>
   const px = await fileGallery(["set", "weekly.html", "--size", "17"]);
   assert.equal(px.code, 0, px.stderr);
   assert.equal((await lookOf("weekly")).size, "17");
-  assert.match(px.stdout, /  look: size 17 \(<head>'s gallery:look\)/);
+  assert.match(px.stdout, /  look: size 17px \(<head>'s gallery:look\)/);
   assert.match(await read("weekly"), /<meta name="gallery:look" content="[^"]*size=17[^"]*">/, "the file's gallery:look says size=17");
   const sizeWord = await fileGallery(["set", "weekly.html", "--size", "15"]);
   assert.equal(sizeWord.code, 0, sizeWord.stderr);
   assert.equal((await lookOf("weekly")).size, "small", "15 kept as small, its word of before");
-  assert.match(sizeWord.stdout, /  look: size small \(<head>'s gallery:look\)/);
+  assert.match(sizeWord.stdout, /  look: size 15px \(small\) \(<head>'s gallery:look\)/);
   assert.equal((await fileGallery(["set", "weekly.html", "--size", "large"])).code, 0);
   const defaulted = await fileGallery(["set", "weekly.html", "--font", "sans", "--full", "off"]);
   assert.equal(defaulted.code, 0, defaulted.stderr);
@@ -132,7 +132,7 @@ const documentHtml = (slug, title, body) => `<!doctype html>
   assert.deepEqual(await lookOf("other"), {});
   const everywhere = await fileGallery(["set", "other.html", "--size", "small", "--all"]);
   assert.equal(everywhere.code, 0, everywhere.stderr);
-  assert.match(everywhere.stdout, /  all documents: size small \(the look every document shows that has no choice of its own for it\)/);
+  assert.match(everywhere.stdout, /  all documents: size 15px \(small\) \(the look every document shows that has no choice of its own for it\)/);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(filesData, "appearance.json"), "utf8")), { look: { size: "small" } });
   assert.equal((await lookOf("weekly")).size, "large", "a document with a choice of its own keeps it");
   assert.deepEqual(await lookOf("other"), { size: "small" });
@@ -145,7 +145,7 @@ const documentHtml = (slug, title, body) => `<!doctype html>
   // holding it (5a-Z: taken out of the file, the document showed size large after a command that said "size default").
   const sized = await fileGallery(["set", "other.html", "--size", "default"]);
   assert.equal(sized.code, 0, sized.stderr);
-  assert.match(sized.stdout, /  look: size default \(<head>'s gallery:look\)/);
+  assert.match(sized.stdout, /  look: size 16px \(default\) \(<head>'s gallery:look\)/);
   assert.deepEqual(await lookOf("other"), { size: "default" });
   const shownOut = fresh();
   assert.equal((await fileGallery(["export", "other.html", "--out", shownOut])).code, 0);
@@ -262,8 +262,10 @@ const documentHtml = (slug, title, body) => `<!doctype html>
   assert.equal(linesOf(word.stdout).at(-1), `交给用户（Word 文档）：${wordPath}`, word.stdout);
   assert.match(word.stdout, /Exported .*第二周周报\.docx \([\d,]+ bytes\)\r?\n {2}pictures: 1 embedded\r?\n/);
   const wordOut = path.join(fresh(), "交给读者.docx");
+  assert.equal((await fileGallery(["set", "weekly.html", "--font", "serif", "--size", "18", "--spacing", "default", "--width", "wide"])).code, 0);
   const wordNamed = await fileGallery(["export", "weekly.html", "--format", "docx", "--out", wordOut]);
   assert.equal(wordNamed.code, 0, wordNamed.stdout + wordNamed.stderr);
+  assert.match(wordNamed.stdout, / {2}look: font serif, size 18px \(large\), width wide not in the Word file/, "the look of its own it leaves, said");
   assert.equal((await fs.readFile(wordOut)).subarray(0, 2).toString("latin1"), "PK", "--out a .docx: that file");
   const wordBareOut = fresh();
   const wordBare = await fileGallery(["export", "weekly.html", "--format", "docx", "--no-files", "--out", wordBareOut]);

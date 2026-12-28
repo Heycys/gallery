@@ -6,10 +6,9 @@ import { showAlternate } from "../menu-alternate.mjs";
 //   the desktop app (split-live: the source writes with the focus, the document view follows; a press in the document view and words
 //   typed at once there are written; no line over either page); a row's ··· has 在右侧打开 alone (the user's 2026-12-17, item 54),
 //   none of the desktop app's 在新窗口中打开 or 在新标签页中打开; 在右侧打开 opens a second pane, Alt+click on a row a third document in the pane without the focus; the
-//   tab's right click: 交换两侧, 关闭这一侧, 取消分屏, 关闭标签页, 关闭其他标签页, 复制路径 (no 在新标签页打开, a browser's tab: the visual check of
-//   2026-12-17, the user's item 54 taking it out of a browser's menus); the divider's menu.
+//   tab's right click: 关闭标签页, 关闭其他标签页, 向右分屏, 复制路径 (0.5.5, the owner's); the divider's menu, which ends a split.
 //   A CSV: the same ··· item puts its table and its raw lines side by side, the raw lines writing, the table following, no line over either.
-// - webTabsStrip: one tab, no strip and the crumbs; split, two strips of one tab each; folded, the strip; 取消分屏 leaves two tabs and the strip in one pane; the search's
+// - webTabsStrip: one tab, no strip and the crumbs; split, two strips of one tab each; folded, the strip; 关闭右侧 leaves two tabs and the strip in one pane; the search's
 //   Ctrl+Enter opens a third tab of the window's own; × back to one: no strip, the top bar as before; the strip's tab as tall and as high
 //   as the crumb it replaces at 1.25, 1.5 and 2 device pixels a pixel.
 // - webTabsKeys: Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1, Ctrl+2 and Ctrl+P left to the browser (no keydown's default prevented,
@@ -82,6 +81,12 @@ const pick = (t, label) => t.page.evaluate((label) => {
   return Boolean(item);
 }, label);
 const closeMenu = async (t, waitFor) => { await t.page.keyboard.press("Escape"); await waitFor(t, async () => (await menu(t)).length === 0, 3000); };
+// The side without the focus closed by the divider's menu (关闭左侧, 关闭右侧): one pane, its tabs in the one strip.
+async function oneSide(t, waitFor) {
+  const now = await state(t);
+  const at = await t.page.evaluate(() => { const box = document.querySelector(".split-divider")?.getBoundingClientRect(); return box ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : null; });
+  return Boolean(now.other) && await rightClick(t, waitFor, at) && await pick(t, now.left === now.focus ? "关闭右侧" : "关闭左侧") && waitFor(t, async () => !(await state(t)).other, 5000);
+}
 async function rightClick(t, waitFor, at) {
   if (!at) return false;
   await t.page.mouse.click(at.x, at.y, { button: "right" });
@@ -219,16 +224,9 @@ export async function webSplitEntries(t, helpers) {
       "the press: the focus on the document view, which writes now, the source following", say({ focus: (await state(t)).focus, role: page && await roleOf(page), gate: await gateOf(source) }));
     t.check((await sayWhich(t, [source, ...(page ? [page] : [])])).length === 0, "still nothing said on either page");
   }
-  // 取消分屏 from the tab's menu: one pane again
-  const wide = await foldBars(t, waitFor);
-  t.check(await rightClick(t, waitFor, await tabAt(t, 甲)), "the tab's menu opens");
-  rows = await labels(t);
-  t.check(rows.includes("取消分屏"), "the tab's menu: 取消分屏", say(rows));
-  await pick(t, "取消分屏");
-  t.check(await waitFor(t, async () => !(await state(t)).other, 5000), "取消分屏: one pane", say(await state(t)));
+  // the source's side closed by the divider's menu: one pane again
+  t.check(await oneSide(t, waitFor), "关闭右侧: one pane", say(await state(t)));
   t.check(await waitFor(t, async () => (await strip(t)).tabs.length === 0, 3000), "one tab, one pane: the strip gone");
-
-  await wide();
 
   // ---------- a row's ···: 在右侧打开 alone (item 54) ----------
   t.check(await rowMore(t, waitFor, f.made, "甲.md"), "甲's ··· opens");
@@ -267,14 +265,12 @@ export async function webSplitEntries(t, helpers) {
   const again = await foldBars(t, waitFor);
   t.check(await rightClick(t, waitFor, await tabAt(t, 乙)), "乙's tab (aside): a menu");
   rows = await labels(t);
-  // no 在新标签页打开 (a browser's tab) in a browser: "new tab" means a tab of the window's there (item 55), and the user's item 54 has it
-  // taken out of a browser's menus (彻底删掉网页版菜单里的「在新标签页打开」; the visual check of 2026-12-17 found the tab's still had it)
-  t.check(say(await menuShape(t)) === say(["交换两侧", "关闭这一侧", "取消分屏", "—", "关闭标签页", "关闭其他标签页", "—", "复制路径"]), "a tab shown in a pane: 交换两侧, 关闭这一侧, 取消分屏 / 关闭标签页, 关闭其他标签页 / 复制路径, no 在新标签页打开", say(await menuShape(t)));
+  t.check(say(await menuShape(t)) === say(["关闭标签页", "关闭其他标签页", "—", "向右分屏", "复制路径"]), "a tab shown in a pane: 关闭标签页, 关闭其他标签页 / 向右分屏, 复制路径", say(await menuShape(t)));
   await closeMenu(t, waitFor);
   await again();
   t.check(await rightClick(t, waitFor, await tabAt(t, 甲)), "甲's tab (in no pane): a menu");
   rows = await labels(t);
-  t.check(rows[0] === "在右侧打开" && rows.includes("取消分屏") && rows.at(-2) === "关闭其他标签页" && rows.at(-1) === "复制路径" && !rows.includes("在新标签页打开") && !rows.includes("在新窗口中打开"), "a tab in no pane: 在右侧打开 first, 复制路径 last, no 在新标签页打开", say(rows));
+  t.check(say(await menuShape(t)) === say(["关闭标签页", "关闭其他标签页", "—", "向右分屏", "复制路径"]), "a tab in no pane: the same four", say(rows));
   await closeMenu(t, waitFor);
 
   // ---------- the divider's menu ----------
@@ -290,7 +286,7 @@ export async function webSplitEntries(t, helpers) {
   t.check((await panes(t)).length === 2, "still two panes");
 
   // ---------- a CSV: its table and its raw lines side by side (the same ··· item) ----------
-  t.check(await rightClick(t, waitFor, await tabAt(t, (await state(t)).current)) && await pick(t, "取消分屏"), "取消分屏 again");
+  t.check(await oneSide(t, waitFor), "the other side closed again");
   t.check(await waitFor(t, async () => !(await state(t)).other, 5000), "one pane again");
   t.check((await state(t)).tabs.length > 1, "unsplitting preserved the other tabs");
   await t.page.evaluate(async () => {
@@ -332,15 +328,12 @@ export async function webTabsStrip(t, helpers) {
   const alone = await strip(t);
   t.check(alone.tabs.length === 0 && !alone.tabbed && alone.crumbs, "one tab: no strip, the crumbs", say(alone));
 
-  // split → two strips of one tab each (0.5.2; plain bars until then); folded → one strip; 取消分屏 → two tabs in one pane
+  // split → two strips of one tab each (0.5.2; plain bars until then); 关闭右侧 or 关闭左侧 → two tabs in one pane
   t.check(await rowMore(t, waitFor, f.made, "乙.md") && await pick(t, "在右侧打开"), "乙 to the side");
   t.check(Boolean(await paneFrame(t, waitFor, "b", f.ids["乙.md"])), "乙 in the second pane");
   const split = await state(t);
   t.check(split.bars.length === 2 && split.bars.every(bar => !bar.plain && bar.tabs.length === 1 && bar.close) && split.drawn.length === 2, "split: two strips of one tab each, with ×", say(split));
-  const wide = await foldBars(t, waitFor);
-  t.check(await rightClick(t, waitFor, await tabAt(t, 乙)) && await pick(t, "取消分屏"), "取消分屏");
-  t.check(await waitFor(t, async () => !(await state(t)).other, 5000), "one pane");
-  await wide();
+  t.check(await oneSide(t, waitFor), "one pane");
   let drawn = await strip(t);
   t.check(drawn.tabs.length === 2 && drawn.tabbed && !drawn.crumbs && drawn.height === alone.height, "two tabs in one pane: the strip in the top bar's left, the bar as tall", say({ drawn, alone }));
 
@@ -863,7 +856,7 @@ export async function webSplitShots(t, helpers) {
     const wide = await foldBars(t, waitFor);
     if (await rightClick(t, waitFor, await tabAt(t, 周报))) await shots(t, "web-tab-menu");
     await closeMenu(t, waitFor);
-    const closed = await rightClick(t, waitFor, await tabAt(t, 会议纪要)) && (await pick(t, "取消分屏"));
+    const closed = await oneSide(t, waitFor);
     if (closed) await waitFor(t, async () => !(await state(t)).other, 5000);
     await wide();
     if (closed) {
@@ -1057,7 +1050,7 @@ export async function webTabsEntryShots(t, helpers) {
     await t.page.mouse.click(at.x, at.y, { count: 2 });
     await t.sleep(1500);
     await shots(t, "desktop-after-double-click");
-    // a tab's right click there: 在新窗口中打开 kept (the desktop app's)
+    // a tab's right click there: the same menu
     if (await rightClick(t, waitFor, await tabAt(t, f.entries["周报.md"]))) await shots(t, "desktop-tab-right-click");
     await closeMenu(t, waitFor);
     await t.page.keyboard.press("Escape").catch(() => {});

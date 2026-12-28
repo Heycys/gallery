@@ -9,14 +9,14 @@
 
 Gallery is a document workspace that runs on your computer. Open a folder you already have, and read and edit its documents the way you would in Notion. Changes are saved into the files themselves, so you and your agent always work on the same files.
 
-**[Try it in your browser](https://heycys.github.io/gallery/)**. There is nothing to install, and you can edit the sample files right there.
+**[Try it in your browser](https://gallerydocs.com/)**. There is nothing to install, and you can edit the sample files right there.
 
 **English** · [简体中文](docs/i18n/README.zh-CN.md) · [繁體中文](docs/i18n/README.zh-TW.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md)
 
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero-dark.webp">
-  <img src=".github/readme/hero-light.webp" width="100%" alt="A looping animation of one Gallery window with a project folder in its sidebar. First, “Ask your agent, and keep writing”: a request is sent, and while a person types in the progress report the agent's changes arrive around them, additions in green and deletions in red, with a bar that reads “Agent made changes +14 −13”; the person presses Accept. Then “Change a number, the chart follows”: one cell of a table is edited and the bar chart under it is redrawn. Last, “The whole folder opens here”: a CSV file opens as a table, one label in it is changed, and an Excel workbook opens to read.">
+  <img src=".github/readme/hero-light.webp" width="100%" alt="A looping animation of one Gallery window with a project folder in its sidebar. First, “Ask your agent, and keep writing”: a request is sent, and while a person types in the progress report the agent's changes arrive around them, additions in green and deletions in red, with a bar that reads “Agent made changes +14 −13”; the person presses Accept. Then “Change a number, the chart follows”: one cell of a table is edited and the bar chart under it is redrawn. Last, “The whole folder opens here”: a CSV file opens as a table, one label in it is changed, and an Excel workbook opens.">
 </picture>
 </p>
 
@@ -44,7 +44,7 @@ The second command installs the companion skill into Claude Code and Codex, whic
 
 ### The folders you already have
 
-Choose **Add folder…** from the New button at the top right of the sidebar to put a folder there just as it is on your disk: a project, your notes, an Obsidian vault. Nothing is copied or converted. Markdown opens as a page you edit in blocks, CSV and JSONL open as tables, Excel and PDF files open to read, and any two of them can sit side by side.
+Choose **Add folder…** from the New button at the top right of the sidebar to put a folder there just as it is on your disk: a project, your notes, an Obsidian vault. Nothing is copied or converted. Markdown opens as a page you edit in blocks, CSV, JSONL and Excel files open as tables, PDF files open to read, and any two of them can sit side by side.
 
 <p>
 <picture>
@@ -64,7 +64,7 @@ Choose **Add folder…** from the New button at the top right of the sidebar to 
 | Other web pages | Edit words, pictures and links | | ✓ | ✓ |
 | CSV, TSV, JSONL | Edit as a table | | | ✓ |
 | Text, JSON, YAML, LaTeX, code | Edit as text | | | ✓ |
-| Excel | Read only | | | |
+| Excel | Edit cells, formulas and formats | | | |
 | Pictures | View, crop and rotate | | | |
 | PDF, audio, video | View or play | | | |
 
@@ -118,7 +118,7 @@ Change a sentence on the page, and Gallery rewrites only the lines that hold it.
 +If the pass rate stays below 70% for three days, turn off automatic PRs.
 ```
 
-You don't need Git to go back. Once you have opened a file in Gallery, it keeps a version each time you or another program writes to it, and you can restore one from **Version history**, even after the file has been renamed or moved. The latest 30 versions are kept, and before those one for each hour, up to 50 more. Versions and notes are kept in Gallery's own data folder, not in yours.
+You don't need Git to go back. Once you have opened a file in Gallery, it keeps a version each time you or another program writes to it (Excel workbooks and pictures excepted), and you can restore one from **Version history**, even after the file has been renamed or moved. The latest 30 versions are kept, and before those one for each hour, up to 50 more. Versions and notes are kept in Gallery's own data folder, not in yours.
 
 ### Also in Gallery
 

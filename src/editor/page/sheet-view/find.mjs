@@ -1,56 +1,24 @@
 import { t } from "../../../shared/i18n/index.mjs";
-import { UI_ICONS } from "../../../shared/ui-icons.mjs";
 
-// An Excel workbook's find (docs/folders.md "Excel workbooks"): one line over the grid's top right (Ctrl+F, ⌘F, or the top bar's
-// 查找), the words found in the sheet shown alone, in the cells' shown text, any case (the server's find: src/server/folder-
-// sheets.mjs find, its hits in the file's order, asked again from where it was until it has read the whole sheet, 10,000 at
-// most); where the reader is among them (3/12), Enter the next (after the last, the first), Shift+Enter the one before, Esc
-// closes it and the hits are no more lit. Each hit's cell lit pale yellow, the one gone to selected and brought into view.
-// Flat: the field gray, the arrows and × icon buttons with no line, a gray under the pointer.
+// An Excel workbook's find (docs/folders.md "Excel workbooks"): its field stands in the workbench's top bar, in its button's place
+// (Ctrl+F, ⌘F, or the button itself; the session's bar `find`, drawn by the workbench's FindField.tsx: a CSV's is the same one;
+// till 2026-12-28 a line of this page's floating over the grid's top right). The words are found in the sheet shown alone, in the
+// cells' shown text, any case (the server's find: src/server/folder-sheets.mjs find, its hits in the file's order, asked again
+// from where it was until it has read the whole sheet, 10,000 at most); where the reader is among them (3/12), Enter the next
+// (after the last, the first), Shift+Enter the one before, Esc or × closes it and the hits are no more lit. Each hit's cell lit
+// pale yellow, the one gone to selected and brought into view.
 // `search(q, after)` the server's answer, `show({ hits, now })` (the hits lit: [r, c, shown] of the sheet's; now an index or
-// -1), `go(hit)` the hit gone to, `back()` the focus back to the grid.
+// -1; the bar told again), `go(hit)` the hit gone to, `back()` the focus back to the grid.
 
 /** ms the words rest before they are looked for. */
 const TYPED_REST = 180;
 /** ms before a find that has read all the sheet read so far asks again (a sheet still being read). */
 const AGAIN = 400;
 
-const icon = (name) => {
-  const { box, body, fill } = UI_ICONS[name];
-  return `<svg viewBox="0 0 ${box} ${box}" fill="${fill ? "currentColor" : "none"}" stroke="${fill ? "none" : "currentColor"}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
-};
-
 export function createFindBar({ search, show, go, back }) {
-  const bar = document.createElement("div");
-  bar.className = "sv-find";
-  bar.hidden = true;
-  bar.dataset.keepPopovers = "";
-  bar.setAttribute("role", "search");
-  const field = document.createElement("input");
-  field.type = "text";
-  field.className = "sv-find-field";
-  field.placeholder = t("在这个工作表里查找");
-  field.setAttribute("aria-label", t("查找"));
-  field.spellcheck = false;
-  const count = document.createElement("span");
-  count.className = "sv-find-count";
-  count.setAttribute("aria-live", "polite");
-  const button = (name, label, glyph, run) => {
-    const node = document.createElement("button");
-    node.type = "button";
-    node.className = "sv-find-btn";
-    node.name = name;
-    node.title = label;
-    node.setAttribute("aria-label", label);
-    node.innerHTML = icon(glyph);
-    node.addEventListener("mousedown", (event) => event.preventDefault());
-    node.addEventListener("click", run);
-    return node;
-  };
-  const previous = button("previous", t("上一个"), "arrowUp", () => step(-1));
-  const next = button("next", t("下一个"), "arrowDown", () => step(1));
-  const close = button("close", t("关闭"), "close", () => hide());
-  bar.append(field, count, previous, next, close);
+  let shown = false;
+  let typedWords = "";
+  let focus = 0; // when the field was asked to take the focus
 
   let run = 0; // each find's own number: an answer of an older one dropped
   let hits = [];
@@ -62,20 +30,15 @@ export function createFindBar({ search, show, go, back }) {
   let again = 0;
   let searched = null; // the words of the last find
 
-  function drawCount() {
-    const words = field.value.trim();
-    if (!words) count.textContent = "";
-    else if (!hits.length) count.textContent = done ? t("无结果") : t("正在查找…");
-    else count.textContent = `${now + 1}/${total.toLocaleString()}${done ? (capped ? "+" : "") : "…"}`;
-    previous.disabled = next.disabled = !hits.length;
+  function said() {
+    if (!typedWords.trim()) return "";
+    if (!hits.length) return done ? t("无结果") : t("正在查找…");
+    return `${now + 1}/${total.toLocaleString()}${done ? (capped ? "+" : "") : "…"}`;
   }
-  function lit() {
-    show({ hits, now });
-    drawCount();
-  }
+  const lit = () => show({ hits, now });
   async function find({ keep = false } = {}) {
     clearTimeout(again);
-    const words = field.value.trim();
+    const words = typedWords.trim();
     searched = words;
     const mine = ++run;
     const was = keep && now >= 0 ? hits[now] : null;
@@ -121,60 +84,64 @@ export function createFindBar({ search, show, go, back }) {
     go(hits[now]);
     lit();
   }
-  field.addEventListener("input", () => {
-    clearTimeout(typed);
-    typed = setTimeout(() => void find(), TYPED_REST);
-  });
-  field.addEventListener("keydown", (event) => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      clearTimeout(typed);
-      if (field.value.trim() !== searched) return void find();
-      step(event.shiftKey ? -1 : 1);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      hide();
-    }
-  });
 
-  function open(words = null) {
-    bar.hidden = false;
-    if (words !== null && words !== field.value) {
-      field.value = words;
-      void find();
-    }
-    field.focus();
-    field.select();
+  /** The field opened, or asked for the focus again; the words it had last are looked for again. */
+  function open() {
+    const was = shown;
+    shown = true;
+    focus = Date.now();
+    window.parent.focus(); // (the field is the workbench's: a key pressed before it has the focus is none of the grid's)
+    if (!was && typedWords.trim()) void find();
+    else lit();
   }
-  function hide() {
-    if (bar.hidden) return false;
-    bar.hidden = true;
+  function hide(focused = true) {
+    if (!shown) return false;
+    shown = false;
     run += 1;
     clearTimeout(typed);
     clearTimeout(again);
     hits = [];
     now = -1;
-    show({ hits, now });
-    back();
+    lit();
+    // (The workbench's word may come once the reader is in the sheet already, a cell open: the focus is not taken from it.)
+    if (focused && (!document.hasFocus() || document.activeElement === document.body)) {
+      window.focus();
+      back();
+    }
     return true;
   }
 
   return {
-    element: bar,
     open,
     hide,
     get shown() {
-      return !bar.hidden;
+      return shown;
     },
     /** The words looked for (kept with the sheet). */
     get words() {
-      return bar.hidden ? "" : field.value;
+      return shown ? typedWords : "";
+    },
+    /** The top bar's field (the workbench's protocol.ts BarFind), or null while it is closed. */
+    get bar() {
+      return shown ? { words: typedWords, hint: t("在这个工作表里查找"), said: said(), steps: hits.length > 0, focus } : null;
+    },
+    /** What was done in the field: `act` "type" (`words`), "enter", "next", "previous" or "close" (`back`: the focus to the grid). */
+    use({ act, words = "", back: focused = false }) {
+      if (act === "type") {
+        typedWords = String(words);
+        clearTimeout(typed);
+        typed = setTimeout(() => void find(), TYPED_REST);
+      } else if (act === "close") hide(focused);
+      else {
+        clearTimeout(typed);
+        if (typedWords.trim() !== searched) return void find();
+        step(act === "previous" ? -1 : 1);
+      }
     },
     /** Another sheet shown, or the file read again: its words looked for there (`words`: the sheet's own, else the field's). */
     again(words = null, { keep = false } = {}) {
-      if (bar.hidden) return;
-      if (words !== null) field.value = words;
+      if (!shown) return;
+      if (words !== null) typedWords = words;
       void find({ keep });
     },
   };

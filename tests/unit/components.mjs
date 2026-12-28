@@ -108,7 +108,7 @@ assert.deepEqual([...unknown], [], `names of the kit no component describes (src
 // (its events, doc-embeds-changed (S10: a note a vault's embed shows changed) and doc-migrating among them (4a-2: its workspace being migrated, routes.mjs), the map of a page it edits; 历史版本's doc-history-marks, which the workbench sends a version's page). Its routes and storage keys (/__gallery/edit/,
 // gallery:*, and the old html-report-studio:*) are no names of the format; an old report-* name is old-names.mjs's to keep out.
 {
-  const PREVIEW_OWN = new Set(["doc-source-changed", "doc-assets-changed", "doc-components-changed", "doc-catalog-changed", "doc-settings-changed", "doc-annotations-changed", "doc-changes-changed", "doc-links-changed", "doc-embeds-changed", "doc-files-written", "doc-edit-map", "doc-history-marks", "doc-migrating"]);
+  const PREVIEW_OWN = new Set(["doc-source-changed", "doc-assets-changed", "doc-components-changed", "doc-catalog-changed", "doc-settings-changed", "doc-annotations-changed", "doc-changes-changed", "doc-links-changed", "doc-embeds-changed", "doc-files-written", "doc-pictures-written", "doc-edit-map", "doc-history-marks", "doc-migrating"]);
   const family = (name) => [...authoring.keys()].some((other) => other.startsWith(`${name}-`));
   const editorFiles = [];
   const walkEditor = (directory) => fs.readdirSync(directory, { withFileTypes: true }).forEach((entry) => {

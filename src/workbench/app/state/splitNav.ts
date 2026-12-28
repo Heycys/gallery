@@ -6,7 +6,7 @@ import { placeIn } from '../../../shared/reading-place.mjs';
 import { faceChange } from './handoff';
 import { navStore, openInPane, showFocused, type Current } from './navigation';
 import { caretIn, leftPage, type LeftView } from './recall';
-import { clampRatio, collapsed, groupOf, isSplit, otherSlot, reconcile, splitStore, swapped, type PaneId, type SplitState } from './split';
+import { clampRatio, collapsed, DEFAULT_RATIO, groupOf, groupOfTab, isSplit, nearestIn, otherSlot, paneOfTab, reconcile, splitStore, swapped, type OtherPane, type PaneId, type SplitState } from './split';
 import { docTabs, identityOf, tabKey, tabsStore, type TabTarget } from './tabs';
 
 /**
@@ -18,12 +18,14 @@ import { docTabs, identityOf, tabKey, tabsStore, type TabTarget } from './tabs';
  * - focusPane：换焦点（点进另一栏、焦点进了另一栏的页面、页面转来快捷键、点另一栏的标签，打开另一栏正显示着的文件）：不离开、不重载、不等保存；
  * - keysTo：键盘的焦点跟着换过去（从工作台这边换的：点标签、打开另一栏正显示着的文件、关一侧；页面里的按下、聚焦自己就带着它）；
  * - openToSide：「在右侧打开」，经 navigation.ts goTo 的 pane（没分屏时开出第二栏，分屏时开在不是焦点的那一栏）；
+ * - openToRight：「向右分屏…」里选的文件，总在右边那一栏；splitTabRight：标签右键的「向右分屏」；moveTabAcross：标签拖到另一栏的标签条上（用户 2026-12-28）：
+ *   显示着的标签连它的页面一起过去，页面不重载；
  * - swapSides、setRatio：交换两侧（左右由 CSS order 定，页面不重载）、改比例；
  * - closeSide、unsplit：关闭一侧、取消分屏：那一栏的页面照常离开（leaveReport 的 pane，回答了才拆掉它），它的标签留在标签条上、记下回执，
  *   剩下的那一栏占满；关的是焦点栏时先把焦点换过去（current 先换，ensureCurrent 才不会自己打开一篇）；
  * - leaveBeside：文件要移走、删除、重新载入窗口之前，另一栏显示着它的也照常离开（workspace/commands.ts，焦点栏的它自己问）；
  *   转换格式、撤销转换不只离开：paneBeside 找到那一栏，先等它存完（session/guard.ts savedIn），存不进就不转。
- * - toSide、focusSide：入口（SV5：标签的右键菜单、侧栏行的菜单、Alt+点击、快速打开、桌面菜单「视图」、快捷键、分隔线的菜单）要知道的：「在右侧打开」
+ * - toSide、focusSide：入口（SV5：侧栏行的菜单、Alt+点击、快速打开、桌面菜单「视图」、快捷键、分隔线的菜单）要知道的：「在右侧打开」
  *   实际开在哪一边（分屏时开在不是焦点的那一栏，它可能在左边），和「聚焦左侧、右侧」。
  * 入口本身在各自的界面里（TabBar.tsx、openMenus.ts、SearchModal.tsx、ReportView.tsx 的分隔线、desktop.ts、shortcuts.ts）；这里只有动作。
  */
@@ -94,6 +96,121 @@ export async function openToSide(asked: TabTarget, { fresh = false }: { fresh?: 
   if (shown) return false;
   return openInPane(copyTarget(asked), otherSlot(split.focus), { intent: 'new', fresh });
 }
+
+/**
+ * 「向右分屏…」（顶栏空白处的右键、桌面菜单、Ctrl/⌘+Shift+\：快速打开里选的）：没分屏时照 openToSide；分屏时总在右边那一栏的新标签里
+ * （openToSide 开在不是焦点的那一栏，它可能在左边）。它已经开在左边的标签里时，那个标签挪到右边（moveTabAcross；左边只有它一个时只换焦点过去）
+ */
+export async function openToRight(asked: TabTarget, { fresh = false }: { fresh?: boolean } = {}): Promise<boolean> {
+  const split = splitStore.get();
+  if (!split.other) return openToSide(asked, { fresh });
+  const right = otherSlot(split.left);
+  const state = docTabs.store.get();
+  const held = state.tabs.find(tab => identityOf(tab.target) === identityOf(asked));
+  if (held && groupOfTab(split, held.id, state.active) !== right) {
+    if (canSplitRight(held.id)) return moveTabAcross(held.id);
+    if (split.focus !== split.left && focusPane(split.left)) keysTo(split.left);
+    return true;
+  }
+  return openInPane(copyTarget(asked), right, { intent: 'new', fresh });
+}
+
+/** 标签 id 现在能不能「向右分屏」（菜单里灰不灰）：它在左边（没分屏也算），旁边还有别的标签留在左边 */
+export function canSplitRight(id: string): boolean {
+  const split = splitStore.get();
+  const state = docTabs.store.get();
+  if (state.tabs.length < 2 || !state.tabs.some(tab => tab.id === id)) return false;
+  return !split.other || (groupOfTab(split, id, state.active) === split.left && groupOf(split, state, split.left).length > 1);
+}
+
+/**
+ * 标签右键的「向右分屏」（用户 2026-12-28：「把被右键的标签页向右分屏，左边的就是这个被右键的左边的页面变成左屏，左边没有就右边，就近」）：
+ * 标签 id 到右边那一栏、是焦点；左边那一栏显示标签条上离它最近的一个（nearestIn），别的标签照旧的顺序留在左边。
+ * 显示着的那一个不重载：它的页面留在自己的槽里，换到右边，左边另开旁边的那一个。做不了（canSplitRight）时 false
+ */
+export async function splitTabRight(id: string): Promise<boolean> {
+  if (!canSplitRight(id)) return false;
+  const split = splitStore.get();
+  const { tabs, active } = docTabs.store.get();
+  const tab = tabs.find(item => item.id === id)!;
+  const strip = split.other ? groupOf(split, docTabs.store.get(), split.left) : tabs.map(item => item.id);
+  const beside = nearestIn(strip, id)!;
+  if (!split.other && id === active) {
+    const pane = otherSlot(split.focus);
+    splitStore.set({ focus: split.focus, other: besideOther(pane, beside, strip.filter(each => each !== id)), left: pane, ratio: DEFAULT_RATIO, folded: false });
+    return true;
+  }
+  const going = split.other ? moveTabAcross(id) : openToSide(tab.target);
+  // 分屏的状态已经换好（那两个在第一次等待之前写）：左边原来显示的不是旁边的那一个时，换成它
+  const { other } = splitStore.get();
+  if (other && other.tab !== beside) void showBeside(other, beside);
+  return going;
+}
+
+/** 另一栏 pane 显示标签 id、它那一组是 group 时的样子 */
+function besideOther(pane: PaneId, id: string, group: readonly string[]): OtherPane {
+  const tab = docTabs.store.get().tabs.find(item => item.id === id)!;
+  return { pane, tab: id, target: copyTarget(tab.target), ...(group.length > 1 ? { tabs: group } : {}) };
+}
+
+/**
+ * 另一栏（不是焦点的那一栏）已经换成显示别的标签了（splitStore 先写）：原来显示的 was 照常离开：先记下读者在哪里（view，换之前读的），
+ * 请它的页面交出还在等的修改（报告区等它回答了才换上新的一页），回执记在它的标签上
+ */
+async function leaveBehind(was: OtherPane, view: unknown) {
+  const key = was.target.kind === 'document' || was.target.kind === 'page' ? tabKey(was.target) : null;
+  if (key && view) leftPage(key, view);
+  const receipt = await leaveReport(undefined, { pane: was.pane });
+  if (key && shownIn(splitStore.get(), was.pane)?.key !== key) docTabs.noteLeft(key, receipt.outcome);
+}
+/** 另一栏 was 换成显示它那一组里的标签 id */
+function showBeside(was: OtherPane, id: string) {
+  const view = viewIn(was.pane);
+  splitStore.set(state => (state.other ? { ...state, other: besideOther(was.pane, id, was.tabs ?? [was.tab, id]) } : state));
+  return leaveBehind(was, view);
+}
+
+/**
+ * 标签 id 从它那一栏到另一栏去（拖到另一栏的标签条上，用户 2026-12-28：「把标签页拖动到另一个屏，然后松开，就变成了单屏多标签页」），在那里显示、是焦点；
+ * before：放到那一栏的哪个标签前面（null 是最后；不给就照窗口里标签的顺序）。单栏、没有它时 false。
+ * - 它正显示着、那一栏还有别的标签：它的页面留在自己的槽里，两个槽左右对调（栏宽不变），所以不重载，正打着的字、冲突卡片、工作簿没存的改动都在原处；
+ *   原来那一侧显示旁边的标签（nearestIn），要去的那一栏显示着的页面照常离开；
+ * - 它没显示着：在那一栏打开它（openInPane，和点那一栏的标签一样），原来那一栏显示的不变；
+ * - 它是那一栏唯一的一个：分屏结束，它占满（要去的那一栏照常离开：closeSide），所有标签在一条上
+ */
+export async function moveTabAcross(id: string, { before }: { before?: string | null } = {}): Promise<boolean> {
+  const { other } = splitStore.get();
+  const state = docTabs.store.get();
+  const tab = state.tabs.find(item => item.id === id);
+  if (!other || !tab || !state.active) return false;
+  const from = groupOfTab(splitStore.get(), id, state.active);
+  const to = otherSlot(from);
+  const place = () => { if (before !== undefined) docTabs.move(id, before); };
+  if (paneOfTab(splitStore.get(), id, state.active) !== from) {
+    const going = openInPane(copyTarget(tab.target), to, { intent: 'new' });
+    place();
+    return going;
+  }
+  if (from !== splitStore.get().focus && !focusPane(from)) return false;
+  keysTo(from);
+  const split = splitStore.get();
+  const mine = groupOf(split, docTabs.store.get(), from);
+  const beside = nearestIn(mine, id);
+  if (!beside || !split.other) {
+    place();
+    return closeSide(to);
+  }
+  const was = split.other;
+  const view = viewIn(to);
+  // 要去的那一栏的页面换到了另一侧、正在离开：这一会儿不画它（自己到时就好，没有要收的）
+  if (!split.folded) paneFrame(to)?.animate?.([{ opacity: 0 }, { opacity: 0 }], { duration: LEAVING_UNSEEN });
+  splitStore.set({ ...split, other: besideOther(to, beside, mine.filter(each => each !== id)), left: otherSlot(split.left) });
+  place();
+  await leaveBehind(was, view);
+  return true;
+}
+/** 换了侧、正在离开的页面最多不画多久（毫秒）：离开最多等 1.5 秒，新的一页画好就换下它 */
+const LEAVING_UNSEEN = 1500;
 
 /**
  * 没分屏时把 asked 开到 side 那一边（侧栏的一页拖到报告区的左边缘、右边缘，用户 2026-12-17 第 71 条；features/sidebar/splitDrop.ts）：
@@ -275,4 +392,4 @@ tabsStore.subscribe(() => {
 });
 
 // 开发时（Vite 的开发服务，场景也用它）：控制台和测试里手动分屏
-if (import.meta.env.DEV) (window as Window & { __gallerySplit?: unknown }).__gallerySplit = { openToSide, openToSideAt, focusPane, focusSide, toSide, swapSides, setRatio, closeSide, unsplit, store: splitStore };
+if (import.meta.env.DEV) (window as Window & { __gallerySplit?: unknown }).__gallerySplit = { openToSide, openToSideAt, openToRight, splitTabRight, moveTabAcross, focusPane, focusSide, toSide, swapSides, setRatio, closeSide, unsplit, store: splitStore };

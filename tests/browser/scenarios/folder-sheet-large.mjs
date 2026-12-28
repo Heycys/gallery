@@ -12,7 +12,7 @@ import { addByCommand } from "./folder-sidebar.mjs";
 //   data-done "0", its line saying 正在读取), the rows it says it has growing as they are read and never fewer, then 300,000 行 × 12 列
 //   and no more reading; the last row reachable (Ctrl+End: L300000) and its cells right; the server answering something else all the
 //   while (a folder's tree, its slowest answer held to a few seconds); then the same workbook on a server that keeps 3,600 rows
-//   (GALLERY_SHEET_CELLS_MOST): only that many rows, the line 这个工作表太大，只显示了前 N 行; and a workbook of ten sheets that the
+//   (GALLERY_SHEET_CELLS_MOST): only that many rows, the top bar's mark 只显示了一部分, its words 这个工作表太大，只显示了前 N 行; and a workbook of ten sheets that the
 //   reader goes through with Ctrl+PageDown nine times at once, faster than they read: the last sheet shown, its own cells, its own
 //   line, the page not stuck on one of the others.
 
@@ -80,7 +80,7 @@ export async function folderSheetLarge(t, { openHome, waitFor, workbenchPost }) 
     });
     if (rect) await t.page.mouse.click(box.x + rect.left + Math.min(rect.width / 2, 20), box.y + rect.top + rect.height / 2);
   };
-  const state = (frame) => frame.evaluate(() => ({ done: document.querySelector(".sv")?.dataset.done ?? null, status: document.querySelector(".sv-status")?.textContent ?? "", part: document.querySelector(".sv-line[data-line=part]:not([hidden])")?.textContent ?? "", cells: document.querySelectorAll(".sv-cell span").length, address: document.querySelector(".sv")?.dataset.address ?? "" })).catch(() => null);
+  const state = (frame) => frame.evaluate(() => ({ done: document.querySelector(".sv")?.dataset.done ?? null, status: document.querySelector(".sv-status")?.textContent ?? "", cells: document.querySelectorAll(".sv-cell span").length, address: document.querySelector(".sv")?.dataset.address ?? "" })).catch(() => null);
 
   // ---------- D1: the first screen before the read ends, the rows growing ----------
   let frame = await open("大表.xlsx");
@@ -135,7 +135,9 @@ export async function folderSheetLarge(t, { openHome, waitFor, workbenchPost }) 
   }
   t.check(await waitFor(t, () => frame.evaluate((name) => document.querySelector(".sv-tab[aria-selected=true]")?.textContent === name, `表${SHEETS}`), 6000), "ten sheets in a moment: the last one's tab is the one shown", await frame.evaluate(() => document.querySelector(".sv-tab[aria-selected=true]")?.textContent ?? ""));
   t.check(await waitFor(t, async () => (await state(frame))?.done === "1", 40000), "the last sheet read to its end", JSON.stringify(await state(frame)));
-  const cells = await frame.evaluate(() => ({ b1: document.querySelector('.sv-cell[data-at="0:1"]')?.textContent ?? null, c2: document.querySelector('.sv-cell[data-at="1:2"]')?.textContent ?? null }));
+  // (Read to its end is said before the window in view has come, on a busy machine: the first cells with words in them.)
+  let cells = null;
+  await waitFor(t, async () => Boolean((cells = await frame.evaluate(() => ({ b1: document.querySelector('.sv-cell[data-at="0:1"]')?.textContent ?? null, c2: document.querySelector('.sv-cell[data-at="1:2"]')?.textContent ?? null })))?.b1), 8000);
   t.check(cells.b1 === String(SHEETS * 1_000_000 + 1) && cells.c2 === "第 2 行", "its cells are the last sheet's own, none of another's", JSON.stringify(cells));
   t.check((await state(frame))?.status === `${SHEET_ROWS.toLocaleString("zh-CN")} 行 × 4 列`, "its line is its own", (await state(frame))?.status);
 
@@ -147,7 +149,10 @@ export async function folderSheetLarge(t, { openHome, waitFor, workbenchPost }) 
   t.check(Boolean(frame), "大表.xlsx opened on the smaller limit");
   if (!frame) return;
   t.check(await waitFor(t, async () => (await state(frame))?.done === "1", 40000), "read as far as it may", JSON.stringify(await state(frame)));
-  const cut = await state(frame);
+  await t.page.waitForSelector(".topbar .tb-mark", { timeout: 5000 }); // (the top bar's mark 只显示了一部分, its words in its card)
+  await t.page.click(".topbar .tb-mark");
+  const cut = { ...(await state(frame)), part: await t.page.waitForSelector("body > .bar-mark-card .bar-mark-words", { timeout: 5000 }).then((node) => node.evaluate((words) => words.textContent)) };
+  await t.page.keyboard.press("Escape");
   const said = /只显示了前 ([\d,]+) 行/.exec(cut?.part ?? "");
   const kept = said ? Number(said[1].replace(/,/g, "")) : null;
   t.check(kept !== null && Math.abs(kept - KEPT_ROWS) <= 200 && /这个工作表太大/.test(cut.part), "the page says the sheet is too large and how many rows it shows", JSON.stringify(cut));

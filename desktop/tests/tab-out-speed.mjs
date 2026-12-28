@@ -1,14 +1,14 @@
 // A tab moved to a window of its own, timed (a manual probe; docs/desktop.md "The main window made ready for a tab"): the app run hidden
 // with roots of its own, a main window of two tabs, and one of them, of each kind (`--files`), dragged out over the window's top by the
-// browser's own input and let go `--hold` ms after it left the window, `--rounds` (5) times; then chosen from the tab's menu
-// (在新窗口中打开), the pointer `--rest` (300) ms on the item. In milliseconds from the let-go (the click on the item): `window` (the new
-// window on the screen: the app's log; hidden here, the moment it would be shown), `workbench` (its top bar drawn, not before the
-// window), `document` (its words seen: swapped in and drawn), `typing` (its editor ready, the first frame after that) and `gone` (the
-// tab out of the window it left). Each new window is closed again. Hidden windows are drawn as shown ones are
+// browser's own input and let go `--hold` ms after it left the window, `--rounds` (5) times; with `--ways menu` (for an older
+// `--desktop`: up to 0.5.4 the tab's menu had 在新窗口中打开) chosen from that menu, the pointer `--rest` (300) ms on the item. In
+// milliseconds from the let-go (the click on the item): `window` (the new window on the screen: the app's log; hidden here, the moment it
+// would be shown), `workbench` (its top bar drawn, not before the window), `document` (its words seen: swapped in and drawn), `typing`
+// (its editor ready, the first frame after that) and `gone` (the tab out of the window it left). Each new window is closed again. Hidden windows are drawn as shown ones are
 // (GALLERY_DESKTOP_TEST_DRAWN). `--desktop <folder>`: another checkout's desktop/ (with its stage/), for a before and an after in turn;
 // one older than 0.5.4 says nothing as its window is shown, and `window` is then its workbench's first paint, which shows it.
 // With `--small` the setting 「在独立小窗口打开」 is on, and with it a small window kept ready, which the tab's window is made of.
-// Usage: node desktop/tests/tab-out-speed.mjs [--rounds 5] [--small] [--hold 600] [--rest 300] [--files s2k.md,m28k.md,m100k.md,g40k.html] [--ways drag,menu]
+// Usage: node desktop/tests/tab-out-speed.mjs [--rounds 5] [--small] [--hold 600] [--rest 300] [--files s2k.md,m28k.md,m100k.md,g40k.html] [--ways drag]
 //        [--desktop <folder>] [--out <file.json>] [--trace] (what each new page loaded, and when)
 import fs from "node:fs";
 import os from "node:os";
@@ -33,7 +33,7 @@ const env = appEnvironment(roots, { port, more: { GALLERY_DESKTOP_TEST_FREE_MB: 
 const started = new Set();
 const rounds = Number(flag("rounds", 5)), hold = Number(flag("hold", 600)), rest = Number(flag("rest", 300));
 const files = String(flag("files", "s2k.md,m28k.md,m100k.md,g40k.html")).split(",");
-const ways = String(flag("ways", "drag,menu")).split(",");
+const ways = String(flag("ways", "drag")).split(",");
 const making = { "s2k.md": () => markdownOfSize(1400), "m28k.md": () => markdownOfSize(20_000), "m100k.md": () => markdownOfSize(70_000), "g40k.html": () => galleryDocument(1, 40 * 1024) };
 for (const name of files) fs.writeFileSync(path.join(roots.docs, name), await making[name]());
 fs.writeFileSync(path.join(roots.docs, "stays.md"), "# stays\n\n这一篇留在原来的窗口。\n");

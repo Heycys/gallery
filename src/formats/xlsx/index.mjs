@@ -9,8 +9,12 @@ import { readWorkbook } from "./workbook.mjs";
 // connections are never opened: ./package.mjs NEVER_READ).
 //   ./xml.mjs      the XML as it streams (no entity but XML's own, a document type refused)
 //   ./package.mjs  the package: content types, relationships, the workbook part found by them, every byte counted
-//   ./workbook.mjs the sheets, their states and kinds, the active one, the date system, fullCalcOnLoad
-//   ./styles.mjs   the number formats and the cell formats (alignment, bold, italic)
+//   ./workbook.mjs the sheets, their states and kinds, the active one, the date system, fullCalcOnLoad, the defined names
+//   ./tables.mjs   the sheets' tables, for the formulas that say them (read only for them)
+//   ./formula/     the formulas: read, their references moved, what a change touches, the ones Gallery is sure of calculated
+//   ./styles.mjs   the number formats and the cell formats (alignment, bold, italic, the font's colour and the ground)
+//   ./colors.mjs   a colour as the file says it (the theme's with a tint, one of the list, plain) as Excel shows it
+//   ./grounds.mjs  the grounds of a sheet's blank cells, in areas
 //   ./strings.mjs  the shared strings (one run of UTF-8 and where each ends), rich text and Excel's escapes
 //   ./metadata.mjs the newer errors (#SPILL!, #CALC!) a cell's own value says as #VALUE!
 //   ./sheet.mjs    a sheet into batches of fixed-size columns, its head, merged areas and array formulas
@@ -23,6 +27,8 @@ export { BookError, LimitError, NEVER_READ, openPackage, resolveTarget } from ".
 export { createTextPool, poolBuffers, textOf } from "./strings.mjs";
 export { XmlError, createXmlReader, decodeEntities } from "./xml.mjs";
 export { createSheetStore, formulaOf } from "./store.mjs";
+export { groundsOf } from "./grounds.mjs";
+export { readTables } from "./tables.mjs";
 export { oleNames, sniffOle, sniffText, sniffWorkbook } from "./sniff.mjs";
 
 const MiB = 1024 * 1024;
@@ -56,11 +62,23 @@ export const LIMITS = Object.freeze({
   FORMULAS_MOST: 64 * MiB,
   /** The merged areas of a sheet kept. */
   MERGES_MOST: 1_000_000,
+  /**
+   * The areas of one ground kept of a sheet's blank cells (./grounds.mjs: 20 bytes each, 10 MB, besides BYTES_MOST: a sheet that opened
+   * whole without them opens whole with them); each row of a striped sheet's blank cells is one.
+   */
+  GROUNDS_MOST: 500_000,
   /** The cells kept of a sheet whose rows are written out of order (put in order on the server's thread: about 60 ms of them). */
   UNORDERED_MOST: 500_000,
   /** How long a sheet may take to read (ms), and a workbook's catalog (its sheets, styles and shared strings). */
   SHEET_TIME: 30_000,
   BOOK_TIME: 20_000,
+  /**
+   * What is edited (docs/folders.md "Editing a workbook"): the largest file (bytes: the xlsx row's `limits.edit`), the XML of the
+   * sheets one change touches together, and how long a worker may take over a job of an edit's (ms).
+   */
+  EDIT_FILE: 50 * MiB,
+  EDIT_SHEETS: 100 * MiB,
+  EDIT_TIME: 60_000,
   /** How long a worker may take to start, besides. */
   START_TIME: 3_000,
   /** A worker's heap (MB). */
@@ -98,7 +116,7 @@ export function limitsOf(env = {}) {
 
 /**
  * A workbook's catalog read from package `pkg` (./package.mjs): { macro (a macro-enabled workbook), sheets ([{ name, sheetId,
- * state, kind, part, size }] in the workbook's order), activeTab, date1904, fullCalc, styles ({ formats, xfs }), strings ({ bytes,
+ * state, kind, part, size }] in the workbook's order), activeTab, date1904, fullCalc, calc, structure, names (./workbook.mjs), styles (./styles.mjs), strings ({ bytes,
  * ends, count, truncated }), errors ([[vm, text]]: the newer errors, for readSheet) }. Throws BookError ("xlsb", "not-a-workbook", "corrupt") or the budget's errors.
  */
 export async function readBook(pkg, limits = LIMITS) {
@@ -107,5 +125,5 @@ export async function readBook(pkg, limits = LIMITS) {
   const styles = await readStyles(pkg, book.styles);
   const strings = await readStrings(pkg, book.strings, limits);
   const errors = await readRichErrors(pkg, book);
-  return { macro: main.macro, sheets: book.sheets, activeTab: book.activeTab, date1904: book.date1904, fullCalc: book.fullCalc, styles, strings, errors };
+  return { macro: main.macro, sheets: book.sheets, activeTab: book.activeTab, date1904: book.date1904, fullCalc: book.fullCalc, calc: book.calc, structure: book.structure, names: book.names, styles, strings, errors };
 }

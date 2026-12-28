@@ -155,7 +155,7 @@ try {
     }
     // The sidebar's lists while the server runs: the workbench's stream (?workspace) is told "workspace <stamp>" of what changes them
     // (gallery favorite and gallery page new go through the server: src/server/app-routes.mjs tellWorkspace), and a document's stream
-    // (under its folder's base) hears none of it. gallery move is retired: no outline file, the order is the sidebar's.
+    // (under its folder's base) hears none of it. gallery move is a file's now (0.5.5), no place in the sidebar's order: --top is no option of its.
     {
       const listen = async (address) => {
         const controller = new AbortController();
@@ -187,8 +187,8 @@ try {
       assert.equal(shelf.code, 0, shelf.stdout + shelf.stderr);
       await until(() => told() > before, "gallery page new told the workbench");
       const moved = await gallery(["move", live, "--top"]);
-      assert.equal(moved.code, 1, "gallery move is retired");
-      assert.ok(moved.stderr.includes("gallery move 在 0.5.0 去掉了"), moved.stderr);
+      assert.equal(moved.code, 2, moved.stdout + moved.stderr);
+      assert.ok(moved.stderr.includes("Usage: gallery move <file|folder>"), moved.stderr);
       assert.ok(!page.state.heard.includes("workspace"), "a document's page hears no workspace message");
       assert.equal(await exists(path.join(mine, ".gallery")), false, "no outline file in the folder");
       await fs.rm(path.join(assets, "pages"), { recursive: true });

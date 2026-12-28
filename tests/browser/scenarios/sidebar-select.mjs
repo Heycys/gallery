@@ -56,7 +56,7 @@ export async function sidebarSelect(t, { openHome, waitFor, workbenchPost }) {
   await write(path.join(root, "drafts", "sub", "c.md"), "# C\n");
   await write(path.join(root, "plan.md"), "# 计划\n");
   await write(path.join(root, "todo.md"), "# 待办\n");
-  await write(path.join(root, "pic.png"), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  await write(path.join(root, "pic.psd"), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   await write(path.join(root, ".git", "config"), "[core]\n");
   await fakeDesktop(t);
   if (SHOTS) await t.page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 2 });
@@ -297,15 +297,15 @@ export async function sidebarSelect(t, { openHome, waitFor, workbenchPost }) {
   await t.page.evaluate(async (id) => (await import("/src/workbench/app/state/tree.ts")).setAllFiles(id, true), folder.id);
   t.check(await waitFor(t, async () => !(await selection()).mode && !(await has(".sb-picks")), 3000), "全部文件: the choice cleared");
   t.check(await waitFor(t, () => has(`${section} .row.entry-dir[data-path=".git"]`), 8000), "全部文件: .git's row");
-  t.check((await keysAt(["pic.png"]))[0] === "file:pic.png", "a file of no row of 文档 keyed by its path");
+  t.check((await keysAt(["pic.psd"]))[0] === "file:pic.psd", "a file of no row of 文档 keyed by its path");
   await sameOrder("全部文件");
-  await t.page.focus(row("pic.png"));
+  await t.page.focus(row("pic.psd"));
   await t.page.keyboard.down("Control");
   await t.page.keyboard.press("a");
   await t.page.keyboard.up("Control");
   now = await selection();
   const panel = await bar();
-  t.check(now.mode && now.keys.includes("dir:.git") && now.keys.includes("file:pic.png") && now.keys.includes("dir:drafts"), "Ctrl+A in 全部文件: every row shown", JSON.stringify(now));
+  t.check(now.mode && now.keys.includes("dir:.git") && now.keys.includes("file:pic.psd") && now.keys.includes("dir:drafts"), "Ctrl+A in 全部文件: every row shown", JSON.stringify(now));
   t.check(panel?.note === "其中 1 项不能移动或删除" && panel.sub.includes(".git（版本库）"), "the bar: one cannot be moved or deleted, its tip says which and why", JSON.stringify(panel));
   await away();
   await shot(t, "5-all-files");

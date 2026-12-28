@@ -1,12 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { STYLES, book, fx, inl, num, row, ws } from "../../fixtures/xlsx/book.mjs";
+import { STYLES, book, fx, inl, modifyPassword, num, row, ws } from "../../fixtures/xlsx/book.mjs";
 import { zipBuffer } from "../../fixtures/xlsx/zipwrite.mjs";
 import { docRow } from "./folder-data.mjs";
 import { addByCommand } from "./folder-sidebar.mjs";
 
 // The look of an Excel workbook's page (docs/folders.md "Excel workbooks" "The page"; the user's 2026-12-17 items 26–29):
-// folderSheetLook:
+// folderSheetLook (both workbooks with a password to modify them, so only looked at; an edited one's grid goes on under the keys:
+// ./folder-sheet-edit.mjs):
 //   - 只读 beside the file's name where 已保存 is (the session's badge: .session-badge.muted, its tip why), none in the top bar's
 //     right; no cell bar over the grid (no .sv-cellbar). Two tabs on one bar: 只读 in the top bar's right (.tb-readonly, its
 //     tip why). Split, one tab per pane: each pane's bar its strip of tabs (0.5.2), so 只读 at the workbook's bar's right as with two
@@ -72,7 +73,7 @@ function workbook() {
   const head = '<sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="2" topLeftCell="B3" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>' +
     '<cols><col min="1" max="1" width="11" customWidth="1"/><col min="2" max="2" width="8" customWidth="1"/><col min="3" max="3" width="14" customWidth="1"/><col min="4" max="7" width="8" customWidth="1"/><col min="8" max="8" width="9" customWidth="1"/></cols>';
   const tail = '<mergeCells count="2"><mergeCell ref="A1:H1"/><mergeCell ref="B12:B13"/></mergeCells>';
-  return zipBuffer(book({ sheets: [{ name: "门店", xml: ws(rows.join(""), { head, tail }) }, { name: "说明", xml: ws(row(1, [inl("A1", "这个工作簿是编的示例数据")])) }] }));
+  return zipBuffer(modifyPassword(book({ sheets: [{ name: "门店", xml: ws(rows.join(""), { head, tail }) }, { name: "说明", xml: ws(row(1, [inl("A1", "这个工作簿是编的示例数据")])) }] })));
 }
 // 格子.xlsx (what sheet-look's visual check and grid-scroll's left, sheet-bits): 小表, a sheet of 6 rows by 4 columns whose B2 is
 // three lines in the file's default vertical alignment (bottom), B3 two lines aligned to the top, B4 three centered, C3 one line
@@ -107,14 +108,14 @@ function gridBook() {
   const wide = Array.from({ length: 8 }, (_, r) => row(r + 1, Array.from({ length: 30 }, (_, col) => (r === 0 ? inl(`${wideLetters(col)}1`, `列 ${col + 1}`, 5) : num(`${wideLetters(col)}${r + 1}`, r * 100 + col))))).join("");
   const merged = row(1, [inl("A1", "靠下的标题"), inl("C1", "靠上", TOP), inl("D1", "居中", MIDDLE), inl("E1", E1, WRAP)]) + row(4, [inl("A4", "下面一行")]);
   const mergedHead = '<cols><col min="1" max="2" width="10" customWidth="1"/><col min="5" max="5" width="12" customWidth="1"/></cols>';
-  return zipBuffer(book({
+  return zipBuffer(modifyPassword(book({
     styles: GRID_STYLES,
     sheets: [
       { name: "小表", xml: ws(small, { head: smallHead, tail: '<mergeCells count="1"><mergeCell ref="D4:D5"/></mergeCells>' }) },
       { name: "宽表", xml: ws(wide) },
       { name: "合并", xml: ws(merged, { head: mergedHead, tail: '<mergeCells count="4"><mergeCell ref="A1:B3"/><mergeCell ref="C1:C3"/><mergeCell ref="D1:D3"/><mergeCell ref="E1:E3"/></mergeCells>' }) },
     ],
-  }));
+  })));
 }
 // The same stores as a CSV (its frozen edge measured beside the workbook's).
 const csvOf = () => `门店,负责人,备注,一月,二月,三月\r\n${Array.from({ length: 40 }, (_, at) => `${STORES[at % 10]},${PEOPLE[at % 10]},${at === 1 ? LONG : ""},${120 + ((at * 37) % 90)},${110 + ((at * 53) % 95)},${130 + ((at * 29) % 80)}`).join("\r\n")}\r\n`;
@@ -324,6 +325,7 @@ export async function folderSheetLook(t, helpers) {
   let frame = await sheetFrame(t, waitFor, folder);
   t.check(Boolean(frame), "门店.xlsx opened");
   if (!frame) return;
+  await waitFor(t, () => t.page.evaluate(() => Boolean(document.querySelector(".topbar .session-badge[data-readonly]"))), 8000); // (the server has said why)
   await pause(400);
 
   // ---------- 26: 只读 beside the name, where 已保存 is ----------
@@ -334,7 +336,7 @@ export async function folderSheetLook(t, helpers) {
   });
   t.check(!top.right, "no 只读 in the top bar's right", JSON.stringify(top));
   t.check(top.badge === "只读" && top.tone.includes("muted") && top.after >= 0 && top.after < 20, "只读 right of the file's name, as 已保存 shows (.session-badge.muted)", JSON.stringify(top));
-  t.check(Boolean(top.tip?.includes("Excel")), "its tip says why", JSON.stringify(top));
+  t.check(Boolean(top.tip?.includes("修改密码")), "its tip says why", JSON.stringify(top));
   t.check(await frame.evaluate(() => !document.querySelector(".sv-cellbar")), "no cell bar over the grid");
   await shot(t, "xlsx-page");
 
@@ -442,20 +444,26 @@ export async function folderSheetLook(t, helpers) {
   const past = await rangeOf(frame);
   t.check(past?.text === "D4:F38" && chipBeside(past), "a range past the view's bottom: its chip right of the part in view", JSON.stringify(past));
   t.check(inView(past), "above the foot and the scrollbar", JSON.stringify(past));
-  // To the last cell whole in the view's own corner: no room under nor beside.
-  const corner = await frame.evaluate(() => {
+  // To the last cell whole in the view's own corner: no room under nor beside (the window made as narrow as leaves none beside it).
+  const size = t.page.viewport();
+  const cornerCell = () => frame.evaluate(() => {
     const scroll = document.querySelector(".sv-scroll");
     const box = scroll.getBoundingClientRect();
     const right = box.left + scroll.clientLeft + scroll.clientWidth, bottom = box.top + scroll.clientTop + scroll.clientHeight;
     const cells = [...document.querySelectorAll(".sv-cell[data-at]")].map((node) => ({ at: node.dataset.at, box: node.getBoundingClientRect() })).filter((one) => one.box.right <= right && one.box.bottom <= bottom - 1);
     cells.sort((one, two) => two.box.bottom - one.box.bottom || two.box.right - one.box.right);
-    return cells[0]?.at ?? null;
+    return cells[0] ? { at: cells[0].at, spare: Math.floor(right - cells[0].box.right) } : null;
   });
+  await t.page.setViewport({ ...size, width: size.width - ((await cornerCell())?.spare ?? 0) });
+  await pause(400);
+  const corner = (await cornerCell())?.at ?? null;
   await press(t, frame, "3:3");
   if (corner) await press(t, frame, corner, { shift: true });
   await pause(300);
   const cornered = await rangeOf(frame);
   t.check(Boolean(cornered && cornered.right <= cornered.selRight && cornered.bottom <= cornered.selBottom) && inView(cornered) && chipOffKeys(cornered), "to the view's own corner: its chip inside the range's corner, off the cell the keys are at", JSON.stringify({ corner, cornered }));
+  await t.page.setViewport(size);
+  await pause(400);
   await press(t, frame, "3:1");
   await pause(300);
 
@@ -795,10 +803,10 @@ export async function folderSheetLook(t, helpers) {
         after: crumb && badge?.getClientRects().length ? badge.getBoundingClientRect().left - crumb.getBoundingClientRect().right : null,
       };
     }, pane);
-    const besideName = (bar) => bar.tabs === 0 && bar.shown && bar.badge === "只读" && bar.muted && bar.tip?.includes("Excel")
+    const besideName = (bar) => bar.tabs === 0 && bar.shown && bar.badge === "只读" && bar.muted && bar.tip?.includes("修改密码")
       && bar.after !== null && bar.after >= 0 && bar.after < 20 && bar.right === null;
     // A split pane's bar of the workbook's one tab: 只读 at its right with its tip why, none beside a name (the tab there).
-    const atRight = (bar) => bar.tabs === 1 && bar.shown && bar.right === "只读" && bar.badge === null && Boolean(bar.tip?.includes("Excel"));
+    const atRight = (bar) => bar.tabs === 1 && bar.shown && bar.right === "只读" && bar.badge === null && Boolean(bar.tip?.includes("修改密码"));
     await t.page.evaluateOnNewDocument(() => {
       if (window !== window.top) return;
       window.galleryDesktop = { titleBar: "overlay", platform: "win32", setTitleBar() {}, confirmClose: async () => true };
@@ -822,7 +830,7 @@ export async function folderSheetLook(t, helpers) {
       await t.page.evaluate(() => [...document.querySelectorAll(".topbar .doc-tab")].find((node) => node.querySelector(".doc-tab-ext")?.textContent === ".xlsx")?.click());
       t.check(await waitFor(t, async () => (await readOnlyNow()).right === "只读", 8000), "two tabs, the workbook's in front: 只读 at the top bar's right", JSON.stringify(await readOnlyNow()));
       const two = await readOnlyNow();
-      t.check(two.shown && two.tabs === 2 && two.badge === null && Boolean(two.tip?.includes("Excel")), "none beside a name (the tab bar there), its tip why", JSON.stringify(two));
+      t.check(two.shown && two.tabs === 2 && two.badge === null && Boolean(two.tip?.includes("修改密码")), "none beside a name (the tab bar there), its tip why", JSON.stringify(two));
       await pause(800);
       await shot(t, "xlsx-desktop-tabs");
       // The CSV's tab closed: one tab again, then the CSV beside the workbook in the split view.
@@ -837,7 +845,7 @@ export async function folderSheetLook(t, helpers) {
         const csv = await readOnlyNow(pane === "a" ? "b" : "a");
         t.check(csv.shown && csv.focused && csv.tabs === 1 && csv.badge === null && csv.right === null, "the focused CSV has its own bar, its one tab, without 只读", JSON.stringify(csv));
         const other = await readOnlyNow(pane);
-        t.check(!other.focused && atRight(other), "the workbook's bar (its one tab) still has 只读 at its right with its Excel tip", JSON.stringify(other));
+        t.check(!other.focused && atRight(other), "the workbook's bar (its one tab) still has 只读 at its right with its tip why", JSON.stringify(other));
         t.check(await press(t, frame, "3:2"), "the workbook cell pressed");
         await pause(600);
         t.check(await waitFor(t, async () => {

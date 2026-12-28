@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { rowGroup } from './rowGroup';
-import { FileIcon, Icon } from '../../components/Icon';
+import { FileIcon, Icon, pictureIconUrl } from '../../components/Icon';
 import type { MenuEntry } from '../../components/Menu';
 import { openMenu, usePopoverOwner } from '../../components/Popover';
 import { useStore } from '../../lib/store';
@@ -24,8 +24,6 @@ import { addToCollectionEntry, NestedMenu } from './collectionMenus';
 import { FORMAT_ICONS, splitName } from './SidebarFolder';
 import { RenameInput, renameOnF2, secondClick, startRename, useRenaming } from './RenameInput';
 import { DatabaseRows, leaveFull, useDatabaseRows } from './SidebarDatabases';
-import { projectBase } from '../../../../shared/workspace-address.mjs';
-import { folderPictureUrl } from '../../../../shared/media.mjs';
 import { t } from '../../../../shared/i18n/index.mjs';
 
 /**
@@ -323,10 +321,10 @@ function ItemRow({ collection, item, depth, expanded, current }: { collection: C
     const gallery = doc.format === 'gallery-html';
     const [stem, extension] = gallery ? [splitName(doc.name)[0], ''] : splitName(doc.name);
     const value = liveIcon !== undefined ? liveIcon : doc.icon ?? knownIcon ?? null;
-    const pictureSrc = (picture: string) => (gallery ? `${projectBase(doc.folder!)}${folderPictureUrl(doc.file, picture)}` : `${projectBase(doc.folder!)}/__gallery/folder/icon?value=${encodeURIComponent(picture)}`);
+    const picture = pictureIconUrl(value, { folder: doc.folder, file: doc.file, format: doc.format });
     icon = missing
       ? <Icon name="fileMissing" />
-      : value?.startsWith('assets/') ? <img className="page-icon" src={pictureSrc(value)} alt="" draggable={false} /> : <FileIcon icon={value ?? undefined} fallback={FORMAT_ICONS[doc.format ?? ''] ?? 'page'} file={{ name: doc.name }} />;
+      : picture ? <img className="page-icon" src={picture} alt="" draggable={false} /> : <FileIcon icon={value ?? undefined} fallback={FORMAT_ICONS[doc.format ?? ''] ?? 'page'} file={{ name: doc.name }} />;
     titleView = renaming
       ? <RenameInput title={doc.name} label={t('文件名')} selection={[0, stem.length]} onSave={value => void renameFolderEntry(doc.folder!, { doc: doc.file }, value, doc.name).then(() => loadCollections())} />
       : <div className="row-title" data-tip={source ? t('来自 {0}', source) : undefined} data-sub={doc.name} data-tip-delay={600}>{stem}{extension && <span className="row-ext">{extension}</span>}</div>;

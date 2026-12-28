@@ -15,7 +15,7 @@ import { referenceHead } from "./line-reference.mjs";
 
 /** What the Markdown says, in the UI's language (the workbench passes them through t()). */
 export const MD_NOTES_WORDS = {
-  head: "以下是我对这份 Markdown 文件的批注，共 {0} 条。请逐条按“建议”修改源文件，只改它给出的行，不要往文件里加批注标记、注释或 id。每条给出它在源文件里的行号、批注的原文（页面上显示的字，Markdown 标记已去掉）和批注 id；标“整块”的，行号是它所在的整块。改完一条，运行 `gallery notes done <文件> <批注 id>`。",
+  head: "以下是我对这份 Markdown 文件的批注，共 {0} 条。请逐条按“建议”修改源文件，只改它给出的行，不要往文件里加批注标记、注释或 id。每条给出它在源文件里的行号、批注的原文（页面上显示的字，Markdown 标记已去掉）和批注 id；标“整块”的，行号是它所在的整块。改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。",
   headOne: "以下是我对这份 Markdown 文件的一条批注。请按“建议”修改源文件，只改它给出的行，不要往文件里加批注标记、注释或 id。它给出在源文件里的行号、批注的原文（页面上显示的字，Markdown 标记已去掉）和批注 id；标“整块”的，行号是它所在的整块。改完运行 `gallery notes done <文件> <批注 id>`。",
   doc: "文档",
   source: "源文件",

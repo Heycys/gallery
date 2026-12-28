@@ -153,9 +153,10 @@ try {
       assert.equal(propertiesOf(refused.text), null, bad);
       assert.ok(refused.text.includes("<p>正文。</p>"), bad);
     }
-    // A7: GitHub's five alerts, each the callout of its type (0.5.2; one titled, one in a list item: no alert, as GitHub reads them).
+    // A7: GitHub's five alerts, each the callout of its type (0.5.2), one in a list item too; one with a title a callout with its title row (0.5.5).
     const alerts = mainOf((await convert(await fixture("features/07-github-alerts.md"))).text);
-    assert.deepEqual([...alerts.querySelectorAll(".doc-callout[data-callout]")].map((callout) => callout.getAttribute("data-callout")), ["note", "tip", "important", "warning", "caution"]);
+    assert.deepEqual([...alerts.querySelectorAll(".doc-callout[data-callout]")].map((callout) => callout.getAttribute("data-callout")), ["note", "tip", "important", "warning", "caution", "tip"]);
+    assert.deepEqual([...alerts.querySelectorAll("blockquote[data-md-callout]")].map((callout) => [callout.getAttribute("data-md-callout"), callout.querySelector(".doc-md-callout-label").textContent]), [["note", "带标题的"]]);
     assert.ok(!alerts.querySelector("blockquote[data-md-alert]")?.textContent.includes("[!"), "the marker no words");
     // A8: Obsidian's callouts in a vault: type, title, fold, nesting, a list in one; each a quote of its type, its title row
     // first (ob-callout-shell), `-` folded on the page (data-md-folded), no disclosure.
@@ -300,8 +301,10 @@ try {
     assert.deepEqual(labels, ["1", "2"], "the inline footnote the next free number");
     assert.ok(wordsMain.querySelector('.doc-md-footnote[data-md-footnote="1"] strong'), "its words' formats");
     assert.equal(wordsMain.querySelector("p > code")?.textContent, "==代码== %%里%% ^[不]", "code untouched");
-    const asWords = bodyOf((await convert("这是 ==高亮== 和 %%注释%% 和^[脚注]。\n")).text);
-    assert.ok(asWords.includes("这是 ==高亮== 和 %%注释%% 和^[脚注]。"), "GitHub's way: words");
+    const asWords = bodyOf((await convert("这是 a==b==c 和 %%注释%% 和^[脚注]。\n")).text);
+    assert.ok(asWords.includes("这是 a==b==c 和 %%注释%% 和^[脚注]。"), "GitHub's way: words");
+    const plain = await convert("这是 ==高亮== 的字。\n");
+    assert.deepEqual([plain.counts, mainOf(plain.text).querySelector("span.doc-highlight-yellow")?.textContent], [[], "高亮"], "outside a vault too (0.5.5)");
     assert.ok(bodyOf((await convert("==不配对 和 a ==b==c\n", { dialect: VAULT })).text).includes("==不配对"), "unpaired: words");
     // GitHub's shortcodes: their emoji; one it does not know, one inside a word, one in code as written; in a vault as written.
     assert.equal(withEmoji(":smile: :+1: :not-an-emoji: a:smile:b"), "😄 👍 :not-an-emoji: a:smile:b");
@@ -314,8 +317,9 @@ try {
     assert.ok(bodyOf((await convert(await fixture("features/14-deflist.md"))).text).includes(": 第一个定义"));
     // C4: formulas (one KaTeX cannot draw too: not lost); C5: a picture not there.
     const math = mainOf((await convert(await fixture("features/13-math.md"))).text);
-    assert.deepEqual([...math.querySelectorAll(".doc-math-inline")].map((each) => each.textContent), ["\\(E=mc^2\\)", "\\(\\ce{H2O}\\)", "\\(\\frac{1}{\\)"]);
-    assert.ok(math.querySelector(".doc-math-block"));
+    assert.deepEqual([...math.querySelectorAll(".doc-math-inline")].map((each) => each.textContent), ["\\(E=mc^2\\)", "\\(a+b\\)", "\\(\\ce{H2O}\\)", "\\(\\frac{1}{\\)"]);
+    assert.deepEqual([...math.querySelectorAll(".doc-math-block")].map((each) => each.textContent), ["\\[\\int_0^1 x\\,dx\\]", "\\[\\begin{align}\na &= b \\\\\nc &= d\n\\end{align}\\]"], "a numbered environment by itself too (0.5.5)");
+    assert.equal(math.querySelector("[data-md-tex]"), null, "the marks a Markdown file has: none of a Gallery document's");
     // C6: a front matter's title and a different # heading: the heading kept in the body.
     const both = mainOf((await convert(await fixture("features/06-front-title-heading.md"))).text);
     assert.deepEqual([both.querySelector("h1.doc-title").textContent, both.querySelector(":scope > h1")?.textContent], ["开头属性的标题", "和属性标题不同的一级标题"]);

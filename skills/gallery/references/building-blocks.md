@@ -33,7 +33,7 @@ One block, one manifest and one `context` stand in either place; the two differ 
 | `context.size` | `null`: lay out by the width, on `resize` | the card's `{ w, h, width, height }`, its cells and its content's pixels: read it again on `layout`, which comes as the card's size changes, a card held to a narrow board's row too |
 | Reading state, `context.state` | kept by the instance's `data-block-id`, or by its markup where it has none | kept by its card's `data-card-id` |
 | What the user sets | what the block's own controls write | that, and the card's menu 设置…, a form of the manifest's `settings` |
-| What offers it | "/", 在下方新建 and the handle's grid, when its places hold `document` or the user switched it on | 添加自定义块, the workbench's top bar's button at its right (a page open alone in a tab has it above its board), which adds to the page's first board, when its places hold `page` |
+| What offers it | "/", 在下方新建 and the handle's grid, when its places hold `document` or the user switched it on | 添加自定义块, the first row of the workbench's top bar's ··· menu (a page open alone in a tab has a button above its board), which adds to the page's first board, when its places hold `page` |
 | An export | read-only, as above | none: a custom page is not exported |
 
 ## The flow

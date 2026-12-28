@@ -318,7 +318,7 @@ function focusExpandButton() {
   requestAnimationFrame(() => document.getElementById('tbMenu')?.focus({ preventScroll: true }));
 }
 
-/** 拖动调整宽度（SIDEBAR_MIN–SIDEBAR_MAX：216–480px）；没有移动就松开 = 收起侧栏。onResizing：拖着的时候 true */
+/** 拖动调整宽度（SIDEBAR_MIN–SIDEBAR_MAX：216–480px）；没有移动就松开 = 收起侧栏。onResizing：拖着的时候 true。线显出来靠它自己的 .on：body.resizing 分屏的分隔线拖动时也有 */
 function Resizer({ width, onResizing }: { width: number; onResizing: (on: boolean) => void }) {
   const startRef = useRef<{ x: number; w: number; moved: boolean } | null>(null);
 
@@ -327,6 +327,7 @@ function Resizer({ width, onResizing }: { width: number; onResizing: (on: boolea
     e.preventDefault();
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* 合成事件没有真实 pointerId */ }
     startRef.current = { x: e.clientX, w: width, moved: false };
+    e.currentTarget.classList.add('on');
     document.body.classList.add('resizing');
     onResizing(true);
   };
@@ -338,9 +339,10 @@ function Resizer({ width, onResizing }: { width: number; onResizing: (on: boolea
     s.moved = true;
     setSidebarWidth(s.w + dx);
   };
-  const onPointerUp = () => {
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     const s = startRef.current;
     startRef.current = null;
+    e.currentTarget.classList.remove('on');
     document.body.classList.remove('resizing');
     onResizing(false);
     if (s && !s.moved) setExpanded(false);

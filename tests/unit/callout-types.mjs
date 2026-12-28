@@ -67,13 +67,11 @@ const flat = (node) => node.textContent.replace(/\s+/g, "");
   run("warning", "Warning");
   run("none", "Caution");
   assert.deepEqual(looks, [["warning", { attributes: { "data-callout": null } }], ["warning", { attributes: { "data-callout": "tip" } }], ["none", { attributes: { "data-callout": "caution" } }]], "each a look() of data-callout; the type it has nothing");
-  // Nested (in a list item, a quote, a footnote: GitHub reads no alert there): 无类型, and its own type alone, to take it away.
-  assert.deepEqual(rows(callout.menuItems(byId("nested"))), [["无类型", false], ["Tip", true]], "nested of a type: 无类型 and its own");
-  assert.deepEqual(rows(callout.menuItems(byId("nestedNone"))), [["无类型", true]], "nested of none: 无类型 alone");
-  // In another callout or a highlight block too (a Markdown page's `> > [!callout]` under `[!callout]` or `[!highlight]`: a quote
-  // in a quote to GitHub; review of 2026-12-20: the five were offered there and a pick wrote nothing).
-  assert.deepEqual(rows(callout.menuItems(byId("inCallout"))), [["无类型", false], ["Tip", true]], "in a callout: 无类型 and its own");
-  assert.deepEqual(rows(callout.menuItems(byId("inPanel"))), [["无类型", true]], "in a highlight block: 无类型 alone");
+  // Nested (in a list item, a quote, another callout, a highlight block): the same rows (0.5.5: a Markdown page reads an alert at any
+  // depth, where GitHub shows its words; before, 无类型 and its own alone).
+  for (const [id, own] of [["nested", "Tip"], ["nestedNone", "无类型"], ["inCallout", "Tip"], ["inPanel", "无类型"]]) {
+    assert.deepEqual(rows(callout.menuItems(byId(id))), ["无类型", ...FIVE].map((label) => [label, label === own]), `${id}: every type, its own ticked`);
+  }
   // A value that is none of the five (an Agent's `info`): one of none, as the export and the kit read it (its fill, 颜色).
   assert.deepEqual(rows(callout.menuItems(byId("info"))).filter(([, current]) => current), [["无类型", true]], "data-callout=\"info\": 无类型 ticked");
   assert.equal(uncolored("callout", byId("info")), false, "data-callout=\"info\": 颜色 (its fill drawn)");
@@ -177,11 +175,10 @@ try {
     assert.ok(vault.text.includes("> [!callout]\n> 无类型\n\n> [!tip]\n"), vault.text);
   }
 
-  // ---------- a callout of a type where GitHub reads no alert, exported and converted ----------
+  // ---------- a callout of a type in another block, exported and converted ----------
   {
-    // In a list item, in another callout, in a quote (review of 2026-12-20: each was written `[!WARNING]` there, which GitHub and
-    // a Markdown page read as a quote whose first line is those words): `[!callout]` out of a vault, its type counted lost
-    // (`callout-nested`); a vault's Obsidian callouts nest, their type kept.
+    // In a list item, in another callout, in a quote: its type kept (0.5.5: a Markdown page reads one there, where GitHub shows the
+    // words of either; before, `[!callout]` out of a vault, its type counted lost).
     const file = gallery(`  <ul><li data-block-id="l1">项<div class="doc-callout" data-callout="warning" data-block-id="c1"><p data-block-id="c2">列表里</p></div></li></ul>
   <div class="doc-callout" data-callout="tip" data-block-id="c3"><p data-block-id="c4">顶层</p><div class="doc-callout" data-callout="note" data-block-id="c5"><p data-block-id="c6">提示块里</p></div></div>
   <blockquote data-block-id="q1"><div class="doc-callout" data-callout="caution" data-block-id="c7"><p data-block-id="c8">引用里</p></div></blockquote>
@@ -193,16 +190,16 @@ try {
     } finally {
       opened.close();
     }
-    assert.ok(exported.includes("- 项\n\n    > [!callout]\n    > 列表里\n\n> [!TIP]\n> 顶层\n>\n> > [!callout]\n> > 提示块里\n\n> > [!callout]\n> > 引用里"), exported);
+    assert.ok(exported.includes("- 项\n\n    > [!WARNING]\n    > 列表里\n\n> [!TIP]\n> 顶层\n>\n> > [!NOTE]\n> > 提示块里\n\n> > [!CAUTION]\n> > 引用里"), exported);
     const all = (text) => [...new JSDOM(view(text, { doc: "abcd1234", name: "文档.md", dialect: {} }).text).window.document.querySelectorAll("main .doc-callout")]
       .map((node) => [node.getAttribute("data-callout") ?? "", flat(node.querySelector("p"))]);
-    assert.deepEqual(all(exported), [["", "列表里"], ["tip", "顶层"], ["", "提示块里"], ["", "引用里"]], "read back: callouts all, the nested of none");
+    assert.deepEqual(all(exported), [["warning", "列表里"], ["tip", "顶层"], ["note", "提示块里"], ["caution", "引用里"]], "read back: each of its type");
     const md = await converted("gallery-html", "markdown", file, "嵌套.html");
-    assert.equal(md.text.includes("[!WARNING]") || md.text.includes("[!NOTE]") || md.text.includes("[!CAUTION]"), false, md.text);
-    assert.deepEqual(md.counts, [["callout-nested", 3]], "转换为 › Markdown: the three types said lost");
+    assert.ok(md.text.includes("    > [!WARNING]\n") && md.text.includes("> > [!NOTE]\n") && md.text.includes("> > [!CAUTION]\n"), md.text);
+    assert.deepEqual(md.counts ?? [], [], "转换为 › Markdown: nothing lost");
     const vault = await converted("gallery-html", "markdown", file, "嵌套库.html", { obsidian: true, wikilinks: true, breaks: true });
     assert.ok(vault.text.includes("    > [!warning]\n") && vault.text.includes("> > [!note]\n") && vault.text.includes("> > [!caution]\n"), vault.text);
-    assert.equal((vault.counts ?? []).some(([key]) => key === "callout-nested"), false, "in a vault: kept, none said");
+    assert.deepEqual(vault.counts ?? [], [], "in a vault so");
   }
 
   // ---------- a GitHub alert a Gallery document held as a quote before 0.5.2 ----------

@@ -65,6 +65,11 @@ export function renameToast(id: number, message: string) {
   toastStore.set(s => (s.id === id && s.visible && s.message !== message ? { ...s, message } : s));
 }
 
+/** 显示着的那一条还是 id 时，给它换上下面那行小字，再显示 duration 毫秒（后来才查到的：workspace/batch.ts 删除以后受影响的引用） */
+export function detailToast(id: number, detail: string | undefined, duration: number) {
+  toastStore.set(s => (s.id === id && s.visible ? { ...s, detail, duration } : s));
+}
+
 /** 那一栏（不给是 a：单栏）的页面底部的面板占到离窗口底多高（没有为 0） */
 export function setToastRoom(room: number, pane = 'a') {
   roomStore.set(rooms => ((rooms[pane] ?? 0) === room ? rooms : { ...rooms, [pane]: room }));

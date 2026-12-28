@@ -69,7 +69,8 @@ for (const [file, after] of [
   assert.equal(putParagraph(file + "!", before, result), null);
   const args = { current: file, before: lightView(before), result };
   const saved = JOBS.put(args);
-  assert.deepEqual(saved, { ...quick, view: lightView(quick.view), removed: [] });
+  assert.deepEqual(saved, { ...quick, view: lightView(quick.view), removed: saved.removed });
+  assert.deepEqual(saved.removed.map(([name, list]) => [name, list.length]), [["writes", 1]], "the write kept for an undo, and nothing else");
   assert.equal(JOBS.put({ ...args, current: file + "!" }).refused[0].reason, "stale");
   assert.equal(JOBS.put({ ...args, most: 5 }).refused[0].reason, "large");
   forgetKept();

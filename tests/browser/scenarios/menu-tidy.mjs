@@ -535,7 +535,7 @@ export async function menuTidyRows(t, context) {
     t.check(!await t.page.$(".move-picker") && !!await t.page.$(".menu.controlled"), "left returns from the folder search to the same menu");
 
     await closeMenu(t);
-    check("a folder's ···", await moreOf(t, dirRow(folder, "资料")), [["重命名"], ["复制路径", "在文件夹中显示"], ["选择多个", "移动到…"], ["移到回收站"]]);
+    check("a folder's ···", await moreOf(t, dirRow(folder, "资料")), [["重命名"], ["复制路径", "打开本地文件夹"], ["选择多个", "移动到…"], ["移到回收站"]]);
     const folderTrash = await rowLook(t, "移到回收站");
     t.check(neutral(folderTrash), "a folder's 移到回收站 neutral at rest", say({ ...folderTrash, icon: undefined }));
     await closeMenu(t);

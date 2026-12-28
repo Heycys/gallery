@@ -919,6 +919,7 @@ export function frameNotes() {
     var places = [];
     try { places = placesNow(); } catch (e) { return; }
     for (var i = 0; i < places.length; i++) {
+      if (!marksWant.some(function (want) { return want[0] === places[i][0]; })) continue; // not drawn (已完成): the open one on the same words
       for (var j = 0; j < places[i][2].length; j++) {
         var r = places[i][2][j];
         if (event.clientX >= r[0] && event.clientX <= r[0] + r[2] && event.clientY >= r[1] && event.clientY <= r[1] + r[3]) { send({ type: "hit", key: places[i][0] }); return; }

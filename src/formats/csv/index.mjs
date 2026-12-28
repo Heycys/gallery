@@ -7,6 +7,7 @@ import { escapeText } from "../../shared/escape.mjs";
 //   recordsOf       a text cut into its records (a line break inside quotes stays in its record), each with its range
 //   detectEncoding  what a file's first bytes are written in (a BOM, strict UTF-8, else GB18030, else Windows-1252)
 //   detectDialect   its delimiter, quote and whether its first record is a header, from a sample of its text
+//   csvReading      both of its first bytes, or as the reader chose them: how its table reads it and 转换为 alike; wordsIn: all its words so
 //   view            what the folder's search reads of a small one (its rows as lines)
 // The server's index of a large file finds its records' bytes by the same rule (src/server/row-index.mjs).
 
@@ -197,6 +198,31 @@ export function detectEncoding(bytes, { cut = false } = {}) {
   if (decodes(bytes, "utf-8", cut)) return "utf-8";
   if (decodes(bytes, "gb18030", cut)) return "gb18030";
   return "windows-1252";
+}
+
+/** The first bytes of a file its encoding and dialect are worked out from, this many. */
+export const SAMPLE = 64 * 1024;
+/**
+ * How a CSV is read, the one answer its table (src/server/folder-data.mjs) and 转换为 (src/server/document-lifecycle.mjs) go by:
+ * `bytes` its first SAMPLE bytes or more, `size` the file's, `held` the dialect it is held to (the reader's choice; an open table's),
+ * null for none. { dialect (`held`, else `detected`), detected (worked out from those SAMPLE bytes), bom (the bytes of its BOM),
+ * sample (their words) }.
+ */
+export function csvReading(bytes, { size = bytes.length, name = "", held = null } = {}) {
+  const first = bytes.subarray(0, SAMPLE);
+  const cut = size > SAMPLE;
+  const wordsBy = (encoding) => new TextDecoder(encoding).decode(first.subarray(bomOf(first, encoding)));
+  const encoding = detectEncoding(first, { cut });
+  const words = wordsBy(encoding);
+  const detected = { ...detectDialect(words, { name, cut }), encoding, detected: true };
+  const dialect = held ? dialectOf(held) : detected;
+  return { dialect, detected, bom: bomOf(first, dialect.encoding), sample: dialect.encoding === encoding ? words : wordsBy(dialect.encoding) };
+}
+/** All the words of a file (`bytes`, whole) in `encoding`, its BOM off: { text, broken (how many of its characters are U+FFFD, for bytes that are none of the encoding's) }. */
+export function wordsIn(bytes, encoding) {
+  const own = bytes.subarray(bomOf(bytes, encoding));
+  const text = new TextDecoder(encoding, { ignoreBOM: true }).decode(own);
+  return { text, broken: text.includes("\ufffd") && !decodes(own, encoding, false) ? text.split("\ufffd").length - 1 : 0 };
 }
 
 const NUMERIC = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?(?:[eE][+-]?\d+)?%?$/;

@@ -287,6 +287,11 @@ jobs:
       - name: Stage the package, the commands and the official Node
         run: node desktop/scripts/stage.mjs
 
+      # Each .icns as Apple's own iconutil reads it is the drawing, size by size, and the ones the app is packed with are iconutil's.
+      - name: Check and pack the icons (macOS)
+        if: runner.os == 'macOS'
+        run: node desktop/scripts/mac-icons.mjs
+
       # ---- build ------------------------------------------------------------------------------------------------------------------
       - name: Build the installer (Windows)
         if: runner.os == 'Windows'

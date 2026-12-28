@@ -42,7 +42,7 @@ import { factKinds, latestFirst, textFacts } from "../workbench/index.mjs";
 // (../shared/words.mjs), todosOf and fileVersion (../shared/todos.mjs), headerFacts (./folder-runtime.mjs headerOf), or the page the words are
 // read from (a Markdown file's view, a Gallery document's: src/formats/, ../editor/formats.mjs). tests/unit/folder-facts.mjs counts a page
 // of each and fails until it is; a released Gallery's version is in the file besides, for what that page does not show.
-export const FACTS_VERSION = 2; // (2: a highlight block's icon is not taken for the document's)
+export const FACTS_VERSION = 3; // (2: a highlight block's icon is not taken for the document's; 3: Markdown's spellings of other tools are read, so a `==word==` counts without its signs)
 
 const LOOKS_AT_ONCE = 16;
 const READS_AT_ONCE = 8;

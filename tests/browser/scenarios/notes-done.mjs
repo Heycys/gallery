@@ -133,7 +133,8 @@ const looksOf = (frame) => frame.evaluate((notes) => {
       const range = document.createRange();
       range.setStart(node, at);
       range.setEnd(node, at + 1);
-      anchors[name] = range.getBoundingClientRect().top;
+      const line = range.getBoundingClientRect();
+      anchors[name] = line.top + line.height / 2;
       break;
     }
   }
@@ -144,14 +145,14 @@ const looksOf = (frame) => frame.evaluate((notes) => {
 }, NOTES);
 const marked = (looks, words) => Object.values(looks.marks).some((list) => list.includes(words));
 
-// The default layout (shared/annotations.mjs cardTops with none in front) of `names`' cards, by their anchors and heights: each 18
-// above its first line, pushed down by the one above with 10 between.
+// The default layout (shared/annotations.mjs cardTops with none in front) of `names`' cards, by their anchors (the middle of their first
+// line) and heights: each with its own first line level with it, pushed down by the one above with 10 between.
 function defaultTops(looks, names, heights) {
   const order = names.slice().sort((a, b) => looks.anchors[a] - looks.anchors[b]);
   const tops = {};
   let floor = -Infinity;
   for (const name of order) {
-    tops[name] = Math.max(looks.anchors[name] - 18, floor);
+    tops[name] = Math.max(looks.anchors[name] - 19, floor);
     floor = tops[name] + heights[name] + 10;
   }
   return tops;
@@ -241,7 +242,7 @@ async function cardsOf(t, context, at, kind) {
   const rest = await looksOf(frame);
   const heights = Object.fromEntries(Object.entries(rest.cards).map(([name, card]) => [name, card.height]));
   t.check(["A", "B", "C"].every((name) => near(rest.cards[name].top, defaultTops(rest, ["A", "B", "C"], heights)[name])), `${kind}: at rest the default layout, B and C pushed down`, JSON.stringify({ rest, want: defaultTops(rest, ["A", "B", "C"], heights) }));
-  t.check(rest.cards.C.top > rest.anchors.C - 18 + 1, `${kind}: C pushed down by B (what putting B away gives back)`, JSON.stringify(rest));
+  t.check(rest.cards.C.top > rest.anchors.C - 19 + 1, `${kind}: C pushed down by B (what putting B away gives back)`, JSON.stringify(rest));
   await shoot(t, `${kind}-1-open-rest`);
 
   // B's card under the pointer: 标为已完成 (the check) left of its delete, its words one line.
@@ -323,7 +324,7 @@ async function cardsOf(t, context, at, kind) {
   // Beside its words in the margin, or (the list open over its place there, the 2026-12-17 visual check) aside of the list by its
   // words, as with no room: under its words' line, clear of the list.
   const clear = await underList(t, frame, textOf("B"));
-  const byWords = clear.card?.aside ? clear.card.top - (await (await frame.frameElement()).boundingBox()).y >= now.anchors.B + 14 && clear.card.top - (await (await frame.frameElement()).boundingBox()).y <= now.anchors.B + 40 : near(now.cards.B?.top, now.anchors.B - 18);
+  const byWords = clear.card?.aside ? clear.card.top - (await (await frame.frameElement()).boundingBox()).y >= now.anchors.B + 4 && clear.card.top - (await (await frame.frameElement()).boundingBox()).y <= now.anchors.B + 30 : near(now.cards.B?.top, now.anchors.B - 19);
   t.check(now.cards.B?.done && now.cards.B.stand === "已完成恢复为未处理" && byWords && clear.covered === 0 && clear.markersUnder.length === 0 && now.marks["ge-note-hot"].includes("登录超时"), `${kind}: in front by its words, clear of the list (the other cards it covers put away), 已完成 with 恢复为未处理, its words lit`, JSON.stringify({ card: now.cards.B, clear, anchor: now.anchors.B, marks: now.marks }));
   await shoot(t, `${kind}-6-done-front-list-open`);
   // Another row: B put away, that one in front, the list open.

@@ -14,7 +14,7 @@ const rules = require("../../desktop/main/rules.cjs");
 const { WORDS } = require("../../desktop/main/words.cjs");
 
 const TAB_COMMANDS = ["close-tab", "next-tab", "prev-tab"];
-for (const command of ["new-tab", "quick-open", ...TAB_COMMANDS]) assert.ok(PAGE_COMMANDS.includes(command), `${command} is a command the page may listen for`);
+for (const command of ["new-tab", "reopen-tab", "quick-open", ...TAB_COMMANDS]) assert.ok(PAGE_COMMANDS.includes(command), `${command} is a command the page may listen for`);
 const SPLIT_COMMANDS = ["swap-split", "close-split", "focus-left", "focus-right"];
 for (const command of ["split-right", ...SPLIT_COMMANDS]) assert.ok(PAGE_COMMANDS.includes(command), `${command} is a command the page may listen for`);
 assert.deepEqual(PAGE_COMMANDS.slice(0, 10), ["new-document", "add-folder", "check-updates", "go-back", "go-forward", "new-tab", "close-tab", "next-tab", "prev-tab", "quick-open"], "the commands before stay as they were, in order");
@@ -63,6 +63,13 @@ for (const platform of ["win32", "darwin", "linux"]) {
     assert.equal(newTab[0].accelerator, "CmdOrCtrl+T", `${label}: Ctrl/⌘+T`);
     assert.ok(newTab[0].enabled && newTab[0].visible, `${label}: 在新标签页中打开… on`);
     assert.equal(newTab[0].label, WORDS.zh.newTab);
+    // 重新打开关闭的标签页 (0.5.5): right after it, Ctrl/⌘+Shift+T, on whenever the page listens (it has a closed tab to open again)
+    const reopen = byId(menu, "reopen-tab");
+    assert.equal(reopen.length, 1, `${label}: one 重新打开关闭的标签页`);
+    assert.equal(every(menu).indexOf(reopen[0]), every(menu).indexOf(newTab[0]) + 1, `${label}: right after 在新标签页中打开…`);
+    assert.ok(reopen[0].accelerator === "CmdOrCtrl+Shift+T" && reopen[0].enabled && reopen[0].label === WORDS.zh.reopenTab, `${label}: Ctrl/⌘+Shift+T`);
+    reopen[0].click();
+    assert.equal(pressed.pop(), "reopen-tab", `${label}: 重新打开关闭的标签页 sends its command`);
     // 快速打开…: Ctrl/⌘+P (A8), on whenever the page listens, one tab or many
     const quick = byId(menu, "quick-open");
     assert.equal(quick.length, 1, `${label}: one 快速打开…`);
@@ -121,6 +128,7 @@ for (const platform of ["win32", "darwin", "linux"]) {
   assert.deepEqual(hit(one, ctrl("w")), { name: "close", on: true }, "one tab: Ctrl+W is 关闭窗口");
   assert.deepEqual(hit(one, ctrl("W", { shift: true })), null, "one tab: Ctrl+Shift+W is nothing of the menu's");
   assert.deepEqual(hit(one, ctrl("t")), { name: "new-tab", on: true }, "one tab: Ctrl+T is 在新标签页中打开…");
+  assert.deepEqual(hit(one, ctrl("T", { shift: true })), { name: "reopen-tab", on: true }, "one tab: Ctrl+Shift+T is 重新打开关闭的标签页 (the last one closed may have left one)");
   assert.deepEqual(hit(one, ctrl("p")), { name: "quick-open", on: true }, "one tab: Ctrl+P is 快速打开…");
   assert.equal(hit(one, ctrl("p", { shift: true })), null, "Ctrl+Shift+P is nothing of the menu's");
   for (const [input, name] of [[ctrl("Tab"), "next-tab"], [ctrl("Tab", { shift: true }), "prev-tab"], [ctrl("PageDown"), "next-tab"], [ctrl("PageUp"), "prev-tab"]]) {
@@ -144,6 +152,7 @@ for (const platform of ["win32", "darwin", "linux"]) {
   const older = asMenu(menuTemplate({ platform: "win32", packaged: true, words: WORDS.en, actions, listens: (command) => ["new-document", "add-folder", "check-updates"].includes(command) }));
   assert.deepEqual(hit(older, ctrl("w")), { name: "close", on: true }, "an older workbench: Ctrl+W closes the window as before");
   assert.deepEqual(hit(older, ctrl("t")), { name: "new-tab", on: false }, "…and Ctrl+T, off, is the page's");
+  assert.deepEqual(hit(older, ctrl("T", { shift: true })), { name: "reopen-tab", on: false }, "…and Ctrl+Shift+T (as with nothing closed yet)");
   assert.deepEqual(hit(older, ctrl("p")), { name: "quick-open", on: false }, "…and Ctrl+P, off, is the page's (an older workbench knows no quick open)");
   assert.equal(byId(older, "close-tab")[0].label, WORDS.en.closeTab);
 }

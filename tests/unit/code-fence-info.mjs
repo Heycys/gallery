@@ -30,6 +30,18 @@ assert.equal(read('js {1,3} title="a b c" showLineNumbers').title, "a b c", "a q
 assert.equal(read("js showtitle=true").showTitle, true, "showtitle=true is no hidden row");
 assert.equal(read("js wrap=true").wrap, true, "wrap=true scrolls nothing");
 
+// What other tools write beside the language (0.5.5): lines to light and VitePress's word right against it, a file's name in
+// square brackets the title.
+assert.deepEqual(read("js{1,3}"), { language: "js", title: null, showTitle: true, wrap: true, rest: "{1,3}" }, "lines right against the language");
+assert.deepEqual(read("js{1, 3} wrap=false"), { language: "js", title: null, showTitle: true, wrap: false, rest: "{1, 3}" }, "a space in them");
+assert.deepEqual(read("ts:line-numbers {1}"), { language: "ts", title: null, showTitle: true, wrap: true, rest: ":line-numbers {1}" }, "VitePress's word");
+assert.deepEqual(read("ts [src/a.ts]{1} x"), { language: "ts", title: "src/a.ts", showTitle: true, wrap: true, rest: "{1} x" }, "a name in brackets");
+assert.equal(read("ts:src/a.ts").language, "ts:src/a.ts", "a path after the language stays with it");
+assert.equal(read("ts [a.ts").title, null, "brackets of no end: none");
+assert.equal(read("ts [1-3|5]").title, null, "a list of lines in brackets: none");
+assert.equal(read('json{"a":1}').language, 'json{"a":1}', "code on the fence's line stays in sight");
+assert.equal(read('ts [a.ts] title="b"').title, "b", "title= first");
+
 // ---------- writing ----------
 const edit = (info, want, expected, label) => assert.equal(editFenceInfo(info, want), expected, label);
 edit('python title="demo.py" wrap=false', { title: "main.py" }, 'python title="main.py" wrap=false', "a title replaced inside its quotes");
@@ -45,11 +57,13 @@ edit("python {1,3}", { title: "demo.py" }, 'python {1,3} title="demo.py"', "a ti
 edit('python title="demo.py" wrap=false', { title: null }, "python wrap=false", "a title taken out with the space before it");
 edit('python title="demo.py" wrap=false', { language: "" }, ' title="demo.py" wrap=false', "the language cleared: its attributes stay");
 // A word of no "=" left first would be read as the language: out with it, up to the first attribute (the review of 2026-12-20:
-// ```js {1,3} turned 自动识别 was refused by the write's check).
-edit("js {1,3}", { language: "" }, "", "the language cleared: another tool's word after it goes too");
+// ```js {1,3} turned 自动识别 was refused by the write's check). Lines to light are no language (0.5.5): they stay.
+edit("js showLineNumbers", { language: "" }, "", "the language cleared: another tool's word after it goes too");
+edit("js {1,3}", { language: "" }, " {1,3}", "the language cleared: the lines to light stay");
 edit('js showLineNumbers title="x" {1}', { language: "" }, ' title="x" {1}', "the language cleared: words of no \"=\" up to the first attribute go");
 edit('js title="a.js" showLineNumbers', { language: "" }, ' title="a.js" showLineNumbers', "the language cleared: a word after an attribute stays");
-edit(' title="" {1}', { title: null, showTitle: true }, "", "a title taken out that leaves a word of no \"=\" first");
+edit(' title="" {1}', { title: null, showTitle: true }, "{1}", "a title taken out that leaves lines to light first");
+edit(' title="" showLineNumbers', { title: null, showTitle: true }, "", "a title taken out that leaves a word of no \"=\" first");
 edit("js {1}", { language: "ts" }, "ts {1}", "a language changed: the words after it stay");
 // Two words taken out side by side (the first's spaces after it the second's before it): neither eats a byte of the third.
 edit('title=""   showtitle=false wrap=false', { title: null, showTitle: true }, " wrap=false", "two words taken out side by side (a space first: no language)");
@@ -64,6 +78,17 @@ edit("python", { wrap: false }, "python wrap=false", "wrap=false put in");
 edit("python wrap=false {1,3}", { wrap: true }, "python {1,3}", "wrap=false taken out");
 edit("python", {}, "python", "no change");
 edit("  ", { language: "" }, "", "spaces alone: none");
+edit("js{1,3}", { language: "ts" }, "ts{1,3}", "the language alone, what is right against it kept");
+edit("js{1,3}", { language: "" }, "{1,3}", "the language cleared: what was against it stays");
+edit("{1,3}", { language: "js" }, "js{1,3}", "a language put in right against the lines");
+edit(":line-numbers {1}", { language: "ts" }, "ts:line-numbers {1}", "and against VitePress's word");
+edit("js [a.js] {1}", { title: "b c.js" }, "js [b c.js] {1}", "a title in brackets: the words in them");
+edit("js [a.js]", { title: "a[0].js" }, "js [a[0].js]", "brackets in pairs stay");
+edit("js [a.js] {1}", { title: "a]b" }, 'js title="a]b" {1}', "what they cannot hold: title=");
+edit("js [a.js]{1}", { title: "a]b" }, 'js title="a]b" {1}', "a space before what stood against the brackets");
+edit("js [a.js]", { title: "12" }, 'js title="12"', "what would read as a list of lines: title=");
+edit("js [a.js]", { title: "" }, "js []", "no words");
+edit("js [a.js] {1}", { title: null }, "js {1}", "taken out with the space before it");
 edit("python", { title: 'a"b\'c' }, null, "both kinds of quote: unwritable");
 edit("python", { title: "a\nb" }, null, "two lines: unwritable");
 assert.equal(fenceInfo({ language: "py", title: "a.py" }), 'py title="a.py"', "a new info string");

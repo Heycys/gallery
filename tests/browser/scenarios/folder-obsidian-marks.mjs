@@ -9,8 +9,9 @@ import { middleOf, selectWords } from "./format-bar-order.mjs";
 // the same yellow, ==`代码` 在高亮里== its code's own chip, ~one~ words and ~~two~~ struck through; opening it
 // and moving the caret write nothing; 更多 of the format bar has 高亮 (first): pressed on words, the file has ==原文==, pressed
 // again both pairs go; a word typed inside the red one keeps its ==🔴, and a space typed at its end too (the space &#32;, a <mark>
-// would lose the red: the review of ob-marks found the page held on a card). The same note in a plain folder (the counter-example): ==
-// words, ~one~ struck through, no 高亮 in 更多, the file as it was.
+// would lose the red: the review of ob-marks found the page held on a card). The same note in a plain folder (the counter-example): each
+// ==…== a highlight as a file's <mark> is (0.5.5, docs/folders.md "Highlights outside a vault"), Obsidian's colours none (==🔴红色==
+// yellow, its emoji a word of it), ~one~ struck through, no 高亮 in 更多, the file as it was.
 
 const NOTE = "# 高亮\n\n普通 ==高亮== 结尾。\n\n颜色 ==🔴红色== 结尾。\n\n原文 结尾。\n\n单个 ~one~ 两个 ~~two~~。\n\n已有 <mark>标记</mark> 结尾。\n\n> [!note] ==标题高亮==\n> 标注正文\n\n> ==引用里的高亮==\n\n==`代码` 在高亮里== 和 `外面`\n\n链接 [==链接高亮==](https://example.com) 结尾。\n\n颜色：==🟢绿色==，链接里 [==链接二==](https://example.com)。\n";
 const BAR = ".ge-format:not(.ge-cell-bar):not([hidden])";
@@ -151,7 +152,10 @@ export async function folderObsidianMarks(t, context) {
   // The counter-example: a plain folder's page.
   const plain = await openNote(t, context, false);
   const other = await looks(t);
-  t.check(other.text.some((line) => line.includes("==高亮==")) && other.text.some((line) => line.includes("==🔴红色==")) && other.strikes.join() === "one,two", "a plain folder: == words, ~one~ struck through", JSON.stringify(other));
+  const own = other.marks.find((mark) => mark.text === "标记");
+  t.check(JSON.stringify(other.marks.map((mark) => mark.text)) === JSON.stringify(["高亮", "🔴红色", "标记", "标题高亮", "引用里的高亮", "代码 在高亮里", "链接高亮", "🟢绿色", "链接二"]) && !other.text.some((line) => line.includes("==")), "a plain folder: each ==…== a highlight, its == hidden, a colour's emoji a word of it", JSON.stringify(other));
+  t.check(other.marks.every((mark) => mark.cls === "doc-highlight-yellow" && mark.background === own?.background), "a plain folder: every one yellow, as a file's <mark>", JSON.stringify(other.marks));
+  t.check(other.strikes.join() === "one,two", "a plain folder: ~one~ struck through", JSON.stringify(other.strikes));
   await selectWords(t, "原文 结尾", "原文");
   const plainRows = await moreRows(t);
   t.check(!plainRows.includes("highlight"), "a plain folder's 更多 has no 高亮", plainRows.join());

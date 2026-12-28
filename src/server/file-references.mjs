@@ -16,8 +16,9 @@ import { filesIn, readCollections } from "./collections.mjs";
 // move across folders or a merge (./document-lifecycle.mjs, the registry's merge) carries what names it along.
 //
 //   fileReferences({ data })                 -> Set of the file ids something names (read now, whole)
-//   referencesTo(fileId, { data })           -> [{ kind: "favorite", entry } | { kind: "collection", id, title }]: what names one
-//                                               file (the delete's 受影响的引用; a collection once, whatever it holds of it)
+//   referencesTo(fileIds, { data })          -> [{ kind: "favorite", entry } | { kind: "collection", id, title }]: what names each
+//                                               of these files (the delete's 受影响的引用; a collection once a file, whatever it
+//                                               holds of it), both files read once however many they are
 //   moveReferences(renames, { data })        -> entries renamed: `renames` a Map of an entry's old key to its new one
 //                                               ("~fp-A/<id>" -> "~fp-B/<id>"), in every list of favorites.json, under the
 //                                               outline's lock (workbench.lock) as the favorites are written
@@ -53,16 +54,14 @@ export function fileReferences({ data = dataDirectory() } = {}) {
 function collectionFiles(data) {
   return readCollections({ data }).list.flatMap(filesIn);
 }
-/** The collections of data folder `data` that reference file `fileId`: [{ kind: "collection", id, title }]. */
-function collectionReferencesTo(fileId, data) {
-  return readCollections({ data }).list.filter((collection) => filesIn(collection).includes(fileId)).map(({ id, title }) => ({ kind: "collection", id, title }));
-}
 
-/** What names file `fileId`: [{ kind: "favorite", entry }] (once each), then [{ kind: "collection", id, title }] (once a collection). */
-export function referencesTo(fileId, { data = dataDirectory() } = {}) {
+/** What names files `fileIds` (one or many): [{ kind: "favorite", entry }] (once each), then [{ kind: "collection", id, title }] (once a collection and file). */
+export function referencesTo(fileIds, { data = dataDirectory() } = {}) {
+  const ids = new Set([].concat(fileIds));
   const found = new Set();
-  for (const entry of entriesOf(readDocument(favoritesIn(data)))) if (FOLDER_ENTRY.exec(entry)?.[2] === fileId) found.add(entry);
-  return [...[...found].map((entry) => ({ kind: "favorite", entry })), ...collectionReferencesTo(fileId, data)];
+  for (const entry of entriesOf(readDocument(favoritesIn(data)))) if (ids.has(FOLDER_ENTRY.exec(entry)?.[2])) found.add(entry);
+  const collected = readCollections({ data }).list.flatMap((collection) => [...new Set(filesIn(collection))].filter((id) => ids.has(id)).map(() => ({ kind: "collection", id: collection.id, title: collection.title })));
+  return [...[...found].map((entry) => ({ kind: "favorite", entry })), ...collected];
 }
 
 /** The entry a folder's document has in the favorites: "~<its project id>/<its file id>". */

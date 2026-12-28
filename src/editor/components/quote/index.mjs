@@ -13,8 +13,9 @@ import { keyWords } from "../../../shared/view-keys.mjs";
 // (提示块, components/callout/: div.doc-callout[data-callout]), on a Markdown page and a Gallery document alike. A quote
 // marked as one (data-md-alert, which a Gallery document's quote could be given before 0.5.2) the kit still draws as GitHub
 // does, and source/natural.mjs reads it as the callout of its type.
-// In an Obsidian vault, Obsidian's callout (`obsidianCallout`: data-md-callout its type, the block menu's 类型 of its 13
-// types, page.mjs) is a quote of its type in the markup, named 提示块 wherever the reader meets it (its block menu, the
+// Obsidian's callout (`obsidianCallout`: data-md-callout its type, the block menu's 类型 of its 13
+// types, page.mjs; an Obsidian vault's, and since 0.5.5 any Markdown file's that has a title, a fold sign or a type GitHub has
+// not, its 类型 fifteen there) is a quote of its type in the markup, named 提示块 wherever the reader meets it (its block menu, the
 // grid of 转换为, gallery read); never a disclosure's shell; its title row first in it (div.doc-md-callout-title, no block), its label the callout's own words (a text block of
 // the quote's, `calloutTitle`), its blocks straight in it after that row, in a box of its own kind (`mdCallout`: what a
 // quote holds; its first block is a block of its own, the title row standing above it). One whose file writes a fold sign
@@ -160,8 +161,8 @@ export default {
       label: t("引用块"), icon: QUOTE_ICON, hint: ">", markdown: [{ match: /^[>＞》][ \u00a0\u3000]$/ }], words: "引用块 引用 引文 yinyong yinwen yyk yy quote blockquote",
       glance: { row: 3, name: "引用块", write: "`<blockquote><p>`", rule: "Text and lists" },
     },
-    // Obsidian's callout (a local folder's Markdown page in a vault: its profile offers it, src/shared/profiles.mjs; a Gallery
-    // document's quote given one of its types): a quote of its type, its title row and its blocks (above). Made by "/" and
+    // Obsidian's callout (a local folder's Markdown page in a vault: its profile offers it, src/shared/profiles.mjs; one of no
+    // vault keeps those its file has, `keeps`; a Gallery document's quote given one of its types): a quote of its type, its title row and its blocks (above). Made by "/" and
     // 在下方新建 (`create`: a note, its title empty, the kit showing "Note" there, the caret in its paragraph), by the grid
     // of 转换为 (a quote, a paragraph turned into one: `turn`; in a vault alone, its profile offering it) and by a paste. It
     // is 提示块 there (0.5.2's notes 6.2: a quote has no type); it turns into what a quote turns into, its title their first

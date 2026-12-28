@@ -17,8 +17,8 @@ import { docTabs, identityOf, keyEntry, tabKey, targetOf, titleOf, viewOf, type 
 
 /**
  * 把一个标签移到另一个窗口（0.5.2 窗口方案 2.1，docs/workbench.md「Moving a tab to another window」；规格 03 §4「跨窗口交接只传明确的编辑状态」）：
- * 读者的字一个不丢，原标签在新窗口确认接管以后才关；取消、目标没开成、交不出时原标签和字都留在原处。拖出标签、小窗口的返回箭头、
- * 标签右键的「在新窗口中打开」都调 moveToWindow（后两样在别的分支），桌面版、浏览器版一套。
+ * 读者的字一个不丢，原标签在新窗口确认接管以后才关；取消、目标没开成、交不出时原标签和字都留在原处。拖出标签、小窗口的返回箭头
+ * 都调 moveToWindow，桌面版、浏览器版一套。
  *
  * 源窗口（moveToWindow）：
  * 1. 先交接（session/guard.ts handOver，和换视图同一个严格的离开：请显示着这个文件的页面交出还在等的修改、等它写进文件、拿到版本）。
@@ -431,7 +431,7 @@ export async function moveToWindow(tabId: string, { open, label }: { open: Opene
     // 标签 id 不变）：移走的是原来那一份，这个标签现在显示的没让移，不关（关了读者就丢了这个标签）
     movingStore.set(null);
     const still = docTabs.store.get().tabs.find(each => each.id === tabId);
-    if (still && identityOf(still.target) === identityOf(target)) await closeTab(tabId).catch(() => false);
+    if (still && identityOf(still.target) === identityOf(target)) await closeTab(tabId, { moved: true }).catch(() => false);
     return 'moved';
   } finally {
     line.close();

@@ -11,6 +11,7 @@ import { createFormatRegistry, memorySource, strictText } from "../../src/core/f
 import { formats as galleryFormats } from "../../src/formats/registry.mjs";
 import { listVersionsIn } from "../../src/editor/history.mjs";
 import { createDocumentService } from "../../src/server/document-service.mjs";
+import { sheetPlan } from "../../src/server/sheet-plan.mjs";
 import { diskSource, sourceVersionOf } from "../../src/server/document-source.mjs";
 import { createDocumentStates } from "../../src/server/document-states.mjs";
 import { openFolderStore } from "../../src/server/folder-store.mjs";
@@ -241,9 +242,9 @@ const withPlain = createFormatRegistry([...galleryFormats.adapters, plainText], 
   assert.deepEqual([await fs.readFile(f.file("conf.json"), "utf8"), await fs.readFile(f.file("ci.yaml"), "utf8")], ["[]\n", "b: 2\n"]);
 }
 
-// ---------- B3 of the Excel plan: a workbook written by nothing ----------
+// ---------- B3 of the Excel plan: a workbook written by its own plan alone ----------
 // A file whose record says an Excel workbook (the registry's row.binary) written by none of write, writePlan and save, whatever the
-// plan, asked under the file's lock as the record is then (docs/folders.md "Excel workbooks", the second of the server's layers): a
+// plan says of itself, but by one src/server/sheet-plan.mjs made (an edit of its cells: isSheetPlan), which writes into nothing else; asked under the file's lock as the record is then (docs/folders.md "Excel workbooks", the second of the server's layers): a
 // .csv renamed to .xlsx outside, the watcher's batch in, writes nothing into it either. Refused (FORMAT), its event said.
 {
   const f = await mounted("xlsxro", { "book.xlsx": "PK\u0003\u0004 not text", "data.csv": "a,b\n1,2\n" });
@@ -262,6 +263,33 @@ const withPlain = createFormatRegistry([...galleryFormats.adapters, plainText], 
   assert.ok(["format", "missing"].includes(saved.reason), `save refused (${saved.reason})`);
   assert.deepEqual(await fs.readFile(f.file("book.xlsx")), bytes, "not a byte written");
   assert.ok(f.service.events().some((event) => event.kind === "refused" && event.reason === "format"), "the refusal in the service's events");
+  // Its own plan, by its having been made there: one that only says the same is refused, that one writes, and into no other format's file.
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const put = (text) => async ({ size, copy, put: add }) => {
+    await copy(0, size);
+    await add(Buffer.from(text));
+  };
+  const expect = { size: stat.size, mtimeMs: stat.mtimeMs, digest };
+  await formatRefused(f.mount.writePlan(id, { kind: "rewrite", format: "xlsx", expect, edit: put("!") }), "a rewrite that says it is a workbook's");
+  const pieces = [{ from: 0, to: bytes.length, copy: true }, { at: 0, length: 1 }];
+  const own = (at) => {
+    const said = [];
+    return { said, plan: sheetPlan({ pieces, bytes: new Uint8Array([33]), digest: at.digest, expect: at, written: (made) => said.push(made) }) };
+  };
+  await formatRefused(f.mount.writePlan(id, { ...own(expect).plan }), "a copy of its plan");
+  assert.deepEqual(await fs.readFile(f.file("book.xlsx")), bytes, "not a byte written yet");
+  const wrong = own({ ...expect, digest: "0".repeat(64) });
+  assert.equal(await f.mount.writePlan(id, wrong.plan), false, "other bytes than it was worked out from");
+  const right = own(expect);
+  assert.equal(await f.mount.writePlan(id, right.plan), true, "an edit's plan writes");
+  assert.deepEqual(await fs.readFile(f.file("book.xlsx")), Buffer.concat([bytes, Buffer.from("!")]));
+  const [made] = right.said;
+  const after = await fs.stat(f.file("book.xlsx"));
+  assert.deepEqual([made.size, made.mtimeMs, made.ino, made.read, made.digest, wrong.said.length], [after.size, after.mtimeMs, Number(after.ino), digest, createHash("sha256").update(await fs.readFile(f.file("book.xlsx"))).digest("hex"), 0], "told what it wrote: the file there now");
+  const notCsv = f.idOf("data.csv");
+  const there = await fs.stat(f.file("data.csv"));
+  const csvBytes = await fs.readFile(f.file("data.csv"));
+  await formatRefused(f.mount.writePlan(notCsv, sheetPlan({ pieces: [{ from: 0, to: csvBytes.length, copy: true }], bytes: new Uint8Array(), digest: createHash("sha256").update(csvBytes).digest("hex"), expect: there, written() {} })), "a workbook's plan into a CSV");
   // The record counts as it is at the write: a CSV written, then refused once its record says a workbook.
   const csv = f.idOf("data.csv");
   assert.equal(await f.mount.write(csv, "a,b\n3,4\n", { expect: "a,b\n1,2\n" }), true, "a CSV written");

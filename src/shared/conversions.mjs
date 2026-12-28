@@ -5,9 +5,10 @@ import { FORMATS, extensionOf, fileKindOf } from "./format-rows.mjs";
 // (src/transfer/convert/) and the workbench's menus (the sidebar row's ··· and right click, the top bar's ···) all read. A row is a
 // direction: `from` and `to` format ids of src/formats/registry.mjs, `group` the set it belongs to, a file converting only within
 // its own: MF-18a's "documents" (a Gallery document, a Markdown file and a plain text file, each into the other two), MF-18b's
-// "data" (a CSV and a JSONL into each other) and "config" (a JSON and a YAML into each other), each direction a converter
-// (src/transfer/convert/index.mjs CONVERTERS). The converted file is the original's name with the target's extension
-// (EXTENSION_OF), beside it; the original goes to the system's bin.
+// "data" (a CSV into a JSONL or an Excel workbook, each of them into a CSV) and "config" (a JSON and a YAML into each other), each
+// direction a converter (src/transfer/convert/index.mjs CONVERTERS; a workbook's is src/server/sheet-worker.mjs's csv job). The
+// converted file is the original's name with the target's extension (EXTENSION_OF), beside it; the original goes to the system's
+// bin, but a workbook (keepsOriginal): a CSV holds one sheet's words, no other sheet, no formula and no look of it, so it stays where it is.
 
 export const CONVERSIONS = Object.freeze([
   Object.freeze({ from: "gallery-html", to: "markdown", group: "documents" }),
@@ -16,7 +17,9 @@ export const CONVERSIONS = Object.freeze([
   Object.freeze({ from: "markdown", to: "text", group: "documents" }),
   Object.freeze({ from: "text", to: "gallery-html", group: "documents" }),
   Object.freeze({ from: "text", to: "markdown", group: "documents" }),
+  Object.freeze({ from: "csv", to: "xlsx", group: "data" }),
   Object.freeze({ from: "csv", to: "jsonl", group: "data" }),
+  Object.freeze({ from: "xlsx", to: "csv", group: "data" }),
   Object.freeze({ from: "jsonl", to: "csv", group: "data" }),
   Object.freeze({ from: "json", to: "yaml", group: "config" }),
   Object.freeze({ from: "yaml", to: "json", group: "config" }),
@@ -27,6 +30,9 @@ export const EXTENSION_OF = Object.freeze(Object.fromEntries(FORMATS.filter((row
 
 /** The formats a file of format `format` converts into, in the table's order ([] for none). */
 export const conversionTargets = (format) => CONVERSIONS.filter((row) => row.from === format).map((row) => row.to);
+
+/** Whether a file of format `format` stays where it is when another is made of it (a workbook's). */
+export const keepsOriginal = (format) => format === "xlsx";
 
 /** Whether a file of format `from` converts into format `to`. */
 export const converts = (from, to) => CONVERSIONS.some((row) => row.from === from && row.to === to);

@@ -4,8 +4,8 @@ import { storageOf } from "../storage.mjs";
 import { el } from "./tree.mjs";
 
 // A line over a data file's table (B4 of the workbench plan; docs/folders.md "Editing the raw lines"): its words and, where there is
-// one, a button (no border, told by its fill). Two kinds: `info` (the table read only while its 原文 view's words wait: createHeld
-// below) and `bad` (records that do not read: raw.mjs createBadLine).
+// one, a button (no border, told by its fill): the table read only while its 原文 view's words wait (createHeld below). What asks
+// nothing of the reader is no line but the top bar's mark (records that do not read: raw.mjs createBadMark).
 //
 // The table held read only (B2's handover, docs/workbench.md "One view writes at a time"): the reader changed from the 原文 view to
 // the table while words typed there were kept in this browser only (the server away, the file busy past the wait: its receipt
@@ -16,9 +16,9 @@ import { el } from "./tree.mjs";
 // it opens again, its 回到原文视图写进去 here), then edits where it is, never reloaded (a card it holds is in no file). (A split window's
 // table beside its raw lines is never held: it follows them, ../split-follow.mjs.)
 
-/** A line over the table: `tone` "info" or "bad", `words`, `action` { label, run } or null. Returns its element. */
-export function noteLine({ tone = "info", words, action = null }) {
-  const node = el("div", `dv-line dv-line-${tone}`);
+/** A line over the table: `words`, `action` { label, run } or null. Returns its element. */
+export function noteLine({ words, action = null }) {
+  const node = el("div", "dv-line dv-line-info");
   node.setAttribute("role", "note");
   node.append(el("span", "dv-line-words", words));
   if (action) {
@@ -45,7 +45,7 @@ export function heldSaid(why) {
 export function createHeld({ held, slug, place, face, onRelease = () => {}, framed = globalThis.window?.parent !== globalThis.window, storage = storageOf(() => localStorage), locks = globalThis.navigator?.locks, every = 2000 }) {
   const why = held?.why ?? "version";
   const words = heldSaid(why);
-  const node = noteLine({ tone: "info", words, action: framed ? { label: t("回到原文视图写进去"), run: () => face() } : null });
+  const node = noteLine({ words, action: framed ? { label: t("回到原文视图写进去"), run: () => face() } : null });
   node.dataset.dvHeld = why;
   place(node);
   let on = true;

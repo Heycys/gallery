@@ -34,7 +34,7 @@ async function revertMarkdown(doc) {
     const current = read && !read.problem ? hashOf(read.text) : null;
     return versions.some((version) => version.version !== current);
   };
-  const SINCE = "Gallery 从它在页面上打开、或被 gallery new、read、check、notes、open、set 指名时才开始存版本，更早的样子没有存";
+  const SINCE = "Gallery 从它在页面上打开、或被 gallery new、read、check、notes、open、set 指名时才开始存版本（侧栏不列出的文件，read 和 check 不算），更早的样子没有存";
   const noEarlier = (problem, { check = true, next }) => {
     console.error(`问题：${problem}。什么也没写。`);
     console.error(`下一步：要改回去，就照用户要的样子用文件工具改${check ? `，改完运行 gallery check ${file}` : ""}。${kept ? next : ""}`);

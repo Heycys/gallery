@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { EventEmitter, once } from "node:events";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -467,7 +467,7 @@ try {
   const release = { tag_name: "v" + latest, assets: [asset(name)] };
   const dir = path.join(root, "staging");
   let calls = 0, quits = 0, launches = 0, content = bytes;
-  const context = { enabled: true, platform: "win32", arch: "x64", version, dir, quit: () => { ++quits; },
+  const context = { enabled: true, second: 1, platform: "win32", arch: "x64", version, dir, quit: () => { ++quits; },
     launch: async file => { assert.equal(fs.readFileSync(file, "utf8"), bytes); ++launches; },
     fetchImpl: async url => {
       if (url.startsWith("https://api.github.com/")) return Response.json(release);
@@ -520,44 +520,73 @@ try {
   assert.equal(launches, 1);
   const abandoned = path.join(dir, "Gallery-Setup-1.2.0-x64.exe.part");
   const previous = path.join(dir, "Gallery-Setup-0.9.9-x64.exe");
+  const begun = path.join(dir, name + "." + hash.slice(0, 16) + ".part");
   const unrelated = path.join(dir, "keep.txt");
-  for (const file of [abandoned, previous, unrelated]) write(file);
+  for (const file of [abandoned, previous, begun, unrelated]) write(file);
   createInstaller(context);
   assert.ok(!fs.existsSync(abandoned) && !fs.existsSync(previous));
-  assert.ok(fs.existsSync(unrelated) && fs.existsSync(path.join(dir, name)));
+  assert.ok(fs.existsSync(unrelated) && fs.existsSync(path.join(dir, name)) && fs.existsSync(begun), "a newer version's file, whole or begun, waits for the next try");
+  fs.rmSync(begun);
   write(path.join(dir, name), "tampered");
   assert.equal((await update.request("install", latest)).reason, "integrity");
-  content = "incomplete";
+  content = "other NSIS bytes.";
   await update.request("download", latest);
   assert.equal((await settle(update)).reason, "integrity");
-  assert.equal(fs.existsSync(path.join(dir, name + ".part")), false);
+  assert.deepEqual(fs.readdirSync(dir), ["keep.txt"], "nothing of a file that is not the release's stays");
+  content = "tiny NSIS";
+  await update.request("download", latest);
+  assert.equal((await settle(update)).reason, "network", "a file that ends early is never a whole one");
+  assert.equal(fs.existsSync(path.join(dir, name)), false);
+  content = bytes;
   release.assets[0].digest = null;
   await update.request("download", latest);
   assert.equal((await settle(update)).phase, "manual");
   assert.equal((await createInstaller({ ...context, enabled: false }).request("download", latest)).phase, "manual");
 
-  const mac = new EventEmitter();
-  let restarted = false;
+  // A Mac: the same download, of the signed ZIP, then handed to a stand-in of Squirrel, which fetches it from this computer.
   const macName = "Gallery-" + latest + "-arm64.";
   release.assets = ["dmg", "zip", "json"].map(ext => asset(macName + ext));
-  mac.setFeedURL = options => assert.equal(options.url, baseUrl + macName + "json");
-  mac.checkForUpdates = () => mac.emit("checking");
+  const mac = new EventEmitter();
+  let restarted = false, feed = null, given = null, verdict = "update-downloaded";
+  mac.setFeedURL = options => { feed = options.url; };
+  mac.checkForUpdates = async () => {
+    const { url } = await (await fetch(feed)).json();
+    given = await (await fetch(url)).text();
+    mac.emit(verdict, new Error("signature rejected"));
+  };
   mac.quitAndInstall = () => { restarted = true; };
-  const signed = createInstaller({ ...context, platform: "darwin", arch: "arm64", updater: mac });
-  const checking = once(mac, "checking");
+  const macDir = path.join(root, "mac"), told = [];
+  const signed = createInstaller({ ...context, dir: macDir, platform: "darwin", arch: "arm64", updater: mac, fetchImpl: async url => {
+    if (!url.startsWith("https://api.github.com/")) {
+      assert.equal(url, baseUrl + macName + "zip", "the ZIP, not the feed older versions read");
+      return new Response(content);
+    }
+    return Response.json(release);
+  } });
+  mac.on("update-downloaded", async () => told.push(await signed.request("status")));
   await signed.request("download", latest);
-  await checking;
-  mac.emit("update-downloaded");
-  assert.equal((await settle(signed)).phase, "ready");
+  assert.deepEqual(await settle(signed), { phase: "ready", latest });
+  assert.equal(given, bytes, "Squirrel was given the verified bytes");
+  assert.deepEqual(told, [{ phase: "downloading", latest, checking: true }], "while Squirrel checks the page is told so");
+  assert.ok(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{64}\/feed$/.test(feed), "from an address on this computer nobody can guess");
+  await assert.rejects(fetch(feed), "which is gone once it has them");
+  assert.deepEqual(fs.readdirSync(macDir), [], "and the ZIP with it");
   assert.equal(restarted, false);
   await signed.request("install", latest);
   await signed.apply();
   assert.equal(restarted, true);
-  const rejected = createInstaller({ ...context, platform: "darwin", arch: "arm64", updater: mac });
-  mac.checkForUpdates = () => mac.emit("error", new Error("signature rejected"));
+  verdict = "error";
+  const rejected = createInstaller({ ...context, dir: macDir, platform: "darwin", arch: "arm64", updater: mac, fetchImpl: async url => url.startsWith("https://api.github.com/") ? Response.json(release) : new Response(content) });
   await rejected.request("download", latest);
-  assert.equal((await settle(rejected)).phase, "error");
+  assert.equal((await settle(rejected)).phase, "error", "a signature Squirrel refuses is an update that did not happen");
+  await assert.rejects(fetch(feed));
   assert.equal(await rejected.apply(), false);
+  given = null;
+  content = "other NSIS bytes.";
+  fs.rmSync(path.join(macDir, macName + "zip"));
+  await rejected.request("download", latest);
+  assert.equal((await settle(rejected)).reason, "integrity");
+  assert.equal(given, null, "bytes that are not the release's never reach Squirrel");
   release.assets = [asset(macName + "dmg")];
   await rejected.request("download", latest);
   assert.equal((await settle(rejected)).phase, "manual", "DMG alone is not an automatic update");

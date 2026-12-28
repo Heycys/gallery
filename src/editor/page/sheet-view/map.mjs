@@ -3,9 +3,15 @@
 // them: src/server/folder-sheets.mjs rowOfShown), a column as shown is a place of `list`, the sheet's own columns in order with the
 // hidden ones left out (the page's to work out: the sheet's <cols> say them). A merged area is the server's (its own rows and columns
 // and the rows shown it covers), made places here. Pure: no DOM; tests/unit/sheet-view-map.mjs.
+import { plainPx, pxOfWidth, shownPx } from "../../../shared/column-widths.mjs";
+
+import { areaOf } from "../../../shared/grid/select.mjs";
 
 /** The last column a sheet may have (XFD), from 0. */
 export const MAX_COLS = 16384;
+
+/** px of the widest digit where the sheet's head is not here yet: Calibri 11's. */
+const DIGIT = 7;
 
 /** The characters of a cell's text a window carries (src/server/folder-sheets.mjs SHOWN_MOST): one this long may be cut. */
 export const SHOWN_MOST = 1000;
@@ -60,9 +66,6 @@ export function parseAt(text) {
 /** A sheet's name as an address writes it (parseAt's other way): a plain name as it is, any other in quotes (a quote in it doubled): 销售, 'Q1 report'. */
 export const quoteSheet = (name) => (/^[\p{L}\p{N}_.]+$/u.test(name) && !/^\d+$/.test(name) ? name : `'${String(name).replace(/'/g, "''")}'`);
 
-/** A column's width in px from the file's (characters of its default font, Excel's: about 7 px each and 5 of padding). */
-export const pxOf = (chars) => Math.max(24, Math.min(600, Math.round(chars * 7 + 5)));
-
 /** The number of `sorted`'s values at most `value` (a binary search). */
 export function upTo(sorted, value) {
   let low = 0;
@@ -77,23 +80,26 @@ export function upTo(sorted, value) {
 
 /**
  * The columns shown of a sheet whose head (the server's facts: `cols` [{ min, max, width?, hidden? }] from 0, `defaultColWidth`,
- * `baseColWidth`) is `head`: its columns as far as `extentCols` and on to fill a view `view` px wide (the grid goes on, as Excel's:
- * the empty ones past the sheet's as far as the view's right edge, the last of them cut there), the hidden ones left out.
+ * `baseColWidth`, `digit`: px of its font's widest digit) is `head`, each as wide as Excel shows it (src/shared/column-widths.mjs; `drawn`:
+ * Map col → px, the ones the reader drew, not in the file yet: ./widths.mjs): its columns as far as `extentCols` and on to fill a view
+ * `view` px wide (the grid goes on, as Excel's: the empty ones past the sheet's as far as the view's right edge, the last of them cut
+ * there), the hidden ones left out.
  * → { list (the sheet's columns, in order), lefts, widths (px, of each place), total, content (px of the sheet's own: its columns
  * up to the extent, how far it scrolls across: never the empty ones drawn to fill the view), hidden (a Set of the sheet's) }.
  */
-export function layoutColumns(head, { extentCols = 0, view = 0 } = {}) {
-  const chars = head?.defaultColWidth || (head?.baseColWidth ? head.baseColWidth + 0.71 : 8.43);
-  const plain = pxOf(chars);
+export function layoutColumns(head, { extentCols = 0, view = 0, drawn = null } = {}) {
+  const digit = head?.digit ?? DIGIT;
+  const plain = shownPx(plainPx(head, digit), digit);
   const hidden = new Set();
   const sized = new Map();
   for (const each of head?.cols ?? []) {
     // (A run over the whole sheet, min 1 max 16384, a style alone: its width, never more columns than the extent and the view's.)
     for (let col = Math.max(0, each.min); col <= Math.min(each.max, MAX_COLS - 1); col++) {
       if (each.hidden) hidden.add(col);
-      else if (each.width) sized.set(col, pxOf(each.width));
+      else if (each.width) sized.set(col, shownPx(pxOfWidth(each.width, digit), digit));
     }
   }
+  for (const [col, px] of drawn ?? []) sized.set(col, px);
   const wanted = Math.max(1, extentCols);
   const list = [];
   const lefts = [];
@@ -186,7 +192,7 @@ export function mergePlaces(merges, list) {
     const left = placeFrom(list, merge.area[1]);
     const right = upTo(list, merge.area[3]) - 1;
     if (right < left || merge.rows[1] < merge.rows[0]) continue;
-    out.push({ top: merge.rows[0], bottom: merge.rows[1], left, right, area: merge.area, cell: merge.cell ?? null });
+    out.push({ top: merge.rows[0], bottom: merge.rows[1], left, right, area: merge.area, cell: merge.cell ?? null, ground: merge.g ?? null });
   }
   return out;
 }
@@ -218,6 +224,35 @@ export function grownToMerges(area, places) {
     }
   }
   return grown;
+}
+
+/**
+ * What selection `sel` holds of a grid of `rows` and `columns`: its area grown to the merged areas it meets. The columns of a letter pressed
+ * and the rows of a number (`sel.whole` "cols", "rows") are those alone, whatever is merged across them, as Excel's: a title over the
+ * whole table does not make one column the table.
+ */
+export function heldBy(sel, places, { rows, columns }) {
+  const area = areaOf(sel);
+  if (!area) return null;
+  if (sel.whole === "cols") return { ...area, top: 0, bottom: rows - 1 };
+  if (sel.whole === "rows") return { ...area, left: 0, right: columns - 1 };
+  return grownToMerges(area, places);
+}
+
+/**
+ * The first cell of column place `c`, of row place `r` (the other null) that is its own: none a merged area from another column or row
+ * covers, whose words a key pressed there would write over. → a place, 0 where there is none in the first `most`.
+ */
+export function firstOwn(places, { r = null, c = null }, most) {
+  const across = r === null;
+  const [from, to] = across ? ["left", "top"] : ["top", "left"];
+  const end = across ? "bottom" : "right";
+  for (let at = 0; at < most;) {
+    const place = across ? mergeAt(places, at, c) : mergeAt(places, r, at);
+    if (!place || (place[from] === (across ? c : r) && place[to] === at)) return at;
+    at = place[end] + 1;
+  }
+  return 0;
 }
 
 /**
@@ -278,6 +313,13 @@ export function createSheetMemory(storage, key) {
       write();
     },
     of: (name) => (Object.hasOwn(kept.sheets, name) ? kept.sheets[name] : null),
+    /** Sheet `from` is called `to` now. */
+    renamed(from, to) {
+      if (kept.shown === from) kept.shown = to;
+      const { [from]: place, ...others } = kept.sheets;
+      if (place) kept.sheets = { ...others, [to]: place };
+      write();
+    },
     keep(name, place) {
       if (typeof name !== "string") return;
       delete kept.sheets[name];
@@ -288,3 +330,17 @@ export function createSheetMemory(storage, key) {
     },
   };
 }
+
+/**
+ * The sheets of a workbook that have another name in `after` than in `before` (each [{ name, id }], the file's own ids): [{ from, to }]. Where
+ * one took another's name: none, unless `ours`, nobody but Gallery having written the file between the two. (Another program may have
+ * numbered the sheets anew by their places: two that changed places would look like two that changed names.)
+ */
+export function sheetsRenamed(before, after, ours = false) {
+  const names = new Map(before.filter(({ id }) => id).map(({ id, name }) => [id, name]));
+  const out = after.filter(({ id, name }) => names.has(id) && names.get(id) !== name).map(({ id, name }) => ({ from: names.get(id), to: name }));
+  return !ours && out.some(({ to }) => before.some(({ name }) => name === to)) ? [] : out;
+}
+/** `names` (sheetsRenamed's) to be followed one after another: those handed on from sheet to sheet each through one no sheet can have, so that none is taken for the other's. */
+export const inSteps = (names) => (!names.some(({ to }) => names.some(({ from }) => from === to)) ? names
+  : [...names.map(({ from }, i) => ({ from, to: `\u0001${i}` })), ...names.map(({ to }, i) => ({ from: `\u0001${i}`, to }))]);

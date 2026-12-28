@@ -1,4 +1,4 @@
-// Gallery on a static page: node src/site/build.mjs [--out <folder>] [--base /gallery/] [--plain] [--sample <name>] [--samples <folder>] [--theme dark] [--languages en,zh] [--sizes wide,laptop,phone]
+// Gallery on a static page: node src/site/build.mjs [--out <folder>] [--base /] [--plain] [--sample <name>] [--samples <folder>] [--theme dark] [--languages en,zh] [--sizes wide,laptop,phone]
 // Made of the release package (release/npm/, `npm run release:build` first), so that what the site shows is the version just built:
 //   sw.js                  carries the pages' requests to the server (src/site/browser/sw.mjs)
 //   g/<id>/                everything else, <id> being the content's own hash: an address here never says two things, and a browser keeps it
@@ -37,7 +37,7 @@ const here = import.meta.dirname;
 const root = path.resolve(here, "..", "..");
 const option = (name, fallback) => { const at = process.argv.indexOf(name); return at === -1 ? fallback : process.argv[at + 1]; };
 const out = path.resolve(option("--out", path.join(root, "release", "site")));
-const base = option("--base", "/gallery/");
+const base = option("--base", "/");
 const plain = process.argv.includes("--plain");
 const readable = process.argv.includes("--readable");
 const release = path.join(root, "release", "npm");

@@ -198,6 +198,24 @@ export function commandArguments({ options = [], values = [], repeated = [], arg
 }
 
 /**
+ * The words <key>=<value> of a command that shows and sets settings (gallery settings, gallery folder settings): [{ key, op, value }],
+ * `op` "+" or "-" where a list is added to or taken from (exclude+=归档/), else "". `takes`: the keys it takes, as a mistake says them.
+ */
+export const settingPairs = (words, takes) => words.map((word) => {
+  const [, key, op, value] = /^(format:[^=]+|[a-z][a-z-]*?)([+-]?)=([\s\S]*)$/i.exec(word) ?? [];
+  if (!key) throw new UsageError(`Not <key>=<value>: ${word} (the keys: ${takes}).`);
+  return { key: key.startsWith("format:") ? key : key.toLowerCase(), op, value: value.trim() };
+});
+/** A switch's value as a setting takes it: on or off (true, false), a boolean. */
+export function onOff(key, value) {
+  const word = value.toLowerCase();
+  if (!["on", "off", "true", "false"].includes(word)) throw new UsageError(`${key} is on or off, not "${value}".`);
+  return word === "on" || word === "true";
+}
+/** The items of a list's value, apart by commas (half or full width) or line breaks. */
+export const listOf = (value) => value.split(/[,，\n]+/).map((each) => each.trim()).filter(Boolean);
+
+/**
  * Whether gallery new, import and duplicate open the default browser at the document
  * (server-process.mjs browserLine): only when --open asks, and then they say whether it opened; else
  * they open none and say nothing of it. The Agent sends the user the address (their 下一步 line), and

@@ -350,9 +350,11 @@ assert.equal(withRange(skill, version), skill, `SKILL.md's first section does no
 const bootstrap = sectionOf(skill, BOOTSTRAP);
 assert.ok(bootstrap && bootstrap.from === skill.split("\n").findIndex((line) => /^## /.test(line)), `SKILL.md's first section is "${BOOTSTRAP}"`);
 assert.ok(bootstrap.text.includes(recordOf(version)) && recordedVersion(skill) === version, `SKILL.md's first section says ${recordOf(version)}: package.json's version (npm run skill:package would write it)`);
-for (const said of [`@heycys/gallery\` ${range}`, takes, "Run `gallery --version`", "ask the user (no need when they already said to install)", `npm i -g @heycys/gallery@${range}`, `npx -y @heycys/gallery@${range} doctor`, `\`${SKILL_LINE}已把…\` updated a skill to match it: tell the user`, "`gallery update --json`", "`gallery update --check --json`", SKILL_LINE + "…", NEWER_LINE + "…", "tell the user once, and update nothing without their yes unless they already said to", "`gallery *`", "`gallery.cmd *`", "Chrome or Edge", "--workspace", "cloud sandbox"]) {
+for (const said of [`@heycys/gallery\` ${range}`, takes, "Run `gallery --version`", "ask the user (no need when they already said to install)", `npm i -g @heycys/gallery@${range}`, `npx -y @heycys/gallery@${range} doctor`, `\`${SKILL_LINE}已把…\` updated a skill to match it: tell the user`, "`gallery update --json`", "`gallery update --check --json`", SKILL_LINE + "…", NEWER_LINE + "…", "tell the user once, and update nothing without their yes unless they already said to", "Do not ask the user to allow commands in advance", "Chrome or Edge", "--workspace", "cloud sandbox"]) {
   assert.ok(bootstrap.text.includes(said), `SKILL.md's first section says ${said}`);
 }
+// No standing permission is asked for (0.5.5: the first thing an Agent did was to ask the user to allow every gallery command).
+assert.ok(!/`gallery(?:\.cmd)? \*`/.test(skill), "SKILL.md asks for no standing permission");
 // A gallery older than the range is installed (after asking, unless the user already said to); a newer
 // one is never taken back by an install: this skill is the older one.
 assert.ok(bootstrap.text.includes(`older than \`${range}\` takes, ask the user`) && new RegExp(`newer than \`\\${range}\` takes means this skill is the older one: install nothing`).test(bootstrap.text), "an older gallery is installed (asking first); a newer one is left alone, the skill being the older");
@@ -366,13 +368,13 @@ function withoutOldWays(text) {
 }
 for (const file of ["SKILL.md", ...fs.readdirSync(placeOf("references")).map((name) => `references/${name}`)]) {
   const text = withoutOldWays(read(file));
-  assert.ok(!/gallery (init|trash|move|copy|link|column|workspaces)\b|--workspace\b|GALLERY_WORKSPACE/.test(text), `${file} names none of the commands 0.5.0 removed`);
+  assert.ok(!/gallery (init|trash|copy|link|column|workspaces)\b|--workspace\b|GALLERY_WORKSPACE/.test(text), `${file} names none of the commands 0.5.0 removed`);
 }
 assert.ok(!/prefer it even when|even when not named/i.test(skill), "the skill is used when the user names it");
 // The numbers the skill's rewrite of 2026-11-11 set: SKILL.md within 15 KB, five steps in its workflow, at most ten
 // "never", and the reading before a new document within 40 KB (41.7 KB now: below): SKILL.md and writing-html.md, the rest
 // read when a block or a chart needs it (the example, charts-and-figures.md, the other references). 15.5 KB since
-// 2026-12-06: the short section "Markdown in a local folder" the user asked for,
+// 2026-12-06: the short section on a Markdown file in a folder the user asked for ("Local files" since 0.5.5, with Excel and the others),
 // its details in references/local-folders.md; nothing else grew.
 // The rewrite for 0.5.0 (files in folders, 2026-12-09) stayed within it. The reading before a new document is 41.5 KB since
 // 2026-12-14 (T5 "Markdown into Gallery without loss", L6b): writing-html.md's footnote line (L2a, which filled the 40 KB) and
@@ -499,13 +501,34 @@ assert.ok(handoff.includes("the document's address") && handoff.includes("(the `
 assert.ok(skill.includes("a mechanical fix (a number, a typo, a script or a style) needs none") && skill.includes("no address to send yet, it comes with the handoff"), "no preferences read for a mechanical fix, no address before a revision");
 // Delete, status, undo and annotations: the user's request lets the Agent do them,
 // the Agent does not unasked; nothing deleted by hand, nothing for good unless asked; no gallery open before a revision
-// (the server records the version before an outside change itself); the ids the tools cannot keep (an id stays on its
+// (gallery read of the file first: Gallery keeps the version before a change only of a file a command named or a page opened, which
+// two Agents with the skill alone found out by an undo that had nothing to go back to, 2026-12-28); the ids the tools cannot keep (an id stays on its
 // own element, a deleted id is not reused) are the one place the skill still says it (gallery check holds the rest).
-const organizing = sectionOf(skill, "## Organizing documents")?.text ?? "";
-for (const said of ["**Rename, move or delete**", "point the user to the sidebar's 删除 (the system's recycle bin); yours is for good, so only on their explicit word", "`gallery duplicate <file>`", "`gallery migrate <path>` plans, touching nothing", "`gallery migrate --run <id>` once they agree", "`--clear` only when they say so", "Reorder or rename pages only when asked"]) assert.ok(organizing.includes(said), `SKILL.md's Organizing documents says ${said}`);
+const organizing = sectionOf(skill, "## Functions and settings")?.text ?? "";
+for (const said of ["**Rename or move**", "`gallery move <it> <new path, or folder/>`: links to it follow", "**Delete:** ", "point the user to the sidebar's 删除 (the system's recycle bin); yours is for good, so only on their explicit word", "`gallery duplicate <file>`", "`gallery migrate <path>` plans, touching nothing", "`gallery migrate --run <id>` once they agree", "`--clear` only when they say so", "Only what the user asks for"]) assert.ok(organizing.includes(said), `SKILL.md's Functions and settings says ${said}`);
+// The way in (0.5.5, the owner's: an Agent does nearly every function and setting through the skill, and finds the way at once): the
+// head of SKILL.md sends each kind of task to one of its sections; Functions and settings is a line each, what the user asks and the
+// command; and every command of gallery is named somewhere in the skill, but those that are no task of an Agent's, each with why. A
+// command added later is named in the skill, or here.
+{
+  const head = skill.slice(skill.indexOf("# Gallery\n"), skill.indexOf(BOOTSTRAP));
+  const sections = [...head.matchAll(/^- .+: (.+)$/gm)].map(([, name]) => name);
+  assert.deepEqual(sections, ["Workflow", "Revising a document", "Local files", "Functions and settings"], "SKILL.md's head sends each kind of task to its section");
+  for (const name of sections) assert.ok(sectionOf(skill, `## ${name}`), `SKILL.md has the section its head names: ${name}`);
+  for (const said of ["`gallery set <file> --title …", "`gallery settings` lists", "theme=dark", "`gallery folder settings <dir>` lists", "允许联网 is the user's alone", "`gallery favorite <file>`", "`gallery export <file>`", "`gallery open <file> --line 40`", "`gallery new 方案/<title>.html`", "`gallery preferences list --all`", "`gallery page list`", "`gallery block list`", "`gallery extension list`", "`gallery icon-theme import <file.vsix> --use`", "`gallery emoji add <name> <image>`", "`gallery help`, a line for each command", "are the user's own, in the sidebar or 设置: say where"]) assert.ok(organizing.includes(said), `SKILL.md's Functions and settings says ${said}`);
+  const long = organizing.split("\n").filter((line) => line.startsWith("- ") && [...line].length > 420);
+  assert.deepEqual(long, [], "Functions and settings is an index: a line each, the rest in gallery help and the references");
+  const all = [skill, ...walk("references").map(read)].join("\n");
+  const NOT_NAMED = {
+    serve: "open and new start the server", stop: "the server is the user's to stop", qa: "gallery check looks at what changed", startup: "gallery settings startup=on|off",
+    skill: "gallery update and --version bring the skill along; the user's prompt names it", host: "programs that show documents in windows of their own: gallery help",
+  };
+  const unnamed = COMMANDS.filter((command) => !new RegExp(`gallery ${command}\\b`).test(all));
+  assert.deepEqual(unnamed.sort(), Object.keys(NOT_NAMED).sort(), "every command of gallery is named in the skill, or in NOT_NAMED with why not");
+}
 const revising = sectionOf(skill, "## Revising a document")?.text ?? "";
-for (const said of ["`gallery status` once, right before you write", "Not for a target named in words", "**Later in the same conversation**", "no `gallery --version`, `list`, references or preferences again: find the words in the file (one search), edit, `gallery check <file>`, a short handoff", "ask the user to settle them before you change the file", "`gallery notes <file>` lists them", "`gallery notes done <file> <id>…`", "`gallery notes remove` only when the user asks", "`gallery revert <file>`", "`gallery history <file>`", "only your last change: `gallery history <file>`, `--restore` the version before its first write", "Gallery keeps the version before your change by itself", "(a conflict or unsaved changes come as a `问题：` line)", "an id stays on its own element, not moved from an item or a container onto a paragraph in it", "a deleted id is not reused"]) assert.ok(revising.includes(said), `SKILL.md's Revising a document says ${said}`);
-assert.ok(!revising.includes("gallery open"), "no gallery open before a revision: the server keeps the version before an outside change by itself");
+for (const said of ["`gallery status` once, right before you write", "Not for a target named in words", "**Later in the same conversation**", "no `gallery --version`, `list`, references or preferences again: find the words in the file (one search), edit, `gallery check <file>`, a short handoff", "ask the user to settle them before you change the file", "`gallery notes <file>` lists them", "`gallery notes done <file> <id>…`", "`gallery notes remove` only when the user asks", "`gallery revert <file>`", "`gallery history <file>`", "only your last change: `gallery history <file>`, `--restore` the version before its first write", "`gallery read` the file first, else Gallery may have no version from before your change", "only the user adds one (yours go in the handoff)", "(a conflict or unsaved changes come as a `问题：` line)", "an id stays on its own element, not moved from an item or a container onto a paragraph in it", "a deleted id is not reused"]) assert.ok(revising.includes(said), `SKILL.md's Revising a document says ${said}`);
+assert.ok(!revising.includes("gallery open"), "no gallery open before a revision: gallery read of the file has its version before the change kept");
 const using = itemOf(read("references/building-blocks.md"), "Use it where the user asked", flow)?.text ?? "";
 for (const said of ["goes in the handoff and in writing.md, not in the document", "step 6 tries the block there", "`gallery block check <id> --documents`", "It writes no document."]) assert.ok(using.includes(said), `building-blocks.md's step on using a block says ${said}`);
 // The instance written before it is tried (found retesting the skill with Agents, 2026-11-06: step 5 tried an instance that only

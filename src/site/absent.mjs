@@ -7,7 +7,7 @@ const both = (words) => {
   return [words, en[words]];
 };
 /** Items of Gallery's menus and settings that are not shown on the site: they do nothing here, or empty the sample. */
-export const HIDDEN = ["在文件夹中显示", "在外部编辑器中打开", "用默认程序打开", "添加文件夹…", "移除文件夹", "安装 Skill"].flatMap(both);
+export const HIDDEN = ["在文件夹中显示", "打开本地文件夹", "在外部编辑器中打开", "用默认程序打开", "添加文件夹…", "移除文件夹", "安装 Skill"].flatMap(both);
 /** Settings of the program on a computer. */
 export const HIDDEN_SETTINGS = ["startup", "skill", "connection"];
 /** What Gallery's server says where it could not, and what the site says instead (./browser/words.mjs). */

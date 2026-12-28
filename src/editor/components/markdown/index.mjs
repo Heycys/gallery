@@ -37,9 +37,14 @@ const EMBED = { test: (html) => {
 // writes it as those words where data-md is their hash, and refuses it otherwise (words.mjs newAtom).
 const TAG = /^<span class="doc-md-atom" data-md-kind="tag" data-md="[0-9a-f]{8}">([^<>&"']+)<\/span>$/u;
 const TAG_ATOM = { test: (html) => { const found = TAG.exec(html); return Boolean(found) && wholeTag(found[1]); } };
+// A link the file writes in HTML amid words (`<a href="b.md">乙</a>`, an atom of the view's), put back by an undo where the file holds it
+// no more (its words cleared or typed over, and Ctrl+Z after the save): the view's very markup of one, no attribute but its address
+// (no scheme that runs), its words plain; the Markdown writer writes it where that is its source by its hash (words.mjs newAtom).
+const HTML_LINK = /^<span class="doc-md-atom" data-md-kind="html" data-md="[0-9a-f]{8}"><a href="((?:[^"&<>]|&amp;|&quot;)+)">(?:[^<&]|&amp;|&lt;)+<\/a><\/span>$/u;
+const LINK_ATOM = { test: (html) => { const found = HTML_LINK.exec(html); return Boolean(found) && !/^(?:javascript|vbscript|data):/i.test(unescaped(found[1]).replace(CONTROLS, "")); } };
 export default {
   name: "markdown",
-  atoms: [WIKILINK, EMBED, TAG_ATOM],
+  atoms: [WIKILINK, EMBED, TAG_ATOM, LINK_ATOM],
   // Under the pointer (hints/): an HTML block's tags and pictures, and a block the page cannot draw (a closing tag
   // alone), say so (the user's words: 这段在 Gallery 里改不了);
   // before the code block's hint (40), which a read-only block's <pre> would take.

@@ -55,12 +55,13 @@ const convert = async (from, to, text, name) => {
 
 try {
   // ---------- the table ----------
-  assert.deepEqual(CONVERSIONS.map(({ from, to }) => `${from}>${to}`).sort(), Object.keys(CONVERTERS).sort(), "a converter for each direction of the table, none besides");
+  assert.deepEqual(CONVERSIONS.map(({ from, to }) => `${from}>${to}`).filter((key) => key !== "xlsx>csv").sort(), Object.keys(CONVERTERS).sort(), "a converter for each direction of the table, none besides (a workbook's: the workbooks' own worker)");
   assert.deepEqual(conversionTargets("gallery-html"), ["markdown", "text"]);
   assert.deepEqual(conversionTargets("markdown"), ["gallery-html", "text"]);
   assert.deepEqual(conversionTargets("text"), ["gallery-html", "markdown"]);
   // MF-18b: a data file into the other, a configuration file into the other, a file never out of its group (tests/unit/convert-formats.mjs)
-  assert.deepEqual(conversionTargets("csv"), ["jsonl"]);
+  assert.deepEqual(conversionTargets("csv"), ["xlsx", "jsonl"]); // (a workbook and a CSV: tests/unit/convert-sheets.mjs)
+  assert.deepEqual(conversionTargets("xlsx"), ["csv"]);
   assert.deepEqual(conversionTargets("jsonl"), ["csv"]);
   assert.deepEqual(conversionTargets("json"), ["yaml"]);
   assert.deepEqual(conversionTargets("yaml"), ["json"]);
@@ -357,9 +358,9 @@ try {
     assert.deepEqual(plan("gallery-html", "周报.html", "周报.csv"), { kind: "kept", name: "周报.html", extension: ".csv", targets: [".md", ".txt"] });
     assert.deepEqual(plan("web-html", "页.html", "页.md"), { kind: "kept", name: "页.html", extension: ".md", targets: [] }, "a plain page converts into nothing");
     // Another kind of file in its format's row (the review): kept, said; a JSONL's .tsv is no CSV it makes (its converter writes commas).
-    assert.deepEqual(plan("csv", "表.csv", "表.tsv"), { kind: "kept", name: "表.csv", extension: ".tsv", targets: [".jsonl"] });
+    assert.deepEqual(plan("csv", "表.csv", "表.tsv"), { kind: "kept", name: "表.csv", extension: ".tsv", targets: [".xlsx", ".jsonl"] });
     assert.deepEqual(plan("jsonl", "行.jsonl", "行.tsv"), { kind: "kept", name: "行.jsonl", extension: ".tsv", targets: [".csv"] });
-    assert.deepEqual(plan("xlsx", "表.xlsx", "表.xlsm"), { kind: "kept", name: "表.xlsx", extension: ".xlsm", targets: [] });
+    assert.deepEqual(plan("xlsx", "表.xlsx", "表.xlsm"), { kind: "kept", name: "表.xlsx", extension: ".xlsm", targets: [".csv"] });
   }
 
   // ---------- the worker's job, as the worker runs it ----------

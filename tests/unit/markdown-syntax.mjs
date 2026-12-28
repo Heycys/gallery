@@ -93,6 +93,24 @@ const FORMULAS = [
   ["$\\sqrt{\\$4}$ 和 $a\\\\$b", "⟦\\sqrt{\\$4}⟧ 和 ⟦a\\\\⟧b", "$\\sqrt{$4}$ 和 $a\\$b", "没查", "in a formula a \\ takes the next character: \\$ closes nothing, \\\\ is a pair"],
   ["$PATH/$HOME", "⟦PATH/⟧HOME", "$PATH/$HOME", "没查", "a formula by every rule (Pandoc's too): write it as code"],
   ["$$\nx+1\n$$", "[math] x+1", "[math] x+1", "没查", "a formula block"],
+  // The other spellings (0.5.5; GitHub asked 2026-12-27; its `$$` of a paragraph's own shown as a display formula: written [math] here).
+  ["行内 \\(x^2\\) 完", "行内 ⟦x^2⟧ 完", "行内 (x^2) 完", "原字", "LaTeX's inline formula, as AI answers write it"],
+  ["\\[ x^2 \\]", "[math] x^2", "[ x^2 ]", "原字", "its display one, on a line"],
+  ["\\[\nx^2\n\\]", "[math] x^2", "[\nx^2\n]", "原字", "and on lines of its own"],
+  ["$$x^2$$", "[math] x^2", "[math] x^2", "居中的公式", "alone on its line"],
+  ["公式：\n$$x^2$$", "公式：\n[math] x^2", "公式：\n⟦x^2⟧", "居中的公式", "under words: a block as well (GitHub: a formula amid words)"],
+  ["$$ x^2\n$$\n\n后", "[math] x^2\n后", "[math] x^2\n后", "没查", "TeX beside the opening $$"],
+  ["$$\nx^2 $$\n\n后", "[math] x^2\n后", "[math] x^2\n后", "没查", "TeX beside the closing one"],
+  ["$$a\nb$$\n\n后", "[math] a\nb\n后", "[math] a\nb\n后", "没查", "beside both"],
+  ["$$\nx^2\n\n后", "$$\nx^2\n后", "$$\nx^2\n后", "没查", "no closing $$: words"],
+  ["行内 $`x^2`$ 完", "行内 ⟦x^2⟧ 完", "行内 ⟦x^2⟧ 完", "没查", "GitHub's own, the backticks no part of it"],
+  ["```math\nx^2\n```", "[math] x^2", "[math] x^2", "没查", "GitHub's fence"],
+  ["\\begin{align}\na &= b\n\\end{align}", "[math] \\begin{align}\na &= b\n\\end{align}", "\\begin{align}\na &= b\n\\end{align}", "没查", "a numbered environment by itself"],
+  ["见 \\[1\\] 和 \\(注\\)", "见 [1] 和 (注)", "见 [1] 和 (注)", "原字", "escaped brackets and parentheses: words"],
+  ["\\[1\\]", "[1]", "[1]", "原字", "alone on a line too"],
+  ["正则 \\(foo\\) 和 \\(\\d+\\)", "正则 (foo) 和 (\\d+)", "正则 (foo) 和 (\\d+)", "原字", "an expression's groups"],
+  ["\\\\(x^2\\\\)", "\\(x^2\\)", "\\(x^2\\)", "原字", "a backslash of its own before each"],
+  ["shell_pid: $$", "shell_pid: $$", "shell_pid: $$", "没查", "a shell's $$"],
 ];
 
 // ---------- emphasis and strikethrough ----------
@@ -127,28 +145,28 @@ const EMPHASIS = [
 ];
 
 // ---------- an Obsidian vault's marks ----------
-// [the Markdown, what a vault reads, GitHub's reading, Obsidian's, why] (S5 of the Obsidian alignment, ob-marks; src/formats/markdown/
+// [the Markdown, what a vault reads, GitHub's reading, Obsidian's, why, what a plain folder's page reads where it is not GitHub's] (S5 of the Obsidian alignment, ob-marks; src/formats/markdown/
 // obsidian-marks.mjs). Obsidian's: its own 1.14 and 1.15 measured (a corpus of its reading view, the Obsidian alignment's audit
-// D1–D3, D6, D11–D13), written in the shape's words. GitHub's: as the plain folder reads it (the same parse as above; GitHub has no
-// highlight). A vault's formulas and emphasis are the rows above, read alike.
+// D1–D3, D6, D11–D13), written in the shape's words. GitHub's has no highlight; a plain folder's page reads one by a stricter rule
+// than Obsidian's since 0.5.5 (src/shared/highlight-sides.mjs). A vault's formulas and emphasis are the rows above, read alike.
 const VAULT = [
-  ["==高亮==", "«H:高亮»", "==高亮==", "«H:高亮»", "D1: exactly two = each side"],
+  ["==高亮==", "«H:高亮»", "==高亮==", "«H:高亮»", "D1: exactly two = each side", "«H:高亮»"],
   ["===triple===", "«H:=triple»=", "===triple===", "«H:=triple»=", "D2: the corpus's (Inlines.md L7)"],
   ["== spaced ==", "== spaced ==", "== spaced ==", "== spaced ==", "D2: no space just inside"],
   ["=single=", "=single=", "=single=", "=single=", "D2: one = is words"],
   ["`==x==`", "`==x==`", "`==x==`", "`==x==`", "D2, D8: not in code"],
   ["a == b == c", "a == b == c", "a == b == c", "a == b == c", "D2: = around spaces"],
   ["\\==x\\==", "==x==", "==x==", "==x==", "D10: escaped"],
-  ["==a **b** c== 和 **==d==**", "«H:a «B:b» c» 和 «B:«H:d»»", "==a «B:b» c== 和 «B:==d==»", "«H:a «B:b» c» 和 «B:«H:d»»", "D1: marks inside and around"],
-  ["==🔴红== ==🟢绿== ==🟣紫==", "«H🔴:红» «H🟢:绿» «H🟣:紫»", "==🔴红== ==🟢绿== ==🟣紫==", "«H🔴:红» «H🟢:绿» «H🟣:紫»", "D11: the emoji after the opening == its colour, hidden"],
+  ["==a **b** c== 和 **==d==**", "«H:a «B:b» c» 和 «B:«H:d»»", "==a «B:b» c== 和 «B:==d==»", "«H:a «B:b» c» 和 «B:«H:d»»", "D1: marks inside and around", "«H:a «B:b» c» 和 «B:«H:d»»"],
+  ["==🔴红== ==🟢绿== ==🟣紫==", "«H🔴:红» «H🟢:绿» «H🟣:紫»", "==🔴红== ==🟢绿== ==🟣紫==", "«H🔴:红» «H🟢:绿» «H🟣:紫»", "D11: the emoji after the opening == its colour, hidden", "«H:🔴红» «H:🟢绿» «H:🟣紫»"],
   ["~one~ 和 ~~two~~", "~one~ 和 «S:two»", "«S:one» 和 «S:two»", "~one~ 和 «S:two»", "D6: a single ~ is words in a vault"],
   ["预计耗时：~3 小时，成本：~5 元。", "预计耗时：~3 小时，成本：~5 元。", "预计耗时：~3 小时，成本：~5 元。", "没查", "R1's case: words either way"],
 ];
 
 for (const [md, ours, , , why] of [...FORMULAS, ...EMPHASIS]) assert.equal(shape(md), ours, `${JSON.stringify(md)}: ${why}`);
-for (const [md, ours, github, obsidian, why] of VAULT) {
+for (const [md, ours, github, obsidian, why, plain = github] of VAULT) {
   assert.equal(shape(md, { obsidian: true }), ours, `${JSON.stringify(md)} in a vault: ${why}`);
-  assert.equal(shape(md), github, `${JSON.stringify(md)} in a plain folder: as GitHub reads it`);
+  assert.equal(shape(md), plain, `${JSON.stringify(md)} in a plain folder`);
   if (obsidian !== "没查") assert.equal(ours, obsidian, `${JSON.stringify(md)}: as Obsidian reads it`);
 }
 // A vault's: written back unchanged byte for byte, the formulas and emphasis above too; each of them read alike in a vault but for
@@ -171,7 +189,7 @@ for (const [md, ours, github, obsidian, why] of VAULT) {
     const formula = (marks ?? []).find((mark) => mark[0] === "e");
     return formula ? `⟦${formula[1]}⟧` : text;
   }).join("");
-  const cases = FORMULAS.filter(([md]) => !/`|\$\$|\n/.test(md));
+  const cases = FORMULAS.filter(([md, ours]) => !/`|\$\$|\n/.test(md) && !ours.includes("[math]") && !md.startsWith("\\\\(")); // (`\\(x\\)` pasted is ChatGPT's copy of a formula)
   assert.ok(cases.length > 30);
   for (const [md, ours] of cases) assert.equal(pasted(md), ours, `${JSON.stringify(md)} pasted`);
 }

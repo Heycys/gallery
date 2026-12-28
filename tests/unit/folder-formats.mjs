@@ -8,8 +8,9 @@ import path from "node:path";
 import { formatById, formatOf, formats, loadFormat } from "../../src/formats/registry.mjs";
 import { plainView } from "../../src/formats/text/index.mjs";
 import { JSON_TREE_LIMIT, TEXT_EDIT_LIMIT, TEXT_HISTORY_LIMIT, TEXT_LIMITED_LIMIT, TEXT_LINE_LIMIT, TEXT_LINE_SHOWN, TEXT_LONG_LINE, TEXT_PAGE_LIMIT, shownLines, textAbilities, textTier } from "../../src/shared/text-tiers.mjs";
-import { SKIPPED_FILES, previewFolder, scanFolder, skippedFile } from "../../src/server/folder-scan.mjs";
+import { DATA_FORMATS, SKIPPED_FILES, TEXT_FORMATS, previewFolder, scanFolder, skippedFile } from "../../src/server/folder-scan.mjs";
 import { HIDEABLE_FORMATS, folderSettingsIn } from "../../src/shared/folders.mjs";
+import { FORMATS, PREVIEWS } from "../../src/shared/format-rows.mjs";
 import { createFolderRuntime } from "../../src/server/folder-runtime.mjs";
 import { countSaid, previewSaid } from "../../src/cli/folder.mjs";
 import { reportLines } from "../../src/shared/search.mjs";
@@ -123,7 +124,7 @@ const TOKEN = "d".repeat(32);
   assert.ok(skippedFile("Package-Lock.json"), "any case");
   assert.ok(skippedFile("gallery.json"), "the root's gallery.json");
   assert.ok(!skippedFile("sub/gallery.json") && !skippedFile("package.json") && !skippedFile("lock.json"));
-  assert.deepEqual(HIDEABLE_FORMATS, ["markdown", "web-html", "csv", "jsonl", "xlsx", "text", "json", "yaml", "latex"], "every format but a Gallery document's (and a code file's: never listed)");
+  assert.deepEqual(HIDEABLE_FORMATS, ["markdown", "web-html", "xlsx", "csv", "json", "jsonl", "yaml", "text", "latex", "image", "pdf", "audio", "video"], "every format but a Gallery document's (and a code file's: never listed), and what Gallery only looks at");
   const settingsState = path.join(temporary, "settings-state");
   await write(path.join(settingsState, "settings.json"), JSON.stringify({ version: 1, hidden: ["yaml", "gallery-html", "bogus", "json"] }));
   assert.deepEqual(folderSettingsIn(settingsState).hidden, ["json", "yaml"], "what it can hide alone, in the registry's order");
@@ -131,7 +132,8 @@ const TOKEN = "d".repeat(32);
   assert.deepEqual(folderSettingsIn(settingsState).hidden, []);
   // The settings card names each format it can hide (FolderSettings.tsx FORMAT_SWITCHES).
   const card = await fs.readFile(path.join(projectRoot, "src", "workbench", "app", "features", "sidebar", "FolderSettings.tsx"), "utf8");
-  for (const format of HIDEABLE_FORMATS) assert.ok(card.includes(`format: '${format}'`), `a switch of ${format}`);
+  for (const format of HIDEABLE_FORMATS) assert.ok(card.includes(`format: '${format}'`) || card.includes(`with: '${format}'`), `a switch of ${format}`);
+  for (const { id, match } of PREVIEWS) assert.ok(match.extensions.every((extension) => new RegExp(`tip: .*\\${extension}[、']`).test(card)), `the switch of ${id} says each of its extensions`);
   // Its icon in the sidebar (SidebarFolder.tsx FORMAT_ICONS), one of icons.ts.
   const sidebar = await fs.readFile(path.join(projectRoot, "src", "workbench", "app", "features", "sidebar", "SidebarFolder.tsx"), "utf8");
   const icons = await fs.readFile(path.join(projectRoot, "src", "workbench", "app", "components", "icons.ts"), "utf8");
@@ -145,6 +147,8 @@ const TOKEN = "d".repeat(32);
 {
   assert.equal(countSaid(10, 1, 2, 0, 0, 3), "4 篇 Markdown、2 个表格、3 个文本文件和 1 个网页");
   assert.equal(countSaid(3, 0, 0, 0, 0, 3), "3 个文本文件");
+  // Markdown is what is left once every other kind is counted: a new format is in one of these, or it is said to be Markdown (an Excel workbook was).
+  assert.deepEqual(FORMATS.filter((row) => row.register === "scan" && !TEXT_FORMATS.has(row.id) && !DATA_FORMATS.has(row.id)).map((row) => row.id), ["markdown", "gallery-html", "web-html", "gallery-legacy"]);
   assert.equal(previewSaid({ documents: 5, text: 2, folders: 1 }), "找到 3 篇 Markdown 和 2 个文本文件，分在 1 个文件夹里");
 }
 

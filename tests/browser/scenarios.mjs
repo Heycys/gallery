@@ -23,14 +23,15 @@ import { embedApplyCopy, embedFileAgent, embedFileConflict, embedFileEdit, embed
 import { embedQuoteDraft, embedQuotePreview, embedSdkHost, embedSdkMemory, embedTwoHosts, embedV2Versions } from "./scenarios/embed-accept.mjs";
 import { embedBudget } from "./scenarios/embed-budget.mjs";
 import { extensionColumns, extensionDocuments, extensionSettings, extensionWorkbench } from "./extension-ui.mjs";
-import { folderTree } from "./scenarios/folder-sidebar.mjs";
+import { addByCommand, folderTree } from "./scenarios/folder-sidebar.mjs";
 import { desktopMacTitleBar, desktopTitleBarSteady } from "./scenarios/desktop-title-bar.mjs";
 import { folderUnifiedAddCard, folderUnifiedFirstStart, folderUnifiedG1 } from "./scenarios/folder-unified.mjs";
 import { migrationCardBlocked, migrationCardFolder, migrationCardRun, migrationCardStart, migrationCardStates, migrationCardUnsaved, migrationLeftovers } from "./scenarios/migration-card.mjs";
 import { unifiedStartNewUser, unifiedStartOldUser } from "./scenarios/unified-start.mjs";
 import { welcomeTour } from "./scenarios/welcome-tour.mjs";
 import { folderExternal, folderPage } from "./scenarios/folder-page.mjs";
-import { firstOpenCards, firstOpenEarlyPress, firstOpenGalleryKept, firstOpenTables } from "./scenarios/first-open.mjs";
+import { firstOpenCards, firstOpenEarlyLink, firstOpenEarlyPress, firstOpenGalleryKept, firstOpenTables } from "./scenarios/first-open.mjs";
+import { focusEarlyPress, focusGivenBack, focusLeftAlone } from "./scenarios/keep-focus.mjs";
 import { folderLinks, folderMarkdown, folderMarkdownKept, folderSearch } from "./scenarios/folder-markdown.mjs";
 import { searchTold } from "./scenarios/search-told.mjs";
 import { acrossLinksRead } from "./scenarios/across-links-read.mjs";
@@ -43,16 +44,18 @@ import { folderNewOther, folderNewTop } from "./scenarios/folder-new-menu.mjs";
 import { folderOpenPassed } from "./scenarios/folder-open-passed.mjs";
 import { folderEarlyOpen } from "./scenarios/folder-early-open.mjs";
 import { earlyStart } from "./scenarios/early-start.mjs";
+import { typedAsLinkMoved, typedAsShownAgain, typedAsShownAgainBench } from "./scenarios/typed-as-shown-again.mjs";
 import { folderCoverage } from "./scenarios/folder-coverage.mjs";
+import { folderUnread } from "./scenarios/folder-unread.mjs";
 import { folderRowsSettle, folderRowsSlow } from "./scenarios/folder-rows.mjs";
 import { folderLightRows } from "./scenarios/folder-light.mjs";
 import { folderAddQuick } from "./scenarios/folder-add.mjs";
-import { folderExtrasFirstClick, folderExtrasToggle } from "./scenarios/folder-extras-toggle.mjs";
+import { folderAllByDefault, folderExtrasFirstClick, folderExtrasToggle } from "./scenarios/folder-extras-toggle.mjs";
 import { sidebarAllFiles } from "./scenarios/sidebar-all-files.mjs";
 import { sidebarWindow, sidebarWindowDocs, sidebarWindowHuge, sidebarWindowShrink, sidebarWindowSpeed } from "./scenarios/sidebar-window.mjs";
 import { iconThemes } from "./scenarios/icon-themes.mjs";
 import { sidebarSelect } from "./scenarios/sidebar-select.mjs";
-import { acrossBatchUpdate, batchAcross, batchLooseFiles, batchMoveSplit, batchMoveTrash, batchPartial } from "./scenarios/batch-files.mjs";
+import { acrossBatchUpdate, batchAcross, batchAskAtOnce, batchLooseFiles, batchMoveSplit, batchMoveTrash, batchPartial } from "./scenarios/batch-files.mjs";
 import { folderLooseTrash } from "./scenarios/folder-loose-files.mjs";
 import { looseNearbyNote } from "./scenarios/loose-nearby-note.mjs";
 import { folderExportCards, folderReferences, folderReferencesUnified } from "./scenarios/folder-references.mjs";
@@ -69,7 +72,7 @@ import { folderObsidianTaskStates } from "./scenarios/folder-obsidian-tasks.mjs"
 import { galleryOldCallout, galleryQuoteType, galleryTaskItems, galleryWikilink } from "./scenarios/gallery-quotes.mjs";
 import { linkTabsBrowser, peekChip, peekFileFacts, peekMarkdownLink, peekNoWrite, peekNotNested, peekPicture, peekWikilink, vaultCreateOnClick } from "./scenarios/link-peek.mjs";
 import { linkAddressCopy, linkAddressEdit, linkAddressShown, peekBlockLink } from "./scenarios/link-address.mjs";
-import { folderCalloutLooks, folderCalloutTypes, galleryCalloutTypes } from "./scenarios/callout-types.mjs";
+import { folderCalloutLooks, folderCalloutTitled, folderCalloutTypes, galleryCalloutTypes } from "./scenarios/callout-types.mjs";
 import { newBlockPrefs } from "./scenarios/new-block-prefs.mjs";
 import { outlineShots, outlineSpacing, outlineTop, outlineTopKeys, outlineTopStrip } from "./scenarios/outline-top.mjs";
 import { folderCostlyMarkdown } from "./scenarios/folder-costly.mjs";
@@ -84,6 +87,7 @@ import { folderProperties, folderPropertiesFirst, folderPropertiesNested, folder
 import { galleryProperties } from "./scenarios/gallery-properties.mjs";
 import { folderHalfWritten, folderHistory, folderRenamedOutside, folderReviewBreaks, folderReviewHidden, folderReviewMarks, folderReviewOff, folderReviewRevert, folderUpdatedDot } from "./scenarios/folder-review.mjs";
 import { folderEmbedPictures, folderIcon, folderLook, folderNew, folderPictures, folderRelativePictures, folderTitle } from "./scenarios/folder-own.mjs";
+import { folderPictureLooks, folderPictureNews } from "./scenarios/folder-picture-news.mjs";
 import { folderWeb, folderWebGuard, folderWebIcon, folderWebLinks, folderWebNet, folderWebNote, folderWebNoteEraseRace, folderWebNoteGuard, folderWebNoteSaveFail, folderWebProblems, folderWebReload, folderWebScrollInstant, folderWebWidth } from "./scenarios/folder-web.mjs";
 import { folderWebNoteAmbiguous, folderWebNoteRepoint } from "./scenarios/folder-web-locate.mjs";
 import { folderWebInplaceConflict, folderWebInplaceEnter, folderWebInplaceEsc, folderWebInplaceFrames, folderWebInplaceGuard, folderWebInplaceLeave, folderWebInplaceNotes, folderWebInplaceReceipts, folderWebInplaceRecheck, folderWebInplaceRefusals, folderWebInplaceSave, folderWebInplaceShift, folderWebInplaceShift125, folderWebInplaceShift150, folderWebInplaceShift200, folderWebInplaceTricks, folderWebInplaceType, folderWebSelectNote, folderWebTitle, folderWebTitleSplit, folderWebToolsSteady } from "./scenarios/folder-web-inplace.mjs";
@@ -96,14 +100,15 @@ import { folderExternalEditor } from "./scenarios/folder-external-editor.mjs";
 import { folderCodeColors, folderCodeFile } from "./scenarios/folder-code.mjs";
 import { folderLatexBib, folderLatexFile } from "./scenarios/folder-latex.mjs";
 import { polishExternal, polishIsolated, polishNetBar, polishSidebar, polishToasts } from "./scenarios/workbench-polish.mjs";
-import { folderDragAsk, folderDragMove, folderDragOrder, folderDragUndo } from "./scenarios/folder-drag.mjs";
+import { folderDragAsk, folderDragMove, folderDragOrder, folderDragUndo, folderDropLine } from "./scenarios/folder-drag.mjs";
 import { folderDragMany } from "./scenarios/folder-drag.mjs";
 import { acrossAskShapes, acrossMoveBack, acrossMoveUpdate, folderDeleteRecycle, folderDragAcross } from "./scenarios/folder-lifecycle.mjs";
-import { folderConvertLossless, folderConvertLossy, folderConvertReadOnly, folderConvertConfig, folderConvertDataLossy, folderConvertMarkdownView } from "./scenarios/folder-convert.mjs";
+import { folderConvertLossless, folderConvertLossy, folderConvertReadOnly, folderConvertConfig, folderConvertDataLossy, folderConvertMarkdownView, folderConvertSheets } from "./scenarios/folder-convert.mjs";
 import { collectionsDeleteToast, collectionsDrag, collectionsFirst, collectionsFoldItem, collectionsMissing, collectionsNesting, collectionsNew, collectionsRemove, collectionsRename } from "./scenarios/collections.mjs";
 import { folderFavorites, folderFavoritesMissing } from "./scenarios/folder-favorites.mjs";
 import { folderDataCsv, folderDataFollow, folderDataIcon, folderDataJsonl, folderDataLarge } from "./scenarios/folder-data.mjs";
 import { folderOwnFormats } from "./scenarios/folder-own-formats.mjs";
+import { folderMedia } from "./scenarios/folder-media.mjs";
 import { folderTextAppended, folderTextCut, folderTextEdit, folderTextFormats, folderTextIme, folderTextKept, folderTextKeptOver, folderTextMerged, folderTextQuota, folderTextStartup, folderTextSwitches, folderTextUndo } from "./scenarios/folder-text.mjs";
 import { sourceViewData, sourceViewGallery, sourceViewMarkdown, sourceViewUnwritten, sourceViewWeb } from "./scenarios/source-view.mjs";
 import { topbarSourceFormats, topbarSourceJson, topbarSourcePlaces } from "./scenarios/topbar-source.mjs";
@@ -112,6 +117,7 @@ import { textCopyRef, textCopyRefCard, textCopyRefLong, textCopyRefStream, textC
 import { agentCopyLanguage } from "./scenarios/agent-copy-language.mjs";
 import { dataRawRecords } from "./scenarios/data-raw.mjs";
 import { dataSourceEdit } from "./scenarios/data-source-edit.mjs";
+import { dataBarFind, dataBarFindTyped, dataBarMark } from "./scenarios/data-top-bar.mjs";
 import { markdownLargeRaw } from "./scenarios/markdown-large-raw.mjs";
 import { handoffAgentWrote, handoffDataStay, handoffHeld, handoffStored, handoffTwoDrafts, handoffWebInplace } from "./scenarios/handoff.mjs";
 import { mdNotesAgent, mdNotesBytes, mdNotesCards, mdNotesLostTyping, mdNotesTyping } from "./scenarios/md-notes.mjs";
@@ -124,13 +130,17 @@ import { mdNotesRaw } from "./scenarios/md-notes-raw.mjs";
 import { notesAlignBars, notesAlignCopyLang, notesAlignDone, notesAlignList, notesAlignLook, notesAlignStack } from "./scenarios/notes-align.mjs";
 import { notesDoneBlocks, notesDoneCards, notesDoneMeanwhile, notesDoneWeb, notesDoneWebLines, notesDoneWebMeanwhile, notesListCentre } from "./scenarios/notes-done.mjs";
 import { notesFirstWriting, notesFirstWritingSource, notesFirstWritingWeb } from "./scenarios/notes-first.mjs";
+import { notesAfterDone, notesAfterDoneElsewhere, notesLevel, notesLevelWeb } from "./scenarios/notes-level.mjs";
 import { docTabsCore } from "./scenarios/doc-tabs.mjs";
 import { openSettingsSection, closeSettingsWindow, openWriting } from "./settings-window.mjs";
 import { workbenchNavigation, workbenchSearchRecovery, workbenchTransient } from "./scenarios/workbench-ui.mjs";
 import { workbenchSettings, workbenchSettingsSmall } from "./scenarios/workbench-settings.mjs";
+import { settingsByCommand } from "./scenarios/settings-by-command.mjs";
 import { docTabsOpenIntents } from "./scenarios/doc-tabs-open.mjs";
 import { docTabsDrag, docTabsNoJump, docTabsOverflow, docTabsTwoStates } from "./scenarios/doc-tabs-bar.mjs";
 import { sidebarLineFull, tabCopyPath } from "./scenarios/tab-copy-path.mjs";
+import { barBlankMenu, barBlankMenuDesktop } from "./scenarios/bar-menu.mjs";
+import { barNameTip, tabAcross, tabSplitRight } from "./scenarios/tabs-across.mjs";
 import { docTabsGuard, docTabsGuardAgent, docTabsGuardClose, docTabsGuardReplace } from "./scenarios/doc-tabs-guard.mjs";
 import { windowHandoffAgentWrite, windowHandoffDesktopOpen, windowHandoffMove, windowHandoffRefused, windowHandoffTargetGone } from "./scenarios/window-handoff.mjs";
 import { tabDragOutBlocked, tabDragOutDesktopStub, tabDragOutReady, tabDragOutWeb } from "./scenarios/doc-tabs-drag-out.mjs";
@@ -161,10 +171,12 @@ import { backlinksCount, backlinksHidden, backlinksLook, backlinksNarrow, backli
 import { imageViewer } from "./scenarios/image-viewer.mjs";
 import { imageBar, imageCopyBeside, imageOwnSize, imageSaved } from "./scenarios/image-bar.mjs";
 import { pdfReader } from "./scenarios/pdf-reader.mjs";
+import { pdfStill } from "./scenarios/pdf-still.mjs";
 import { fileNoticesSplit } from "./scenarios/file-notices.mjs";
 import { folderYamlBudget, folderYamlConflict, folderYamlEdit, folderYamlKept, folderYamlTab } from "./scenarios/folder-yaml.mjs";
 import { folderTextEncoding, folderTextLimited, folderTextReading, folderTextStream } from "./scenarios/folder-text-reading.mjs";
 import { folderTextSize } from "./scenarios/folder-text-size.mjs";
+import { folderTextStrip } from "./scenarios/folder-text-strip.mjs";
 import { folderJsonLevels } from "./scenarios/folder-json-levels.mjs";
 import { folderCodeViewState } from "./scenarios/code-view-state.mjs";
 import { codeTitleMenu, folderCodeTitle } from "./scenarios/code-title.mjs";
@@ -172,7 +184,10 @@ import { visualEdit } from "./scenarios/visual-edit.mjs";
 import { codeUnopenedAsked, codeUnopenedLater, codeUnopenedRecovered, codeUnopenedSaves } from "./scenarios/code-unopened.mjs";
 import { visualLook } from "./scenarios/visual-look.mjs";
 import { codeLook } from "./scenarios/code-look.mjs";
-import { folderDetails } from "./scenarios/folder-details.mjs";
+import { folderDetails, folderDetailsForms } from "./scenarios/folder-details.mjs";
+import { folderContainers } from "./scenarios/folder-containers.mjs";
+import { folderMathForms } from "./scenarios/folder-math.mjs";
+import { folderSpellings } from "./scenarios/folder-spellings.mjs";
 import { markdownRoundtrip052 } from "./scenarios/markdown-roundtrip-052.mjs";
 import { popSecondPress, popSecondPressPage, topbarFindLit, topbarTextSize } from "./scenarios/topbar-pop.mjs";
 import { gridHeadAlign, gridHeadNewCsv, gridHeadNewJsonl, gridHeadRoom, gridHeadSort, gridMenuIcons } from "./scenarios/grid-head.mjs";
@@ -185,6 +200,16 @@ import { folderSheetSidebar } from "./scenarios/folder-sheet-sidebar.mjs";
 import { folderSheetProblems } from "./scenarios/folder-sheets.mjs";
 import { folderSheetCopy, folderSheetFind, folderSheetReadOnly, folderSheetView } from "./scenarios/folder-sheet-view.mjs";
 import { folderSheetLook } from "./scenarios/folder-sheet-look.mjs";
+import { folderSheetChoices } from "./scenarios/folder-sheet-choices.mjs";
+import { folderSheetCalc, folderSheetCommand, folderSheetConflict, folderSheetEdit, folderSheetHands, folderSheetHeld, folderSheetLeft, folderSheetPaste } from "./scenarios/folder-sheet-edit.mjs";
+import { folderSheetFill, folderSheetFormula } from "./scenarios/folder-sheet-formula.mjs";
+import { folderSheetFormat } from "./scenarios/folder-sheet-looks.mjs";
+import { folderSheetColours } from "./scenarios/folder-sheet-colours.mjs";
+import { folderSheetRename, folderSheetRenamed, folderSheetTabsEdit } from "./scenarios/folder-sheet-tabs.mjs";
+import { folderSheetTogether } from "./scenarios/folder-sheet-together.mjs";
+import { folderSheetWidths } from "./scenarios/folder-sheet-widths.mjs";
+import { folderSheetDressed } from "./scenarios/folder-sheet-dressed.mjs";
+import { folderSheetNew } from "./scenarios/folder-sheet-new.mjs";
 import { folderDataPaste, folderDataPasteExcel, folderDataPasteLarge, folderDataPasteRefused, folderDataPasteSorted, folderDataPasteWait } from "./scenarios/folder-data-paste.mjs";
 import { folderDataSortKinds } from "./scenarios/folder-data-kinds.mjs";
 import { folderDataFreeze, folderDataNavigate, folderDataPending, folderDataRightEdge, folderDataWide } from "./scenarios/folder-data-nav.mjs";
@@ -3457,7 +3482,8 @@ ${main}
     }
     t.check(await waitFor(t, async () => !(await changesBar(t)) && !(await t.page.evaluate(() => document.querySelector("iframe.ge-changes-before"))), 3000), "确认: the bar and the frame go", "");
     t.check(await t.page.evaluate(() => [...document.querySelectorAll("main p")].some((node) => node.textContent === "Agent 又加的一段。") && getComputedStyle(document.querySelector("main")).visibility !== "hidden"), "the page as the file has it", "");
-    t.check(await t.page.evaluate(() => JSON.parse(localStorage.getItem("gallery:preferences") ?? "{}").showChangesAdded) === true, "the green one on again for the next review", "");
+    // (Waited for a moment: the bar and the frame go at the click, the switch is on again once the server has answered 确认.)
+    t.check(await waitFor(t, async () => (await t.page.evaluate(() => JSON.parse(localStorage.getItem("gallery:preferences") ?? "{}").showChangesAdded)) === true, 3000), "the green one on again for the next review", "");
     t.check((await t.read()) === written, "the file as the Agent wrote it", "");
     await checkOverlays(t, "nothing stray");
   },
@@ -4469,13 +4495,16 @@ ${main}
   async tabIcon(t) {
     await t.open();
     const { page } = t;
+    // Scrolled to first, the page at rest before the press: a scroll closes an open menu (src/editor/page/blocks.mjs), and its event may come after a press made at once.
+    await page.evaluate(() => document.querySelector('main .doc-sheet-tabs > [data-sheet-tab][aria-selected="true"]').scrollIntoView({ block: "center" }));
+    await t.sleep(300);
     const shown = await page.evaluate(() => {
       const tab = document.querySelector('main .doc-sheet-tabs > [data-sheet-tab][aria-selected="true"]');
-      tab.scrollIntoView({ block: "center" });
       const r = tab.getBoundingClientRect();
       return { key: tab.getAttribute("data-sheet-tab"), x: r.left + r.width / 2, y: r.top + r.height / 2 };
     });
     await page.mouse.click(shown.x, shown.y);
+    await page.waitForFunction(() => [...document.querySelectorAll(".ge-pop-row")].some((row) => row.getClientRects().length > 0), { timeout: 5000, polling: 50 });
     await t.sleep(300);
     const rows = await menuRows(t);
     await clickRow(t, "编辑图标");
@@ -6000,7 +6029,7 @@ ${main}
       node.scrollIntoView({ block: "center" });
       return node.getBoundingClientRect().toJSON();
     });
-    await page.mouse.move(frame.left + frame.width / 2, frame.top + 20);
+    await pointAt(t, frame.left + frame.width / 2, frame.top + 20);
     await t.sleep(250);
     const tools = await page.evaluate(() => ({
       labels: [...document.querySelectorAll(".ge-media-bar .ge-media-tool")].map((tool) => tool.getAttribute("aria-label")),
@@ -22321,8 +22350,9 @@ let second = 2;
   },
 
   // The page exports a callout of no type as `> [!callout]` (0.5.2; a GitHub note before), which plain Markdown brings back
-  // as the callout (a highlight block with the note icon before), `> [!WARNING]` one of that type. Older <aside> copies keep
-  // their default icon. Gallery's own data restores the original callout, and HTML retains its usual paste behavior.
+  // as the callout (a highlight block with the note icon before), `> [!WARNING]` one of that type. Older <aside> copies are
+  // highlight blocks, the emoji they open with the icon and none where they have none, as a Markdown file's page reads them
+  // (0.5.5; a 💡 was put in before). Gallery's own data restores the original callout, and HTML retains its usual paste behavior.
   async calloutOnTheClipboard(t) {
     const { page } = t;
     await t.agentEdit((text) => text.replace(/<script>[\s\S]*?<\/script>/g, "<script></script>").replace(/<main([^>]*)>[\s\S]*<\/main>/, `<main$1>
@@ -22355,11 +22385,12 @@ let second = 2;
       document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
     }, flavours);
     const blocks = "<p>提示<strong>加粗</strong>的话</p><ul><li>一项</li></ul>";
-    const panel = (icon) => `</div><div class="doc-panel"><div class="doc-icon">${icon}</div>${blocks}</div><p>结尾</p>`;
+    const panel = (icon) => `</div><div class="doc-panel">${icon ? `<div class="doc-icon">${icon}</div>` : ""}${blocks}</div><p>结尾</p>`;
     const back = [
       ["its Markdown alone", { "text/plain": copied["text/plain"] }, `</div><div class="doc-callout">${blocks}</div><p>结尾</p>`],
       ["GitHub's warning", { "text/plain": copied["text/plain"].replace("[!callout]", "[!WARNING]") }, `</div><div class="doc-callout" data-callout="warning">${blocks}</div><p>结尾</p>`],
-      ["legacy Markdown", { "text/plain": "<aside>\n提示**加粗**的话\n\n- 一项\n\n</aside>" }, panel("💡")],
+      ["legacy Markdown", { "text/plain": "<aside>\n提示**加粗**的话\n\n- 一项\n\n</aside>" }, panel(null)],
+      ["legacy Markdown with an emoji", { "text/plain": "<aside>\n💡 提示**加粗**的话\n\n- 一项\n\n</aside>" }, panel("💡")],
       ["its HTML alone (one line: Notion reads HTML with no plain text beside it so)", { "text/html": copied["text/html"] }, "</div><p>提示<strong>加粗</strong>的话 • 一项</p><p>结尾</p>"],
       ["both", { "text/html": copied["text/html"], "text/plain": copied["text/plain"] }, `</div>${blocks}<p>结尾</p>`],
       ["with the page's own data", copied, `</div><div class="doc-callout">${blocks}</div><p>结尾</p>`],
@@ -41027,8 +41058,8 @@ return delta;</code></pre>
     t.newReport("ic3", "图标三"); // none
     // A Gallery document's icon is its header's alone (each way the icon's markup writes it: 5a-O); its row the one of its folder's
     // column (folderDocRow, its folder opened), which asks an icon by its value alone where the picture needs no folder, and a
-    // picture uploaded beside it of the folder's media route by the reference its header writes (SidebarFolder.tsx pictureSrc:
-    // file?src=); the tab's icon asked so too (a document's address starting with "~": Topbar.tsx).
+    // picture uploaded beside it of the folder's media route by the reference its header writes (Icon.tsx pictureIconUrl:
+    // file?src=); the browser tab's icon asked so too (Topbar.tsx).
     // The icon in the report, as a commit writes it (an open report's page tells its own).
     const json = async (slug, icon) => {
       const markup = icon.startsWith("/icons/") ? `<div class="doc-icon" data-icon="${icon}"></div>` : icon.startsWith("assets/") ? `<div class="doc-icon"><img src="${icon}" alt=""></div>` : `<div class="doc-icon">${icon}</div>`;
@@ -41097,6 +41128,43 @@ return delta;</code></pre>
     t.check(await waitFor(t, async () => (await tab()) === tabOf.ic1), "then one with an icon: its own again", await tab());
     const blueTab = await t.page.evaluate(async () => (await (await fetch(document.querySelector('link[rel="icon"]').href)).text()).match(/<style>.*<\/style>/)?.[0]);
     t.check(blueTab === "<style>svg{color:#337EA9}@media (prefers-color-scheme:dark){svg{color:#2E7CD1}}</style>", "a set's icon in its own color, light or dark as the system", blueTab);
+    // A picture is its document's (Icon.tsx pictureIconUrl), asked where its row asks it: beside a Gallery document, in the
+    // folder's state folder for a Markdown page's.
+    const tabPicture = () => t.page.evaluate(async () => {
+      const image = new Image();
+      image.src = document.querySelector('link[rel="icon"]').href;
+      return image.decode().then(() => image.naturalWidth, () => 0);
+    });
+    const rowPicture = (row) => t.page.evaluate((row) => { const image = document.querySelector(`${row} .row-icon img.page-icon`); return image && decodeURIComponent(image.getAttribute("src")); }, row);
+    await go("ic2", "图标二");
+    const beside = await rowPicture(rowOf.ic2);
+    t.check(beside?.includes("assets/icon-0123456789ab.png") && await waitFor(t, async () => (await tab()) === beside) && await tabPicture() === 1, "a picture uploaded beside the report: the tab shows it, as its row does", (await tab()).slice(0, 120));
+    const notes = { root: path.join(t.root, "tab-icons"), id: null, state: null };
+    try {
+      await fs.mkdir(notes.root, { recursive: true });
+      await fs.writeFile(path.join(notes.root, "计划.md"), "# 计划\n");
+      t.check((await addByCommand(t, workbenchPost, notes)).status === 200, "a folder of a Markdown page registered");
+      await openHome(t);
+      const row = `.section[data-folder="${notes.id}"] .row.folder-doc[data-path="计划.md"]`;
+      await t.page.waitForSelector(row, { timeout: 10000 });
+      await t.page.evaluate((row) => document.querySelector(row).click(), row);
+      t.check(await waitFor(t, async () => (await t.page.evaluate((row) => document.querySelector(row)?.dataset.id ?? "", row)).includes("/") && (await tab()) === decodeURIComponent(DEFAULT_TAB_ICON)), "opened: no icon yet");
+      const slug = (await t.page.evaluate((row) => document.querySelector(row).dataset.id, row)).split("/")[1];
+      const base = `/~${notes.id}`;
+      const kept = await t.page.evaluate(async (base, body) => {
+        const { token } = await (await fetch("/__gallery/workspace/info")).json();
+        return (await fetch(`${base}/__gallery/edit/upload`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gallery-Token": token }, body: JSON.stringify(body) })).json();
+      }, base, { slug, kind: "icon", name: "own.png", data: pngOf(4, 4).toString("base64") });
+      t.check(kept.ok && (await workbenchPost(t, "icon", { slug, icon: kept.path }, base)).status === 200, "its icon a picture, as the picker's 上传 keeps it", JSON.stringify(kept));
+      await openHome(t);
+      await t.page.waitForSelector(row, { timeout: 10000 });
+      await t.page.evaluate((row) => document.querySelector(row).click(), row);
+      const inState = await rowPicture(row);
+      t.check(inState?.includes(kept.path) && await waitFor(t, async () => (await tab()) === inState) && await tabPicture() === 4, "a Markdown page's picture: the tab shows it, as its row does", JSON.stringify({ row: inState, tab: (await tab()).slice(0, 120) }));
+    } finally {
+      if (notes.id) await workbenchPost(t, "folder-remove", { id: notes.id });
+      await fs.rm(notes.root, { recursive: true, force: true, maxRetries: 5 });
+    }
   },
 
   // A picture viewed and an embed full screen, from a report shown in the workbench, cover the whole
@@ -41923,14 +41991,14 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const frozen = during.filter((entry) => entry.inert || entry.frames > 1);
     t.check(during.length > 20 && frozen.length === 0 && (await marked()) === 2, "while the Agent writes: the page live, never inert, nothing loading beside it, the same page", JSON.stringify({ frames: during.length, frozen: frozen.slice(0, 3), mark: await marked() }));
 
-    // The burst over: shown again once, the wheel scrolling it while the new one loads (the wheel turned the
-    // moment the page beside it is there; the old page records a scroll while its frame is inert).
+    // The burst over: shown again once, the wheel scrolling it while the new one loads (the wheel turned the moment the page beside
+    // it is there; the old page, usable until the new one stands in its place since 0.5.5, records its scroll).
     const loading = await t.page.waitForFunction(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length === 2, { polling: "raf", timeout: 15000 }).then(() => true, () => false);
     const before = await t.page.evaluate((selector) => {
       const shown = document.querySelector(selector);
       const win = shown.contentWindow;
       window.__wheeled = null; // the workbench's window keeps it: the old page goes with the swap
-      win.addEventListener("scroll", () => { if (shown.inert) window.__wheeled = Math.round(win.scrollY); });
+      win.addEventListener("scroll", () => { window.__wheeled = Math.round(win.scrollY); });
       const box = shown.getBoundingClientRect();
       return { y: Math.round(win.scrollY), inert: shown.inert, x: box.left + box.width / 2, top: box.top + box.height / 2 };
     }, SHOWN);
@@ -41938,7 +42006,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await t.page.mouse.wheel({ deltaY: 400 });
     await t.sleep(150);
     const wheeled = await t.page.evaluate(() => ({ y: window.__wheeled }));
-    t.check(loading && before.inert && wheeled.y !== null && wheeled.y > before.y + 200, "the burst over: the page loads anew once, and the wheel scrolls the page meanwhile", JSON.stringify({ loading, before, wheeled }));
+    t.check(loading && !before.inert && wheeled.y !== null && wheeled.y > before.y + 200, "the burst over: the page loads anew once, and the wheel scrolls the page meanwhile", JSON.stringify({ loading, before, wheeled }));
     t.check(await waitFor(t, async () => (await marked()) === null && (await showing("Agent 第四段。")) && (await t.page.evaluate(() => document.querySelectorAll("iframe.report-frame:not([data-warm])").length)) === 1, 15000), "then shown again with every write");
     await t.sleep(300);
     const after = await t.page.evaluate((selector) => Math.round(document.querySelector(selector).contentWindow.scrollY), SHOWN);
@@ -42563,17 +42631,26 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       };
       tick();
     });
+    // The next write once the page shows this one and has saved the reader's key: a page is told of a write 1.5 s after it and reads
+    // itself then, which on a busy machine is not done 2.5 s on, and one pull rightly takes in the write after it too. 5 s from the
+    // write at most, half a second short of what a page that waited for the file to be still would take (autosave.mjs BURST: 4 s from
+    // being told): the next write lands before such a page reads itself, and it makes fewer pulls than writes.
+    const took = [];
     for (const [index, words] of ["Agent 第二段。", "Agent 第三段。", "Agent 第四段。"].entries()) {
+      const wrote = Date.now();
       await t.agentEdit((text) => text.replace("</main>", `  <p>${words}</p>\n  </main>`));
       await t.type(["q", "w", "e"][index]);
       await t.sleep(2500);
+      const there = await waitFor(t, () => frame()?.evaluate((words) => document.documentElement.getAttribute("data-ge-save") === "saved" && document.querySelector("main").textContent.includes(words), words), Math.max(200, wrote + 5000 - Date.now()));
+      took.push(there ? Date.now() - wrote : null);
     }
     const shown = await waitFor(t, () => t.page.evaluate((selector) => document.querySelector(selector)?.contentDocument.querySelector("main")?.textContent.includes("Agent 第四段。") ?? false, SHOWN), 15000);
     await t.sleep(500);
     const seen = await t.page.evaluate(() => { cancelAnimationFrame(window.__tick); return window.__seen; });
     t.check(shown && seen.length > 20 && seen.every((entry) => entry.frames === 1 && !entry.inert && entry.old), "every write in place: no page beside it, no swap, never inert", JSON.stringify({ shown, frames: seen.length, off: seen.filter((entry) => entry.frames !== 1 || entry.inert || !entry.old).slice(0, 3) }));
-    t.check(await frame().evaluate(() => Number(document.documentElement.getAttribute("data-ge-pulls")) >= 3), "a pull for each write");
-    t.check(await waitFor(t, async () => { const text = await t.read(); return text.includes("Ageqwent 先理解") && text.includes("Agent 第二段。") && text.includes("Agent 第四段。"); }, 10000), "every key in the file where it was typed, with every paragraph", (await t.read()).match(/A[^<]{0,12}先理解/)?.[0]);
+    const pulls = await frame().evaluate(() => Number(document.documentElement.getAttribute("data-ge-pulls")));
+    t.check(pulls >= 3, "a pull for each write", JSON.stringify({ pulls, took }));
+    t.check(await waitFor(t, async () => { const text = await t.read(); return text.includes("Ageqwent 先理解") && ["Agent 第二段。", "Agent 第三段。", "Agent 第四段。"].every((words) => text.includes(words)); }, 10000), "every key in the file where it was typed, with every paragraph", (await t.read()).match(/A[^<]{0,12}先理解/)?.[0]);
   },
 
   // A write the pull cannot take in (it adds the page's script: a chart's type) right after one it took in, the Agent
@@ -46614,6 +46691,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
 
   async workbenchNavigation(t) { return workbenchNavigation(t, { openHome }); },
   async workbenchSettings(t) { return workbenchSettings(t, { openHome }); },
+  // gallery settings sets what the open window keeps for itself: theme, density, language… (tests/browser/scenarios/settings-by-command.mjs).
+  async settingsByCommand(t) { return settingsByCommand(t, { openHome, waitFor }); },
   async workbenchSettingsSmall(t) { return workbenchSettingsSmall(t, { openHome }); },
 
   // The sidebar's head and headings (the warm grey look of 2026-11-06; the head as claude.ai's, 2026-11-07; the
@@ -46734,10 +46813,10 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     };
     const kidShown = () => t.page.evaluate((kidRow) => Boolean(document.querySelector(kidRow)), places.kidRow);
     // (The folder studio's: kid/ opened by its row's chevron, so its column's menu says 全部折叠 (全部展开 in its place when nothing is open);
-    // the menu's order the user's of 2026-12-13, 重命名 first with no heading row; a folder's column menu its own, folder-files.mjs.)
+    // the menu's order the user's of 2026-12-27, 重命名 first with no heading row, then that row; a folder's column menu its own, folder-files.mjs.)
     await t.page.evaluate(() => document.querySelector('.row[data-scope="folder"][data-path="kid"] .row-chevron').click());
     const menu = await sectionMenu("复制本地路径");
-    t.check((menu.labels[0] === "重命名" && menu.labels[1] === "复制本地路径" && menu.labels.includes("全部折叠") && !menu.labels.includes("全部展开")) && Math.abs(menu.x - line.x) <= 8 && Math.abs(menu.y - line.y) <= 8 && menu.marked,
+    t.check((menu.labels[0] === "重命名" && menu.labels[1] === "全部折叠" && menu.labels[2] === "复制本地路径" && !menu.labels.includes("全部展开")) && Math.abs(menu.x - line.x) <= 8 && Math.abs(menu.y - line.y) <= 8 && menu.marked,
       "a right click on the heading opens its menu where the pointer is, the heading marked", JSON.stringify({ line, menu }));
     t.check(await waitFor(t, kidShown, 3000), "kid/'s document shown");
     // A page with no icon uses the same outline and size as other formats.
@@ -47065,14 +47144,14 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async unifiedStartOldUser(t) { return unifiedStartOldUser(t, { waitFor }); },
   // The welcome tour of 0.5.0 (docs/workbench.md "The welcome tour"): tests/browser/scenarios/welcome-tour.mjs.
   async welcomeTour(t) { return welcomeTour(t, { waitFor }); },
-  async folderUnifiedAddCard(t) { return folderUnifiedAddCard(t, { waitFor, sideColumnMenu }); },
+  async folderUnifiedAddCard(t) { return folderUnifiedAddCard(t, { waitFor }); },
   async folderUnifiedG1(t) { return folderUnifiedG1(t, { waitFor, sideColumnMenu }); },
   // The workbench's migration card, the unified folders' switch on (stage 4a-2): tests/browser/scenarios/migration-card.mjs.
   async migrationCardStates(t) { return migrationCardStates(t, { waitFor }); },
   async migrationCardRun(t) { return migrationCardRun(t, { waitFor }); },
   async migrationCardStart(t) { return migrationCardStart(t, { waitFor, sideColumnMenu }); },
   async migrationCardUnsaved(t) { return migrationCardUnsaved(t, { waitFor }); },
-  async migrationCardBlocked(t) { return migrationCardBlocked(t, { waitFor, sideColumnMenu }); },
+  async migrationCardBlocked(t) { return migrationCardBlocked(t, { waitFor }); },
   async migrationCardFolder(t) { return migrationCardFolder(t, { waitFor }); },
   // What a migration left in 我的文档, folded away (0.5.2, docs/folders.md "What the migration left").
   async migrationLeftovers(t) { return migrationLeftovers(t, { waitFor, sideColumnMenu }); },
@@ -47083,9 +47162,14 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // 0.5.4, a document's first opening (tests/browser/scenarios/first-open.mjs): a press before the editor is there, tables far below
   // laid out after the first frame, a Gallery document's page kept.
   async firstOpenEarlyPress(t) { return firstOpenEarlyPress(t, { openHome, waitFor, workbenchPost }); },
+  async firstOpenEarlyLink(t) { return firstOpenEarlyLink(t, { openHome, waitFor, workbenchPost }); },
   async firstOpenTables(t) { return firstOpenTables(t, { openHome, waitFor, workbenchPost }); },
   async firstOpenCards(t) { return firstOpenCards(t, { openHome, waitFor, workbenchPost }); },
   async firstOpenGalleryKept(t) { return firstOpenGalleryKept(t, { openHome, waitFor, workbenchPost }); },
+  // 0.5.5, the focus Chrome takes from a page as a frame in a process of its own joins (tests/browser/scenarios/keep-focus.mjs).
+  async focusGivenBack(t) { return focusGivenBack(t, { openHome, waitFor, workbenchPost }); },
+  async focusEarlyPress(t) { return focusEarlyPress(t, { openHome, waitFor, workbenchPost }); },
+  async focusLeftAlone(t) { return focusLeftAlone(t, { openHome, waitFor, workbenchPost }); },
   async folderLinks(t) { return folderLinks(t, { openHome, waitFor, workbenchPost }); },
   // 052-across-read: a vault's link into a document of another registered folder drawn as found, opened at the heading it names (tests/browser/scenarios/across-links-read.mjs).
   async acrossLinksRead(t) { return acrossLinksRead(t, { openHome, waitFor, workbenchPost }); },
@@ -47117,16 +47201,24 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderEarlyOpen(t) { return folderEarlyOpen(t, { openHome, waitFor, workbenchPost }); },
   // The workbench opened at a document's address: the document's page begun before the workbench's own modules run, and taken by the report area (tests/browser/scenarios/early-start.mjs).
   async earlyStart(t) { return earlyStart(t, { openHome, waitFor }); },
+  // What a reader types as the page is shown again is kept (tests/browser/scenarios/typed-as-shown-again.mjs).
+  async typedAsShownAgain(t) { return typedAsShownAgain(t, { openHome, waitFor, workbenchPost }); },
+  async typedAsShownAgainBench(t) { return typedAsShownAgainBench(t, { openHome, waitFor, workbenchPost }); },
+  async typedAsLinkMoved(t) { return typedAsLinkMoved(t, { openHome, waitFor, workbenchPost }); },
   // ① of the file tree's plan: what a folder's read did not reach said in its column, the add card, the search, 全部文件 (tests/browser/scenarios/folder-coverage.mjs).
   async folderCoverage(t) { return folderCoverage(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
+  // Which folders they are (0.5.5): the column's line and the add card's pressed, a card of their paths (tests/browser/scenarios/folder-unread.mjs).
+  async folderUnread(t) { return folderUnread(t, { openHome, waitFor, workbenchPost }); },
   // The rows of a column from its levels' names: a folder still being read there at once, its empty folders gone in one change at rest (tests/browser/scenarios/folder-rows.mjs).
-  async folderRowsSlow(t) { return folderRowsSlow(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
+  async folderRowsSlow(t) { return folderRowsSlow(t, { openHome, waitFor, workbenchPost }); },
   async folderRowsSettle(t) { return folderRowsSettle(t, { openHome, waitFor, workbenchPost }); },
   // The rows of a very large folder's files that have no file id until they are used (tests/browser/scenarios/folder-light.mjs).
   async folderLightRows(t) { return folderLightRows(t, { openHome, waitFor, workbenchPost }); },
-  async folderAddQuick(t) { return folderAddQuick(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
+  async folderAddQuick(t) { return folderAddQuick(t, { openHome, waitFor, workbenchPost }); },
   // 1.3 of the 0.5.2 file tree: the foot of a column says 其他文件 where 全部文件 lists more, 隐藏文件 once it does; no tag on the heading (tests/browser/scenarios/folder-extras-toggle.mjs).
   async folderExtrasToggle(t) { return folderExtrasToggle(t, { openHome, waitFor, workbenchPost }); },
+  // A folder with nothing 文档 lists opens as 全部文件 while its reader has not said (tests/browser/scenarios/folder-extras-toggle.mjs).
+  async folderAllByDefault(t) { return folderAllByDefault(t, { openHome, waitFor, workbenchPost }); },
   // The first 其他文件 after a refresh (and 隐藏文件 after one in 全部文件) swaps the column in one step, no flash (tests/browser/scenarios/folder-extras-toggle.mjs).
   async folderExtrasFirstClick(t) { return folderExtrasFirstClick(t, { openHome, waitFor, workbenchPost }); },
   // A4: a local folder's column in 全部文件, the information page of a file Gallery cannot open (tests/browser/scenarios/sidebar-all-files.mjs).
@@ -47140,6 +47232,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // Choosing several rows of a local folder's column: Ctrl/Shift+click, Ctrl+A, the keys, the bar, pruned by what is read again (tests/browser/scenarios/sidebar-select.mjs).
   async sidebarSelect(t) { return sidebarSelect(t, { openHome, waitFor, workbenchPost }); },
   async batchMoveTrash(t) { return batchMoveTrash(t, { openHome, waitFor, workbenchPost }); },
+  async batchAskAtOnce(t) { return batchAskAtOnce(t, { openHome, waitFor, workbenchPost }); },
   async batchPartial(t) { return batchPartial(t, { openHome, waitFor, workbenchPost }); },
   async batchLooseFiles(t) { return batchLooseFiles(t, { openHome, waitFor, workbenchPost }); },
   async batchAcross(t) { return batchAcross(t, { openHome, waitFor, workbenchPost }); },
@@ -47218,6 +47311,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async galleryQuoteType(t) { return galleryQuoteType(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
   async galleryCalloutTypes(t) { return galleryCalloutTypes(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
   async folderCalloutTypes(t) { return folderCalloutTypes(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
+  async folderCalloutTitled(t) { return folderCalloutTitled(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu, dragBlock }); },
   async newBlockPrefs(t) { return newBlockPrefs(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu, settingsMenu }); },
   async folderCalloutLooks(t) { return folderCalloutLooks(t, { openHome, waitFor, workbenchPost, openBlockMenu }); },
   async galleryOldCallout(t) { return galleryOldCallout(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
@@ -47323,6 +47417,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderIcon(t) { return folderIcon(t, { openHome, waitFor, workbenchPost }); },
   async folderNew(t) { return folderNew(t, { openHome, waitFor, workbenchPost }); },
   async folderPictures(t) { return folderPictures(t, { openHome, waitFor, workbenchPost, pageOf }); },
+  async folderPictureNews(t) { return folderPictureNews(t, { openHome, waitFor, workbenchPost }); },
+  async folderPictureLooks(t) { return folderPictureLooks(t, { openHome, waitFor, workbenchPost }); },
   async folderRelativePictures(t) { return folderRelativePictures(t, { openHome, waitFor, workbenchPost, pageOf }); },
   // S8 of the Obsidian alignment: a vault's pictures of a size in Obsidian's words, an embed's tools a Markdown picture's.
   async folderEmbedPictures(t) { return folderEmbedPictures(t, { openHome, waitFor, workbenchPost }); },
@@ -47392,11 +47488,13 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderTrashRestore(t) { return folderTrashRestore(t, { openHome, waitFor, workbenchPost, settingsMenu }); },
   async folderRootReplaced(t) { return folderRootReplaced(t, { openHome, waitFor, workbenchPost }); },
   async folderSettingsCard(t) { return folderSettingsCard(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
-  async folderVaultRoot(t) { return folderVaultRoot(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
+  async folderVaultRoot(t) { return folderVaultRoot(t, { openHome, waitFor, workbenchPost }); },
   async folderSettingsUnread(t) { return folderSettingsUnread(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
   async folderTextFormats(t) { return folderTextFormats(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
   // 0.5.2: a folder's own formats (文件夹设置… › 显示的格式 › 添加新格式; tests/browser/scenarios/folder-own-formats.mjs).
   async folderOwnFormats(t) { return folderOwnFormats(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
+  // 0.5.5: the pictures, PDFs, sounds and videos 文档 lists (tests/browser/scenarios/folder-media.mjs).
+  async folderMedia(t) { return folderMedia(t, { openHome, waitFor, workbenchPost, sideColumnMenu }); },
   async folderTextEdit(t) { return folderTextEdit(t, { openHome, waitFor, workbenchPost, dialogTitle }); },
   async folderTextIme(t) { return folderTextIme(t, { openHome, waitFor, workbenchPost }); },
   async folderTextStartup(t) { return folderTextStartup(t, { openHome, waitFor, workbenchPost }); },
@@ -47458,6 +47556,11 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async notesFirstWriting(t) { return notesFirstWriting(t, mdNotesContext()); },
   async notesFirstWritingWeb(t) { return notesFirstWritingWeb(t, mdNotesContext()); },
   async notesFirstWritingSource(t) { return notesFirstWritingSource(t, mdNotesContext()); },
+  // A card level with the first line of what it is on, and 批注 where what is there is 已完成: a new one (tests/browser/scenarios/notes-level.mjs).
+  async notesLevel(t) { return notesLevel(t, mdNotesContext()); },
+  async notesLevelWeb(t) { return notesLevelWeb(t, mdNotesContext()); },
+  async notesAfterDone(t) { return notesAfterDone(t, mdNotesContext()); },
+  async notesAfterDoneElsewhere(t) { return notesAfterDoneElsewhere(t, mdNotesContext()); },
   // A9: gallery open <file> --line, --heading, --block: the address followed lands there, gallery status says the page's selection by lines (tests/browser/scenarios/cli-open-line.mjs).
   async cliOpenLine(t) { return cliOpenLine(t, { openHome, waitFor, workbenchPost }); },
   async documentViewLinks(t) { return documentViewLinks(t, { openHome, waitFor, workbenchPost }); },
@@ -47475,6 +47578,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // B4: a CSV's and a JSONL's raw lines edited in 原文 (the table read anew, a kind chosen kept, a line that does not read said, an
   // Agent's write the conflict, past 2 MB read only, the table held read only while 原文's words wait): tests/browser/scenarios/data-source-edit.mjs.
   async dataSourceEdit(t) { return dataSourceEdit(t, { openHome, waitFor, workbenchPost }); },
+  async dataBarFind(t) { return dataBarFind(t, { openHome, waitFor, workbenchPost }); },
+  async dataBarFindTyped(t) { return dataBarFindTyped(t, { openHome, waitFor, workbenchPost }); },
+  async dataBarMark(t) { return dataBarMark(t, { openHome, waitFor, workbenchPost }); },
   // A6: a Markdown file past 2 MB (3 MB, 25 MB) or not UTF-8 shown as its raw text, with its headings (tests/browser/scenarios/markdown-large-raw.mjs).
   async markdownLargeRaw(t) { return markdownLargeRaw(t, { openHome, waitFor, workbenchPost }); },
   async docTabsCore(t) { return docTabsCore(t, { openHome, frameReady, visibleFrame }); },
@@ -47487,6 +47593,12 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async docTabsDrag(t) { return docTabsDrag(t, { openHome, frameReady }); },
   // A tab's right-click menu (复制路径) and the sidebar's drag line over the whole window (tests/browser/scenarios/tab-copy-path.mjs).
   async tabCopyPath(t) { return tabCopyPath(t, { openHome, waitFor, workbenchPost }); },
+  // A tab dragged to the other side of a split, 向右分屏 of a tab's menu, the name in the bar and its path (tests/browser/scenarios/tabs-across.mjs).
+  async tabAcross(t) { return tabAcross(t, { openHome, waitFor, workbenchPost }); },
+  async tabSplitRight(t) { return tabSplitRight(t, { openHome, waitFor, workbenchPost }); },
+  async barNameTip(t) { return barNameTip(t, { openHome, waitFor, workbenchPost }); },
+  async barBlankMenu(t) { return barBlankMenu(t, { openHome, waitFor, workbenchPost }); },
+  async barBlankMenuDesktop(t) { return barBlankMenuDesktop(t, { openHome, waitFor, workbenchPost }); },
   async sidebarLineFull(t) { return sidebarLineFull(t, { openHome, waitFor }); },
   async docTabsGuard(t) { return docTabsGuard(t, { openHome, waitFor, workbenchPost, paragraph: PARAGRAPH, other: OTHER }); },
   async docTabsGuardClose(t) { return docTabsGuardClose(t, { openHome, waitFor, workbenchPost, paragraph: PARAGRAPH, other: OTHER }); },
@@ -47617,6 +47729,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async imageOwnSize(t) { return imageOwnSize(t, { openHome, waitFor, workbenchPost }); },
   // The PDF reader in a frame of the chart sandbox's: pages, scale, find, selecting, ranges, its troubles (scenarios/pdf-reader.mjs).
   async pdfReader(t) { return pdfReader(t, { openHome, waitFor, workbenchPost }); },
+  // Its pages stand still at every width, the ones where the scrollbar would come and go with them too (scenarios/pdf-still.mjs).
+  async pdfStill(t) { return pdfStill(t, { openHome, waitFor, workbenchPost }); },
   // A file view's notices on the workbench's toast, under its own pane of a split window (scenarios/file-notices.mjs).
   async fileNoticesSplit(t) { return fileNoticesSplit(t, { openHome, waitFor, workbenchPost }); },
   // MF-3's review of the page saver: what the page keeps in the browser (two tabs, a page that stays, read only), the storage full, the undo.
@@ -47651,6 +47765,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderTextStream(t) { return folderTextStream(t, { openHome, waitFor, workbenchPost }); },
   // T3: 显示 › 字体大小 of a plain text page and its 设置为全局默认 (tests/browser/scenarios/folder-text-size.mjs).
   async folderTextSize(t) { return folderTextSize(t, { openHome, waitFor, workbenchPost }); },
+  // The preview strip of a text: pressed, dragged, its marks, 显示 › 预览条, where it is not (tests/browser/scenarios/folder-text-strip.mjs).
+  async folderTextStrip(t) { return folderTextStrip(t, { openHome, waitFor, workbenchPost }); },
   async folderJsonLevels(t) { return folderJsonLevels(t, { openHome, waitFor, workbenchPost }); },
   async folderCodeViewState(t) { return folderCodeViewState(t, { openHome, waitFor, workbenchPost }); },
   // 0.5.2's notes 6.4: a code block's title in its fence, its toolbar's "…" (显示标题, 全部折叠 / 全部展开): tests/browser/scenarios/code-title.mjs.
@@ -47659,6 +47775,10 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async visualLook(t) { return visualLook(t, { openHome, waitFor, workbenchPost }); },
   async codeLook(t) { return codeLook(t, { openHome, waitFor, workbenchPost, viewCopy }); },
   async folderDetails(t) { return folderDetails(t, { openHome, waitFor, workbenchPost, openBlockMenu }); },
+  async folderContainers(t) { return folderContainers(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu, dragBlock }); },
+  async folderMathForms(t) { return folderMathForms(t, { openHome, waitFor, workbenchPost, openBlockMenu, clickControl }); },
+  async folderDetailsForms(t) { return folderDetailsForms(t, { openHome, waitFor, workbenchPost, openBlockMenu }); },
+  async folderSpellings(t) { return folderSpellings(t, { openHome, waitFor, workbenchPost, openBlockMenu, pickInMenu }); },
   async markdownRoundtrip052(t) { return markdownRoundtrip052(t, { openHome, waitFor, workbenchPost }); },
   async codeTitleMenu(t) { return codeTitleMenu(t, { waitFor }); },
   // 0.5.2 (md-visual-blocks §4.1–4.4): a 可视化块 on the page that edits it, a Markdown page's and a Gallery document's (tests/browser/scenarios/visual-edit.mjs).
@@ -47715,6 +47835,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderDragMove(t) { return folderDragMove(t, { openHome, waitFor, workbenchPost }); },
   async folderDragAsk(t) { return folderDragAsk(t, { openHome, waitFor, workbenchPost, dialogTitle }); },
   async folderDragUndo(t) { return folderDragUndo(t, { openHome, waitFor, workbenchPost, dialogTitle }); },
+  // The line of a column's heading or a row dragged: one place in each gap (tests/browser/scenarios/folder-drag.mjs).
+  async folderDropLine(t) { return folderDropLine(t, { openHome, waitFor, workbenchPost }); },
   // batch-drag: a chosen row dragged takes the whole choice (tests/browser/scenarios/folder-drag.mjs).
   async folderDragMany(t) { return folderDragMany(t, { openHome, waitFor, workbenchPost, dialogTitle }); },
   // 3p: a delete into the system's bin and 撤销, a drag into another local folder (tests/browser/scenarios/folder-lifecycle.mjs).
@@ -47730,6 +47852,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderConvertReadOnly(t) { return folderConvertReadOnly(t, { openHome, waitFor, workbenchPost }); },
   async folderConvertConfig(t) { return folderConvertConfig(t, { openHome, waitFor, workbenchPost }); },
   async folderConvertDataLossy(t) { return folderConvertDataLossy(t, { openHome, waitFor, workbenchPost }); },
+  async folderConvertSheets(t) { return folderConvertSheets(t, { openHome, waitFor, workbenchPost }); },
   async folderConvertMarkdownView(t) { return folderConvertMarkdownView(t, { openHome, waitFor, workbenchPost }); },
   // 3b: the sidebar's collections (tests/browser/scenarios/collections.mjs).
   async collectionsFirst(t) { return collectionsFirst(t, { openHome, waitFor, workbenchPost }); },
@@ -47762,6 +47885,31 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   async folderSheetReadOnly(t) { return folderSheetReadOnly(t, { openHome, waitFor, workbenchPost }); },
   // An Excel workbook's look: 只读 by its name, a cell's card, a range's address, 表格设置, the frozen edges (docs/folders.md "Excel workbooks"; tests/browser/scenarios/folder-sheet-look.mjs).
   async folderSheetLook(t) { return folderSheetLook(t, { openHome, waitFor, workbenchPost }); },
+  // An Excel workbook's cells edited where they show (docs/folders.md "Editing a workbook"; tests/browser/scenarios/folder-sheet-edit.mjs).
+  async folderSheetEdit(t) { return folderSheetEdit(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetHands(t) { return folderSheetHands(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetLeft(t) { return folderSheetLeft(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetCommand(t) { return folderSheetCommand(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetPaste(t) { return folderSheetPaste(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetConflict(t) { return folderSheetConflict(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetHeld(t) { return folderSheetHeld(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetCalc(t) { return folderSheetCalc(t, { openHome, waitFor, workbenchPost }); },
+  // Its formulas typed, filled and copied (tests/browser/scenarios/folder-sheet-formula.mjs).
+  async folderSheetFormula(t) { return folderSheetFormula(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetFill(t) { return folderSheetFill(t, { openHome, waitFor, workbenchPost }); },
+  // How a workbook's cells look, changed (folders.md "A look").
+  async folderSheetFormat(t) { return folderSheetFormat(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetColours(t) { return folderSheetColours(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetTabsEdit(t) { return folderSheetTabsEdit(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetRename(t) { return folderSheetRename(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetRenamed(t) { return folderSheetRenamed(t, { openHome, waitFor, workbenchPost }); },
+  // XE7 of the workbook editing work: the rules a workbook sets for its cells (scenarios/folder-sheet-choices.mjs).
+  async folderSheetChoices(t) { return folderSheetChoices(t, { openHome, waitFor, workbenchPost }); },
+  // All of these on each other (scenarios/folder-sheet-together.mjs).
+  async folderSheetTogether(t) { return folderSheetTogether(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetWidths(t) { return folderSheetWidths(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetDressed(t) { return folderSheetDressed(t, { openHome, waitFor, workbenchPost }); },
+  async folderSheetNew(t) { return folderSheetNew(t, { openHome, waitFor, workbenchPost }); },
   // CSV and JSONL edited where they show (docs/folders.md "Writing a data file"; tests/browser/scenarios/folder-data-edit.mjs).
   async folderDataEditCell(t) { return folderDataEditCell(t, { openHome, waitFor, workbenchPost }); },
   async folderDataEditIme(t) { return folderDataEditIme(t, { openHome, waitFor, workbenchPost }); },
@@ -51444,7 +51592,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       range.setEnd(block.firstChild, 1);
       const line = range.getBoundingClientRect();
       const node = document.querySelector(".ge-note-marker, .ge-note-card");
-      return node ? { kind: node.className, from: Math.round(node.getBoundingClientRect().top - line.top) } : null;
+      return node ? { kind: node.className, from: Math.round(node.getBoundingClientRect().top - (line.top + line.bottom) / 2) } : null; // (level with the middle of the line since 0.5.5, whatever its height: a heading's is taller)
     }, text);
     await t.page.evaluate(() => scrollTo(0, 0));
     await t.sleep(300);
@@ -54951,7 +55099,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   // one named by now and the other not, stay two; the commit landed, the file names them all.
   async annotateUnnamed(t) {
     const { page } = t;
-    await t.agentEdit((text) => text.replace('<section class="doc-sheet-shell"', '<p>新写的第一段话</p>\n    <p>新写的第二段话</p>\n    <p>新写的第三段话</p>\n    <hr>\n    <p>新写的第四段话</p>\n    <section class="doc-sheet-shell"'));
+    await t.agentEdit((text) => text.replace('<section class="doc-sheet-shell"', '<p>新写的第一段话</p>\n    <p>新写的第二段话，写到两行，好让它右边的卡片不挡着第三段的批注按钮：卡片一张挨一张往下排，挡着的那一块没有按钮。</p>\n    <p>新写的第三段话</p>\n    <hr>\n    <p>新写的第四段话</p>\n    <section class="doc-sheet-shell"'));
     await page.setViewport({ width: 1024, height: 900 });
     await t.open();
     await page.evaluate(() => {
@@ -55878,14 +56026,14 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
   },
 
   // Cards in the margin, with room (1440 with the sidebar open): every annotation stands right of the
-  // column beside what it is about, no marker, 10px out (where a marker stands) and 308 wide, each 18
-  // above its anchor and pushed down by the one above, 10 between them, from the first paint without
-  // moving. At rest a hairline, under the pointer a shade, in its place, with its words lit. A press in
+  // column beside what it is about, no marker, 10px out (where a marker stands) and 308 wide, each with
+  // its first line level with its anchor's (its middle 19 under the card's top) and pushed down by the one above, 10 between them,
+  // from the first paint without moving. At rest a hairline, under the pointer a shade, in its place, with its words lit. A press in
   // one edits it there: in front, no line, a shadow, in its place too, pulled back beside its anchor,
   // those before it going up with it and those after it following, and a press on marked words does the
   // same, the caret staying in them. Its words are the annotation's, saved as typed. The button beside a
   // block shows where no card stands at its place and not while one is in front; a new one opens there,
-  // 14 further down. Its delete button deletes it from where it stands. The workbench's list brings one
+  // where it will stand once left. Its delete button deletes it from where it stands. The workbench's list brings one
   // in front.
   async annotateCards(t) {
     const { page } = t;
@@ -55918,7 +56066,8 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
           const range = document.createRange();
           range.setStart(node, at);
           range.setEnd(node, at + words.length);
-          return range.getClientRects()[0].top;
+          const rect = range.getClientRects()[0];
+          return rect.top + rect.height / 2;
         }
         return null;
       };
@@ -55928,7 +56077,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     });
     t.check(seen.standing && seen.cards.length === 3 && seen.markers === 0, "every annotation a card, no marker", JSON.stringify(seen));
     t.check(seen.cards.every((card) => Math.abs(card.left - (seen.column + 10)) <= 0.5 && card.width === 308 && card.right <= seen.page - 24), "10px right of the column (where a marker stands), 308 wide, clear of the page's edge", JSON.stringify(seen));
-    t.check(Math.abs(seen.cards[0].top - (seen.anchor - 18)) <= 1, "the first 18 above its anchor", JSON.stringify(seen));
+    t.check(Math.abs(seen.cards[0].top - (seen.anchor - 19)) <= 1, "the first one's first line level with its anchor's", JSON.stringify(seen));
     t.check(seen.cards.every((card, index) => index === 0 || Math.abs(card.top - (seen.cards[index - 1].bottom + 10)) <= 1), "each pushed down by the one above, 10 between them", JSON.stringify(seen.cards));
     t.check(JSON.stringify(seen.cards.map((card) => card.value)) === JSON.stringify(["一", "二\n第二行", "三"]) , "in page order, each holding its words", JSON.stringify(seen.cards));
     t.check(seen.border === "1px" && seen.radius === "14px" && seen.shadow === "none" && seen.fill === seen.bg, "at rest: a hairline, radius 14 (a card's since a design review of 2026-11-17), the page's background, no shadow", JSON.stringify(seen));
@@ -55957,9 +56106,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await clickIn(t, frame, '.ge-note-card[data-note="card0003"] textarea');
     await t.sleep(600);
     const pulled = { first: await face("card0001"), middle: await face("card0002"), last: await face("card0003") };
-    const anchorTop = await frame.evaluate(() => [...[...CSS.highlights.get("ge-note-hot")][0].getClientRects()][0].top);
+    const anchorLine = await frame.evaluate(() => { const rect = [...CSS.highlights.get("ge-note-hot")][0].getClientRects()[0]; return rect.top + rect.height / 2; });
     t.check(pulled.last.front && pulled.last.shift === 0 && pulled.last.shadow !== "none" && pulled.last.border === "rgba(0, 0, 0, 0)", "a press in one: in front, no line, a shadow, in its place", JSON.stringify(pulled.last));
-    t.check(Math.abs(pulled.last.top - (anchorTop - 18)) <= 1 && pulled.first.top < before.first.top, "beside its anchor, those before it going up", JSON.stringify({ before, pulled, anchorTop }));
+    t.check(Math.abs(pulled.last.top - (anchorLine - 19)) <= 1 && pulled.first.top < before.first.top, "beside its anchor, those before it going up", JSON.stringify({ before, pulled, anchorLine }));
     t.check(await frame.evaluate(() => { const field = document.querySelector('.ge-note-card[data-note="card0003"] textarea'); return document.activeElement === field; }), "its field has the caret");
     await t.type("改");
     t.check(await waitFor(t, async () => (await noteFile(t))?.items?.find((each) => each.id === "card0003")?.text === "三改", 5000), "its words edited right there, saved", JSON.stringify(await noteFile(t)));
@@ -56024,16 +56173,16 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     await page.mouse.move(box.x + 300, box.y + 700, { steps: 2 });
     await t.sleep(200);
 
-    // A new one: in the margin beside its anchor, 14 further down, focused; none of the button meanwhile.
+    // A new one: in the margin beside its anchor, focused; none of the button meanwhile.
     await dragWords(t, frame, "这份页面集中展示");
     await pressNote(t, frame);
     await t.sleep(500);
     const fresh = await frame.evaluate(() => {
       const node = document.querySelector(".ge-note-card[data-front]");
       const anchor = [...[...CSS.highlights.get("ge-note-hot")][0].getClientRects()][0];
-      return { top: node.getBoundingClientRect().top, anchor: anchor.top, focus: document.activeElement === node.querySelector("textarea"), left: node.getBoundingClientRect().left, column: document.querySelector("main.doc-page").getBoundingClientRect().right, count: document.querySelectorAll(".ge-note-card").length };
+      return { top: node.getBoundingClientRect().top, anchor: anchor.top + anchor.height / 2, focus: document.activeElement === node.querySelector("textarea"), left: node.getBoundingClientRect().left, column: document.querySelector("main.doc-page").getBoundingClientRect().right, count: document.querySelectorAll(".ge-note-card").length };
     });
-    t.check(fresh.focus && fresh.count === 4 && Math.abs(fresh.top - (fresh.anchor - 18 + 14)) <= 1 && Math.abs(fresh.left - (fresh.column + 10)) <= 1, "a new one: a card in the margin, focused, 14 further down than its anchor's place", JSON.stringify(fresh));
+    t.check(fresh.focus && fresh.count === 4 && Math.abs(fresh.top - (fresh.anchor - 19)) <= 1 && Math.abs(fresh.left - (fresh.column + 10)) <= 1, "a new one: a card in the margin, focused, its first line level with its anchor's", JSON.stringify(fresh));
     await page.mouse.move(box.x + free.x, box.y + free.y, { steps: 3 });
     await t.sleep(700);
     t.check(await frame.evaluate(() => !document.querySelector(".ge-note-add")?.isConnected), "no button beside a block while one is in front");
@@ -56213,9 +56362,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
       const summary = [...document.querySelectorAll("summary")].find((node) => node.textContent.includes("查看完整示例 Case"));
       const label = summary.querySelector(".doc-details-summary-label").getBoundingClientRect();
       const card = document.querySelector('.ge-note-card[data-note="plac0003"]').getBoundingClientRect();
-      return { open: summary.parentElement.open, line: label.top, card: card.top };
+      return { open: summary.parentElement.open, line: label.top + label.height / 2, card: card.top };
     });
-    t.check(!folded.open && folded.card >= folded.line - 18 && folded.card <= folded.line, "in a closed disclosure: by its title", JSON.stringify(folded));
+    t.check(!folded.open && Math.abs(folded.card - (folded.line - 19)) <= 3, "in a closed disclosure: by its title", JSON.stringify(folded));
 
     // Growing: those below it follow, once the field's height changes and not before.
     await frame.evaluate(() => document.querySelector("#sheet-charts-tab").click());
@@ -56325,7 +56474,7 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const frame = shownFrame(t);
     await waitFor(t, () => frame.evaluate(() => document.querySelectorAll(".ge-note-card").length === 4), 5000);
     const box = await (await frame.frameElement()).boundingBox();
-    // A card and its words' first line, down the page: 18 apart beside each other.
+    // A card's top and the middle of its words' first line, down the page: 19 apart beside each other.
     const beside = async (id, block, words) => {
       await t.sleep(500);
       const seen = await frame.evaluate((id, block, words) => {
@@ -56333,9 +56482,10 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
         const range = document.createRange();
         range.setStart(node, node.data.indexOf(words));
         range.setEnd(node, node.data.indexOf(words) + words.length);
-        return { line: range.getClientRects()[0].top + scrollY, card: document.querySelector(`.ge-note-card[data-note="${id}"]`).getBoundingClientRect().top + scrollY };
+        const rect = range.getClientRects()[0];
+        return { line: rect.top + rect.height / 2 + scrollY, card: document.querySelector(`.ge-note-card[data-note="${id}"]`).getBoundingClientRect().top + scrollY };
       }, id, block, words);
-      return Object.assign(seen, { held: Math.abs(seen.card - (seen.line - 18)) <= 1 });
+      return Object.assign(seen, { held: Math.abs(seen.card - (seen.line - 19)) <= 1 });
     };
     const height = () => frame.evaluate(() => document.querySelector("main").offsetHeight);
 
@@ -56480,9 +56630,9 @@ ${Array.from({ length: 60 }, (_, index) => `    <p id="p${index}" style="min-hei
     const home = await frame.evaluate(() => {
       const block = document.querySelector('[data-block-id="talp0001"]').getBoundingClientRect();
       const card = [...document.querySelectorAll(".ge-note-card")].find((node) => node.querySelector("textarea").value === "字").getBoundingClientRect();
-      return { line: block.top, card: card.top, scroll: Math.round(scrollY), height: innerHeight };
+      return { line: block.top + parseFloat(getComputedStyle(document.querySelector('[data-block-id="talp0001"]')).lineHeight) / 2, card: card.top, scroll: Math.round(scrollY), height: innerHeight };
     });
-    t.check(Math.abs(home.card - (home.line + 2 - 18)) <= 3 && Math.abs(home.scroll - kept) < home.height, "left: beside what it is about, the reader staying by the block's end", JSON.stringify({ kept, home }));
+    t.check(Math.abs(home.card - (home.line - 19)) <= 3 && Math.abs(home.scroll - kept) < home.height, "left: beside what it is about, the reader staying by the block's end", JSON.stringify({ kept, home }));
 
     // Blocks selected across screens.
     await caretIn("talp0002", 2);
@@ -69287,6 +69437,17 @@ ${written}
   return { shapes, cards, caret, same, fresh };
 }
 
+// The pointer moved to (x, y). On an embed's frame the page is told so by the `mouseover` its tools and the block's handle go by: the frame
+// is in a process of its own (harness.mjs BROWSER_ARGS), a move sent by Chrome's protocol goes to that process, and whether the page hears
+// of it too varies from run to run (embedBlock, mediaCutPaste: no tools, no handle; not a check that Chrome itself tells the page).
+async function pointAt(t, x, y) {
+  await t.page.mouse.move(x, y);
+  await t.page.evaluate((x, y) => {
+    const over = document.elementFromPoint(x, y);
+    if (over?.matches("figure.doc-embed > iframe")) over.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: x, clientY: y }));
+  }, x, y);
+}
+
 // The menu of the block holding `selector` (":selected": the first selected block), opened from its handle: the types it can be turned into
 // ({ type: true, text, current }), then its rows ({ text, disabled }).
 async function openBlockMenu(t, selector, { dy = 20, x = 30 } = {}) {
@@ -69297,7 +69458,7 @@ async function openBlockMenu(t, selector, { dy = 20, x = 30 } = {}) {
     const rect = card.getBoundingClientRect();
     return { x: rect.left + Math.min(x, rect.width / 4), y: rect.top + dy }; // left of its middle line: its handle
   }, selector, dy, x);
-  await page.mouse.move(at.x, at.y);
+  await pointAt(t, at.x, at.y);
   await t.sleep(250);
   await clickControl(t, ".ge-handle .ge-grip");
   await page.waitForSelector(".ge-pop-row", { visible: true, timeout: 5000 });

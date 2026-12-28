@@ -317,7 +317,8 @@ const LOOKS = ["light", "dark", "system"];
 const lookOf = (value) => (LOOKS.includes(value) ? value : null);
 /**
  * What a page asks of its window's buttons (window.galleryDesktop.setTitleBar), as plain values the main process takes: `symbolColor`
- * a hex color (#rgb, #rrggbb), `height` the top bar's height in CSS pixels (16 to 160), `theme` one of LOOKS; anything else left out.
+ * a hex color (#rgb, #rrggbb), `height` the top bar's height in CSS pixels (16 to 160), `theme` one of LOOKS, `menu` true when the page
+ * has a menu of its own for a right click on what drags the window; anything else left out.
  * Null when nothing is.
  */
 function titleBarAsked(asked) {
@@ -326,6 +327,7 @@ function titleBarAsked(asked) {
   if (typeof asked.symbolColor === "string" && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(asked.symbolColor)) plain.symbolColor = asked.symbolColor.toLowerCase();
   if (typeof asked.height === "number" && Number.isFinite(asked.height) && asked.height >= 16 && asked.height <= 160) plain.height = Math.round(asked.height);
   if (lookOf(asked.theme)) plain.theme = asked.theme;
+  if (asked.menu === true) plain.menu = true;
   return Object.keys(plain).length ? plain : null;
 }
 

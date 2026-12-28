@@ -19,7 +19,7 @@
 //      page's, the window where it was; let go there: a second main window (openWindow, the point the pointerup gave), placed at
 //      that point (windows.cjs placeAtPoint: AT_POINT up and left of it, moved onto the screen), showing 乙.md with the words and
 //      the caret in the same block at the same offset; the first window's tabs the others in their order, desktop/session.json
-//      with both windows; then 甲.md the same by its tab menu's 在新窗口中打开 (no point: a window placed as a new one is);
+//      with both windows;
 //   6. never a window on the screen; each quit within 5 s; no error in the app's log.
 // What this cannot do: press the person's real pointer on the window and drag it (the window is hidden, and the pointer is the
 // person's); the hit test is what decides whether Windows starts a window drag on a press, so 1 and 2 check that instead.
@@ -125,10 +125,12 @@ function places(seen) {
   if (seen.headSpot) spots.push({ name: "the sidebar's head between its buttons", x: seen.headSpot.x, y: seen.headSpot.y, client: false });
   return spots;
 }
-// What Windows answers a hit test of the app's window at `spots` (WM_NCHITTEST sent to it, physical pixels: the window found among
-// the app's top-level windows by its client width; this thread made per-monitor DPI aware so that no number is scaled): 1 HTCLIENT,
-// 2 HTCAPTION; with the window's rectangle (physical px). One PowerShell answers them all (its C# compiled once, at the first): a
-// question is answered in a few milliseconds, so that the places can be asked while the tabs still slide after a let-go.
+// What Windows answers a hit test of the app's window at `spots` (WM_NCHITTEST sent to it, physical pixels; this thread made
+// per-monitor DPI aware so that no number is scaled): 1 HTCLIENT, 2 HTCAPTION; with the window's rectangle (physical px). The window is
+// the one `theWindow` found as the app had started, never looked for again: for a tab held outside the app makes another, as large,
+// at the same place and in front (docs/desktop.md "The main window made ready for a tab"), whose own title bar drags it. One PowerShell
+// answers them all (its C# compiled once, at the first): a question is answered in a few milliseconds, so that the places can be asked
+// while the tabs still slide after a let-go.
 let tester = null;
 function hitTester() {
   if (tester) return tester;
@@ -146,25 +148,30 @@ public static class GalleryHitTest {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
-  public static string Run(int pid, int width, double[] xs, double[] ys) {
+  // The app's windows of a page (its others, a few pixels high, are Chromium's own): [handle, client width] each
+  public static string Find(int pid) {
     SetThreadDpiAwarenessContext(new IntPtr(-4));
-    var found = new List<IntPtr>();
-    EnumWindows((h, p) => { uint owner; GetWindowThreadProcessId(h, out owner); if (owner == (uint)pid) { var c = new StringBuilder(256); GetClassName(h, c, 256); if (c.ToString() == "Chrome_WidgetWin_1") found.Add(h); } return true; }, IntPtr.Zero);
-    IntPtr best = IntPtr.Zero; int off = int.MaxValue;
-    foreach (var h in found) { RECT c; GetClientRect(h, out c); int d = Math.Abs(c.Right - c.Left - width); if (c.Bottom - c.Top > 100 && d < off) { off = d; best = h; } }
-    if (best == IntPtr.Zero) return "{\\"error\\":\\"no window of the app (" + found.Count + " Chrome_WidgetWin_1)\\"}";
-    RECT w; GetWindowRect(best, out w); RECT cr; GetClientRect(best, out cr);
-    var o = new POINT(); ClientToScreen(best, ref o);
+    var found = new List<string>();
+    EnumWindows((h, p) => { uint owner; GetWindowThreadProcessId(h, out owner); if (owner == (uint)pid) { var c = new StringBuilder(256); GetClassName(h, c, 256); RECT r; GetClientRect(h, out r); if (c.ToString() == "Chrome_WidgetWin_1" && r.Bottom - r.Top > 100) found.Add("[" + h.ToInt64() + "," + (r.Right - r.Left) + "]"); } return true; }, IntPtr.Zero);
+    return "[" + String.Join(",", found) + "]";
+  }
+  public static string Run(long handle, double[] xs, double[] ys) {
+    SetThreadDpiAwarenessContext(new IntPtr(-4));
+    var h = new IntPtr(handle);
+    if (!IsWindow(h)) return "{\\"error\\":\\"the window is gone\\"}";
+    RECT w; GetWindowRect(h, out w); RECT cr; GetClientRect(h, out cr);
+    var o = new POINT(); ClientToScreen(h, ref o);
     var hits = new List<string>();
     for (int i = 0; i < xs.Length; i++) {
       int x = o.X + (int)Math.Round(xs[i]), y = o.Y + (int)Math.Round(ys[i]);
       IntPtr l = new IntPtr((int)(((uint)(y & 0xFFFF) << 16) | (uint)(x & 0xFFFF)));
-      IntPtr r; SendMessageTimeout(best, 0x84, IntPtr.Zero, l, 2, 3000, out r);
+      IntPtr r; SendMessageTimeout(h, 0x84, IntPtr.Zero, l, 2, 3000, out r);
       hits.Add(r.ToInt64().ToString());
     }
-    return "{\\"window\\":[" + w.Left + "," + w.Top + "," + w.Right + "," + w.Bottom + "],\\"client\\":[" + (cr.Right - cr.Left) + "," + (cr.Bottom - cr.Top) + "],\\"off\\":" + off + ",\\"visible\\":" + (IsWindowVisible(best) ? "true" : "false") + ",\\"hits\\":[" + String.Join(",", hits) + "]}";
+    return "{\\"window\\":[" + w.Left + "," + w.Top + "," + w.Right + "," + w.Bottom + "],\\"client\\":[" + (cr.Right - cr.Left) + "," + (cr.Bottom - cr.Top) + "],\\"visible\\":" + (IsWindowVisible(h) ? "true" : "false") + ",\\"hits\\":[" + String.Join(",", hits) + "]}";
   }
 }
 "@
@@ -174,7 +181,7 @@ while ($true) {
   $line = [Console]::In.ReadLine()
   if ($line -eq $null -or $line -eq "quit") { break }
   $p = $line.Split(" ")
-  try { $out = [GalleryHitTest]::Run([int]$p[0], [int]$p[1], [double[]]($p[2].Split(",")), [double[]]($p[3].Split(","))) } catch { $out = "error " + $_.Exception.Message }
+  try { if ($p[0] -eq "find") { $out = [GalleryHitTest]::Find([int]$p[1]) } else { $out = [GalleryHitTest]::Run([long]$p[1], [double[]]($p[2].Split(",")), [double[]]($p[3].Split(","))) } } catch { $out = "error " + $_.Exception.Message }
   [Console]::Out.WriteLine($out)
   [Console]::Out.Flush()
 }
@@ -197,14 +204,25 @@ while ($true) {
   tester = { child, ready, ask };
   return tester;
 }
-async function hitTest(pid, seen, spots) {
-  if (!windows) return null;
+// The app just started, its one window (`page`'s, by its width): the one every hit test after asks.
+let asked = null;
+async function theWindow(pid, page) {
+  if (!windows) return;
   const { ready, ask } = hitTester();
   await ready;
-  const width = Math.round(seen.inner.width * seen.scale);
+  const { inner, scale } = await tabsOf(page);
+  const out = await ask(`find ${pid}`);
+  let found = [];
+  try { found = JSON.parse(out); } catch {}
+  if (found.length !== 1 || Math.abs(found[0][1] - inner.width * scale) > 2) throw new Error(`the hit test found no one window ${Math.round(inner.width * scale)} px wide: ${out.slice(0, 400)}`);
+  asked = found[0][0];
+}
+async function hitTest(seen, spots) {
+  if (!windows) return null;
+  const { ask } = hitTester();
   const xs = spots.map((spot) => (spot.x * seen.scale).toFixed(1)).join(",");
   const ys = spots.map((spot) => (spot.y * seen.scale).toFixed(1)).join(",");
-  const out = await ask(`${pid} ${width} ${xs} ${ys}`);
+  const out = await ask(`hit ${asked} ${xs} ${ys}`);
   try { return JSON.parse(out); } catch { return { error: out.slice(0, 400) || "no answer from the hit test's PowerShell" }; }
 }
 // The hidden window drawing its frames as one on the screen does (the comment at the top): a screencast of the page, its frames thrown
@@ -227,7 +245,7 @@ async function drawFrames(page) {
 const SLIDING = 150;
 async function letGoAndRest(step, page, seen, spots) {
   const letGo = clock();
-  const sliding = await hitTest(run.app.pid, seen, spots);
+  const sliding = await hitTest(seen, spots);
   const at = clock() - letGo;
   const hits = hitsAsExpected(sliding, spots, { allClient: true });
   check(at > SLIDING || hits.ok, `${step}. just let go (asked ${at} ms after${at > SLIDING ? ": too late to tell, not checked" : ""}), the tabs sliding to their places: every place still the page's (${hits.text})`);
@@ -364,6 +382,7 @@ try {
   say("four tabs; what Windows answers a press at each place");
   run = await launch({ app, env, debugPort, origin, logFile, started, label: "start" });
   const page = run.page;
+  await theWindow(run.app.pid, page);
   const frames = await drawFrames(page);
   check(frames >= 30, `1. the hidden window draws its frames as one on the screen does (a screencast: ${frames} a second)`);
   await sleep(1000);
@@ -377,7 +396,7 @@ try {
   const startName = seen.tabs[0].name;
   const place = seen.place;
   let spots = places(seen);
-  const before = await hitTest(run.app.pid, seen, spots);
+  const before = await hitTest(seen, spots);
   const rect = before?.window;
   let hits = hitsAsExpected(before, spots);
   check(hits.ok, `1. a tab and the right's buttons the page's, the gaps, the empty right and the sidebar's head the window's caption (${hits.text}; window ${JSON.stringify(before?.window)}, client ${JSON.stringify(before?.client)}, visible ${before?.visible})`);
@@ -390,21 +409,21 @@ try {
   await page.mouse.move(from.x + 3, from.y, { steps: 2 });
   await sleep(300);
   seen = await tabsOf(page);
-  const pressed = await hitTest(run.app.pid, seen, spots);
+  const pressed = await hitTest(seen, spots);
   hits = hitsAsExpected(pressed, spots, { allClient: true });
   check(seen.held && !seen.lifted && hits.ok, `2. pressed and moved 3px (no drag yet): every place the page's, none can drag the window (${hits.text})`);
   const gap = spots.find((spot) => spot.name.startsWith(`gap 乙.md|`));
   await page.mouse.move(gap.x, gap.y + 4, { steps: 8 });
   await sleep(300);
   seen = await tabsOf(page);
-  const dragging = await hitTest(run.app.pid, seen, spots);
+  const dragging = await hitTest(seen, spots);
   hits = hitsAsExpected(dragging, spots, { allClient: true });
   check(seen.lifted === "甲.md" && hits.ok, `2. dragged over the gap after 乙.md: 甲.md lifted; every place the page's (${hits.text})`);
   const empty = spots.find((spot) => spot.name === "the title bar's empty right");
   await page.mouse.move(empty.x, empty.y + 10, { steps: 12 });
   await sleep(300);
   seen = await tabsOf(page);
-  const over = await hitTest(run.app.pid, seen, spots);
+  const over = await hitTest(seen, spots);
   hits = hitsAsExpected(over, spots, { allClient: true });
   check(seen.lifted === "甲.md" && hits.ok && samePlace(seen.place, place) && sameRect(over?.window, rect), `2. over the title bar's empty right: still the page's, the window where it was, as large (${hits.text}; ${JSON.stringify(seen.place)} ${JSON.stringify(over?.window)})`);
   await page.mouse.up();
@@ -413,7 +432,7 @@ try {
   check(JSON.stringify(names(seen)) === JSON.stringify([startName, "乙.md", "丙.md", "甲.md"]) && activeName(seen) === "丙.md" && !seen.held && !seen.lifted,
     `2. let go there: 甲.md the last, 丙.md still active (${JSON.stringify(names(seen))}, active ${activeName(seen)})`);
   spots = places(seen);
-  const after = await hitTest(run.app.pid, seen, spots);
+  const after = await hitTest(seen, spots);
   hits = hitsAsExpected(after, spots);
   check(hits.ok && samePlace(seen.place, place) && sameRect(after?.window, rect), `2. after: the gaps, the empty right and the sidebar's head drag the window again, the window where it was (${hits.text})`);
 
@@ -431,7 +450,7 @@ try {
   check(JSON.stringify(names(seen)) === JSON.stringify(["丙.md", startName, "乙.md", "甲.md"]) && activeName(seen) === "丙.md" && samePlace(seen.place, place),
     `3. let go over the sidebar: 丙.md the first, still active, the window where it was (${JSON.stringify(names(seen))})`);
   spots = places(seen);
-  hits = hitsAsExpected(await hitTest(run.app.pid, seen, spots), spots);
+  hits = hitsAsExpected(await hitTest(seen, spots), spots);
   check(hits.ok, `3. at rest: the gaps, the empty right and the sidebar's head drag the window again (${hits.text})`);
   const inGap = places(seen).find((spot) => spot.name.startsWith("gap "));
   await page.mouse.move(inGap.x, inGap.y);
@@ -455,7 +474,7 @@ try {
   check(headBefore.length === 2, `3. the sidebar's head has two tabs, 首页 and 读书 (${JSON.stringify(headBefore)})`);
   if (headBefore.length === 2) {
     spots = headPlaces(seen);
-    hits = hitsAsExpected(await hitTest(run.app.pid, seen, spots), spots);
+    hits = hitsAsExpected(await hitTest(seen, spots), spots);
     check(hits.ok, `3. the head's tabs and the gap between them the page's, its first row's empty part the window's (${hits.text})`);
     const [head1, head2] = seen.headTabs.map((tab) => tab.box);
     await page.mouse.move(head2.x, head2.y);
@@ -464,7 +483,7 @@ try {
     await page.mouse.move(head1.left + 4, head2.y + 3, { steps: 10 });
     await sleep(300);
     const headHeld = await tabsOf(page);
-    hits = hitsAsExpected(await hitTest(run.app.pid, headHeld, spots), spots, { allClient: true });
+    hits = hitsAsExpected(await hitTest(headHeld, spots), spots, { allClient: true });
     check(headHeld.held && headHeld.lifted !== null && hits.ok, `3. a head tab dragged: every place the page's (${hits.text})`);
     await page.mouse.up();
     await letGoAndRest("3", page, seen, spots);
@@ -472,7 +491,7 @@ try {
     check(JSON.stringify(seen.headTabs.map((tab) => tab.key)) === JSON.stringify([headBefore[1], headBefore[0]]) && JSON.stringify(names(seen)) === JSON.stringify(["丙.md", startName, "乙.md", "甲.md"]),
       `3. let go: the head's tabs the other way round, the top bar's as they were (${JSON.stringify(seen.headTabs.map((tab) => tab.key))})`);
     spots = headPlaces(seen);
-    hits = hitsAsExpected(await hitTest(run.app.pid, seen, spots), spots);
+    hits = hitsAsExpected(await hitTest(seen, spots), spots);
     check(hits.ok, `3. at rest: the head's first row and the top bar's gaps drag the window again, its tabs' row the page's (${hits.text})`);
   }
   const keys = seen.tabs.map((tab) => tab.key);
@@ -488,14 +507,15 @@ try {
   check(kept?.windows?.length === 1 && JSON.stringify(keptKeys) === JSON.stringify(keys) && kept.windows[0].tabs.active === 0, `4. desktop/session.json: the tabs in the new order, 丙.md (the first) active (${JSON.stringify(keptKeys)}, active ${kept?.windows?.[0]?.tabs?.active})`);
   run = await launch({ app, env, debugPort, origin, logFile, started, label: "again" });
   const again = run.page;
+  await theWindow(run.app.pid, again);
   check(await until(async () => JSON.stringify(names(await tabsOf(again))) === JSON.stringify(order) && activeName(await tabsOf(again)) === "丙.md"), `4. started again: the tabs in that order, 丙.md active (${JSON.stringify(names(await tabsOf(again)))})`);
   visible.push(...visibleWindows([run.app.pid]));
 
-  // ---- 5: 乙.md dragged out of the window; 甲.md by its menu's 在新窗口中打开 ----------------------------------------------------------
-  say("乙.md dragged out below the window; 甲.md by its tab menu");
+  // ---- 5: 乙.md dragged out of the window ----------------------------------------------------------
+  say("乙.md dragged out below the window");
   const againFrames = await drawFrames(again);
   check(againFrames >= 30, `5. the window draws its frames as one on the screen does (${againFrames} a second)`);
-  let frame = await showTab(again, "乙.md", "第二个文件");
+  const frame = await showTab(again, "乙.md", "第二个文件");
   check(Boolean(frame), "5. 乙.md active, its page editing");
   if (frame) {
     check(await typeAfter(again, frame, "第二个文件", "tuochu", "拖出"), "5. 拖出 typed at the end of its paragraph (an input method's way)");
@@ -515,7 +535,7 @@ try {
     await sleep(300);
     const held = await tabsOf(again);
     const leaving = await again.evaluate(() => [...document.querySelectorAll(".topbar .doc-tab[data-leaving] .doc-tab-name")].map((node) => node.textContent));
-    hits = hitsAsExpected(await hitTest(run.app.pid, held, spots), spots, { allClient: true });
+    hits = hitsAsExpected(await hitTest(held, spots), spots, { allClient: true });
     check(held.held && held.lifted === "乙.md" && JSON.stringify(leaving) === '["乙.md"]' && hits.ok && samePlace(held.place, seen.place),
       `5. dragged below the window's bottom: 乙.md leaving the strip, every place the page's, the window where it was (${hits.text}; leaving ${JSON.stringify(leaving)})`);
     await again.mouse.up();
@@ -542,36 +562,6 @@ try {
     let kept = null;
     check(await until(() => { kept = readSession(); return kept?.windows?.length === 2 && kept.windows.some((each) => JSON.stringify(each.tabs?.tabs?.map((tab) => (tab.kind === "page" ? `@${tab.slug}` : tab.slug)) ?? []) === JSON.stringify(keys)); }, 10_000),
       `5. desktop/session.json: two windows, the first's tabs the others (${JSON.stringify(kept?.windows?.map((each) => ({ tabs: each.tabs?.tabs?.length ?? 0, hash: each.hash })))})`);
-  }
-  // 甲.md the same by its tab menu.
-  frame = await showTab(again, "甲.md", "第一个文件");
-  check(Boolean(frame), "5. 甲.md active, its page editing");
-  if (frame) {
-    check(await typeAfter(again, frame, "第一个文件", "caidan", "菜单"), "5. 菜单 typed in 甲.md");
-    const caret = await caretOf(frame);
-    const others = names(await tabsOf(again)).filter((name) => name !== "甲.md");
-    const before = await run.browser.pages();
-    const mark = logText().length;
-    const tab = (await tabsOf(again)).tabs.find((each) => each.name === "甲.md");
-    await again.mouse.click(tab.box.x, tab.box.y, { button: "right" });
-    await until(() => again.evaluate(() => Boolean(document.querySelector(".menu-item"))), 5000);
-    const chose = await again.evaluate(() => {
-      const item = [...document.querySelectorAll(".menu-item")].find((node) => node.querySelector(".mi-label")?.textContent === "在新窗口中打开");
-      item?.click();
-      return Boolean(item);
-    });
-    check(chose, "5. 甲.md's tab menu: 在新窗口中打开");
-    const made = await newWorkbench(run.browser, before);
-    check(Boolean(made), "5. …a new window");
-    if (made) {
-      check(await until(async () => JSON.stringify(names(await tabsOf(again))) === JSON.stringify(others), 40_000), `5. 甲.md gone from the first window, the others in their order (${JSON.stringify(names(await tabsOf(again)))})`);
-      const { asked } = madeAfter(mark);
-      check(Boolean(asked) && asked.point === null, `5. openWindow asked with no point (${JSON.stringify(asked)})`);
-      const there = await editorFrame(made, "第一个文件。菜单");
-      check(Boolean(there), "5. the new window shows 甲.md with the words");
-      let now = null;
-      check(Boolean(there) && await until(async () => { now = await caretOf(there); return now?.unit === caret?.unit && now?.offset === caret?.offset; }, 8000), `5. …the caret in the same block at the same offset (${JSON.stringify({ caret, now })})`);
-    }
   }
   visible.push(...visibleWindows([run.app.pid]));
   await quit(run, "5");

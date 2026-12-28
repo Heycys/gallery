@@ -132,7 +132,7 @@ export async function splitSourceClose(t, helpers) {
 }
 
 // splitCloseLastSame (排查记录 5.3, 0.5.2): one file in both panes (the document view and its source, one tab in the window): each pane's top bar
-// is a strip of that one tab with its ×, and the × closes that side, as 关闭这一侧 does (the window keeps its one tab: closeTab never closes the last
+// is a strip of that one tab with its ×, and the × closes that side, as 关闭左侧 and 关闭右侧 do (the window keeps its one tab: closeTab never closes the last
 // one). The source's ×: the source goes, the document view alone (its page the same, not asked to leave, the address no longer the source's); again
 // with the × of the document view's side: the split ended, one pane, the tab kept.
 export async function splitCloseLastSame(t, helpers) {

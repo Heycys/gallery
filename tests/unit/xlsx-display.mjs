@@ -1,7 +1,7 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { BUILTIN_EN, BUILTIN_ZH, createDisplay, formatValue, formulaShown, prepareFormat, serialOfIso } from "../../src/formats/xlsx/display.mjs";
+import { BUILTIN_EN, BUILTIN_ZH, createDisplay, formatValue, prepareFormat, serialOfIso } from "../../src/formats/xlsx/display.mjs";
 import { KIND } from "../../src/formats/xlsx/index.mjs";
 import { createTextPool } from "../../src/formats/xlsx/strings.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
@@ -126,6 +126,18 @@ for (const not of ["", "yesterday", "2026-12", "T", "2026/12/15", "2026-02-30", 
   assert.deepEqual([display.string(0, 4), display.string(2), display.string(3)], ["长长长长", "短", null]);
 }
 
+// ---------- the colour of its words: its number format's (as Excel has it, before the font's), else its font's ----------
+{
+  const codes = [[164, "#,##0;[Red]-#,##0"], [165, "[Blue]0;[Color 3]-0;[Yellow]0;[Green]@"], [166, "[Red][>100]0;0"], [167, "[Magenta"], [168, "[h]:mm;@"]];
+  const display = createDisplay({ styles: { formats: codes, xfs: [{ format: 0 }, { format: 0, ink: "112233" }, { format: 164, ink: "112233" }, { format: 165 }, { format: 166, ink: "112233" }, { format: 167 }, { format: 168, ink: "112233" }] } }, { lang: "zh" });
+  const ink = (num, xf, kind = KIND.NUMBER) => display.show({ row: 0, col: 0, kind, num, text: "字", xf, formula: null }).ink;
+  assert.deepEqual([ink(5, 0), ink(5, 1), ink(0, 1, KIND.TEXT)], [null, "112233", "112233"]);
+  assert.deepEqual([ink(5, 2), ink(-5, 2)], ["112233", "ff0000"], "a section's own, a section with none the font's");
+  assert.deepEqual([ink(5, 3), ink(-5, 3), ink(0, 3)], ["0000ff", "ff0000", "ffff00"], "a name, a number of Excel's list");
+  assert.deepEqual([ink(500, 4), ink(5, 4)], ["ff0000", "112233"], "a condition");
+  assert.deepEqual([ink(5, 5), ink(1.5, 6)], [null, "112233"], "a format that is none, a format's hours");
+}
+
 // ---------- a cell's value as Excel's bar writes it (the page's cell bar: display.raw) ----------
 {
   const texts = createTextPool();
@@ -145,8 +157,6 @@ for (const not of ["", "yesterday", "2026-12", "T", "2026/12/15", "2026-02-30", 
   assert.equal(old.raw({ row: 0, col: 0, kind: KIND.NUMBER, num: 44909, text: null, xf: 0, formula: null }), "2026-12-15", "a 1904 workbook's date");
 }
 
-assert.equal(formulaShown("_xlfn._xlws.FILTER(A1:A2,_xlfn.XLOOKUP(1,A:A,B:B))"), "=FILTER(A1:A2,XLOOKUP(1,A:A,B:B))");
-assert.equal(formulaShown(null), null);
 
 // ---------- numfmt in the bundle only where a cell is shown ----------
 {

@@ -347,7 +347,7 @@ const randomOf = (seed) => () => {
   });
   const counted = (await at.runtime.everyFacts()).sort((a, b) => (a.title < b.title ? -1 : 1)).map(({ title, icon, words, todos }) => [title, icon, words, todos.map(({ text, done, path: under, nth }) => [text, done, under, nth])]);
   await at.close();
-  const COUNTED = { version: 2, says: "01a3948976cdbe65" };
+  const COUNTED = { version: 3, says: "1f8c6484ac489138" };
   assert.deepEqual({ version: FACTS_VERSION, says: fileVersion(JSON.stringify(counted)) }, COUNTED, `the same text is counted otherwise than by version ${COUNTED.version}: raise FACTS_VERSION (src/server/folder-facts.mjs) and write what it says here, or what was kept before keeps its old numbers (${JSON.stringify(counted)})`);
 }
 

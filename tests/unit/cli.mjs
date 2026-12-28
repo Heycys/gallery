@@ -20,7 +20,7 @@ import { browserLine, firstPort, FIRST_PORT, USER_LINE } from "../../src/cli/ser
 import { galleryStarter } from "../../src/server/gallery-starter.mjs";
 import { projectRoot } from "../../src/shared/paths.mjs";
 import { serviceLocation } from "../../src/shared/service-location.mjs";
-import { LEASE_WRITING, announcePreviewServer, compareVersions, findPreviewServer, sameDirectory } from "../../src/shared/preview-server.mjs";
+import { SERVER_KNOWS, LEASE_WRITING, announcePreviewServer, compareVersions, findPreviewServer, sameDirectory } from "../../src/shared/preview-server.mjs";
 
 // The sections: the command line read in a child process (./fixtures/cli-command-line.mjs), what --version says after the
 // version, a server's announcement (src/shared/preview-server.mjs), and the
@@ -504,7 +504,7 @@ try {
     await assert.rejects(announcePreviewServer({ home: reports, port: 2, token: "2".repeat(32) }), /already runs/);
     const second = await announcePreviewServer({ home: reports, port: 1, token: "2".repeat(32) });
     await first();
-    assert.deepEqual(await findPreviewServer(), { port: 1, token: "2".repeat(32), pid: process.pid, keeper: null }, "the second announcement stays");
+    assert.deepEqual(await findPreviewServer(), { port: 1, token: "2".repeat(32), pid: process.pid, keeper: null, knows: [...SERVER_KNOWS] }, "the second announcement stays");
     if (process.platform === "win32") {
       const other = reports.replace(/^[a-z]/i, (letter) => (letter === letter.toUpperCase() ? letter.toLowerCase() : letter.toUpperCase()));
       assert.ok(sameDirectory(other, reports));
@@ -581,7 +581,7 @@ try {
       [["help", "open"], 0, "open"],
       [["export", "natural.html", "--bogus"], 2, "export", "Unknown option: --bogus"],
       [["check", "natural.html", "--dry-run"], 2, "check", "Unknown option: --dry-run"],
-      [["new", "fresh.html", "标题", "说明", "多余"], 2, "new", "Name the file (a path ending in .html or .md), then its title if you choose one."],
+      [["new", "fresh.html", "标题", "说明", "多余"], 2, "new", "Name the file (a path ending in .html, .md or .xlsx), then its title if you choose one."],
       [["new", "fresh.html", "-Q3 回顾", "说明"], 2, "new", "Unknown option: -Q3 回顾"],
       // (5a-Z: a file's took both and made the document, exit 0.)
       [["new", "fresh.html", "标题", "--open", "--no-browser"], 2, "new", "--open and --no-browser say opposite things: give one."],
@@ -590,7 +590,7 @@ try {
       [["import", "notes.md", "q3", "标题", "多余"], 2, "import", "Name the file; then the first document's title, if you choose it (no slug: --to names the folder, or the .html, it goes to)."],
       [["import", "notes.md", "--force"], 2, "import", "Unknown option: --force"],
       [["import", "figure.png"], 2, "import", "Not a kind of file gallery import takes: figure.png (.md .markdown .mdx .txt .text .html .htm .xhtml .csv .tsv .docx .pdf .epub .zip)."],
-      [["open", "natural.html", "other.html"], 2, "open", "Name one file (the path of a file Gallery shows: a .html, .md, .csv, .jsonl, .txt, .json, .yaml, .xlsx…)."],
+      [["open", "natural.html", "other.html"], 2, "open", "Name one file (the path of a file Gallery shows: a .html, .md, .xlsx, .csv, .json, .jsonl, .yaml, .txt…)."],
       [["stop", "now"], 2, "stop", "gallery stop takes no arguments: now"],
       [["serve", "--port", "x"], 2, "serve", "--port takes a port number: x"],
       [["list", "--every"], 2, "list", "Unknown option: --every"],
@@ -614,6 +614,8 @@ try {
     const overview = await galleryOn([]);
     // Above it, while no Gallery skill is installed, the line for an Agent (tests/unit/agent-skill.mjs).
     assert.deepEqual([overview.code, linesOf(overview.stdout)[0].startsWith("下一步：an Agent without the Gallery skill runs "), overview.stdout.endsWith(`\n\n${OVERVIEW}\n`)], [0, true, true], overview.stdout.slice(0, 300));
+    const brief = await galleryOn(["help", "--brief"]);
+    assert.deepEqual([brief.code, brief.stdout, brief.stderr], [0, overview.stdout, ""], "of all of them, --brief says no less (it was read as a command's name)");
     assert.equal(await exists(path.join(data, "workspace")), false, "no <data>/workspace made by any of them (G9)");
     assert.deepEqual((await fs.readdir(root)).filter((name) => /^(fresh|notes)/.test(name)), [], "no document made by a mistaken command");
 

@@ -134,7 +134,7 @@ export async function folderTextFormats(t, { openHome, waitFor, workbenchPost, s
   }));
   const textBar = await bar();
   t.check(!textBar.readonly, "no 只读 for a .txt", JSON.stringify(textBar));
-  t.check(JSON.stringify(textBar.crumbs) === JSON.stringify(["plain", "部署.txt"]) && JSON.stringify(textBar.tools) === JSON.stringify(["search", "view"]), "its folder and its name, 查找 and 显示 (MF-9) its tools", JSON.stringify(textBar));
+  t.check(JSON.stringify(textBar.crumbs) === JSON.stringify(["部署.txt"]) && JSON.stringify(textBar.tools) === JSON.stringify(["search", "view"]), "its name, 查找 and 显示 (MF-9) its tools", JSON.stringify(textBar));
   await t.page.evaluate(() => document.querySelector('.topbar .icon-btn[aria-label="操作"]').click());
   await t.page.waitForSelector(".menu-item", { timeout: 5000 });
   const more = await t.page.evaluate(() => ({ items: [...document.querySelectorAll(".menu .mi-label")].map((node) => node.textContent), facts: [...document.querySelectorAll(".menu .tb-data-facts > div")].map((node) => node.textContent) }));
@@ -179,7 +179,7 @@ export async function folderTextFormats(t, { openHome, waitFor, workbenchPost, s
   await t.page.waitForSelector(".folder-settings-formats .folder-format[data-format]", { timeout: 8000 });
   const formats = () => t.page.evaluate(() => [...document.querySelectorAll(".folder-settings-formats .folder-format[data-format]")].map((node) => [node.dataset.format, node.getAttribute("aria-checked"), node.dataset.tip]));
   const shown = await formats();
-  t.check(JSON.stringify(shown.map(([format, on]) => [format, on])) === JSON.stringify([["markdown", "true"], ["web-html", "true"], ["csv", "true"], ["jsonl", "true"], ["xlsx", "true"], ["text", "true"], ["json", "true"], ["yaml", "true"], ["latex", "true"]]), "a block a format, all ticked (LaTeX the last: no example VSIX, 0.5.2)", JSON.stringify(shown));
+  t.check(JSON.stringify(shown.map(([format, on]) => [format, on])) === JSON.stringify([["markdown", "true"], ["web-html", "true"], ["xlsx", "true"], ["csv", "true"], ["json", "true"], ["jsonl", "true"], ["yaml", "true"], ["text", "true"], ["latex", "true"], ["pdf", "true"], ["image", "true"], ["audio", "true"]]), "a block a format, all ticked (音视频 the last: no example VSIX, 0.5.2)", JSON.stringify(shown));
   t.check(shown.every(([, , tip]) => tip && tip.startsWith(".")), "each its extensions in its tip", JSON.stringify(shown));
   await t.page.evaluate(() => document.querySelector('.folder-settings-formats .folder-format[data-format="json"]').click());
   const stored = async () => JSON.parse(await fs.readFile(path.join(folder.state, "settings.json"), "utf8").catch(() => "{}"));

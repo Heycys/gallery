@@ -1,6 +1,7 @@
 import { parse } from "parse5";
 import { parseMarkdown } from "../../formats/markdown/parse.mjs";
 import { renderView } from "../../formats/markdown/render.mjs";
+import { FORMULA_MARKS } from "../../shared/components/markdown.mjs";
 import { readVault, withEmoji } from "./markdown-gallery.mjs";
 
 // A Markdown file and the Markdown written back from the Gallery document it was converted into (转换为 › Gallery 文档, then
@@ -12,7 +13,7 @@ import { readVault, withEmoji } from "./markdown-gallery.mjs";
 // emoji, as the conversion shows them. Two readings are compared block by block, the block ids the view makes up and the
 // hashes of the sources it shows read only left out, their words' white space folded; the footnotes apart, by their labels
 // (a definition in a quote or a list goes to the area at the end), and so the title and the front matter. What Markdown
-// writes in more than one way (a list's marker, setext headings, escapes, soft line breaks, a table's delimiter row,
+// writes in more than one way (a list's marker, setext headings, escapes, soft line breaks, a table's delimiter row, a formula's marks,
 // autolinks, entities, indented code) reads the same, and so compares the same; so does what a reader shows alike: a piece of
 // inline HTML, a link or a picture the view shows read only as written and the same written in Markdown (its atom left out),
 // a whole block of HTML the view shows read only and the same blocks written in Markdown (each element of it a block), a
@@ -30,8 +31,9 @@ import { readVault, withEmoji } from "./markdown-gallery.mjs";
 // folder of GitHub's, :shortcodes: in a vault, [TOC], an abbreviation, a definition list) is compared as its words: the
 // writer escapes what Markdown would read as its syntax and writes a paragraph on one line.
 
-// The attributes the view writes for the page alone (its shadow ids, the hash of a read-only piece's source, editability).
-const PAGE_ONLY = new Set(["data-block-id", "data-md", "contenteditable", "data-ge-untitled"]);
+// The attributes the view writes for the page alone (its shadow ids, the hash of a read-only piece's source, the marks a formula has in its file,
+// the name an empty title shows, editability).
+const PAGE_ONLY = new Set(["data-block-id", "data-md", "data-md-default", FORMULA_MARKS, "contenteditable", "data-ge-untitled"]);
 // What holds no words GitHub's shortcodes are read in (code, a formula, a piece shown as its source).
 const NO_SHORTCODES = new Set(["code", "kbd", "pre"]);
 const NO_SHORTCODE_CLASSES = ["doc-code", "doc-math-inline", "doc-math-block", "doc-md-atom", "doc-md-raw"];
@@ -220,8 +222,10 @@ const RUNS = /^(?:javascript|vbscript|data|livescript):/i;
 const LOOKS_NOTE = /^<!--\s*gallery\s/;
 // A vault's own syntax: a wikilink or an embed, a ==highlight==, a %%comment%% (it may span lines, not a paragraph's end).
 const VAULT_PIECES = [/!?\[\[[^\]\n]+\]\]/g, /==[^=\n]+==/g, /%%(?:(?!\n[ \t]*\n)[\s\S])+?%%/g];
-// What a folder of GitHub's keeps as words: a vault's ==highlight==, %%comment%%, ^[footnote]; and what no dialect reads.
-const GITHUB_WORDS = [/==[^=\n]+==/g, /%%(?:(?!\n[ \t]*\n)[\s\S])+?%%/g, /\^\[[^\]\n]+\]/g];
+// What a folder of GitHub's keeps as words: a ==…== its page reads as no highlight, a vault's %%comment%%, ^[footnote]; and what no
+// dialect reads.
+const EQUALS_WORDS = /==[^=\n]+==/g;
+const GITHUB_WORDS = [/%%(?:(?!\n[ \t]*\n)[\s\S])+?%%/g, /\^\[[^\]\n]+\]/g];
 // A piece of the Markdown's source the Gallery document keeps (read-only HTML, a wikilink, an embed, a %%comment%%…).
 const KEPT_SOURCE = /\sdata-md-src="([^"]*)"/g;
 const ENTITY = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
@@ -287,7 +291,11 @@ export function exactPieces(md, { dialect = {}, gallery = null } = {}) {
     for (const pattern of patterns) for (const found of text.matchAll(pattern)) if (outside(found.index)) add(what, found[0].trimEnd(), words);
   };
   if (vault) matches(VAULT_PIECES, "vault", false);
-  else matches(GITHUB_WORDS, "vault-words", true);
+  else {
+    const lit = new Set([...nodesIn(tree)].filter((node) => node.type === "highlight").map((node) => node.position?.start?.offset));
+    for (const found of text.matchAll(EQUALS_WORDS)) if (outside(found.index) && !lit.has(found.index)) add("vault-words", found[0], true);
+    matches(GITHUB_WORDS, "vault-words", true);
+  }
   if (vault) matches([SHORTCODE], "shortcode", true);
   matches(WORDS_ANYWHERE, "words", true);
   if (typeof gallery === "string") for (const found of gallery.matchAll(KEPT_SOURCE)) add("source", unentity(found[1]).trim());

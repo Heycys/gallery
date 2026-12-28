@@ -5,7 +5,7 @@ import { endingSaid, fileArgument, folderLine, iconOf, linesOf, markdownView, nu
 
 // gallery read of a local folder's Markdown document (stage P4a, docs/folders.md "The commands"; ./read.mjs hands it
 // over): the .md as the file is now, every line numbered (an Agent edits it by those lines with its own file tools:
-// the skill's "Markdown in a local folder"), never a line left out; --outline its headings with the lines of each
+// the skill's "Local files"), never a line left out; --outline its headings with the lines of each
 // one's section, --map each block (each unit of its view, render.mjs) with its lines and the id its page gives it,
 // --block and --section one of them; --format markdown the text as it is, text its words (as the page shows them:
 // transfer/read-view.mjs on its view), json all of it as one object; html none (a .md has no HTML of its own). Reads

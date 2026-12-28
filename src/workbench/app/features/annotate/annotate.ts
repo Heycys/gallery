@@ -133,7 +133,7 @@ export function pickAnnotation(id: string, index: number) {
  * 所以条数在这里就交给 t()，不留 {0} 给后面填（原来英文界面复制出来是 “These are my undefined annotations”，2026-12-16 notes-align 查出）
  */
 const words = (count: number) => ({
-  head: t('以下是我对这份文档的批注，共 {0} 条。请逐条按“建议”修改底稿；每条给出它在文档里的位置、块的 data-block-id、批注的原文和批注 id。改完一条，运行 `gallery notes done <文件> <批注 id>`。', count),
+  head: t('以下是我对这份文档的批注，共 {0} 条。请逐条按“建议”修改底稿；每条给出它在文档里的位置、块的 data-block-id、批注的原文和批注 id。改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。', count),
   headOne: t('以下是我对这份文档的一条批注。请按“建议”修改底稿；它给出在文档里的位置、块的 data-block-id、批注的原文和批注 id。改完运行 `gallery notes done <文件> <批注 id>`。'),
   report: t('文档@doc'),
   source: t('底稿'),
@@ -169,7 +169,7 @@ interface MdCopyData { kind: 'markdown'; title: string; path: string; version?: 
 
 /** Markdown 文件的批注用界面的语言：列表里每条的行号小字和复制给 Agent 的字（shared/md-notes.mjs） */
 const mdWords = () => ({
-  head: t('以下是我对这份 Markdown 文件的批注，共 {0} 条。请逐条按“建议”修改源文件，只改它给出的行，不要往文件里加批注标记、注释或 id。每条给出它在源文件里的行号、批注的原文（页面上显示的字，Markdown 标记已去掉）和批注 id；标“整块”的，行号是它所在的整块。改完一条，运行 `gallery notes done <文件> <批注 id>`。'),
+  head: t('以下是我对这份 Markdown 文件的批注，共 {0} 条。请逐条按“建议”修改源文件，只改它给出的行，不要往文件里加批注标记、注释或 id。每条给出它在源文件里的行号、批注的原文（页面上显示的字，Markdown 标记已去掉）和批注 id；标“整块”的，行号是它所在的整块。改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。'),
   headOne: t('以下是我对这份 Markdown 文件的一条批注。请按“建议”修改源文件，只改它给出的行，不要往文件里加批注标记、注释或 id。它给出在源文件里的行号、批注的原文（页面上显示的字，Markdown 标记已去掉）和批注 id；标“整块”的，行号是它所在的整块。改完运行 `gallery notes done <文件> <批注 id>`。'),
   doc: t('文档@doc'),
   source: t('源文件'),
@@ -218,7 +218,7 @@ export function rowPlace(row: AnnotationRow): { text: string; tip?: string } | n
 
 /** 普通网页的复制批注用界面的语言（shared/web-notes.mjs webNotesMarkdown） */
 const webWords = () => ({
-  head: t('以下是我对这个网页的批注，共 {0} 条。请逐条按“建议”修改源文件；每条给出批注的原文、它在源文件里的行号（页面脚本生成的字没有行号，按原文和前后文找）和批注 id。改完一条，运行 `gallery notes done <文件> <批注 id>`。'),
+  head: t('以下是我对这个网页的批注，共 {0} 条。请逐条按“建议”修改源文件；每条给出批注的原文、它在源文件里的行号（页面脚本生成的字没有行号，按原文和前后文找）和批注 id。改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。'),
   headOne: t('以下是我对这个网页的一条批注。请按“建议”修改源文件；它给出批注的原文、它在源文件里的行号（页面脚本生成的字没有行号，按原文和前后文找）和批注 id。改完运行 `gallery notes done <文件> <批注 id>`。'),
   page: t('网页'),
   source: t('源文件'),

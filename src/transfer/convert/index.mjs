@@ -10,14 +10,15 @@ import { textLossCounts, textToGallery } from "./text.mjs";
 // for each row of src/shared/conversions.mjs: what a file of one format becomes in another, and what it loses on the way. A
 // converter is `{ lossless, run(input) }`: `lossless` "always" (its bytes as they are: Markdown and plain text into each other, a
 // change of the extension alone) or "check" (what it cannot carry counted each time: ./losses.mjs), `run` resolving to { text?,
-// same?, counts, copies?, unreadable? } (`same`: the file's own bytes; `copies`: pictures to put in assets/ beside it;
+// bytes?, same?, counts, copies?, unreadable? } (`bytes`: a workbook's; `same`: the file's own bytes; `copies`: pictures to put in assets/ beside it;
 // `unreadable`: a said() message, the source is no file of its format: nothing is converted). The documents' run in the worker
-// that reads pages (./documents.mjs), the data files' (./data.mjs) and the configuration files' (./config.mjs) there too, for the
-// time a 2 MB file may take, whatever it holds.
+// that reads pages (./documents.mjs), the data files' (./data.mjs, ./workbook.mjs) and the configuration files' (./config.mjs) there
+// too, for the time a 2 MB file may take, whatever it holds. A workbook into CSV files is none of these: it is read by its own
+// workers (src/server/sheet-worker.mjs's csv job, ./sheet-csv.mjs) and stays where it is.
 
 const same = async () => ({ same: true, counts: [] });
 const inWorker = async (input) => input.run("convert", {
-  from: input.from, to: input.to, source: input.text, file: input.file, stem: input.stem, place: input.place, targets: input.targets, root: input.root, scratch: input.scratch, dialect: input.dialect,
+  from: input.from, to: input.to, source: input.text, file: input.file, stem: input.stem, place: input.place, targets: input.targets, root: input.root, scratch: input.scratch, dialect: input.dialect, ...(input.kept ? { kept: input.kept } : {}),
 });
 /**
  * The time a conversion of Markdown into a Gallery document may take (ms) on a text of `characters`: CONVERT_LIMIT's `base` and
@@ -50,6 +51,7 @@ export const CONVERTERS = Object.freeze({
   "markdown>text": Object.freeze({ lossless: "always", run: same }),
   "text>gallery-html": Object.freeze({ lossless: "check", run: async ({ text, stem }) => ({ text: await textToGallery(text, { title: stem }), counts: textLossCounts(text) }) }),
   "text>markdown": Object.freeze({ lossless: "always", run: same }),
+  "csv>xlsx": Object.freeze({ lossless: "check", run: inWorker }),
   "csv>jsonl": Object.freeze({ lossless: "check", run: inWorker }),
   "jsonl>csv": Object.freeze({ lossless: "check", run: inWorker }),
   "json>yaml": Object.freeze({ lossless: "check", run: inWorker }),
@@ -68,11 +70,12 @@ const NO_LINK = Object.freeze({ address: null, workbench: false, fileId: null, n
  * `to`, `stem` the converted file's name without its extension, `root` its folder's, `dialect` a CSV's the reader chose ({ delimiter,
  * quote, header }; none: detected from its text) or a Markdown file's folder's (dialectOf: a vault's Obsidian syntax, wikilinks, its
  * line breaks), `wikiTargets` the pictures a Markdown file's embeds name ({ name: its path from the file's folder }:
- * ./wiki-pictures.mjs, found by the server). Resolves to { text (null: its own bytes, `same`), same, copies, losses (said()'s,
+ * ./wiki-pictures.mjs, found by the server), `kept` what Gallery keeps of a CSV's columns (for a workbook). Resolves to { text (null:
+ * its own bytes, `same`, or `bytes`), bytes?, same, copies, losses (said()'s,
  * ./losses.mjs: the dialog's list), lossless } or { unreadable (said()'s) } when the source is no file of its format. `run`: the
  * conversion worker's job (./jobs.mjs runJob; a test's own).
  */
-export async function convertDocument({ from, to, text, file, stem, place = null, root, dialect = null, wikiTargets = {}, run = runJob }) {
+export async function convertDocument({ from, to, text, file, stem, place = null, root, dialect = null, wikiTargets = {}, kept = null, run = runJob }) {
   const converter = converterOf(from, to);
   if (!converter) throw new Error(`no conversion from ${from} to ${to}`);
   const targets = from === "gallery-html" && place
@@ -80,7 +83,7 @@ export async function convertDocument({ from, to, text, file, stem, place = null
     : null;
   const scratch = converter.scratch ? await fs.mkdtemp(path.join(os.tmpdir(), "gallery-convert-")) : null;
   try {
-    const out = await converter.run({ from, to, text, file, stem, place, targets, root, scratch, dialect, wikiTargets, run });
+    const out = await converter.run({ from, to, text, file, stem, place, targets, root, scratch, dialect, wikiTargets, kept, run });
     if (out.unreadable) return { unreadable: out.unreadable };
     const copies = [];
     // The pictures the worker could not find again where the Markdown refers to them: read now, before the scratch goes. One
@@ -96,11 +99,11 @@ export async function convertDocument({ from, to, text, file, stem, place = null
       copies.push({ name, bytes });
     }
     const counts = out.counts ?? [];
-    return { text: out.same ? null : out.text, same: Boolean(out.same), copies, losses: lossWords(counts), counts, lossless: converter.lossless === "always" || counts.length === 0 };
+    return { text: out.same ? null : out.text ?? null, ...(out.bytes ? { bytes: Buffer.from(out.bytes) } : {}), same: Boolean(out.same), copies, losses: lossWords(counts), counts, lossless: converter.lossless === "always" || counts.length === 0 };
   } finally {
     if (scratch) await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-/** The directions there are a converter for (the table's, each with its converter: tests/unit/convert.mjs holds them to it). */
+/** The directions there are a converter for (the table's, each with its converter: tests/unit/convert.mjs holds them to it; a workbook's is not among them). */
 export const convertible = () => CONVERSIONS.filter((row) => CONVERTERS[`${row.from}>${row.to}`]);

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { projectRoot } from "../../../src/shared/paths.mjs";
-import { addByCommand } from "./folder-sidebar.mjs";
+import { addByCommand, openAddFolder } from "./folder-sidebar.mjs";
 
 // The rows of a column from the names of its levels (docs/folders.md "A level from its names"), in the real browser.
 // folderRowsSlow: the server started again with every background read below a folder's first level held back (GALLERY_TEST_SCAN_HOLD)
@@ -25,7 +25,7 @@ const idOf = async (t, root) => {
 };
 const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 
-export async function folderRowsSlow(t, { openHome, waitFor, workbenchPost, sideColumnMenu }) {
+export async function folderRowsSlow(t, { openHome, waitFor, workbenchPost }) {
   const seed = { root: path.join(t.root, "rows-seed"), id: null };
   await write(path.join(seed.root, "seed.md"), "# 种子\n");
   const roots = [0, 1, 2].map((at) => path.join(t.root, `rows-slow-${at}`));
@@ -48,7 +48,7 @@ export async function folderRowsSlow(t, { openHome, waitFor, workbenchPost, side
     let id = null;
     let pressed = 0;
     for (const root of roots) {
-      await sideColumnMenu(t, seed.id, "添加文件夹…");
+      await openAddFolder(t);
       await t.page.waitForSelector(BOX, { timeout: 5000 });
       await t.page.evaluate((selector) => { const input = document.querySelector(selector); input.focus(); input.select(); }, BOX);
       await t.page.keyboard.type(root);

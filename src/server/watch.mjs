@@ -1,19 +1,23 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isExtensionId } from "../shared/outline-shape.mjs";
+import { ICON_THEMES_FOLDER } from "../shared/icon-themes.mjs";
 import { COMPONENTS_FOLDER, DOCUMENT_FOLDERS, EXTENSIONS_FOLDER, PAGES_FOLDER, isSlugName } from "../shared/places.mjs";
 
 /**
  * The watcher's paths to leave alone in the asset folder `root` (~/.gallery/): what an extension's folder holds that is a
- * program's own (node_modules, .git: the extension's server may keep its code there); every other change is the handler's to
- * judge (./app-routes.mjs assetChangeOf).
+ * program's own (node_modules, .git: the extension's server may keep its code there), and what a file icon theme's import writes
+ * before it is whole (a dot folder of icon-themes/, more than a thousand files: ./icon-themes.mjs writeTheme, whose folder a look at
+ * each could keep from being renamed); every other change is the handler's to judge (./app-routes.mjs assetChangeOf).
  */
 export function ignoredIn(root) {
   const fold = (file) => (process.platform === "win32" ? path.resolve(file).toLowerCase() : path.resolve(file));
   const provided = fold(path.join(root, EXTENSIONS_FOLDER));
+  const themes = fold(path.join(root, ICON_THEMES_FOLDER)) + path.sep;
   const under = (file, folder) => file === folder || file.startsWith(folder + path.sep);
   return (file) => {
     const at = fold(file);
+    if (at.startsWith(`${themes}.`)) return true;
     return under(at, provided) && at !== provided && at.slice(provided.length + 1).split(path.sep).some((part, index) => index > 0 && (part === "node_modules" || part === ".git"));
   };
 }

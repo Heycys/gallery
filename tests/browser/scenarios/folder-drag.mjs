@@ -9,7 +9,10 @@ import { state as tabState } from "./split-view-nav.mjs";
 // the folder dropped on a Gallery column moves nothing. folderDragMove: a document dropped on a folder's row (that row in
 // blue) is moved there for real, its own pictures and links worked out again from where it stands, its picture shown and
 // its link leading to its document; between two rows of another folder, it lands there. folderDragAsk: other documents link
-// to it: 「有 2 篇文档引用了它，要一并更新链接吗？」 with 只移动文件 and the primary 一并更新, each doing what it says.
+// to it: 「有 2 篇文档引用了它，要一并更新链接吗？」 with 只移动文件 and the primary 一并更新, each doing what it says; one that
+// names it by an address with a bare space (no link) is named under the toast.
+// folderDropLine: a column's heading, or a row, dragged past the others: one line in one place between two of them, whichever side the
+// pointer comes from (the user's, 2026-12-27: it stood in two, one a little above the other).
 // folderDragUndo: the toast at the bottom in the middle, 「已移至 归档/ 撤销」, gone after 5 seconds; 撤销 puts every file the move
 // wrote back byte for byte, a document's and a folder's.
 
@@ -204,6 +207,8 @@ export async function folderDragAsk(t, { openHome, waitFor, workbenchPost, dialo
     "b.md": "# 另一篇\n\n![封面](项目/封面.png) 和 [计划](./项目/计划.md)\n",
     "项目/计划.md": "# 计划\n\n![封面](封面.png)\n\n## 目标\n\n回到 [首页](../a.md)。\n",
     "归档/2025/old.md": "# 旧的\n",
+    "归档/例 会.md": "# 例会\n",
+    "空格.md": "见 [例会](归档/例 会.md)。\n",
   });
   await write(path.join(folder.root, "项目", "封面.png"), PNG);
   await t.page.waitForSelector(dirRow(folder, "项目"), { timeout: 10000 });
@@ -237,12 +242,21 @@ export async function folderDragAsk(t, { openHome, waitFor, workbenchPost, dialo
   t.check(await waitFor(t, () => exists(path.join(folder.root, "计划.md")), 8000), "只移动文件: moved into the root");
   t.check((await fs.readFile(path.join(folder.root, "a.md"), "utf8")).includes("(归档/2025/计划.md#目标)"), "the links to it as they were");
   t.check((await fs.readFile(path.join(folder.root, "计划.md"), "utf8")).includes("![封面](项目/封面.png)"), "its own picture still worked out again");
+  await t.sleep(5600);
+
+  // An address with a bare space makes no link (0.5.5): nothing asked, nothing written, the file that has it named under the toast.
+  await t.page.waitForSelector(docRow(folder, "归档/例 会.md"), { timeout: 5000 });
+  await dragRow(t, docRow(folder, "归档/例 会.md"), await boxOf(t, `.sec-head[data-column="${folder.id}"]`));
+  t.check(await waitFor(t, () => exists(path.join(folder.root, "例 会.md")), 8000), "moved with no question");
+  const named = await waitFor(t, async () => (await toastNow(t))?.text?.includes("1 篇文档里的链接没能更新") && (await toastNow(t)).text.includes("空格.md"), 5000);
+  t.check(named, "the toast counts it and names it", JSON.stringify(await toastNow(t)));
+  t.check((await fs.readFile(path.join(folder.root, "空格.md"), "utf8")) === "见 [例会](归档/例 会.md)。\n", "its characters as they were");
 }
 
 export async function folderDragUndo(t, { openHome, waitFor, workbenchPost, dialogTitle }) {
   const folder = await makeFolder(t, { openHome, workbenchPost }, "undone", {
-    "a.md": "﻿# 首页\r\n\r\n看 [计划](项目/计划.md)。\r\n",
-    "项目/计划.md": "# 计划\n\n![图](../assets/p.png)\n\n见 [周报](周报.md)。\n",
+    "a.md": "﻿# 首页\r\n\r\n看 [计划](项目/计划.md)，再看 <a href=\"项目/计划.md\">计划</a>。\r\n",
+    "项目/计划.md": "# 计划\n\n![图](../assets/p.png)\n\n<figure>\n  <img src=\"../assets/p.png\" width=\"200\">\n  <figcaption>带说明的图</figcaption>\n</figure>\n\n见 [周报](周报.md)。\n",
     "项目/周报.md": "# 周报\n\n[计划](计划.md)\n",
     "归档/2025/old.md": "# 旧的\n",
   });
@@ -262,6 +276,8 @@ export async function folderDragUndo(t, { openHome, waitFor, workbenchPost, dial
   t.check(await waitFor(t, async () => Boolean(await toastNow(t)), 5000), "a toast");
   const toast = await toastNow(t);
   t.check(toast?.text === "已移至 归档/撤销" && !toast.corner, "「已移至 归档/ 撤销」", JSON.stringify(toast));
+  // What is written as HTML (an <a>; a captioned picture's figure, below) follows as a Markdown link does (0.5.5).
+  t.check(await waitFor(t, async () => (await fs.readFile(path.join(folder.root, "a.md"), "utf8")).includes("<a href=\"归档/计划.md\">"), 5000), "an <a> to it written again");
   t.check(toast && Math.abs(toast.middle) <= 2 && toast.bottom >= 8 && toast.bottom <= 40, "at the bottom in the middle (2026-12-13: none at the bottom left any more)", JSON.stringify(toast));
   await t.sleep(300);
   await shot(t, "4-undo-toast");
@@ -291,7 +307,7 @@ export async function folderDragUndo(t, { openHome, waitFor, workbenchPost, dial
   await clickDialog(t, "一并更新");
   t.check(await waitFor(t, () => exists(path.join(folder.root, "归档", "项目", "计划.md")), 8000), "the folder moved with what it holds");
   // Its own links are written right after the rename, in the same request: waited for (the file is there a moment before).
-  t.check(await waitFor(t, async () => (await fs.readFile(path.join(folder.root, "归档", "项目", "计划.md"), "utf8").catch(() => "")).includes("![图](../../assets/p.png)"), 8000), "a link out of it worked out again");
+  t.check(await waitFor(t, async () => (await fs.readFile(path.join(folder.root, "归档", "项目", "计划.md"), "utf8").catch(() => "")).includes("![图](../../assets/p.png)\n\n<figure>\n  <img src=\"../../assets/p.png\" width=\"200\">"), 8000), "a link out of it worked out again, its captioned picture's too");
   t.check(await waitFor(t, async () => Boolean(await toastNow(t)), 5000), "said");
   await clickUndo(t);
   t.check(await waitFor(t, async () => JSON.stringify(await bytesOf(folder.root)) === JSON.stringify(again), 8000), "撤销 of a folder moved: every file byte for byte as before", JSON.stringify({ toast: (await toastNow(t))?.text ?? null, then: again, now: await bytesOf(folder.root) }));
@@ -490,4 +506,71 @@ export async function folderDragMany(t, { openHome, waitFor, workbenchPost, dial
   t.check(loose.ghost === "2 项" && loose.badge === "移动文件", "the file's row drags the choice", JSON.stringify(loose));
   t.check(await waitFor(t, async () => (await exists(path.join(folder.root, "放", "图.png"))) && (await exists(path.join(folder.root, "放", "d.md"))), 10000), "both moved into 放");
   t.check(await waitFor(t, async () => (await toastNow(t))?.text === "已把 2 项移至 放/撤销", 8000), "the toast with 撤销", JSON.stringify(await toastNow(t)));
+}
+
+/**
+ * folderDropLine: 收藏 above, four columns (three with rows, one folded; then all folded). The heading of one is held and taken down the
+ * sidebar a pixel or two at a time and back up: the line is there all the way, in as many places as there are gaps (before the first, between
+ * each two, after the last), each in the middle of its gap. The same for a row among the rows of one level, between each two and under the last.
+ */
+export async function folderDropLine(t, { openHome, waitFor, workbenchPost }) {
+  await t.page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+  const files = { "a.md": "# A\n", "b.md": "# B\n", "c.md": "# C\n", "d.md": "# D\n" };
+  const third = await makeFolder(t, { openHome, workbenchPost }, "line-3", files);
+  const second = await makeFolder(t, { openHome, workbenchPost }, "line-2", { "x.md": "# X\n", "other.bin": "x" });
+  const first = await makeFolder(t, { openHome, workbenchPost }, "line-1", { "y.md": "# Y\n" });
+  await t.page.waitForSelector(docRow(first, "y.md"), { timeout: 10000 });
+  await t.page.waitForSelector(docRow(third, "d.md"), { timeout: 10000 });
+  const starred = await idOfRow(t, docRow(third, "a.md"));
+  await t.page.evaluate(async (entry) => { await (await import("/src/workbench/app/workspace/commands.ts")).toggleFavorite(entry); }, starred);
+  t.check(await waitFor(t, () => t.page.evaluate(() => Boolean(document.querySelector('.section[data-section="fav"] .row'))), 8000), "收藏 above the columns");
+  const seenAt = () => t.page.evaluate(() => { const line = document.querySelector(".drop-line.show"); if (!line) return null; const rect = line.getBoundingClientRect(); return { y: rect.top + rect.height / 2, left: rect.left }; });
+  // Pressed at `from`, moved from y0 to y1 and back; the line at each step (null: none).
+  const sweep = async (from, y0, y1, step) => {
+    const start = await boxOf(t, from);
+    await t.page.mouse.move(start.x, start.y);
+    await t.page.mouse.down();
+    await t.page.mouse.move(start.x, start.y + 8, { steps: 3 });
+    const seen = [];
+    const points = [];
+    for (let y = y0; y <= y1; y += step) points.push(y);
+    for (const y of [...points, ...points.toReversed()]) {
+      await t.page.mouse.move(start.x, y);
+      seen.push({ pointer: y, line: await seenAt() });
+    }
+    return { seen, end: async () => { await t.page.keyboard.press("Escape"); await t.sleep(150); await t.page.mouse.up(); await t.sleep(250); } };
+  };
+  const places = (seen) => [...new Set(seen.filter(({ line }) => line).map(({ line }) => Math.round(line.y * 4) / 4))].sort((a, b) => a - b);
+  const columns = () => t.page.evaluate(() => [...document.querySelectorAll(".section[data-column]")].map((node) => { const rect = node.getBoundingClientRect(); return { id: node.dataset.column, top: rect.top, bottom: rect.bottom }; }));
+  const middles = (boxes, half) => [boxes[0].top - half, ...boxes.slice(1).map((box, at) => (box.top + boxes[at].bottom) / 2), boxes.at(-1).bottom + half];
+  const near = (found, wanted) => found.length === wanted.length && found.every((y, at) => Math.abs(y - wanted[at]) <= 0.5);
+
+  const headings = async (words) => {
+    const boxes = await columns();
+    t.check(boxes.length === 4, "four columns", JSON.stringify(boxes));
+    const fav = await t.page.evaluate(() => document.querySelector('.section[data-section="fav"]').getBoundingClientRect().top);
+    const { seen, end } = await sweep(`.sec-head[data-column="${boxes[2].id}"]`, Math.ceil(fav) + 4, Math.min(Math.floor(boxes.at(-1).bottom) + 24, 840), 2);
+    if (words === "open") await shot(t, "drop-line-column");
+    await end();
+    t.check(seen.every(({ line }) => line), `${words}: the line there all the way, over 收藏, in a gap and below the last too`, JSON.stringify(seen.filter(({ line }) => !line).slice(0, 5)));
+    t.check(near(places(seen), middles(boxes, 2)), `${words}: one place in each gap, in its middle`, JSON.stringify({ found: places(seen), wanted: middles(boxes, 2) }));
+    t.check(JSON.stringify((await columns()).map(({ id }) => id)) === JSON.stringify(boxes.map(({ id }) => id)), "Esc: the columns as they were");
+  };
+  await t.page.click(`.sec-head[data-column="${(await columns()).find((box) => box.id !== first.id && box.id !== second.id && box.id !== third.id)?.id}"] .sec-toggle`);
+  await t.sleep(300);
+  await headings("open");
+
+  // Rows of one level: b dragged past a, c, d and into the blank under them.
+  const rows = await t.page.evaluate((selector) => [...document.querySelectorAll(`${selector} .row[data-pick]`)].map((node) => { const rect = node.getBoundingClientRect(); return { top: rect.top, bottom: rect.bottom }; }), section(third));
+  const { seen, end } = await sweep(docRow(third, "b.md"), Math.ceil(rows[0].top), Math.floor(rows.at(-1).bottom) + 8, 1);
+  await end();
+  const found = places(seen);
+  t.check(found.length > 0 && found.every((y) => middles(rows, 0.5).some((middle) => Math.abs(y - middle) <= 0.3)) && new Set(found.map((y) => middles(rows, 0.5).findIndex((middle) => Math.abs(y - middle) <= 0.3))).size === found.length, "rows: one place between two of them, and under the last", JSON.stringify({ found, middles: middles(rows, 0.5) }));
+
+  for (const { id } of await columns()) {
+    if (await t.page.evaluate((id) => document.querySelector(`.section[data-column="${id}"]`).classList.contains("expanded"), id)) await t.page.click(`.sec-head[data-column="${id}"] .sec-toggle`);
+  }
+  await t.sleep(400);
+  await headings("folded");
+  await t.page.emulateMediaFeatures([]);
 }

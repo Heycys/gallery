@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { EXCEL_DIR } from "../../fixtures/xlsx/index.mjs";
-import { book, fx, inl, num, row, ws } from "../../fixtures/xlsx/book.mjs";
+import { book, fx, inl, modifyPassword, num, row, ws } from "../../fixtures/xlsx/book.mjs";
+import { entriesOf } from "../../fixtures/xlsx/patched.mjs";
 import { zipBuffer } from "../../fixtures/xlsx/zipwrite.mjs";
 import { docRow } from "./folder-data.mjs";
 import { addByCommand } from "./folder-sidebar.mjs";
 
-// An Excel workbook's whole page (docs/folders.md "Excel workbooks", X3: src/editor/page/sheet-view/), read only.
+// An Excel workbook's whole page (docs/folders.md "Excel workbooks", X3: src/editor/page/sheet-view/): what is looked at,
+// copied and found of it (its cells edited: ./folder-sheet-edit.mjs).
 // folderSheetView (C1, C2, C3, C5, C7): the sheets' tabs in the file's order, the file's own sheet first, the hidden ones not there
 //   and 全部工作表's menu saying how many are hidden; a sheet's place (its scroll, its selection) kept as the reader goes to
 //   another and back, and as the page loads again in the tab; Ctrl+PageDown, Ctrl+PageUp; a drag, Shift+↓, Ctrl+A, PageDown,
@@ -19,22 +21,25 @@ import { addByCommand } from "./folder-sidebar.mjs";
 //   workbench (its sheet shown, the cell selected, the address the document's own after), the file's bytes as they were.
 // folderSheetCopy (C4): Ctrl+C the cells as they show between tabs and lines, a table as well; a merged area whole, its words in
 //   its first cell; a range down to rows not read yet (read first, the clipboard written as they come); past 10,000 cells
-//   nothing, said why; Ctrl+X copies and says it cut nothing.
+//   nothing, said why.
 // folderSheetFind (C6): Ctrl+F's line, 华东's 1/12, Enter, Shift+Enter (round to the last), the hits lit, the one gone to
 //   selected; another sheet: its own hits alone; Esc closes it, the hits no more lit.
-// folderSheetReadOnly (B1): Delete, Backspace, Ctrl+D, a paste of words, Ctrl+X, a key typed, Enter, F2, a double click (the cell's
-//   card, held), a right click on a row's number: no request but GETs from the page, the file's bytes as they were.
+// folderSheetReadOnly (B1): a workbook that is not edited (it has a password to modify it): Delete, Backspace, Ctrl+D, a paste of
+//   words, Ctrl+X, a key typed, Enter, F2, a double click (the cell's card, held), a right click on a row's number (复制 alone): no
+//   request but GETs from the page, no field open, the file's bytes as they were.
 // GALLERY_XLSX_SHOTS=<folder> takes the pictures, light and dark: the cell's card, the frozen pane, merged areas, the find, 全部工作表's
 //   menu, the notice after a copy.
 
 const SHOTS = process.env.GALLERY_XLSX_SHOTS ?? "";
-const hashOf = async (file) => createHash("sha256").update(await fs.readFile(file)).digest("hex");
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// (Windows refuses a read in the moment the server puts the new file in place.)
+export const bytesOf = (file, left = 40) => fs.readFile(file).catch(async (error) => { if (!left || !["EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error; await pause(50); return bytesOf(file, left - 1); });
+export const hashOf = async (file) => createHash("sha256").update(await bytesOf(file)).digest("hex");
+export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const letters = (col) => String.fromCharCode(65 + col);
 
 // The folder of workbooks: the corpus's (销售: three sheets shown, two hidden; 报表: merged, hidden, frozen; 公式), and three
 // written here: 两张 (a sheet of 800 rows and another), 未计算 (formulas with no result), 大表 (3,000 rows by 4 columns).
-async function makeBooks(t, { openHome, waitFor, workbenchPost }) {
+export async function makeBooks(t, { openHome, waitFor, workbenchPost }) {
   const root = path.join(t.root, "workbooks");
   await fs.mkdir(root, { recursive: true });
   await fs.copyFile(path.join(EXCEL_DIR, "zh-basic.xlsx"), path.join(root, "销售.xlsx"));
@@ -60,7 +65,8 @@ async function makeBooks(t, { openHome, waitFor, workbenchPost }) {
 }
 
 // The page of workbook `name` (the workbench's shown one, ready, its grid drawn): its frame.
-async function openBook(t, waitFor, folder, name, { click = true, ms = 15000 } = {}) {
+// `empty`: a workbook just made, no cell of it with words.
+export async function openBook(t, waitFor, folder, name, { click = true, ms = 15000, empty = false } = {}) {
   if (click) await t.page.evaluate((selector) => document.querySelector(selector)?.click(), docRow(folder, name));
   let found = null;
   await waitFor(t, async () => {
@@ -72,7 +78,7 @@ async function openBook(t, waitFor, folder, name, { click = true, ms = 15000 } =
         if (!element || !(await element.evaluate((node) => !node.hasAttribute("data-pending")).catch(() => false))) continue;
         const seen = await frame.evaluate((name) => ({ ready: document.documentElement.hasAttribute("data-doc-ready"), title: document.title, done: document.querySelector(".sv")?.dataset.done ?? null, cells: document.querySelectorAll(".sv-cell span").length, status: document.querySelector(".sv-status")?.textContent ?? "" }), name).catch(() => null);
         openBook.seen = seen;
-        if (seen?.ready && seen.title === name && seen.done === "1" && seen.cells > 0) found = frame;
+        if (seen?.ready && seen.title === name && seen.done === "1" && (empty || seen.cells > 0)) found = frame;
       } catch {
         continue;
       }
@@ -83,7 +89,7 @@ async function openBook(t, waitFor, folder, name, { click = true, ms = 15000 } =
 }
 
 // A cell's (place "row:col") middle on the window; null where it is not drawn.
-async function pointOf(frame, at, { dx = null } = {}) {
+export async function pointOf(frame, at, { dx = null } = {}) {
   const box = await (await frame.frameElement()).boundingBox();
   const rect = await frame.evaluate((at) => {
     const nodes = [...document.querySelectorAll(`.sv-cell[data-at="${at}"]`)];
@@ -94,7 +100,7 @@ async function pointOf(frame, at, { dx = null } = {}) {
   }, at);
   return rect ? { x: box.x + rect.left + (dx ?? Math.min(rect.width / 2, 20)), y: box.y + rect.top + rect.height / 2 } : null;
 }
-async function press(t, frame, at, { shift = false } = {}) {
+export async function press(t, frame, at, { shift = false } = {}) {
   const point = await pointOf(frame, at);
   if (!point) return false;
   if (shift) await t.page.keyboard.down("Shift");
@@ -102,24 +108,24 @@ async function press(t, frame, at, { shift = false } = {}) {
   if (shift) await t.page.keyboard.up("Shift");
   return true;
 }
-async function keys(t, ...names) {
+export async function keys(t, ...names) {
   for (const name of names.slice(0, -1)) await t.page.keyboard.down(name);
   await t.page.keyboard.press(names.at(-1));
   for (const name of names.slice(0, -1).reverse()) await t.page.keyboard.up(name);
 }
-const selOf = (frame) => frame.evaluate(() => document.querySelector(".sv")?.dataset.sel ?? "");
-const addressOf = (frame) => frame.evaluate(() => document.querySelector(".sv")?.dataset.address ?? "");
-const toastSays = (t, words) => t.page.evaluate((words) => [...document.querySelectorAll(".toast")].some((node) => node.textContent.includes(words)), words);
-const toastText = (t) => t.page.evaluate(() => [...document.querySelectorAll(".toast")].map((node) => node.textContent).join(" | "));
+export const selOf = (frame) => frame.evaluate(() => document.querySelector(".sv")?.dataset.sel ?? "");
+export const addressOf = (frame) => frame.evaluate(() => document.querySelector(".sv")?.dataset.address ?? "");
+export const toastSays = (t, words) => t.page.evaluate((words) => [...document.querySelectorAll(".toast")].some((node) => node.textContent.includes(words)), words);
+export const toastText = (t) => t.page.evaluate(() => [...document.querySelectorAll(".toast")].map((node) => node.textContent).join(" | "));
 // The copy (or cut) the browser fires for Ctrl+C on what has the focus: what the page put on the clipboard.
-const clip = (frame, kind = "copy") => frame.evaluate((kind) => {
+export const clip = (frame, kind = "copy") => frame.evaluate((kind) => {
   const transfer = new DataTransfer();
   const event = new ClipboardEvent(kind, { clipboardData: transfer, bubbles: true, cancelable: true });
   (document.activeElement ?? document.body).dispatchEvent(event);
   return { plain: transfer.getData("text/plain"), html: transfer.getData("text/html"), taken: event.defaultPrevented };
 }, kind);
 // The page's clipboard written by navigator.clipboard.write (rows read first): its text/plain and text/html kept to look at.
-const catchClipboard = (frame) => frame.evaluate(() => {
+export const catchClipboard = (frame) => frame.evaluate(() => {
   window.__clip = null;
   const write = async (items) => {
     const item = items[0];
@@ -181,7 +187,7 @@ export async function folderSheetView(t, helpers) {
   if (!frame) return;
   t.check(await frame.evaluate(() => document.querySelector('.sv-cell[data-at="1:1"]')?.textContent === "未计算"), "a formula the file keeps no result of: 未计算 in its cell");
   await press(t, frame, "1:1");
-  t.check(await waitFor(t, async () => (await bar()).value === "=A2*2" && (await bar()).note.includes("文件里没有保存这个公式的结果，Gallery 不计算公式"), 4000), "its card: the formula, why no result shows", JSON.stringify(await bar()));
+  t.check(await waitFor(t, async () => (await bar()).value === "=A2*2" && (await bar()).note.includes("这个公式还没有结果，用 Excel 打开就会算"), 4000), "its card: the formula, why no result shows", JSON.stringify(await bar()));
   await shot(t, "xlsx-cellcard");
 
   // ---------- C5: merged areas, the frozen pane, hidden rows and columns ----------
@@ -368,11 +374,6 @@ export async function folderSheetCopy(t, helpers) {
   await press(t, frame, "1:4");
   const one = await clip(frame);
   t.check(one.plain === "1,000.00" && !one.html, "one cell: its words alone, as they show", JSON.stringify(one));
-  // Ctrl+X: copied, nothing cut.
-  await press(t, frame, "1:0");
-  const cut = await clip(frame, "cut");
-  t.check(cut.taken && cut.plain === "华东", "Ctrl+X: copied", JSON.stringify(cut));
-  t.check(await waitFor(t, () => toastSays(t, "没有剪切"), 3000), "and said it cut nothing", await toastText(t));
   // A real Ctrl+C (the browser's own event): the system clipboard.
   await press(t, frame, "0:0");
   await press(t, frame, "1:1", { shift: true });
@@ -398,12 +399,17 @@ export async function folderSheetCopy(t, helpers) {
   await keys(t, "Control", "Shift", "ArrowDown");
   t.check((await selOf(frame)) === "0:0:2999:2", "Ctrl+Shift+↓: the range to row 3,000", await selOf(frame));
   const unread = await frame.evaluate(() => ![...document.querySelectorAll(".sv-rownum")].some((node) => node.textContent === "1500"));
+  const windows = () => frame.evaluate(() => performance.getEntriesByType("resource").filter((entry) => entry.name.includes("/folder/sheet-rows?")).length);
+  await frame.evaluate(() => performance.setResourceTimingBufferSize(5000));
+  const windowsBefore = await windows();
   const taken = await clip(frame);
   t.check(taken.taken && taken.plain === "", "Ctrl+C: taken by the page (its rows read first, the clipboard written as they come)", JSON.stringify(taken).slice(0, 120));
   t.check(await waitFor(t, () => frame.evaluate(() => Boolean(window.__clip)), 15000), "the clipboard written");
   const got = await frame.evaluate(() => window.__clip);
   const lines = got?.plain?.split("\n") ?? [];
-  t.check(unread && lines.length === 3000 && lines[0] === "1\t名1\t12" && lines[2999] === "3000\t名3000\t30002", "9,000 cells, most of their rows not read before: every row's words in order", JSON.stringify({ unread, count: lines.length, first: lines[0], last: lines.at(-1) }));
+  t.check(unread && lines.length === 3000 && lines.every((line, at) => line === `${at + 1}\t名${at + 1}\t${(at + 1) * 10 + 2}`), "9,000 cells, most of their rows not read before: every row's words in order", JSON.stringify({ unread, count: lines.length, first: lines[0], last: lines.at(-1) }));
+  const asked = (await windows()) - windowsBefore;
+  t.check(asked > 0 && asked <= 10, "their thirty blocks read up to four in one request", String(asked));
   t.check(Boolean(got?.html?.startsWith("<table>")) && got.html.split("<tr>").length === 3001, "and as a table");
   await frame.evaluate(() => { window.__clip = null; });
   await keys(t, "Control", "a");
@@ -420,11 +426,12 @@ export async function folderSheetFind(t, helpers) {
   const frame = await openBook(t, waitFor, folder, "销售.xlsx");
   t.check(Boolean(frame), "销售.xlsx opened");
   if (!frame) return;
+  const fieldShown = () => t.page.evaluate(() => Boolean(document.querySelector(".topbar .tb-find")));
   await press(t, frame, "5:5");
   await keys(t, "Control", "f");
-  t.check(await waitFor(t, () => frame.evaluate(() => !document.querySelector(".sv-find").hidden && document.activeElement?.classList.contains("sv-find-field")), 3000), "Ctrl+F: the find's line, its field");
+  t.check(await waitFor(t, () => t.page.evaluate(() => document.activeElement?.matches(".topbar .tb-find input") ?? false), 3000), "Ctrl+F: the find's field, in the top bar");
   await t.page.keyboard.type("华东");
-  const count = () => frame.evaluate(() => document.querySelector(".sv-find-count")?.textContent ?? "");
+  const count = () => t.page.evaluate(() => document.querySelector(".topbar .tb-find-said")?.textContent ?? "");
   t.check(await waitFor(t, async () => (await count()) === "1/12", 5000), "华东: 1/12", await count());
   t.check(await waitFor(t, async () => (await addressOf(frame)) === "A2", 2000), "the first hit selected (A2)", await addressOf(frame));
   const lit = await frame.evaluate(() => ({ hits: document.querySelectorAll(".sv-hit").length, now: document.querySelectorAll(".sv-hit.now").length }));
@@ -434,33 +441,41 @@ export async function folderSheetFind(t, helpers) {
   t.check(await waitFor(t, async () => (await count()) === "2/12", 2000), "Enter: the next", await count());
   const second = await addressOf(frame);
   await keys(t, "Shift", "Enter");
-  t.check((await count()) === "1/12" && (await addressOf(frame)) === "A2", "Shift+Enter: the one before", await count());
+  t.check(await waitFor(t, async () => (await count()) === "1/12" && (await addressOf(frame)) === "A2", 2000), "Shift+Enter: the one before", await count());
   await keys(t, "Shift", "Enter");
-  t.check((await count()) === "12/12", "Shift+Enter at the first: round to the last", await count());
+  t.check(await waitFor(t, async () => (await count()) === "12/12", 2000), "Shift+Enter at the first: round to the last", await count());
+  await t.page.click('.topbar .tb-find [aria-label="下一个"]');
+  t.check(await waitFor(t, async () => (await count()) === "1/12", 2000), "the arrow down: round to the first", await count());
   t.check(second !== "A2", "the next is another cell", second);
   // Another sheet: its hits alone (汇总 (最终) holds 华东 once).
   await frame.evaluate(() => document.querySelector('.sv-tab[data-sheet="0"]').click());
   t.check(await waitFor(t, async () => (await count()) === "1/1", 5000), "汇总 (最终): its own hits alone, 1/1", await count());
-  await frame.focus(".sv-find-field");
+  await t.page.focus(".topbar .tb-find input");
   await keys(t, "Escape");
-  t.check(await waitFor(t, () => frame.evaluate(() => document.querySelector(".sv-find").hidden && !document.querySelector(".sv-hit")), 2000), "Esc: closed, the hits no more lit");
-  // The top bar's 查找 (the page's tool, the session's data-tool): opens it, and again closes it.
+  t.check(await waitFor(t, () => frame.evaluate(() => !document.querySelector(".sv-hit") && document.hasFocus()), 2000) && !(await fieldShown()), "Esc: closed, the hits no more lit, the focus the grid's");
+  // The top bar's 查找 (the page's tool, the session's data-tool): opens it, its last words kept; × closes it.
   const tool = '.tb-data-tool[data-tool="search"]';
   t.check(await waitFor(t, () => t.page.evaluate((tool) => Boolean(document.querySelector(tool)), tool), 3000), "the top bar: 查找");
   await t.page.evaluate((tool) => document.querySelector(tool).click(), tool);
-  t.check(await waitFor(t, () => frame.evaluate(() => !document.querySelector(".sv-find").hidden), 3000), "the top bar's 查找: the find's line");
-  await t.page.evaluate((tool) => document.querySelector(tool).click(), tool);
-  t.check(await waitFor(t, () => frame.evaluate(() => document.querySelector(".sv-find").hidden), 3000), "pressed again: closed");
+  t.check(await waitFor(t, async () => (await fieldShown()) && (await count()) === "1/1", 5000), "the top bar's 查找: its field in its place, the last words found again", await count());
+  await t.page.click(".topbar .tb-find-close");
+  t.check(await waitFor(t, async () => !(await fieldShown()), 3000), "×: closed");
 }
 
 export async function folderSheetReadOnly(t, helpers) {
   const { waitFor } = helpers;
   const folder = await makeBooks(t, helpers);
   const file = path.join(folder.root, "销售.xlsx");
+  const parts = [];
+  for (const [name, entry] of await entriesOf(await fs.readFile(file))) parts.push({ name, data: await entry.text() });
+  await fs.writeFile(file, zipBuffer(modifyPassword(parts)));
   const before = await hashOf(file);
   const frame = await openBook(t, waitFor, folder, "销售.xlsx");
   t.check(Boolean(frame), "销售.xlsx opened");
   if (!frame) return;
+  const badge = () => t.page.evaluate(() => { const node = document.querySelector(".session-badge[data-readonly]"); return node ? `${node.textContent}|${node.getAttribute("data-tip") ?? node.getAttribute("aria-label") ?? node.title}` : ""; });
+  await press(t, frame, "2:1");
+  t.check(await waitFor(t, async () => (await badge()).startsWith("只读"), 8000), "只读 beside the file's name", await badge());
   // The page's own requests (its frame is isolated, the workbench's listener does not see them): each fetch, beacon and
   // XMLHttpRequest with its method, kept in the frame; the workbench's own (its presence and the like) are not the page's.
   await frame.evaluate(() => {
@@ -483,8 +498,11 @@ export async function folderSheetReadOnly(t, helpers) {
     (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
   }, words);
   await keys(t, "Delete");
-  t.check(await waitFor(t, () => toastSays(t, "只能看"), 3000), "a key that would write: the reader told the workbook is read only", await toastText(t));
+  t.check(await waitFor(t, () => toastSays(t, "只能看"), 3000), "a key that would write: the reader told why the workbook is only looked at", await toastText(t));
   for (const step of [["Backspace"], ["Control", "d"], ["Control", "x"], ["a"], ["Enter"], ["F2"], ["Escape"]]) await keys(t, ...step);
+  await press(t, frame, "2:1");
+  const cut = await clip(frame, "cut");
+  t.check(cut.taken && cut.plain !== "" && (await waitFor(t, () => toastSays(t, "没有剪切"), 3000)), "Ctrl+X: copied, and said that nothing was cut", `${JSON.stringify(cut)} ${await toastText(t)}`);
   await paste("甲\t乙\n丙\t丁");
   const cell = await pointOf(frame, "4:2");
   await t.page.mouse.click(cell.x, cell.y, { count: 2 });
@@ -496,19 +514,22 @@ export async function folderSheetReadOnly(t, helpers) {
   });
   const box = await (await frame.frameElement()).boundingBox();
   await t.page.mouse.click(box.x + number.x, box.y + number.y, { button: "right" });
+  const rows = () => frame.evaluate(() => [...document.querySelectorAll(".ge-pop [role=menuitem]")].map((node) => node.textContent));
+  t.check(await waitFor(t, async () => (await rows()).length > 0, 3000) && (await rows()).every((row) => row.startsWith("复制")), "a right press: 复制 alone", JSON.stringify(await rows()));
   await t.page.keyboard.press("Escape");
   // A find (its GETs: the wrapped fetch seen at work).
   await press(t, frame, "0:0");
   await keys(t, "Control", "f");
+  await waitFor(t, () => t.page.evaluate(() => document.activeElement?.matches(".topbar .tb-find input") ?? false), 3000);
   await t.page.keyboard.type("华东");
-  t.check(await waitFor(t, () => frame.evaluate(() => document.querySelector(".sv-find-count")?.textContent === "1/12"), 5000), "a find all the same");
+  t.check(await waitFor(t, () => t.page.evaluate(() => document.querySelector(".topbar .tb-find-said")?.textContent === "1/12"), 5000), "a find all the same");
   await keys(t, "Escape");
   await pause(1500);
   const asked = await frame.evaluate(() => window.__asked);
-  const loaded = await frame.evaluate(() => performance.getEntriesByType("resource").length - window.__entries);
+  const loaded = await frame.evaluate(() => performance.getEntriesByType("resource").slice(window.__entries).map(({ name }) => name).filter((name) => !/\/src\/.*\.mjs/.test(name))); // (the menu's own modules aside)
   const writes = asked.filter((line) => !line.startsWith("GET "));
   t.check(writes.length === 0 && asked.length > 0, "no request but GETs from the page (its cells, its card, its find)", JSON.stringify(asked));
-  t.check(loaded <= asked.length, "and none it made another way", JSON.stringify({ loaded, asked: asked.length }));
-  t.check(await frame.evaluate(() => !document.querySelector("input:not(.sv-find-field), textarea, [contenteditable=true]")), "no editor anywhere on the page");
+  t.check(loaded.length <= asked.length, "and none it made another way", JSON.stringify({ loaded, asked }));
+  t.check(await frame.evaluate(() => [...document.querySelectorAll("input, textarea, [contenteditable=true]")].every((node) => !node.offsetWidth || node.closest(".sv-field-layer[hidden]"))), "no field open anywhere on the page");
   t.check((await hashOf(file)) === before, "the file's bytes as they were");
 }

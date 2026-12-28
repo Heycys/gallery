@@ -533,6 +533,13 @@ export function followFolders() {
     const named = dirs.flatMap(dir => { try { return [dir === '.' ? '' : decodeURIComponent(dir)]; } catch { return []; } });
     for (const dir of dirs.length ? named : Object.keys(read)) if (dir in read) void loadEntries(id, dir, true);
   });
+  // 事件流连上以前问的层，答的是文件夹还在读（pending）的：读完的那一句可能在连上以前就说过了，再读一次
+  api.onEventsOpened(() => {
+    for (const [id, levels] of Object.entries(foldersStore.get().levels)) for (const dir of Object.keys(levels)) void Promise.resolve(reading.get(folderKey(id, dir))).then(() => {
+      const level = foldersStore.get().levels[id]?.[dir];
+      if (level && level !== 'loading' && 'pending' in level && level.pending) void loadLevelFresh(id, dir);
+    });
+  });
   api.onWorkspaceChange(() => {
     foldersHeard += 1;
     for (const id of Object.keys(foldersStore.get().levels)) if (workspaceStore.get().folders[id]) reloadFolder(id);

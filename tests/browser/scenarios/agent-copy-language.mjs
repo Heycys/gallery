@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { writeOldWorkspace } from "../../fixtures/migration/old-workspace.mjs";
 import { recordToasts, shownFrame, sourceFolder, toastsSeen } from "./source-view.mjs";
+import { openAddFolder } from "./folder-sidebar.mjs";
 import { pickLanguage } from "./menu-tidy.mjs";
 
 // agentCopyLanguage: what Gallery copies for an Agent is in the UI's language (设置 › 语言; the user's of 2026-12-16: “复制批注的内容要和
@@ -135,14 +136,14 @@ const copyKey = async (t) => {
 const WORDS = {
   zh: {
     skillRow: "安装 Skill", skillStart: "请用本机已有的 Gallery", skillToast: "已复制，交给 Agent 就行",
-    version: "版本", refToast: (file) => `已复制引用：${file} 第 40–42 行`, refRow: "复制引用给 Agent", settings: "设置", columnMenu: "这一栏的操作",
+    version: "版本", refToast: (file) => `已复制引用：${file} 第 40–42 行`, refRow: "复制引用给 Agent", settings: "设置",
     addFolder: "添加文件夹…", oldWorkspace: (name, root) => `用 gallery migrate 把旧版工作区「${name}」（${root}）迁移成新格式。先给我看计划，我确认后再执行。`,
     oldDocuments: (root) => `用 gallery migrate 把「${root}」里的旧版 Gallery 文档迁移成新格式，先给我看计划。`,
     legacyLine: "这是旧版 Gallery 文档", ask: (folder) => `用 gallery migrate 把「${folder}」迁移成单个 .html，先给我看计划。`, askButton: "复制给 Agent 的话", askToast: "已复制，交给 Agent 就行",
   },
   en: {
     skillRow: "Install Skill", skillStart: "Please install the Gallery Skill for me using", skillToast: "Copied. Hand it to your Agent",
-    version: "version", refToast: (file) => `Reference copied: ${file}, lines 40–42`, refRow: "Copy reference for Agent", settings: "Settings", columnMenu: "Column actions",
+    version: "version", refToast: (file) => `Reference copied: ${file}, lines 40–42`, refRow: "Copy reference for Agent", settings: "Settings",
     addFolder: "Add folder…", oldWorkspace: (name, root) => `Use gallery migrate to migrate the old workspace “${name}” (${root}) to the new format. Show me the plan first, and run it once I confirm.`,
     oldDocuments: (root) => `Use gallery migrate to migrate the old Gallery documents in “${root}” to the new format. Show me the plan first.`,
     legacyLine: "This is an old Gallery document", ask: (folder) => `Use gallery migrate to migrate “${folder}” into a single .html. Show me the plan first.`, askButton: null, askToast: null,
@@ -336,12 +337,10 @@ export async function agentCopyLanguage(t, { openHome, waitFor, workbenchPost })
       else t.check(toasts.length > 0 && english(toasts.join(" "), "app.js"), "English: every toast", JSON.stringify(toasts));
       await keep(`legacy-row-${language}`, rowAsk);
 
-      // 添加文件夹… (the folder's column's ··· menu): an old workspace, then a folder of old documents.
+      // 添加文件夹… (新建文档 at the sidebar's head): an old workspace, then a folder of old documents.
       await t.page.keyboard.press("Escape");
-      await t.page.evaluate(({ id, label }) => document.querySelector(`.sec-head[data-column="${id}"] .row-act[aria-label="${label}"]`).click(), { id: made.folder.id, label: words.columnMenu });
-      await t.page.waitForSelector(".menu-item", { timeout: 5000 });
-      t.check(await chooseMenu(t, words.addFolder), `${language}: the column's menu has ${words.addFolder}`, JSON.stringify(await menuLabels(t)));
-      await t.page.waitForSelector(".folder-form-one input[name=path]", { timeout: 5000 });
+      await t.sleep(250);
+      t.check(await openAddFolder(t, words.addFolder), `${language}: 新建文档's menu has ${words.addFolder}`);
       for (const [kind, typed, reason, expected] of [["workspace", oldWorkspace, "legacy", words.oldWorkspace(path.basename(oldWorkspace), oldWorkspace)], ["documents", oldDocuments, null, words.oldDocuments(oldDocuments)]]) {
         await t.page.evaluate(() => { const input = document.querySelector(".folder-form-one input[name=path]"); input.focus(); input.select(); });
         await t.page.keyboard.type(typed);

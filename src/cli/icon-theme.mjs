@@ -1,7 +1,8 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { globalPlaces } from "../shared/gallery-paths.mjs";
 import { inLanguage, told } from "../shared/i18n/index.mjs";
-import { NATIVE_THEME, iconThemeList } from "../shared/icon-themes.mjs";
+import { NATIVE_THEME, SHIPPED_FILE, iconThemeList, iconThemesDirectory } from "../shared/icon-themes.mjs";
 import { findPreviewServer } from "../shared/preview-server.mjs";
 import { createIconThemes } from "../server/icon-themes.mjs";
 import { appCommand } from "./app-command.mjs";
@@ -34,6 +35,17 @@ async function change(name, body, local) {
   } catch (error) {
     if (!error.code) throw error;
     return { ok: false, reason: error.code, message: error.message, ...(typeof error.text === "string" && Array.isArray(error.values) ? { text: error.text, values: error.values } : {}) };
+  }
+}
+
+// The theme Gallery ships comes a moment after a server's first start ever (src/server/icon-themes.mjs bringShippedIconThemes): waited
+// for while the running server says it is on its way, so that a list and a theme named right after gallery open are as they will be.
+async function settled() {
+  if (existsSync(path.join(iconThemesDirectory(), SHIPPED_FILE))) return;
+  const server = await findPreviewServer();
+  for (const until = Date.now() + 60_000; server && Date.now() < until; await new Promise((resolve) => setTimeout(resolve, 100))) {
+    const listed = await fetch(`http://127.0.0.1:${server.port}/__gallery/workspace/icon-themes`, { signal: AbortSignal.timeout(5000) }).then((response) => response.json()).catch(() => null);
+    if (!listed?.arriving) return;
   }
 }
 
@@ -105,6 +117,7 @@ export async function run(argv) {
   if (action === "list") {
     const { positional, options } = commandArguments({ options: ["--json"], argv: rest });
     if (positional.length) throw new UsageError("gallery icon-theme list takes no arguments.");
+    await settled();
     return printList(iconThemeList(), options.has("--json"));
   }
   if (action === "import") {
@@ -114,6 +127,7 @@ export async function run(argv) {
   if (action === "use" || action === "remove") {
     const { positional } = commandArguments({ argv: rest });
     if (positional.length !== 1) throw new UsageError(`Name one theme: gallery icon-theme ${action} <theme> (its id or its name: gallery icon-theme list says each).`);
+    await settled();
     const id = themeNamed(positional[0]);
     if (!id) {
       console.error(`No file icon theme ${positional[0]}: gallery icon-theme list says each.`);

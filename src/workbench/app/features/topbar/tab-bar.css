@@ -76,6 +76,10 @@ body:not(.dragging) .doc-tab:not(.editing):active { background: var(--fillStrong
    拿起的那个越过两头的 6px 和它的影子都看得见（滚动位置本来就是 0，什么也不挪）；放不下、横着滚时照旧裁（两头是自动滚的地方） */
 .doc-tab[data-lifted] { z-index: 1; background: var(--popBac); color: var(--texPri); box-shadow: 0 0 0 1px var(--borPriTra), 0 2px 6px rgba(15, 15, 15, .14); }
 .tb-tabs:not(.over) > .doc-tabs[data-moving] { overflow: visible; }
+/* 两栏并排时拖一个标签（lib/rowDrag.ts across）：看得见的是它的替身，画在两条顶栏上面，跟着指针走（它自己留着位置、不画）；要去的那一条让出位置时
+   （[data-room]）挤到右边的标签不盖住顶栏右边的工具 */
+.doc-tab.row-ghost { position: fixed; z-index: 40; max-width: none; margin: 0; pointer-events: none; }
+.tb-left:has(> .tb-tabs > .doc-tabs[data-room]) { overflow-x: clip; }
 /* 拖着出了窗口（lib/rowDrag.ts [data-leaving]，松开就移到新窗口：TabBar.tsx）：回到自己的位置，淡下去，和正在关、正在移的一样淡；不另加底色和影子 */
 .doc-tab[data-leaving] { opacity: var(--off, .45); }
 /* 自定义页的标题就地改名时（··· › 重命名）：活动的那个标签放宽，改名框占名字的位置 */

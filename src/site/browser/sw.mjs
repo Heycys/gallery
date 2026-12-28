@@ -3,6 +3,7 @@
 // page puts most of them itself (a pack of them unpacked: ./unpack.mjs), and everything else is asked of the server in the visitor's own
 // tab (./server.mjs), by a port that tab gives (./gallery.mjs), asked for again when it is not here.
 /* global BASE */
+import { sitePath } from "./site-path.mjs";
 const LIVE = `${BASE}live/`; // BASE + live/<sid>/ + the address Gallery knows
 // g/<id>/ the window's files, p/<id>/ the page's: an id is their content's, so an address here never says two things. (A pack is not kept: what is in it is.)
 const BUILT = new RegExp(`^${BASE}([gp])/([^/]+)/(?!.*\\.zst$)`);
@@ -122,7 +123,7 @@ self.addEventListener("fetch", (event) => {
     address ??= "/";
     if (request.mode === "navigate" && event.resultingClientId) pages.set(event.resultingClientId, sid);
   } else if (BUILT.test(url.pathname) && request.method === "GET") return event.respondWith(built(url.pathname)); // (what stands behind a "?" is for the file's own script)
-  else if (url.pathname.startsWith(BASE)) return; // the site's own
+  else if (sitePath(url.pathname, BASE) || request.destination === "document") return; // the site's own
   event.respondWith((async () => {
     if (!sid) {
       sid = pages.get(event.clientId) ?? null;
@@ -130,7 +131,7 @@ self.addEventListener("fetch", (event) => {
         const client = event.clientId ? await self.clients.get(event.clientId) : null;
         sid = client ? /\/live\/([^/]+)/.exec(new URL(client.url).pathname)?.[1] ?? null : null;
         // A page whose address was made Gallery's own before this worker was started again: the one Gallery open here.
-        if (!sid && client) sid = ports.size === 1 ? [...ports.keys()][0] : "any";
+        if (!sid && client && client.frameType === "nested") sid = ports.size === 1 ? [...ports.keys()][0] : "any";
       }
       address = url.pathname;
     }

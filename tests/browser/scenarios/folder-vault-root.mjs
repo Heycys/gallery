@@ -5,8 +5,8 @@ import { addByCommand } from "./folder-sidebar.mjs";
 
 // A folder of an Obsidian vault added alone (K2 of the Obsidian alignment, 2026-12-16; docs/folders.md "The dialect"):
 // folderVaultRoot adds a folder two folders below a vault's .obsidian and opens a note of it. Its page is drawn as a vault's
-// (a wikilink an atom, a callout, a soft line break shown as one, an embed's picture found in the folder), the settings
-// card says the vault's place is this folder's root, and not one byte of the vault changes.
+// (a wikilink an atom, a callout, a soft line break shown as one, an embed's picture found in the folder), and
+// not one byte of the vault changes.
 
 const write = async (file, text) => {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -29,7 +29,7 @@ async function fingerprint(root) {
   return found;
 }
 
-export async function folderVaultRoot(t, { openHome, waitFor, workbenchPost, sideColumnMenu }) {
+export async function folderVaultRoot(t, { openHome, waitFor, workbenchPost }) {
   const vault = path.join(t.root, "vault-above");
   const folder = { root: path.join(vault, "a", "b"), id: null };
   await write(path.join(vault, ".obsidian", "app.json"), JSON.stringify({ strictLineBreaks: false }));
@@ -72,12 +72,6 @@ export async function folderVaultRoot(t, { openHome, waitFor, workbenchPost, sid
   // [[根上的笔记]] is a note of the vault's root, outside the folder: not found (its links read in it alone); [[Deeper]] found.
   const resolved = await t.page.evaluate(async ({ id, doc }) => Promise.all(["根上的笔记", "Deeper"].map(async (wiki) => (await fetch(`/~${id}/__gallery/folder/resolve?${new URLSearchParams({ from: doc, wiki })}`)).status)), { id: folder.id, doc });
   t.check(JSON.stringify(resolved) === JSON.stringify([404, 200]), "the vault's root note not found, the folder's own found", JSON.stringify(resolved));
-  // The settings card: the vault's place (its root, outside the folder) is this folder's root.
-  await sideColumnMenu(t, folder.id, "文件夹设置…");
-  await t.page.waitForSelector(".folder-settings .folder-attachments", { timeout: 8000 });
-  const placeholder = await t.page.evaluate(() => document.querySelector(".folder-settings .folder-attachments").placeholder);
-  t.check(placeholder === "照 Obsidian 的设置：这个文件夹的根目录", "the card: the place this folder's root", placeholder);
-  await t.press("Escape");
   await t.sleep(300);
   t.check(JSON.stringify(await fingerprint(vault)) === JSON.stringify(before), "not one byte of the vault changed, no file put in it");
 }

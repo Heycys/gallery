@@ -22,13 +22,18 @@ import { promisify } from "node:util";
 //      more, the search not scanning, quick open not pending, the root said "io"; once it reads, 刷新 reads it whole.
 //   5. quick open decides what it lists before taking the best: 60 hidden CSVs that answer better leave the one Markdown file found.
 //   6. 全部文件's `more`: a level of more names than it reads says so.
+//   7. which folders they are (gapsListed, GET folder/gaps, folder-preview's `unread`: 0.5.5): each kind's first 200 with its count, by a
+//      folder denied (win32) and by a disk that answers EACCES, EPERM (a Mac's modes and its privacy), ENOENT and EIO for 3,000 of them;
+//      `reveal` of a folder not added shows one its preview named, no other.
 //   Old fields stay as they were (folders, documents, pending; results, pending, cut; cut of 全部文件).
 
 const { createFolderRuntime } = await import("../../src/server/folder-runtime.mjs");
-const { DEEPEST, coverageOf, previewFolder, readLevel, scanFolder } = await import("../../src/server/folder-scan.mjs");
+const { DEEPEST, GAPS_LISTED, coverageOf, gapsListed, previewFolder, readLevel, scanFolder } = await import("../../src/server/folder-scan.mjs");
 const { newFolderId } = await import("../../src/core/ids.mjs");
 const { projectRoot } = await import("../../src/shared/paths.mjs");
 const { gapsSaid, previewSaid } = await import("../../src/cli/folder.mjs");
+const { createRequestCheck } = await import("../../src/server/request-check.mjs");
+const { createWorkspaceService } = await import("../../src/workbench/service.mjs");
 const DATA = process.env.GALLERY_DATA_DIR;
 const quiet = { warn() {}, info() {}, error() {} };
 const put = async (root, files) => {
@@ -184,6 +189,8 @@ try {
     assert.deepEqual(level.coverage, { state: "partial", cut: false, count: 1, reasons: { denied: 1 }, gaps: [{ path: "work/private", reason: "denied" }] }, "the column says the folder it may not read");
     assert.equal(level.folders.find((folder) => folder.name === "work")?.partial, true, "the folder above it: partial (its count what was read)");
     assert.equal((await tree(at, "work")).coverage.state, "partial");
+    assert.deepEqual((await at.get("/__gallery/folder/gaps")).body, { ok: true, unread: { denied: { count: 1, gaps: [{ path: "work/private", reason: "denied" }] } } }, "and which it is");
+    assert.deepEqual((await previewFolder(at.root, settings, { most: 60_000 })).unread, { denied: { count: 1, gaps: [{ path: "work/private", reason: "denied" }] } }, "the card's preview too");
     const record = at.runtime.store().recordOf(secret);
     assert.ok(record && !record.gone, "the registry keeps the document of a folder it may not read");
     allow(target);
@@ -270,6 +277,64 @@ try {
     closers.push(at);
     const level = (await at.get("/__gallery/folder/entries?dir=")).body;
     assert.deepEqual([level.more, level.cut >= 1, level.files.length], [true, true, 5], "names past what it reads: `more`, `cut` at least");
+  }
+
+  // ---------- 7. which folders were not read ----------
+  {
+    assert.deepEqual(gapsListed([]), {});
+    assert.deepEqual(gapsListed([{ path: "", reason: "denied" }, { path: "deep", reason: "budget" }]), {}, "the root is said as such, a folder without end not at all");
+    // A disk that answers as a Mac does: EACCES of a folder with no rights in its mode, EPERM of one its privacy settings keep.
+    const files = { "a.md": "a\n" };
+    const names = Array.from({ length: 3_000 }, (_, at) => `t${at % 30}/锁-${String(at).padStart(4, "0")}`);
+    const root = path.join(DATA, "coverage-modes");
+    await put(root, files);
+    for (const name of names) await fs.mkdir(path.join(root, ...name.split("/")), { recursive: true });
+    const codes = ["EACCES", "EPERM", "EACCES", "ENOENT", "EIO"];
+    const { readdir } = fs;
+    let failing = true;
+    fs.readdir = async (target, ...rest) => {
+      const code = failing && String(target).startsWith(root) && String(target).includes("锁-") ? codes[Number(String(target).slice(-4)) % 5] : null;
+      if (code) throw Object.assign(new Error(`${code}: scandir`), { code });
+      return readdir(target, ...rest);
+    };
+    const at = await runtimeOf(root);
+    await at.runtime.ready;
+    const coverage = (await tree(at)).coverage;
+    assert.deepEqual([coverage.count, coverage.reasons, coverage.gaps.length], [3_000, { denied: 1_800, changed: 600, io: 600 }, 20], "the level names twenty of them");
+    const { unread } = (await at.get("/__gallery/folder/gaps")).body;
+    assert.deepEqual([unread.denied.count, unread.denied.gaps.length, unread.other.count, unread.other.gaps.length], [1_800, GAPS_LISTED, 1_200, GAPS_LISTED], "each kind counted whole, its first 200 named");
+    assert.ok(unread.denied.gaps.every((gap) => gap.reason === "denied"));
+    assert.deepEqual([...new Set(unread.other.gaps.map((gap) => gap.reason))].sort(), ["changed", "io"], "and why, where they differ");
+    failing = false;
+    await at.runtime.refresh();
+    assert.deepEqual((await at.get("/__gallery/folder/gaps")).body.unread, {}, "read again: none");
+    fs.readdir = readdir;
+  }
+
+  // …and shown in the file manager from the card, before the folder is added: one its preview named alone.
+  {
+    const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-coverage-"))); // (none in the data folder may be added)
+    temps.push(temp);
+    const root = path.join(temp, "shown");
+    await put(root, { "a.md": "a\n", "锁/b.md": "b\n", "open/c.md": "c\n" });
+    const service = createWorkspaceService({
+      edits: createRequestCheck({ token: "t" }),
+      folders: { preview: async () => ({ documents: 1, unread: gapsListed([{ path: "锁", reason: "denied" }, { path: "gone", reason: "changed" }]) }), pick: async () => ({ ok: false, reason: "none" }), defaultFolder: () => null },
+    });
+    const server = http.createServer((request, response) => service.handle(request, response, request.url.split("/").at(-1)));
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    closers.push({ close: async () => { server.closeAllConnections(); server.close(); } });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const post = (route, body) => fetch(`${origin}/__gallery/workspace/${route}`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json", "X-Gallery-Token": "t" }, body: JSON.stringify(body) }).then(async (response) => ({ status: response.status, body: await response.json() }));
+    assert.equal((await post("reveal", { preview: root, path: "锁" })).status, 404, "nothing of a folder not previewed");
+    const seen = (await post("folder-preview", { path: root })).body;
+    assert.deepEqual([seen.root, seen.unread.denied.gaps], [root, [{ path: "锁", reason: "denied" }]]);
+    const shown = await post("reveal", { preview: root, path: "锁" });
+    assert.deepEqual([shown.status, shown.body.path], [200, path.join(root, "锁")], "the one it named (nothing is started here: GALLERY_NO_SYSTEM_OPEN)");
+    for (const other of ["open", "", "..", "锁/b.md", "gone"]) assert.equal((await post("reveal", { preview: root, path: other })).status, 404, `not ${other || "the root"}`);
+    assert.equal((await post("reveal", { preview: path.dirname(root), path: "锁" })).status, 404);
+    for (let at = 0; at < 8; at++) { await put(`${root}-${at}`, { "a.md": "a\n" }); await post("folder-preview", { path: `${root}-${at}` }); }
+    assert.equal((await post("reveal", { preview: root, path: "锁" })).status, 404, "the last eight previews are kept");
   }
 } finally {
   for (const target of denied) try { allow(target); } catch {}

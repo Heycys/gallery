@@ -33,6 +33,7 @@ const ALLOWED = [
   // The table's own switch, its rules in src/shared/grid/style.mjs written for any root (read here as X).
   ["X .switch", "a switch: the track going on and off, not a hover"],
   [".ge-board-switch", "a switch: the track going on and off, not a hover"],
+  [".tv-switch", "a switch: the track going on and off, not a hover"],
   [".ge-picker-switch", "a switch: the track going on and off, not a hover"],
   // A check box taking its blue (Notion's .2s); only the line deepening under the pointer is 100ms, and a box is no gray button.
   ["ul.doc-todo > li", "a to-do's check box: the blue coming in as it is ticked (Notion's .2s)"],
@@ -55,6 +56,7 @@ const ALLOWED = [
   [".ge-note-face", "an annotation's card (200ms), not a button"],
   [".doc-columns[data-ge-box] > .doc-column", "a column taking a drop (Notion's 100ms), not a button"],
   [".doc-scrollbar-thumb", "the scrollbar's thumb (120ms), not a button"],
+  [".tv-strip-view", "what the preview strip shows of the file, its thumb (120ms), not a button"],
   [".row.located", "the row the sidebar finds for you, flashing for .4s"],
   [".sb-container", "the sidebar panel's own width and fill, which move with its sliding (--sbDur), not a button"],
   // Fade in only: the fill comes over 100ms under the pointer and goes at once when it leaves (2026-11-29).

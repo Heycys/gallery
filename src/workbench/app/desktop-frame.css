@@ -3,7 +3,7 @@
    只在 <html class="desktop-frame"> 时（Windows、macOS 的桌面版）：窗口没有系统的标题栏，顶栏就是标题栏。
    - 窗口按钮叠在顶栏上：Windows 的最小化、最大化、关闭在右端（--frame-right，约 137px，按钮底下透明，看到的是顶栏自己的底色），
      macOS 的红绿灯在左端（--frame-left）；全屏时没有它们，两个都是 0（env() 的后备值）。
-   - 能拖动窗口的地方（app-region: drag，系统做的：按住拖动、双击最大化、Windows 上右键是系统的窗口菜单）：顶栏空着的地方、
+   - 能拖动窗口的地方（app-region: drag，系统做的：按住拖动、双击最大化；右键是 Gallery 的菜单：features/topbar/barMenu.tsx）：顶栏空着的地方、
      侧栏展开时头部第一行空着的地方；按钮、链接、输入框、选项卡、面包屑都不是（no-drag），照常点。
    - Chromium 按元素在文档里的先后算：后面的盖前面的。浮在上面的卡片、菜单、对话框（body 下面除了 #root 的那些）都标 no-drag，
      不然它们盖在顶栏上的那一块点下去会变成拖窗口。

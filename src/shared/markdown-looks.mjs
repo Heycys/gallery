@@ -60,6 +60,12 @@ export const CALLOUT_LOOKS = [
 ];
 export const CALLOUT_CHEVRON = LUCIDE.chevron;
 
+/**
+ * The types the block menu's 类型 offers a callout with a title outside a vault (`> [!info] 标题`), in its order: GitHub's five,
+ * then Obsidian's others.
+ */
+export const TITLED_TYPES = [...ALERT_LOOKS.map(([name]) => name), ...CALLOUT_LOOKS.map(([name]) => name).filter((name) => !ALERT_LOOKS.some(([alert]) => alert === name))];
+
 /** The look of an Obsidian callout of `type` (an alias its type's, any other a note's): [type, aliases, colors, icon]. */
 export const calloutLook = (type) => CALLOUT_LOOKS.find(([name, aliases]) => name === type || aliases.includes(type)) ?? CALLOUT_LOOKS[0];
 
@@ -72,3 +78,10 @@ export const calloutIcon = (type) => {
   const [, , [light, dark], markup] = calloutLook(type);
   return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: light-dark(${light}, ${dark})" aria-hidden="true">${markup}</svg>`;
 };
+/**
+ * The type a callout with a title of `type` is drawn as outside a vault, one of TITLED_TYPES: GitHub's five as GitHub draws them (Obsidian
+ * has `important` a tip and `caution` a warning), an alias its type's, any other name a note's (`[!注意]`).
+ */
+export const titledType = (type) => (ALERT_LOOKS.some(([name]) => name === type) ? type : calloutLook(type)[0]);
+/** Its icon for a menu row, GitHub's or Obsidian's as the kit draws it there. */
+export const titledIcon = (type) => (ALERT_LOOKS.some(([name]) => name === titledType(type)) ? alertIcon : calloutIcon)(titledType(type));

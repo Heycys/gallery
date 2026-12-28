@@ -97,7 +97,7 @@ export async function folderRenameLinks(t, { openHome, waitFor, workbenchPost, d
   const docLabels = await folderRowMenu(t, docRow(folder, "项目/计划.md"));
   t.check(JSON.stringify(docLabels) === JSON.stringify(["重命名", "复制路径", "选择多个", "—", "创建副本", "在右侧打开", "在文件夹中显示", "—", "添加到合集", "移动到文件夹", "转换为其他格式", "—", "移到回收区"]), "a document's four groups with three submenus and 移到回收区 on its own", JSON.stringify(docLabels));
   const dirLabels = await folderRowMenu(t, dirRow(folder, "项目"), null, true);
-  t.check(JSON.stringify(dirLabels) === JSON.stringify(["重命名", "—", "复制路径", "在文件夹中显示", "—", "选择多个", "移动到…", "—", "移到回收站"]), "a folder's (a right click): its own actions in the same groups, no 新建 or 导入 (MF-17: they are its ＋ menu's)", JSON.stringify(dirLabels));
+  t.check(JSON.stringify(dirLabels) === JSON.stringify(["重命名", "—", "复制路径", "打开本地文件夹", "—", "选择多个", "移动到…", "—", "移到回收站"]), "a folder's (a right click): its own actions in the same groups, no 新建 or 导入 (MF-17: they are its ＋ menu's)", JSON.stringify(dirLabels));
   const plusLabels = await folderPlusMenu(t, dirRow(folder, "项目"));
   t.check(JSON.stringify(plusLabels) === JSON.stringify(["新建 Gallery 文档", "新建 Markdown", "新建其他…", "—", "新建文件夹", "导入为 Gallery 文档…"]), "a folder's ＋ menu: 新建 Gallery 文档, 新建 Markdown, 新建其他… ›, a line, 新建文件夹, 导入为 Gallery 文档…", JSON.stringify(plusLabels));
   if (SHOTS) {
@@ -334,9 +334,9 @@ export async function folderSettingsCard(t, { openHome, waitFor, workbenchPost, 
   }
   const labels = await sideColumnMenu(t, folder.id);
   t.check(!labels.includes("刷新列表"), "the folder menu has no manual refresh");
-  for (const label of ["复制本地路径", "在文件夹中显示", "文件夹设置…", "移除文件夹"]) t.check(labels.includes(label), `the column's menu: ${label}`, JSON.stringify(labels));
+  for (const label of ["复制本地路径", "打开本地文件夹", "文件夹设置…", "移除文件夹"]) t.check(labels.includes(label), `the column's menu: ${label}`, JSON.stringify(labels));
   await sideColumnMenu(t, folder.id, "文件夹设置…");
-  await t.page.waitForSelector(".folder-settings .folder-attachments", { timeout: 8000 });
+  await t.page.waitForSelector(".folder-settings .folder-exclude", { timeout: 8000 });
   const projectFile = path.join(folder.state, "settings.json");
   const stored = async () => JSON.parse(await fs.readFile(projectFile, "utf8").catch(() => "{}"));
   const open = () => t.page.evaluate(() => Boolean(document.querySelector(".folder-settings")));
@@ -349,11 +349,11 @@ export async function folderSettingsCard(t, { openHome, waitFor, workbenchPost, 
   // The four switches of the folder (显示的格式's are blocks with a box, a format each since MF-1, apart: folderTextFormats).
   const switches = () => t.page.evaluate(() => [...document.querySelectorAll('.folder-settings [role="switch"]')].map((node) => [node.dataset.key, node.getAttribute("aria-checked")]));
   const card = await t.page.evaluate(() => ({
-    head: document.querySelector(".folder-settings-head")?.textContent, placeholder: document.querySelector(".folder-attachments").placeholder,
+    head: document.querySelector(".folder-settings-head")?.textContent, focused: document.activeElement?.className ?? "",
     buttons: [...document.querySelectorAll(".folder-settings button")].filter((node) => !["switch", "checkbox"].includes(node.getAttribute("role"))).map((node) => node.textContent),
     save: document.querySelectorAll(".folder-settings-save").length, selects: document.querySelectorAll(".folder-settings select").length,
   }));
-  t.check(card.head === "文件夹设置settled" && card.placeholder === "每篇文档旁边的 assets/", "the head and the default place said", JSON.stringify(card));
+  t.check(card.head === "文件夹设置settled" && card.focused.includes("folder-exclude"), "its head; the caret in its one box", JSON.stringify(card));
   t.check(JSON.stringify(await switches()) === JSON.stringify([["gitignore", "true"], ["remoteImages", "true"], ["subpages", "true"], ["trust", "false"]]), "four switches: three on (同名文件夹作为子页面 too, S3 of the subpages), 允许联网 off (restricted, the default)", JSON.stringify(await switches()));
   t.check(card.save === 0 && JSON.stringify(card.buttons) === '["添加新格式"]' && card.selects === 0, "no 保存 and no button but the switches and 添加新格式 (0.5.2: folderOwnFormats); no browser dropdown", JSON.stringify(card));
   // The card tidied (the user's 2026-12-06: 感觉有些乱; 字太多了，这些灰色字，都不要写，光标可以停那一会以黑色框提示词出现 … 一个运行联网按钮开关不就可以了吗;
@@ -373,8 +373,8 @@ export async function folderSettingsCard(t, { openHome, waitFor, workbenchPost, 
       lines: [...document.querySelectorAll(".folder-settings *")].filter((node) => !node.matches("input, textarea") && (parseFloat(getComputedStyle(node).borderTopWidth) > 0 || parseFloat(getComputedStyle(node).borderBottomWidth) > 0 || node.localName === "hr")).length,
     };
   });
-  t.check(JSON.stringify(layout.groups) === JSON.stringify([["附件位置", "排除的路径"], ["按 .gitignore 跳过", "显示远程图片", "同名文件夹作为子页面", "允许联网"], ["显示的格式", "Markdown", "网页", "CSV", "JSONL", "Excel", "文本", "JSON", "YAML", "LaTeX"]]), "three groups: the paths, the four switches, the formats shown (MF-1; none of the folder's own after them: no example VSIX, 0.5.2)", JSON.stringify(layout.groups));
-  t.check(layout.words === "文件夹设置settled附件位置排除的路径按 .gitignore 跳过显示远程图片同名文件夹作为子页面允许联网显示的格式Markdown网页CSVJSONLExcel文本JSONYAMLLaTeX添加新格式" && layout.hints === 0, "nothing on the card but the names (no grey line, no 信任 and its choices)", JSON.stringify(layout));
+  t.check(JSON.stringify(layout.groups) === JSON.stringify([["排除的路径"], ["按 .gitignore 跳过", "显示远程图片", "同名文件夹作为子页面", "允许联网"], ["显示的格式", "Markdown", "网页", "Excel", "CSV", "JSON", "JSONL", "YAML", "文本", "LaTeX", "PDF", "图片", "音视频"]]), "three groups: the excluded paths (no 附件位置 since 2026-12-27), the four switches, the formats shown (MF-1; none of the folder's own after them: no example VSIX, 0.5.2)", JSON.stringify(layout.groups));
+  t.check(layout.words === "文件夹设置settled排除的路径按 .gitignore 跳过显示远程图片同名文件夹作为子页面允许联网显示的格式Markdown网页ExcelCSVJSONJSONLYAML文本LaTeXPDF图片音视频添加新格式" && layout.hints === 0, "nothing on the card but the names (no grey line, no 信任 and its choices)", JSON.stringify(layout));
   t.check(layout.lines === 0, "no lines on it", JSON.stringify(layout));
   // 2026-12-13 (settings-cards: “选项卡太宽了”, “不要一个格式一行……一个格式+旁边一个像待办一样的打勾正方形块……一行就可以放几个格式，格式+打勾放到一个个圆角矩形里面”):
   // the card 300 wide (360 before), 显示的格式 as rounded blocks, each a name and a to-do's box (16px, 5px corners; filled blue when ticked),
@@ -395,7 +395,7 @@ export async function folderSettingsCard(t, { openHome, waitFor, workbenchPost, 
     };
   });
   t.check(blocks.width === 300 && blocks.inside, "the card 300 wide, every block inside it", JSON.stringify(blocks));
-  t.check(blocks.count === 9 && JSON.stringify(blocks.roles) === '["checkbox"]' && blocks.switches === 0, "显示的格式: nine blocks (Excel the fifth, LaTeX the ninth, none after them: no example VSIX), each a checkbox, no switch", JSON.stringify(blocks));
+  t.check(blocks.count === 12 && JSON.stringify(blocks.roles) === '["checkbox"]' && blocks.switches === 0, "显示的格式: twelve blocks (Excel the fifth, LaTeX the ninth, then PDF, 图片 and 音视频, none after them: no example VSIX), each a checkbox, no switch", JSON.stringify(blocks));
   t.check(blocks.perRow >= 2 && blocks.rows < blocks.count, "several blocks to a row, not one a line", JSON.stringify(blocks));
   t.check(blocks.radius === "8px" && JSON.stringify(blocks.markSize) === JSON.stringify(["16px", "16px", "5px"]) && blocks.ticked !== "rgba(0, 0, 0, 0)", "a rounded block, its box a to-do's (16px, 5px corners), blue when ticked", JSON.stringify(blocks));
   // The acceptance round after it (2026-12-13): the tick 12px in the 16px box like the to-do's (it was 16px, a third too big), the block's resting
@@ -413,7 +413,7 @@ export async function folderSettingsCard(t, { openHome, waitFor, workbenchPost, 
   });
   t.check(JSON.stringify(look.tick) === "[12,12]" && look.rest === look.wanted && look.alpha >= 0.05, "the tick 12px in its box; the block at rest is the workbench's grey fill", JSON.stringify(look));
   const tips = Object.fromEntries(layout.tips);
-  t.check(tips["附件位置"]?.includes("/ 是根目录") && tips["排除的路径"]?.includes(".gitignore") && tips["按 .gitignore 跳过"]?.includes("不列出") && tips["显示远程图片"]?.includes("灰色方块"), "what the grey lines said is each name's tip", JSON.stringify(tips));
+  t.check(tips["排除的路径"]?.includes(".gitignore") && tips["按 .gitignore 跳过"]?.includes("不列出") && tips["显示远程图片"]?.includes("灰色方块"), "what the grey lines said is each name's tip", JSON.stringify(tips));
   t.check(tips["允许联网"] === "文件夹里的网页（.html）能访问网上的 https 地址；关着时尽量拦下它们联网，不保证完全隔离", "允许联网: the one sentence of its tip", JSON.stringify(tips));
   // The tip waits for the pointer to rest (the workbench's TIP_DELAY), then the dark box says it.
   const row = await t.page.evaluate(() => { const rect = document.querySelector('.comp-opt[data-key="trust"] .comp-toggle-name').getBoundingClientRect(); return { x: rect.left + 20, y: rect.top + rect.height / 2 }; });
@@ -480,47 +480,43 @@ export async function folderSettingsCard(t, { openHome, waitFor, workbenchPost, 
   await clickHead();
   t.check(await waitFor(t, async () => JSON.stringify((await stored()).exclude) === JSON.stringify(["归档/", "*.tmp"]), 6000), "it loses the focus: the lines are written", JSON.stringify(await stored()));
   t.check(await waitFor(t, async () => !(await rowsOf(t, folder)).includes("归档"), 8000), "the excluded folder leaves the column");
-  // 附件位置: Enter writes it, the card stays.
-  await t.page.focus(".folder-attachments");
-  await t.page.keyboard.type("images/");
-  await t.sleep(400);
-  t.check((await stored()).attachments === undefined, "typed, not yet written", JSON.stringify(await stored()));
-  await t.page.keyboard.press("Enter");
-  t.check(await waitFor(t, async () => (await stored()).attachments === "images/", 6000), "Enter: the place is written", JSON.stringify(await stored()));
   t.check((await open()) && (await toasts()).length === 0, "the card stays open and nothing is said", JSON.stringify(await toasts()));
-  // A place that cannot be: a red line under it, the words kept, nothing written, the card open; typing again takes the line away.
-  await t.page.focus(".folder-attachments");
-  await t.page.keyboard.down("Control");
-  await t.page.keyboard.press("KeyA");
-  await t.page.keyboard.up("Control");
-  await t.page.keyboard.type("../out");
+  // Lines that cannot be (one past 500 characters): a red line under the box, the words kept, nothing written, the card open; typing
+  // again takes the line away.
+  const lines = async (text) => {
+    await t.page.focus(".folder-exclude");
+    await t.page.keyboard.down("Control");
+    await t.page.keyboard.press("KeyA");
+    await t.page.keyboard.up("Control");
+    await t.page.keyboard.type(text);
+  };
+  const long = "x".repeat(501);
+  await lines(long);
   await clickHead();
   await waitFor(t, () => t.page.evaluate(() => Boolean(document.querySelector(".folder-field-error"))), 6000);
   const wrong = await t.page.evaluate(() => {
     const line = document.querySelector(".folder-field-error");
-    const field = document.querySelector(".folder-attachments");
+    const field = document.querySelector(".folder-exclude");
     return { line: line?.textContent ?? "", color: line ? getComputedStyle(line).color : "", under: line ? line.getBoundingClientRect().top >= field.getBoundingClientRect().bottom - 1 : false, value: field.value, count: document.querySelectorAll(".folder-field-error").length };
   });
-  t.check(wrong.line === "附件位置要写文件夹里的路径" && wrong.under && wrong.count === 1, "a bad place: one red line under its box says why", JSON.stringify(wrong));
-  t.check(wrong.value === "../out" && (await stored()).attachments === "images/" && (await open()), "the words kept, nothing written, the card open", JSON.stringify(wrong));
+  const kept = async () => JSON.stringify((await stored()).exclude);
+  t.check(wrong.line === "排除的路径不对" && wrong.under && wrong.count === 1, "a bad line: one red line under the box says so", JSON.stringify(wrong));
+  t.check(wrong.value === long && (await kept()) === JSON.stringify(["归档/", "*.tmp"]) && (await open()), "the words kept, nothing written, the card open", await kept());
   await shot(t, "card-error");
-  await t.page.focus(".folder-attachments");
+  await t.page.focus(".folder-exclude");
   await t.page.keyboard.type("x");
   t.check(await t.page.evaluate(() => document.querySelectorAll(".folder-field-error").length === 0), "typing again takes the red line away");
   // Esc: what is being typed is written first (the card closes either way).
-  await t.page.keyboard.down("Control");
-  await t.page.keyboard.press("KeyA");
-  await t.page.keyboard.up("Control");
-  await t.page.keyboard.type("docs/");
+  await lines("归档/\n*.bak");
   await t.press("Escape");
   t.check(await waitFor(t, async () => !(await open()), 4000), "Esc closes the card");
-  t.check(await waitFor(t, async () => (await stored()).attachments === "docs/", 6000), "Esc: the place being typed was written first", JSON.stringify(await stored()));
+  t.check(await waitFor(t, async () => (await kept()) === JSON.stringify(["归档/", "*.bak"]), 6000), "Esc: the lines being typed were written first", await kept());
   t.check((await toasts()).length === 0, "and nothing is said", JSON.stringify(await toasts()));
   // Open again: it all reads back.
   await sideColumnMenu(t, folder.id, "文件夹设置…");
-  await t.page.waitForSelector(".folder-settings .folder-attachments", { timeout: 8000 });
-  const again = await t.page.evaluate(() => ({ attachments: document.querySelector(".folder-attachments").value, exclude: document.querySelector(".folder-exclude").value, switches: [...document.querySelectorAll('.folder-settings [role="switch"]')].map((node) => [node.dataset.key, node.getAttribute("aria-checked")]) }));
-  t.check(again.attachments === "docs/" && again.exclude === "归档/\n*.tmp" && JSON.stringify(again.switches) === JSON.stringify([["gitignore", "false"], ["remoteImages", "false"], ["subpages", "true"], ["trust", "true"]]), "opened again: everything as it was left", JSON.stringify(again));
+  await t.page.waitForSelector(".folder-settings .folder-exclude", { timeout: 8000 });
+  const again = await t.page.evaluate(() => ({ exclude: document.querySelector(".folder-exclude").value, switches: [...document.querySelectorAll('.folder-settings [role="switch"]')].map((node) => [node.dataset.key, node.getAttribute("aria-checked")]) }));
+  t.check(again.exclude === "归档/\n*.bak" && JSON.stringify(again.switches) === JSON.stringify([["gitignore", "false"], ["remoteImages", "false"], ["subpages", "true"], ["trust", "true"]]), "opened again: everything as it was left", JSON.stringify(again));
   // A click outside: the lines being typed are written first.
   await t.page.focus(".folder-exclude");
   await t.page.keyboard.down("Control");
@@ -529,23 +525,19 @@ export async function folderSettingsCard(t, { openHome, waitFor, workbenchPost, 
   await t.page.keyboard.type("\n临时/");
   await t.page.mouse.click(900, 500);
   t.check(await waitFor(t, async () => !(await open()), 4000), "a click outside closes the card");
-  t.check(await waitFor(t, async () => JSON.stringify((await stored()).exclude) === JSON.stringify(["归档/", "*.tmp", "临时/"]), 6000), "a click outside: the lines being typed were written first", JSON.stringify(await stored()));
-  // A bad place when the card closes on it: nowhere to put a red line, so the toast says why; nothing is written.
+  t.check(await waitFor(t, async () => JSON.stringify((await stored()).exclude) === JSON.stringify(["归档/", "*.bak", "临时/"]), 6000), "a click outside: the lines being typed were written first", JSON.stringify(await stored()));
+  // A bad line when the card closes on it: nowhere to put a red line, so the toast says so; nothing is written.
   await sideColumnMenu(t, folder.id, "文件夹设置…");
-  await t.page.waitForSelector(".folder-settings .folder-attachments", { timeout: 8000 });
-  await t.page.focus(".folder-attachments");
-  await t.page.keyboard.down("Control");
-  await t.page.keyboard.press("KeyA");
-  await t.page.keyboard.up("Control");
-  await t.page.keyboard.type("../out");
+  await t.page.waitForSelector(".folder-settings .folder-exclude", { timeout: 8000 });
+  await lines(long);
   await t.press("Escape");
-  t.check(await waitFor(t, async () => (await toasts()).some((text) => text.includes("附件位置要写文件夹里的路径")), 6000), "closed on a bad place: the toast says why", JSON.stringify(await toasts()));
-  t.check((await stored()).attachments === "docs/", "and nothing was written", JSON.stringify(await stored()));
+  t.check(await waitFor(t, async () => (await toasts()).some((text) => text.includes("排除的路径不对")), 6000), "closed on a bad line: the toast says so", JSON.stringify(await toasts()));
+  t.check((await kept()) === JSON.stringify(["归档/", "*.bak", "临时/"]), "and nothing was written", await kept());
   // The two refusals above are the server's 400s, seen by the console; nothing else.
   const refused = t.takeErrors();
-  t.check(refused.length === 2 && refused.every((text) => /status of 400 \(Bad Request\)/.test(text)), "the two refused places are the only page errors", refused.join(" | "));
+  t.check(refused.length === 2 && refused.every((text) => /status of 400 \(Bad Request\)/.test(text)), "the two refused lines are the only page errors", refused.join(" | "));
   const project = await stored();
-  t.check(project.remoteImages === false && project.trust === "trusted" && project.gitignore === false, "everything written into settings.json in Gallery's data folder", JSON.stringify(project));
+  t.check(project.remoteImages === false && project.trust === "trusted" && project.gitignore === false && !("attachments" in project), "everything written into settings.json in Gallery's data folder", JSON.stringify(project));
   t.check(!(await fs.readdir(folder.root)).some((name) => name.startsWith(".") || name.endsWith(".json")), "nothing in the folder");
   await fs.writeFile(path.join(folder.root, "added.md"), "# New\n");
   t.check(await waitFor(t, async () => (await rowsOf(t, folder)).includes("added.md"), 8000), "the watcher lists a new file without refreshing");
@@ -560,7 +552,7 @@ export async function folderSettingsUnread(t, { openHome, waitFor, workbenchPost
   for (const scheme of ["light", "dark"]) {
     await t.page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
     await sideColumnMenu(t, folder.id, "文件夹设置…");
-    await t.page.waitForSelector(".folder-settings .folder-attachments", { timeout: 8000 });
+    await t.page.waitForSelector(".folder-settings .folder-exclude", { timeout: 8000 });
     const note = await t.page.evaluate(() => {
       const node = document.querySelector(".folder-settings-note");
       if (!node) return null;
@@ -591,7 +583,7 @@ export async function folderSettingsUnread(t, { openHome, waitFor, workbenchPost
   await write(path.join(folder.root, ".gitignore"), "ignored.md\n");
   t.check(await waitFor(t, () => t.page.evaluate((selector) => !document.querySelector(selector), docRow(folder, "ignored.md")), 8000), "the watcher applies the new .gitignore");
   await sideColumnMenu(t, folder.id, "文件夹设置…");
-  await t.page.waitForSelector(".folder-settings .folder-attachments", { timeout: 8000 });
+  await t.page.waitForSelector(".folder-settings .folder-exclude", { timeout: 8000 });
   t.check(await waitFor(t, () => t.page.evaluate(() => !document.querySelector(".folder-settings-note")), 3000), "a .gitignore that reads: no line");
   await t.press("Escape");
 }
@@ -650,9 +642,9 @@ export async function folderRootReplaced(t, { openHome, waitFor, workbenchPost }
   t.check(fresh && fresh !== folder.id && (await waitFor(t, async () => (await rowsOf(t, { ...folder, id: fresh })).includes("PLAN.md"), 8000)), "a new id's column in its place, the folder there listed", JSON.stringify(now));
 }
 
-// The column's menu in the user's order (no heading row; 2026-12-13, its last two groups 2026-12-21): 重命名 | 复制本地路径, 在文件夹中显示 |
-// 全部折叠 or 全部展开 | 添加文件夹…, 显示全部文件 (A4's switch) | 文件夹设置…, 移除文件夹 (red, as 移到回收区 is: danger); 全部折叠 turns
-// into 全部展开 in its place, the menu left open, and back (全部展开 opening
+// The column's menu in the user's order of 2026-12-27, no heading row and nothing else: 重命名, 全部折叠 or 全部展开 | 复制本地路径,
+// 打开本地文件夹 (the folder opened itself: the server asked for it `inside`; a folder's row the same) | 文件夹设置…, 显示全部文件 (A4's
+// switch) | 移除文件夹 (red, as 移到回收区 is: danger); 全部折叠 turns into 全部展开 in its place, the menu left open, and back (全部展开 opening
 // every level); 重命名 names the column alone (the outline's title in workbench.json, the folder on the disk as it was; an empty name
 // back to the folder's); a folder row shows no number, folded or open, in 文档 or in 全部文件 (0.5.2, the user's of 2026-12-21: it counted
 // 文档's documents alone; from 2026-12-13 a folded one showed how many it held).
@@ -677,18 +669,31 @@ export async function folderColumnMenu(t, { openHome, waitFor, workbenchPost }) 
   await t.page.mouse.click(at.x, at.y, { button: "right" });
   await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
   const closed = await menuNow();
-  t.check(JSON.stringify(closed?.rows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "全部展开", "|", "添加文件夹…", "显示全部文件", "|", "文件夹设置…", "移除文件夹"]) && closed.heads === 0,
+  t.check(JSON.stringify(closed?.rows) === JSON.stringify(["重命名", "全部展开", "|", "复制本地路径", "打开本地文件夹", "|", "文件夹设置…", "显示全部文件", "|", "移除文件夹"]) && closed.heads === 0,
     "the column's menu in the user's order, no heading row; nothing open: 全部展开", JSON.stringify(closed));
   t.check(await t.page.evaluate(() => [...[...document.querySelectorAll(".menu")].at(-1).querySelectorAll(".menu-item.danger")].map((item) => item.querySelector(".mi-label")?.textContent).join(",") === "移除文件夹"), "移除文件夹 red as 移到回收区 (danger), nothing else");
   await click("全部展开");
   t.check(await waitFor(t, () => t.page.evaluate((selector) => Boolean(document.querySelector(selector)), docRow(folder, "归档/深/deep.md")), 8000), "全部展开 opens every level");
-  t.check(await waitFor(t, async () => JSON.stringify((await menuNow())?.rows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "全部折叠", "|", "添加文件夹…", "显示全部文件", "|", "文件夹设置…", "移除文件夹"]), 3000),
+  t.check(await waitFor(t, async () => JSON.stringify((await menuNow())?.rows) === JSON.stringify(["重命名", "全部折叠", "|", "复制本地路径", "打开本地文件夹", "|", "文件夹设置…", "显示全部文件", "|", "移除文件夹"]), 3000),
     "the menu left open, 全部展开 now 全部折叠 in its place", JSON.stringify(await menuNow()));
   t.check((await count()) === null, "an open folder: none either");
   await click("全部折叠");
   t.check(await waitFor(t, () => t.page.evaluate((selector) => !document.querySelector(selector), docRow(folder, "归档/old.md")), 5000), "全部折叠 folds them");
   t.check(await waitFor(t, async () => (await menuNow())?.rows.includes("全部展开"), 3000), "and turns back into 全部展开, the menu still open", JSON.stringify(await menuNow()));
-  await t.press("Escape");
+  // 打开本地文件夹: of the column and of a folder's row, asked of the server `inside` (nothing opened: GALLERY_NO_SYSTEM_OPEN, the tests').
+  const asked = [];
+  const heard = async (response) => { if (response.url().endsWith("/workspace/reveal")) asked.push({ ...JSON.parse(response.request().postData()), status: response.status(), at: (await response.json().catch(() => ({}))).path }); };
+  t.page.on("response", heard);
+  await click("打开本地文件夹");
+  t.check(await waitFor(t, async () => asked.length === 1, 5000) && JSON.stringify(asked[0]) === JSON.stringify({ folder: folder.id, path: "", inside: true, status: 200, at: folder.root }), "the column's 打开本地文件夹: the folder itself", JSON.stringify(asked));
+  const row = await t.page.evaluate((selector) => { const rect = document.querySelector(selector).getBoundingClientRect(); return { x: rect.left + 60, y: rect.top + rect.height / 2 }; }, dirRow(folder, "归档"));
+  await t.page.mouse.click(row.x, row.y, { button: "right" });
+  await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
+  const ofRow = await menuNow();
+  t.check(ofRow.rows.includes("打开本地文件夹") && !ofRow.rows.includes("在文件夹中显示"), "a folder's row says the same", JSON.stringify(ofRow));
+  await click("打开本地文件夹");
+  t.check(await waitFor(t, async () => asked.length === 2, 5000) && asked[1].inside === true && asked[1].path === "归档" && asked[1].at === path.join(folder.root, "归档"), "and opens it itself", JSON.stringify(asked));
+  t.page.off("response", heard);
   await t.sleep(250);
   // 重命名: the column alone.
   at = await head();
@@ -725,8 +730,8 @@ export async function folderColumnMenu(t, { openHome, waitFor, workbenchPost }) 
 }
 
 // The column's 全部折叠 ⇄ 全部展开 only where there is a folder to open (find-and-text of the UI polish of 2026-12-13, G): a
-// column of files alone (or one whose only folder is an assets/) has no such row (its menu: 重命名 | 复制本地路径, 在文件夹中显示 | 添加文件夹…,
-// 显示全部文件 | 文件夹设置…, 移除文件夹, no stray separator), a column with a folder in it has it as before. GALLERY_FOLD_SHOTS=<folder> takes the
+// column of files alone (or one whose only folder is an assets/) has no such row (its menu: 重命名 | 复制本地路径, 打开本地文件夹 |
+// 文件夹设置…, 显示全部文件 | 移除文件夹, no stray separator), a column with a folder in it has it as before. GALLERY_FOLD_SHOTS=<folder> takes the
 // pictures of both menus (<name>-light.png, <name>-dark.png).
 export async function folderColumnMenuFiles(t, { openHome, waitFor, workbenchPost }) {
   const SHOTS_FOLD = process.env.GALLERY_FOLD_SHOTS ?? "";
@@ -753,7 +758,7 @@ export async function folderColumnMenuFiles(t, { openHome, waitFor, workbenchPos
     });
   };
   const rows = await menuAt(plain);
-  t.check(JSON.stringify(rows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "添加文件夹…", "显示全部文件", "|", "文件夹设置…", "移除文件夹"]), "a column of files alone: no 全部折叠 or 全部展开, no stray line", JSON.stringify(rows));
+  t.check(JSON.stringify(rows) === JSON.stringify(["重命名", "|", "复制本地路径", "打开本地文件夹", "|", "文件夹设置…", "显示全部文件", "|", "移除文件夹"]), "a column of files alone: no 全部折叠 or 全部展开, no stray line", JSON.stringify(rows));
   await pictures("1-files-only-menu");
   await t.press("Escape");
   await t.sleep(250);
@@ -770,7 +775,7 @@ export async function folderColumnMenuFiles(t, { openHome, waitFor, workbenchPos
   const deep = await makeFolder(t, { openHome, workbenchPost }, "fold-deep", { "a.md": "# A\n", "归档/old.md": "旧的。\n" });
   await t.page.waitForSelector(dirRow(deep, "归档"), { timeout: 10000 });
   const deepRows = await menuAt(deep);
-  t.check(JSON.stringify(deepRows) === JSON.stringify(["重命名", "|", "复制本地路径", "在文件夹中显示", "|", "全部展开", "|", "添加文件夹…", "显示全部文件", "|", "文件夹设置…", "移除文件夹"]), "a column with a folder in it: 全部展开 as before", JSON.stringify(deepRows));
+  t.check(JSON.stringify(deepRows) === JSON.stringify(["重命名", "全部展开", "|", "复制本地路径", "打开本地文件夹", "|", "文件夹设置…", "显示全部文件", "|", "移除文件夹"]), "a column with a folder in it: 全部展开 as before", JSON.stringify(deepRows));
   await pictures("2-with-folder-menu");
   await t.press("Escape");
   await t.sleep(250);

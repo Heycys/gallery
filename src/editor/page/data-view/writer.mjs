@@ -19,13 +19,17 @@
  * true, nothing is sent, the edit refused as a file held by another program is (`held`: its words on the page's card, 再试一次).
  * `holding()` (split-live: the table following its raw lines in a split window, ../split-follow.mjs): a promise the next write waits
  * for (true: the table writes now, the write goes; false: the right never came, refused as `held` is), or null (it writes now).
+ * An Excel workbook's (../sheet-view/edit.mjs), whose writes these are too: `post(body)` sends what goes ({ op }, or { step, request })
+ * its own way, a step with an id as an edit has (one whose answer was lost asked again, never done twice); `keptStep` the reasons a
+ * step is put back for; `unbacked`: a write that gives no step (`back` null) stands on the stack all the same, and 撤销 stops there
+ * (refused `no-back`), never undoing the one before it.
  */
 const requestId = () => (crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 // A step of 撤销 or 重做 refused for a while (the file held by another program, the server away): put back on its stack,
 // to be tried again (the review of MF-14's fixes, its #2); any other refusal (moved-on: the rows changed since) drops it.
 const KEPT_STEP = new Set(["held", "locked", "busy", "offline", "write", "readonly"]);
 
-export function createWriter({ base, slug, token, onAnswer, onRefused, onState = () => {}, onStep = () => {}, blocked = () => false, holding = () => null }) {
+export function createWriter({ base, slug, token, onAnswer, onRefused, onState = () => {}, onStep = () => {}, blocked = () => false, holding = () => null, post = null, keptStep = KEPT_STEP, unbacked = false }) {
   const queue = [];
   let running = false;
   let saving = false;
@@ -38,6 +42,7 @@ export function createWriter({ base, slug, token, onAnswer, onRefused, onState =
     if (blocked()) return { ok: false, reason: "held" };
     const wait = holding();
     if (wait && !(await wait)) return { ok: false, reason: "held" };
+    if (post) return post(body);
     const route = body.op?.kind === "paste" ? "data-paste" : "data-edit";
     const response = await fetch(`${base}/__gallery/folder/${route}`, {
       method: "POST",
@@ -67,6 +72,7 @@ export function createWriter({ base, slug, token, onAnswer, onRefused, onState =
         if (!task.back || stack.at(-1)?.back === task.back) taken = stack.pop() ?? null;
         if (taken) {
           task.step = taken.back;
+          if (post) task.request = taken.request ??= requestId();
           task.where = taken.where;
           task.type = taken.type ?? null;
           task.what = taken.what ?? null;
@@ -95,8 +101,8 @@ export function createWriter({ base, slug, token, onAnswer, onRefused, onState =
             if (typeof task.op.request !== "string") task.op.request = requestId();
           }
         }
-        if (task.way && !task.step) answer = { ok: false, reason: "nothing" };
-        else if (task.step) answer = await send({ step: task.step });
+        if (task.way && !task.step) answer = { ok: false, reason: taken ? "no-back" : "nothing" };
+        else if (task.step) answer = await send({ step: task.step, ...(post ? { request: task.request } : {}) });
         else if (task.make && !task.op) answer = { ok: true, same: true, dropped: true };
         else {
           const op = task.prepare ? task.prepare(task.op) : task.op;
@@ -107,15 +113,15 @@ export function createWriter({ base, slug, token, onAnswer, onRefused, onState =
         answer = { ok: false, reason: "offline" };
       }
       queue.shift();
-      if (answer.ok && !answer.same && answer.back) {
+      if (answer.ok && !answer.same && (answer.back || unbacked)) {
         // (Its kind kept: the step that undoes a rewrite of the whole file rewrites it again, shown so as it goes.)
-        const entry = { back: answer.back, where: task.where ?? { n: answer.n }, type: answer.type ?? null, what: answer.what ?? null };
+        const entry = { back: answer.back ?? null, where: task.where ?? { n: answer.n }, type: answer.type ?? null, what: answer.what ?? null };
         if (task.way === "undo") redos.push(entry);
         else {
           undos.push(entry);
           if (task.way !== "redo") redos = [];
         }
-      } else if (taken && !answer.ok && KEPT_STEP.has(answer.reason)) {
+      } else if (taken && !answer.ok && (keptStep.has(answer.reason) || answer.reason === "no-back")) {
         // Put back before the next task is taken (the queue is one at a time): the stacks as they were.
         (task.way === "undo" ? undos : redos).push(taken);
         task.kept = true;
@@ -186,6 +192,9 @@ export function createWriter({ base, slug, token, onAnswer, onRefused, onState =
     },
     get canUndo() {
       return undos.length > 0;
+    },
+    get canRedo() {
+      return redos.length > 0;
     },
     settled: () => (queue.length || running ? new Promise((resolve) => settledWaiters.push(resolve)) : Promise.resolve()),
     forget() {

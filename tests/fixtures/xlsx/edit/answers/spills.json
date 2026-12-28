@@ -1,0 +1,15 @@
+{"excel":"16.0 build 20625 zh-CN","changes":[
+  {"changed":{"S!B1":5},"results":{"S!E1":15,"S!K1":15,"S!E2":5,"S!T3":{"error":"#SPILL!"},"S!U3":null,"S!X3":{"error":"#SPILL!"}}},
+  {"changed":{"S!B1":10},"results":{"S!D1":{"error":"#SPILL!"},"S!E1":{"error":"#SPILL!"},"S!K1":{"error":"#SPILL!"},"S!D2":null,"S!D3":null,"S!T3":{"error":"#SPILL!"},"S!U3":null,"S!X3":{"error":"#SPILL!"}}},
+  {"changed":{"S!B1":1},"results":{"S!E1":1,"S!K1":1,"S!D2":null,"S!D3":null,"S!T3":{"error":"#CALC!"},"S!U3":null,"S!X3":{"error":"#CALC!"}}},
+  {"changed":{"S!B1":2},"results":{"S!E1":3,"S!K1":3,"S!D3":null,"S!U3":null,"S!X3":1}},
+  {"changed":{"S!G4":null},"results":{"S!H1":2,"S!G2":2,"S!H2":3,"S!H3":3}},
+  {"changed":{"S!A2":50},"results":{"S!L2":100}},
+  {"changed":{"S!A1":4},"results":{"S!L1":8,"S!S2":"4block","S!E4":28,"S!E5":28,"S!E6":28}},
+  {"changed":{"S!S2":null},"results":{"S!P2":1,"S!R9":3}},
+  {"changed":{"S!D8":null},"results":{"S!E3":"!"}},
+  {"changed":{"S!A6":2},"results":{"S!N1":2,"S!P2":1,"S!N3":7}},
+  {"changed":{"S!J2":1},"results":{"S!E5":18,"S!E6":18}},
+  {"changed":{"S!J2":null},"results":{"S!E5":17,"S!E6":17}},
+  {"changed":{"S!G4":5},"results":{}}
+]}

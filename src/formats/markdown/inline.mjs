@@ -1,6 +1,7 @@
 import { parseFragment } from "parse5";
 import { escapeAttribute, escapeText } from "../../shared/escape.mjs";
 import { LINE, WORD, ZWSP } from "../../shared/inline-spacing.mjs";
+import { FORMULA_MARKS } from "../../shared/components/markdown.mjs";
 import { inkPart, inksOfClasses } from "./ink.mjs";
 
 // A text block's inner HTML read as a flat run of tokens (put.mjs compares the view's and the engine's with them): a
@@ -231,8 +232,15 @@ export function spacedTokens(tokens) {
   return result;
 }
 
+const MARKS_WRITTEN = new RegExp(` ${FORMULA_MARKS}="[^"]*"`);
 /**
- * A text block's inner HTML as the page would write it back, compared by put.mjs: padded, its spaces the page's;
+ * An atom's HTML without the marks a formula's file writes it with (`\(…\)`: data-md-tex): two that differ in them alone are one formula, written two
+ * ways (one whose new TeX, or new place, its marks do not hold is written `$…$`: math-text.mjs formulaSource).
+ */
+export const unmarked = (html) => html.replace(MARKS_WRITTEN, "");
+
+/**
+ * A text block's inner HTML as the page would write it back, compared by put.mjs: padded, its spaces the page's, a formula's marks left out;
  * `trim`, the spaces at its edges left out (Markdown keeps none at a text block's edges; not a code block's).
  */
 export function normalForm(html, { trim = false } = {}) {
@@ -245,5 +253,5 @@ export function normalForm(html, { trim = false } = {}) {
     while (end > start && space(tokens[end - 1])) end--;
     tokens = tokens.slice(start, end);
   }
-  return tokens.map((token) => token.t === "c" ? `${token.style}|${token.ch}` : `${token.style}|<${token.t}:${token.html ?? ""}>`).join("\n");
+  return tokens.map((token) => token.t === "c" ? `${token.style}|${token.ch}` : `${token.style}|<${token.t}:${token.t === "a" ? unmarked(token.html) : token.html ?? ""}>`).join("\n");
 }

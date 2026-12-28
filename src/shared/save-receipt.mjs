@@ -28,6 +28,9 @@
 /** The outcomes a page answers prepare-close with. */
 export const OUTCOMES = Object.freeze(["written", "stored", "held", "unstored", "nothing"]);
 
+/** What a workbook's page keeps in this browser is under this, the file's id and a colon (src/editor/page/sheet-view/kept.mjs); the workbench asks it before 转换为 reads the file. */
+export const SHEET_EDITS_KEPT = "gallery-sheet-edits:";
+
 /**
  * @typedef {"written" | "stored" | "held" | "unstored" | "nothing"} SaveOutcome
  * @typedef {{ outcome: SaveOutcome, version: unknown, stored: boolean, reason: string, text: string | null, name: string | null }} SaveReceipt
@@ -58,9 +61,10 @@ export function receiptFor(state, version = null, fields = {}) {
 }
 
 // Reasons an answer gives for words in neither the file nor this browser, as pages older than their workbench answered with no
-// outcome: words given back (unkept: a text page's the browser would not keep; unsaved: a web page's not written), a data
-// file's cards (kept nowhere), words sent and not answered (unsure).
-const LOST = new Set(["unkept", "unsaved", "cards", "unsure"]);
+// outcome: words given back (unkept: a text page's the browser would not keep; unsaved: a web page's not written; cells: a
+// workbook's changes, the file held by another program or on its cards), a data file's cards (kept nowhere), words sent and not
+// answered (unsure). (A workbook's still being written, writing, is none of these: the close waits for it.)
+const LOST = new Set(["unkept", "unsaved", "cards", "cells", "unsure"]);
 
 /**
  * The workbench's reading of a page's reply to prepare-close (`reply`, the session's { ok, reason, … }; a command not answered is

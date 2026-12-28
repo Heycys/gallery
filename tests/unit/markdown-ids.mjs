@@ -388,5 +388,97 @@ await service.drain();
   }
 }
 
+// ---------- a text whose ids an earlier version of Gallery kept, read into other units since (ids.mjs rereadIds; 0.5.5) ----------
+{
+  const reader = () => markdownFormat({ idsFileOf: (slug) => path.join(temporary, "reread", slug, "versions.json"), write: (file, text) => fs.writeFile(file, text), adapter: { view, put, properties: editProperties, frontMatter: frontMatterOf }, optionsOf: () => options });
+  const kept = async (md, ids, extra = {}) => {
+    await fs.mkdir(path.join(temporary, "reread", DOC), { recursive: true });
+    await fs.writeFile(path.join(temporary, "reread", DOC, "versions.json"), JSON.stringify({ version: 1, versions: [{ hash: hashOf(md), ids, ...extra, source: md }] }));
+  };
+  const id = (name) => `k${hashOf(name).replace(/[^a-z0-9]/g, "").slice(-7)}`;
+  // The ids of `md` as the page it is served as has them, and each by its unit's first line.
+  const read = (md) => reader().review.ids(md, DOC);
+  const named = (ids, md) => view(md, options).units.map((unit, ordinal) => [md.slice(unit.start, unit.end).split("\n")[0], ids[ordinal]]);
+  // Callouts with a title in a folder that is no vault: quotes before, the title's line a paragraph of its own where a blank line (or
+  // nothing) comes after it, one with the words under it otherwise. Every block after them its own id, as every block in them.
+  const TITLES = "一\n\n> [!info]- 标题\n>\n> 二\n\n> [!tip] 只有标题\n\n三\n\n> [!WARNING] 标题\n> 四\n\n- 五\n\n  > [!注意]\n  >\n  > 六\n\n七\n";
+  const before = ["一", "info", "info的标题", "二", "tip", "tip的标题", "三", "warn", "四", "列表", "五", "注意", "注意的标题", "六", "七"];
+  assert.equal(before.length, view(TITLES, options).units.length + 3, "three paragraphs of a title alone");
+  await kept(TITLES, before.map(id));
+  const made = read(TITLES);
+  assert.deepEqual(Object.fromEntries(named(made, TITLES).filter(([line]) => ["一", "二", "三", "七"].includes(line) || line.startsWith("> [!"))), Object.fromEntries([["一", "一"], ["> [!info]- 标题", "info"], ["二", "二"], ["> [!tip] 只有标题", "tip"], ["三", "三"], ["> [!WARNING] 标题", "warn"], ["> [!注意]", "注意"], ["七", "七"]].map(([line, name]) => [line, id(name)])), "each block the id it had");
+  assert.ok(["info的标题", "tip的标题", "注意的标题"].every((name) => !made.includes(id(name))), "a title's paragraph is none now: its id no other block's");
+  // A fold read of tags that were blocks of their own before: how many units it was is not known. The blocks before it and after it
+  // theirs, those in it ids of their own (none kept: not a neighbour's), the same each time.
+  const FOLD = "一\n\n<details><summary>标题</summary>二</details>\n\n三\n\n> [!info] 标题\n> 四\n\n五\n";
+  await kept(FOLD, ["一", "标签", "二", "标签完", "又一个", "三", "引用", "四", "五"].map(id));
+  const [folded, again] = [read(FOLD), read(FOLD)];
+  const of = Object.fromEntries(named(folded, FOLD));
+  assert.deepEqual([of["一"], of["<details><summary>标题</summary>二</details>"], of["五"]], [id("一"), id("标签"), id("五")], "before it, it and after the last so read: their own");
+  assert.ok([of["二"], of["三"]].every((each) => /^[a-z][a-z0-9]{7}$/.test(each) && !["二", "标签完", "又一个", "三", "引用", "四"].map(id).includes(each)), `in between: no neighbour's (${JSON.stringify(of)})`);
+  assert.deepEqual(again, folded, "the same each time");
+  // So with a container between two lines of colons, but that what its lines were is known: one paragraph with the words under them, or
+  // paragraphs of their own. It has its opening's, each block that was one then its own, wherever it stands.
+  const COLONS = "一\n\n::: tip 标题\n二\n:::\n\n三\n\n::: details 折\n\n四\n\n:::\n\n五\n";
+  await kept(COLONS, ["一", "提示一段", "三", "折的开头", "四", "折的收尾", "五"].map(id));
+  const boxes = read(COLONS);
+  const at = Object.fromEntries(named(boxes, COLONS));
+  assert.deepEqual([at["一"], at["::: tip 标题"], at["三"], at["::: details 折"], at["四"], at["五"]], ["一", "提示一段", "三", "折的开头", "四", "五"].map(id), "each its own, between them too");
+  assert.ok(/^[a-z][a-z0-9]{7}$/.test(at["二"]) && !["提示一段", "三", "折的开头", "四", "折的收尾"].map(id).includes(at["二"]), `the words that were no block: no neighbour's: ${JSON.stringify(at)}`);
+  assert.deepEqual(read(COLONS), boxes, "the same each time");
+  // A page's version from then on: as they are, however many (its table says what it read).
+  const shown = reader();
+  const first = shown.view(COLONS, DOC, { file: true }).view.ids;
+  assert.deepEqual(first, boxes, "read as the file");
+  await shown.kept(DOC);
+  const stored = JSON.parse(await fs.readFile(path.join(temporary, "reread", DOC, "versions.json"), "utf8")).versions.at(-1);
+  assert.deepEqual([stored.ids, stored.read], [boxes, 3], "kept so");
+  assert.deepEqual(read(COLONS), boxes, "and read again as they are");
+  assert.deepEqual(reader().review.view(COLONS, DOC, ["一", "提示一段", "三", "折的开头", "四", "折的收尾", "五"].map(id)).ids, boxes, "a review's version of the same text, its ids kept before: the same");
+  // With callouts of a title and a container in a list too; and where as many ids are not kept as there were units: as with a fold.
+  const MIXED = "一\n\n> [!info] 标题\n>\n> 二\n\n三\n\n- 项\n\n  ::: tip\n  四\n  :::\n\n  > [!NOTE]\n  > 五\n\n六\n\n::: warning 尾\n七\n\n:::\n\n八\n";
+  const MIXED_WAS = ["一", "引用", "引用的标题", "二", "三", "列表", "项", "提示一段", "注", "五", "六", "尾和七", "收尾", "八"];
+  await kept(MIXED, MIXED_WAS.map(id));
+  const mixed = Object.fromEntries(named(read(MIXED), MIXED));
+  assert.deepEqual(["一", "> [!info] 标题", "二", "三", "::: tip", "> [!NOTE]", "六", "::: warning 尾", "八"].map((line) => mixed[line]), ["一", "引用", "二", "三", "提示一段", "注", "六", "尾和七", "八"].map(id), "each its own");
+  await kept(MIXED, [...MIXED_WAS, "多一个"].map(id));
+  const odd = Object.fromEntries(named(read(MIXED), MIXED));
+  assert.deepEqual([odd["一"], odd["八"]], [id("一"), id("多一个")], "by their places from the two ends");
+  assert.ok(!MIXED_WAS.map(id).includes(odd["六"]), "in between an id of its own");
+  // This version's own, as many as the units: as they are.
+  await kept(FOLD, folded, { read: 3 });
+  assert.deepEqual(read(FOLD), folded, "this version's own: as they are");
+  // One written by its indentation: its opening and the lines right under it one paragraph, those after a blank line a block of code (none of those now:
+  // an id of their own). What an earlier copy of this version kept (`read` lower) is read again too.
+  const MARKED = '一\n\n!!! tip "标题"\n    二\n\n三\n\n??? note "折"\n\n    四\n\n- 项\n\n    !!! info\n        五\n\n六\n';
+  const MARKED_WAS = ["一", "提示一段", "三", "折的开头", "折的代码", "列表", "项", "项里一段", "六"];
+  for (const extra of [{}, { read: 2 }]) {
+    await kept(MARKED, MARKED_WAS.map(id), extra);
+    const marked = read(MARKED);
+    const its = Object.fromEntries(named(marked, MARKED));
+    assert.deepEqual([its["一"], its['!!! tip "标题"'], its["三"], its['??? note "折"'], its["- 项"], its["!!! info"], its["六"]], ["一", "提示一段", "三", "折的开头", "项", "项里一段", "六"].map(id), "each its own");
+    assert.ok(["二", "四", "五"].every((line) => /^[a-z][a-z0-9]{7}$/.test(its[line]) && !MARKED_WAS.map(id).includes(its[line])), "what was no such block: no neighbour's");
+    assert.deepEqual(read(MARKED), marked, "the same each time");
+  }
+  // Formulas in the spellings read as blocks since: `$$x$$` alone on its line was a paragraph's words, `\[` … `\]` a paragraph or lines of one, a ```math fence
+  // a code block. Every block that was one its own; what was no block, an id of its own.
+  const FORMULAS = "一\n\n公式：\n$$x^2$$\n二\n\n\\[\nx^2\n\\]\n\n三\n\n```math\nx^2\n```\n\n$$\nx^2\n$$\n\n- 项\n\n  \\[ x^2 \\]\n\n四\n";
+  const FORMULAS_WAS = ["一", "公式那段", "方括号", "三", "围栏", "原来的", "列表", "项", "项的公式", "四"];
+  await kept(FORMULAS, FORMULAS_WAS.map(id));
+  const formulas = read(FORMULAS);
+  const units = view(FORMULAS, options).units;
+  const by = (type, nth = 0) => formulas[units.map((unit, ordinal) => (unit.type === type ? ordinal : -1)).filter((ordinal) => ordinal >= 0)[nth]];
+  assert.deepEqual([by("paragraph"), by("paragraph", 1), by("math", 1), by("paragraph", 3), by("math", 2), by("math", 3), by("list"), by("listItem"), by("math", 4), by("paragraph", 4)], FORMULAS_WAS.map(id), "each its own");
+  assert.ok([by("math"), by("paragraph", 2)].every((each) => /^[a-z][a-z0-9]{7}$/.test(each) && !FORMULAS_WAS.map(id).includes(each)), "the formula in a paragraph's lines and the words after it: no neighbour's");
+  assert.deepEqual(read(FORMULAS), formulas, "the same each time");
+  // A closing `$$` beside its TeX, or none: a formula to the file's end before, everything after it in it. The blocks before it and it their own.
+  for (const text of ["一\n\n$$\nx^2 $$\n\n二\n\n三\n", "一\n\n$$ x^2\n\n二\n\n三\n"]) {
+    await kept(text, ["一", "公式"].map(id));
+    const ids = read(text);
+    assert.deepEqual([ids.length, ...ids.slice(0, 2)], [4, id("一"), id("公式")], text);
+    assert.equal(new Set(ids).size, 4, "each its own");
+  }
+}
+
 await fs.rm(temporary, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
 console.log("Checked the shadow ids of a Markdown document matched to the version before after a write outside: blocks left as they were keeping their ids (one changed elsewhere, one put in, one taken out, an item put in a list, two swapped, one moved into a quote), one changed a little keeping its id as a guess, a list keeping its own, ties pairing nothing (twins one of which went, to-dos the same one more of them, two as alike), words not alike and another kind new ids; the table of the new text kept before its version is told, its Markdown kept for the next, the guesses in the page's map, a version of the history kept nowhere, a text seen before its own ids, and a lost table worked out anew.");

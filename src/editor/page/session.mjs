@@ -1,5 +1,6 @@
 import { OLD_PROTOCOL, PROTOCOL, PROTOCOLS, VERSION, keyCombo } from "../../shared/session.mjs";
 import { lookOf, lookOfElement } from "../../shared/document-look.mjs";
+import { keepFocus } from "../../shared/keep-focus.mjs";
 import { still } from "./ui.mjs";
 import { muted } from "./quiet.mjs";
 
@@ -49,6 +50,7 @@ export const SOLO = new URLSearchParams(location.search).has("solo");
  */
 export function connectWorkbench({ slug, snapshot, commands, modals }) {
   if (window.parent === window || SOLO) return null;
+  keepFocus(window); // a document's page has it from its start (page-pipeline.mjs); a second one finds nothing left to do
   centreCards(modals);
   const parentOrigin = location.origin;
   // The id the workbench speaks (src/shared/session.mjs, OLD_PROTOCOL): null until its first command,
@@ -57,6 +59,31 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
   const send = (type, fields, protocols = spoken ? [spoken] : [PROTOCOL, OLD_PROTOCOL]) => {
     for (const protocol of protocols) window.parent.postMessage({ protocol, v: VERSION, type, slug, ...fields }, parentOrigin);
   };
+  // The states told are numbered (`turn`): one handed over at once comes before those posted earlier that are still on their way,
+  // which say what is past (the workbench drops them).
+  let turn = 0;
+  let asked = 0; // when the page last asked for the top bar's field to have the focus (its bar's `find.focus`)
+  const sendState = (fields) => {
+    const said = { ...fields, turn: ++turn };
+    const focus = fields.bar?.find?.focus ?? 0;
+    if (focus > asked) {
+      asked = focus;
+      atOnce({ type: "state", ...said });
+    }
+    send("state", said);
+  };
+  // Ctrl+F in a table: its field, which stands in the workbench's top bar, has the focus before the next key comes. Told as an
+  // event on this frame's element (gallery-session), as the record band below, there and then: a message is heard after the keys
+  // already pressed, and those went to no field (a quick hand's first letters, a slow machine's; 2026-12-28), an input method's
+  // first among them. The message goes too, for a workbench that does not know the event.
+  function atOnce(fields) {
+    try {
+      const frame = window.frameElement;
+      const outer = frame?.ownerDocument.defaultView;
+      if (!outer) return;
+      frame.dispatchEvent(new outer.CustomEvent("gallery-session", { detail: outer.JSON.parse(JSON.stringify({ protocol: spoken ?? PROTOCOL, v: VERSION, slug, ...fields })) }));
+    } catch { /* a frame of another origin's page, or one taken away: the message says it */ }
+  }
   let last = null;
   let told = null; // the state last sent
   // A card opened, or the last one closed, is told at once, as any change of the state (the workbench covers
@@ -74,7 +101,7 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
     if (now.card !== shown.length > 0) {
       const changed = [...open.filter((one) => !shown.includes(one)), ...shown.filter((one) => !open.includes(one))];
       fadeStart(changed, (cardAt) => {
-        if (told?.card === now.card) send("state", { ...told, cardAt });
+        if (told?.card === now.card) sendState({ ...told, cardAt });
       });
     }
     shown = open;
@@ -82,7 +109,7 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
     if (key === last) return;
     last = key;
     told = now;
-    send("state", now);
+    sendState(now);
   };
   modals.listen(update);
 
@@ -93,6 +120,8 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
   // link clicked with Ctrl or ⌘, or the middle button, asks it for a tab (open's `tab`) rather than the page opening a window
   // (links/index.mjs follow), one clicked with Alt for the split's other side (open's `side`).
   let tabs = false;
+  let toldKeys;
+  const keysTold = new Promise((resolve) => (toldKeys = resolve));
   addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.isComposing || keys.size === 0) return;
     const key = keyCombo(event);
@@ -145,6 +174,7 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
       if (!Array.isArray(list) || !list.every((key) => typeof key === "string")) return { ok: false, reason: "keys" };
       keys = new Set(list);
       tabs = inTabs === true;
+      toldKeys();
       return { ok: true };
     },
     // Scrolled down (10px or more), the page glides back to its top: the top bar's current page, clicked.
@@ -206,8 +236,9 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
     // Show the report again (the file changed): the workbench loads it out of sight and puts it in
     // this page's place once drawn; this page does nothing more meanwhile.
     // `live`: the page stays usable meanwhile (a split window's page that follows: its field takes the keys, carried to the next page;
-    // split-follow.mjs going), the workbench not making it inert.
-    reload: ({ live = false } = {}) => send("reload", live ? { live: true } : {}),
+    // split-follow.mjs going), the workbench not making it inert. `keys`: the same for a page that writes, the next one writing from its
+    // start (a workbench of before 0.5.5 does not know it, and makes the page inert).
+    reload: ({ live = false, keys = false } = {}) => send("reload", { ...(live ? { live: true } : {}), ...(keys ? { keys: true } : {}) }),
     annotationsRemoved: (items) => send("annotations-removed", { items }),
     // Where the reader is, for gallery status (focus.mjs): { caret, selection }, told when it changed.
     focus: (where) => send("focus", where),
@@ -216,6 +247,7 @@ export function connectWorkbench({ slug, snapshot, commands, modals }) {
     open: (place, tab = false) => send("open", !tabs || !tab ? place : tab === "side" ? { ...place, side: true } : { ...place, tab: true }),
     // The workbench opens a document in a tab of its own (its keys said so): a link's Ctrl, ⌘ or middle click is its.
     tabs: () => tabs,
+    keysTold, // once it said so, or that it does not
     jump: (fields) => send("jump", fields),
     subpage: ({ doc, dir }) => send("subpage", { doc, dir }),
     // The bar of a plain page that wants the network (web-page.mjs): its 文件夹设置 pressed, the workbench opens that folder's card: { focus: "allow-net", at: { x, y } (where it was pressed, in this frame) }.

@@ -27,7 +27,7 @@ export const FEATURES = {
   sizes: "a block's size set by dragging or its menu (a card's width; a table's: tableSize; a code block's height is the reader's on every page, never in the file)",
   imageCaption: "an image's caption",
   captionMarks: "formats, links and formulas in an image's caption (a Markdown page's is plain words: its figure's <figcaption>)",
-  detailsTitleMarks: "formats, links and formulas in a disclosure's title (a Markdown page's is plain words: its <summary>)",
+  detailsTitleMarks: "formats, links and formulas put in a disclosure's title by the editor (on a Markdown page none: its <summary> shows and keeps those the file has)",
   imageWidth: "an image's width (its corners, 同步宽度, 恢复原始大小)",
   imageAlign: "an image's alignment",
   imageCrop: "cropping an image",
@@ -50,9 +50,11 @@ export const FEATURES = {
 };
 
 // A local folder's Markdown documents (2.4 of the plan): what Markdown writes. Its 提示块 is Gallery's callout (0.5.2's
-// notes 6.2: the same block as a Gallery document's), of one of GitHub's five types (`> [!WARNING]`, at the top level) or
-// of none (`> [!callout]`, Gallery's word, any depth; its fill no color of the file's); in an Obsidian vault (the folder's
-// dialect `obsidian`) Obsidian's callout (`> [!note] 标题`), drawn as Obsidian draws it. Its
+// notes 6.2: the same block as a Gallery document's), of one of GitHub's five types (`> [!WARNING]`) or of
+// none (`> [!callout]`, Gallery's word; its fill no color of the file's); in an Obsidian vault (the folder's
+// dialect `obsidian`) Obsidian's callout (`> [!note] 标题`), drawn as Obsidian draws it. A callout with a title, of any type,
+// that a file outside a vault has (`> [!info]- 标题`: md-forms, 0.5.5) is the page's as it is (`keeps`: edited, cut, copied and
+// put back there), offered nowhere: a new one is Gallery's callout, which GitHub shows. Its
 // highlight block is (md-highlight, the user's 2026-12-17: "Markdown 文档也支持高亮块，很常用"), written `> [!highlight] 💡`,
 // its emoji and its background color (`highlightColor`, `[!highlight|yellow]`) with it, but in a vault, where that is
 // Obsidian's callout of type highlight (a highlight block pasted there one: src/shared/degrade.mjs).
@@ -81,7 +83,8 @@ const BASE = ["paragraph", "heading1", "heading2", "heading3", "heading4", "head
 // FEATURES' sizes). So, since 0.5.2's notes 6.4, are its title (`codeTitle`: its fence's `title="demo.py"`, its row hidden by
 // `showtitle=false`, src/shared/code-fence.mjs) and its folds (`codeFold`: a block whose title row shows, the reader's).
 // So, since 0.5.2's notes 6.5, is a disclosure (折叠列表, `details`): GitHub's `<details><summary>标题</summary>`, a blank line, its
-// blocks, a blank line, `</details>` (src/formats/markdown/wraps.mjs), its title plain words (`detailsTitleMarks` none), whether it
+// blocks, a blank line, `</details>` (src/formats/markdown/wraps.mjs), every other spelling of it read too, a new one's title plain
+// words and the formats a file's title has shown and kept (`detailsTitleMarks` none: no new one put in), whether it
 // is open the file's `open` where the reader starts (opening and closing it the reader's: src/editor/page/view-state.mjs).
 // So, since 0.5.2's notes 6.5 (052-md-links), are a file, a bookmark, an embed and a page block (`files`, `linkViews`, `mentions`): a
 // link as any, an annotation right after it saying what it shows (`[报告.pdf](附件/报告.pdf)<!-- gallery:file -->`, `<!-- gallery:bookmark -->`,
@@ -101,7 +104,7 @@ const MARKDOWN_HAS = new Set(["align", "indent", "imageWidth", "imageAlign", "im
 // What a Markdown page keeps aside (`aside`): a table's looks, in the note. A table made there, or pasted, starts with
 // none of them (a table as GFM writes one, the kit's widths: no note for a table no one gave a look), as before.
 const ASIDE = new Set(["tableWidths", "tableHeaderColumn", "tableCellLooks", "tableColor", "tableAlign", "tableSize"]);
-const MARKDOWN = { name: "markdown", blocks: new Set([...BASE, "callout", "highlight", "details", "taskItem"]), denies: new Set(Object.keys(FEATURES).filter((feature) => !MARKDOWN_HAS.has(feature))), aside: ASIDE };
+const MARKDOWN = { name: "markdown", blocks: new Set([...BASE, "callout", "highlight", "details", "taskItem"]), denies: new Set(Object.keys(FEATURES).filter((feature) => !MARKDOWN_HAS.has(feature))), aside: ASIDE, keeps: new Set(["obsidianCallout"]) };
 // A vault's Markdown writes a highlight too (==…==, Obsidian's: the alignment's S5), which no other Markdown does: the format
 // bar's 高亮 (yellow at a click), beside the colors' panel since 052-md-marks.
 const OBSIDIAN = { name: "markdown", dialect: "obsidian", blocks: new Set([...BASE, "obsidianCallout", "details", "taskItem"]), denies: new Set([...MARKDOWN.denies, "highlightColor"].filter((feature) => feature !== "highlight")), aside: ASIDE };
@@ -132,6 +135,12 @@ export const offersBlock = (profile, type) => {
   const base = String(type).split(":")[0];
   return profile ? profile.blocks.has(base) : !PROFILE_ONLY.has(base);
 };
+
+/**
+ * Whether a page of `profile` holds blocks of type `type`: what it offers, and what its files may have that it offers nowhere
+ * (a callout with a title on a Markdown page of no vault: `keeps`).
+ */
+export const holdsBlock = (profile, type) => offersBlock(profile, type) || Boolean(profile?.keeps?.has(String(type).split(":")[0]));
 
 /** Whether `profile` keeps `feature` aside (a Markdown page's table looks, in the file's note): a block made new starts without it. */
 export const keptAside = (profile, feature) => {

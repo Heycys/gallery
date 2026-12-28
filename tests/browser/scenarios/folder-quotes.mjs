@@ -11,7 +11,7 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // keyboard, a block dragged to rest on a folded one's title opening it), its title typed, folded and opened (the file as it was), its type switched, one with |metadata, one of a type Obsidian does not know and one with a --- under its title
 // told as Obsidian tells them (ob-callout), one made by "/". folderQuoteType (0.5.2's notes 6.2): a plain quote's block menu has no 类型; 转换为 › 提示块
 // makes it Obsidian's callout in a vault (`[!note]`, its 类型 Obsidian's thirteen, no 无类型, undone) and Gallery's 提示块 on a
-// GitHub page (`[!callout]`, 无类型 and the five, in a list 无类型 alone), 转换为 › 引用块 back, each its line alone. folderInlineHtml: a footnote's definition, an HTML block's words
+// GitHub page (`[!callout]`, 无类型 and the five, in a list too), 转换为 › 引用块 back, each its line alone. folderInlineHtml: a footnote's definition, an HTML block's words
 // and a <kbd>'s words typed, each written where it was, the tags as they were.
 
 // A folder of notes beside the studio's workspace (`vault`: an Obsidian vault), registered, its note.md's page opened.
@@ -349,10 +349,10 @@ export async function folderQuoteType(t, context) {
   t.check((await file()) === PLAIN, "转换为 › 引用块: the file as it was", await file());
   await openBlockMenu(t, "main li blockquote p");
   await turnTo(t, "提示块");
-  t.check((await file()) === PLAIN.replace("  > 列表里的", "  > [!callout]\n  > 列表里的"), "a quote in a list made a 提示块: [!callout] under the item's indentation", await file());
+  t.check((await file()) === PLAIN.replace("  > 列表里的", "  > [!WARNING]\n  > 列表里的"), "a quote in a list made a 提示块 of the type picked last (0.5.5): its line under the item's indentation", await file());
   await openBlockMenu(t, "main li .doc-callout", { dy: 14 });
   types = await pickInMenu(t, "类型", null);
-  t.check(JSON.stringify(types.choices) === JSON.stringify(["无类型"]), "in a list: 无类型 alone (GitHub reads an alert at the top level only)", JSON.stringify(types));
+  t.check(types.choices.length === 6 && types.current.join() === "Warning", "in a list: every type (0.5.5)", JSON.stringify(types));
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   t.check((await cards(t)) === 0, "no card");

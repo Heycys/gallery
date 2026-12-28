@@ -93,6 +93,75 @@ assert.ok(holdsWords("\\*not emphasis\\*", "*not emphasis*"));
 assert.ok(!holdsWords("another line altogether", "the words"), "words not there");
 assert.ok(!holdsWords("b a", "ab"), "in their order");
 
+// ---------- notes made while a callout's title was words of a quote (before 0.5.5, a folder that is no vault) ----------
+{
+  const md = "前\n\n> [!WARNING] 小心这一步\n> 先停服务，再换文件。\n\n> [!info]- 折起来的细节\n>\n> 藏着的话。\n\n> [!tip] 只有标题\n\n后\n";
+  const v = viewOf(md);
+  const box = (words) => reportUnits(v.text).find((each) => each.text.includes(words)).id;
+  const old = (quote, prefix, suffix, blocks) => ({ id: nextId(), text: "旧的", anchor: { kind: "text", blocks, quote, prefix, suffix } });
+  const items = [
+    old("小心这一步", "[!WARNING] ", " 先停服务，再换文件。", [reportUnits(v.text).findLast((each) => each.text === "先停服务，再换文件。").id]), // its paragraph, now the words alone
+    old("起来的细节", "[!info]- 折", "", ["gone0001"]),
+    old("[!tip] 只有标题", "", "", ["gone0002"]),
+    old("步 先停服务", "[!WARNING] 小心这一", "，再换文件。", ["gone0003"]),
+    old("没有的话", "[!WARNING] ", " 先停服务", ["gone0004"]),
+    old("藏着的话", "", "", ["gone0005"]), // (where words stood other than these do: gone, as ever)
+  ];
+  const { places, item, state } = placed(v, items);
+  assert.deepEqual(items.slice(0, 4).map(({ id }) => [state(id), item(id).anchor.blocks[0], places[id]?.startLine]), [[null, box("小心这一步"), 3], [null, box("折起来的细节"), 6], [null, box("只有标题"), 10], [null, box("小心这一步"), 3]], "found in the callout whose title they are");
+  assert.deepEqual([state(items[4].id), state(items[5].id)], ["lost", "lost"], "words that are nowhere, or stand otherwise: lost");
+  assert.equal(placed(v, items, { searchAll: false }).state(items[1].id), "lost", "a Gallery document's: as before");
+}
+
+// ---------- notes made while a container of colons was the words it is written in (before 0.5.5) ----------
+{
+  const md = "前\n\n::: warning 小心这一步\n先停服务，再换文件。\n:::\n\n:::note[折起来的细节]\n\n藏着的话。\n\n:::\n\n::: tip\n\n只有一段。\n\n:::\n\n后\n";
+  const v = viewOf(md);
+  const box = (words) => reportUnits(v.text).find((each) => each.text.includes(words)).id;
+  const inner = (words) => reportUnits(v.text).findLast((each) => each.text === words).id;
+  const old = (quote, prefix, suffix) => ({ id: nextId(), text: "旧的", anchor: { kind: "text", blocks: ["gone0001"], quote, prefix, suffix } });
+  const items = [
+    old("小心这一步", "::: warning ", " 先停服务，再换文件。 :::"),
+    old("先停服务", "::: warning 小心这一步 ", "，再换文件。 :::"),
+    old("再换文件。", "::: warning 小心这一步 先停服务，", " :::"),
+    old("折起来的细节", ":::note[", "]"),
+    old(":::note[折起来的细节]", "", ""),
+    old("藏着的话。", "", ""),
+    old("没有的话", "::: warning ", " 先停服务"),
+    old("只有一段。", "", ""),
+  ];
+  const { places, item, state } = placed(v, items);
+  assert.deepEqual(items.map(({ id }) => (state(id) ? state(id) : [item(id).anchor.blocks[0], places[id].startLine])), [[box("小心这一步"), 3], [box("小心这一步"), 4], [inner("先停服务，再换文件。"), 4], [box("折起来的细节"), 7], [box("折起来的细节"), 7], [inner("藏着的话。"), 9], "lost", [inner("只有一段。"), 15]]);
+}
+
+// And while one written by its indentation was: its opening and the lines under it one paragraph, or (a blank line between) a block of code.
+{
+  const md = '前\n\n!!! warning "小心这一步"\n    先停服务，再换文件。\n\n??? note "折起来的细节"\n\n    藏着的话。\n\n!!! info\n    只有一段。\n\n后\n';
+  const v = viewOf(md);
+  const box = (words) => reportUnits(v.text).find((each) => each.text.includes(words)).id;
+  const inner = (words) => reportUnits(v.text).findLast((each) => each.text === words).id;
+  const old = (quote, prefix, suffix) => ({ id: nextId(), text: "旧的", anchor: { kind: "text", blocks: ["gone0001"], quote, prefix, suffix } });
+  const items = [
+    old("小心这一步", '!!! warning "', '" 先停服务，再换文件。'),
+    old('这一步" 先停服务', '!!! warning "小心', "，再换文件。"),
+    old("再换文件。", '!!! warning "小心这一步" 先停服务，', ""),
+    old('??? note "折起来的细节"', "", ""),
+    old("藏着的话。", "", ""),
+    old("只有一段。", "!!! info ", ""),
+    old("没有的话", "!!! info ", ""),
+  ];
+  const { places, item, state } = placed(v, items);
+  assert.deepEqual(items.map(({ id }) => (state(id) ? state(id) : [item(id).anchor.blocks[0], places[id].startLine])), [[box("小心这一步"), 3], [box("小心这一步"), 3], [inner("先停服务，再换文件。"), 4], [box("折起来的细节"), 6], [inner("藏着的话。"), 8], [inner("只有一段。"), 11], "lost"]);
+}
+
+// One in a list: the item and the list hold those words as well, and it is none of them the note is found in.
+{
+  const v = viewOf("- 项\n\n  ::: note 标题\n  里面的话。\n  :::\n");
+  const note = { id: nextId(), text: "旧的", anchor: { kind: "text", blocks: ["gone0001"], quote: "里面的话", prefix: "::: note 标题 ", suffix: "。 :::" } };
+  const { item, state } = placed(v, [note]);
+  assert.deepEqual([state(note.id), item(note.id).anchor.blocks[0]], [null, reportUnits(v.text).findLast((each) => each.text.startsWith("标题")).id], "the container's");
+}
+
 // ---------- every fixture, every line ending: the places of each block's words ----------
 const variants = (text) => {
   const plain = text.replace(/^\ufeff/, "");

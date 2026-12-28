@@ -1,0 +1,14 @@
+{
+ "made":"tests/fixtures/xlsx/make-input.ps1","property":"FormulaLocal","date1904":true,"year":2026,
+ "cases": [
+  {"words":"2026-12-27","t":"number","v":44921,"id":14,"nf":"yyyy/m/d"},
+  {"words":"12月27日","t":"number","v":44921,"id":58,"nf":"m\"月\"d\"日\""},
+  {"words":"8:30","t":"number","v":0.3541666666666667,"id":20,"nf":"h:mm"},
+  {"words":"2026-12-27 8:30","t":"number","v":44921.354166666664,"id":22,"nf":"yyyy/m/d h:mm"},
+  {"words":"1904/1/1","t":"number","v":0,"id":14,"nf":"yyyy/m/d"},
+  {"words":"1903/12/31","t":"string","v":"1903/12/31","id":0,"nf":"General"},
+  {"words":"1900/1/1","t":"string","v":"1900/1/1","id":0,"nf":"General"},
+  {"words":"1/1","t":"number","v":44561,"id":58,"nf":"m\"月\"d\"日\""},
+  {"words":"27/12","t":"number","v":44921,"id":58,"nf":"m\"月\"d\"日\""}
+ ]
+}

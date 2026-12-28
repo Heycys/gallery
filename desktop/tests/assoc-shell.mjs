@@ -439,12 +439,14 @@ try {
   const startLine = logText().split(/\r?\n/).find((line) => line.includes(`pid ${appRun.pid}`)) ?? "";
   check(startLine.includes("packaged true") && startLine.trimEnd().endsWith(`data ${roots.data}`), `…the packaged app, the run's data folder (${startLine.replace(/^.*?start: /, "").slice(0, 200)})`);
   check(await logged(logFile, (text) => text.includes(`open (command line): ${cold} opened`), 90_000), "cold: opened (open (command line))");
-  // The file's own tab: since 0.5.4 it opens before the home page does and is the only one, and a tab alone has no name in session.json
-  // (the tab bar, which is drawn from two tabs up, is what notes it), so it is told by the window's own address
+  // The file's own tab, in front. The home page's may stand beside it: the window loads the home page as the service answers, and the
+  // file's address takes the window while that page is on its way, or is a tab beside it once the page listens, whichever comes first
+  // (0.5.4 the one, 0.5.5's faster start the other). A tab alone has no name in session.json (the tab bar, which is drawn from two tabs
+  // up, is what notes it), so it is told by the window's own address
   const coldTab = async () => {
     const all = readSession()?.windows ?? [];
     const tabs = all[0]?.tabs?.tabs ?? [];
-    return all.length === 1 && tabs.length === 1 && tabs[0].kind === "document" && decodeURIComponent(all[0].hash ?? "").startsWith(`#${path.parse(cold).name}-`);
+    return all.length === 1 && tabs.length <= 2 && tabs.filter((tab) => tab.kind === "document").length === 1 && tabs.every((tab) => ["document", "page"].includes(tab.kind)) && decodeURIComponent(all[0].hash ?? "").startsWith(`#${path.parse(cold).name}-`);
   };
   check(await until(coldTab, 30_000), `cold: its tab, one window (${JSON.stringify((readSession()?.windows ?? []).map((each) => [each.hash, ...(each.tabs?.tabs ?? []).map((tab) => tab.kind)]))})`);
   tabCount = sessionTabs()[0]?.length ?? 0;

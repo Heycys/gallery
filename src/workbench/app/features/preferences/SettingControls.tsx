@@ -9,6 +9,8 @@ type BooleanKey = 'editFrame' | 'quietNotices' | 'showChanges' | 'showChangesAdd
 const changes = createStore(0);
 const invalidate = () => changes.set(n => n + 1);
 onPreferences(invalidate);
+/** 改一项存在这个浏览器里的偏好，开着的「设置」跟着（windowSettings.ts：gallery settings 请这一页改的） */
+export const changePreference = (key: Parameters<typeof setPreference>[0], value: unknown) => { setPreference(key, value); invalidate(); };
 export function useTrashLimit(): [string, (value: string) => void] {
   const limit = useSyncExternalStore(changes.subscribe, trashLimitMB);
   return [String(limit), value => { setPreference('trashLimitMB', Number(value)); invalidate(); }];

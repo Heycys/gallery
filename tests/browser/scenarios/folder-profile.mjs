@@ -18,7 +18,9 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // those two kept, the note's) and another program's HTML (a disclosure, a colored word, a superscript, a merged cell:
 // spread by the import, as in a Gallery document) pasted degraded, the .md holding no HTML but the disclosure's (GitHub's
 // <details> since 0.5.2's notes 6.5) and the underline and the colors of words (052-md-marks: <u>, <mark>, <span style>; the
-// paragraph's own color gone). folderProfileWrites: an address typed saved and shown as its link; a to-do list turned bullets
+// paragraph's own color gone); then Markdown text in other tools' spellings (0.5.5: a callout with a title, one between colons, a fold by
+// its indentation, Notion's <aside>, ==words==) pasted as the callouts and the fold they are, written as GitHub reads them, undone byte
+// for byte. folderProfileWrites: an address typed saved and shown as its link; a to-do list turned bullets
 // saved with no tick. folderProfileCodeMarks: bold over words and half an inline code taking the whole code; Ctrl+B at a caret
 // inside a code and letters typed there, the caret staying after them. folderAlign (052-md-align, 0.5.2's notes 6.5): a paragraph's
 // and a heading's alignment and indent, a run of one look written in one <div align="center" style="margin-left: 2em">.
@@ -448,6 +450,30 @@ export async function folderProfilePaste(t, context) {
   t.check(/\| 合并的格 \|\s*\|/.test(md) && md.includes("| 左 | 右 |"), "the merged cell made separate cells", md);
   t.check(await page.evaluate(() => !document.querySelector("main sup") && document.querySelectorAll("main u").length === 2 && document.querySelectorAll("main details.doc-details").length === 1 && document.querySelectorAll("main [colspan]").length === 1), "the superscript not on the page, the underlines are, the disclosure a 折叠列表 (the merged cell the Gallery document's table's alone)");
   t.check(await cards(t) === 0, "nothing refused");
+
+  // Markdown text as other tools and Agents write it (0.5.5; src/shared/markdown-forms.mjs): pasted as the page of such a file shows it.
+  const before = await file();
+  await t.caret("开头的一段", { where: "end" });
+  await t.press("Enter");
+  await paste({ "text/plain": '> [!info]- 上线前\n> 先看 ==这三件==\n\n::: warning 小心\n会重启\n:::\n\n??? note "回退的办法"\n    - 停服务\n    - 换回旧包\n\n<aside>\n📌 只在周三做\n</aside>' });
+  await t.settle();
+  const forms = await page.evaluate(() => ({
+    callouts: [...document.querySelectorAll("main .doc-callout[data-callout]")].map((node) => `${node.dataset.callout}: ${[...node.querySelectorAll("p")].map((each) => each.innerHTML.replace(/<(\w+)[^>]*>/g, "<$1>")).join(" | ")}`),
+    fold: [...document.querySelectorAll("main details.doc-details")].find((node) => node.querySelector("summary").textContent.trim() === "回退的办法")?.querySelectorAll("li").length ?? null,
+    aside: [...document.querySelectorAll("main .doc-panel")].map((node) => `${node.querySelectorAll(".doc-icon").length} ${node.querySelector("p")?.textContent}`),
+    marks: ["[!info]", ":::", "???", "aside", "=="].filter((mark) => document.querySelector("main").textContent.includes(mark)),
+  }));
+  t.check(JSON.stringify(forms.callouts) === JSON.stringify(["note: <strong>上线前</strong> | 先看 <span>这三件</span>", "warning: <strong>小心</strong> | 会重启"]), "callouts of GitHub's nearest type, their titles bold", JSON.stringify(forms));
+  t.check(forms.fold === 2 && JSON.stringify(forms.aside) === '["1 只在周三做"]' && forms.marks.length === 0, "a fold with its list, a highlight block, no mark of theirs left as words", JSON.stringify(forms));
+  md = await file();
+  t.check(["> [!NOTE]\n> **上线前**\n>\n> 先看 <mark>这三件</mark>", "> [!WARNING]\n> **小心**\n>\n> 会重启", "<details><summary>回退的办法</summary>\n\n- 停服务\n- 换回旧包\n\n</details>", "> [!highlight] 📌\n> 只在周三做"].every((each) => md.includes(each)), "the .md: as GitHub reads them", md);
+  t.check(await cards(t) === 0, "nothing refused");
+  for (let step = 0; step < 6 && (await file()) !== before; step++) {
+    await t.combo("Control", "z");
+    await t.combo("Control", "s");
+    await t.settle();
+  }
+  t.check((await file()) === before, "undone: the file's bytes as before", await file());
 }
 
 // A note whose second paragraph the file centres (a run of one block, 0.5.2's notes 6.5).

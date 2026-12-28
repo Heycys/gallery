@@ -277,12 +277,12 @@ const WAYS = {
   async builds({ page, url }) {
     await page.goto(url); await page.evaluate(() => gallery.ready);
     const DAY = 864e5;
-    await page.evaluate(async (given) => { for (const [name, at] of given) { const cache = await caches.open(name); await cache.put("/gallery/g/x/app/file.js", new Response("words")); if (at) await cache.put("/gallery/used", new Response(String(at))); } },
+    await page.evaluate(async (given) => { for (const [name, at] of given) { const cache = await caches.open(name); await cache.put("g/x/app/file.js", new Response("words")); if (at) await cache.put("used", new Response(String(at))); } },
       [["gallery-old", Date.now() - 31 * DAY], ["gallery-page-old", Date.now() - 31 * DAY], ["gallery-late", Date.now() - 29 * DAY], ["gallery-undated", 0], ["another-site", 0]]);
     await page.reload(); await page.evaluate(() => gallery.ready);
     const names = () => page.evaluate(() => caches.keys());
     await until(async () => !(await names()).some((name) => /old$/.test(name)), "what was left a month ago gone", 15000);
-    await until(() => page.evaluate(async () => Date.now() - Number(await (await (await caches.open("gallery-undated")).match("/gallery/used"))?.text()) < 60000), "a build without a date seen today");
+    await until(() => page.evaluate(async () => Date.now() - Number(await (await (await caches.open("gallery-undated")).match("used"))?.text()) < 60000), "a build without a date seen today");
     const [left, own] = [await names(), await page.evaluate(() => /\/g\/([^/]+)/.exec(performance.getEntriesByType("resource").find(({ name }) => /\/g\/[^/]+\/gallery\.js/.test(name)).name)[1])];
     for (const name of ["gallery-late", "gallery-undated", "another-site", `gallery-${own}`]) must(left.includes(name), `"${name}" is gone; there are ${left.join(", ")}`);
   },
@@ -294,7 +294,7 @@ const WAYS = {
     must(frames.length === 1 && kind === "c" && name === createHash("sha256").update(fs.readFileSync(path.join(folder, ...frames[0]))).digest("hex").slice(0, 12), `the charts' frame is not at its content's address: ${frames.map((each) => each.join("/")).join(", ")}`);
     await page.goto(url); await page.evaluate(() => gallery.ready);
     const own = await page.evaluate(() => /\/g\/([^/]+)/.exec(performance.getEntriesByType("resource").find(({ name }) => /\/g\/[^/]+\/gallery\.js/.test(name)).name)[1]);
-    await until(() => page.evaluate(async (own) => Boolean(await (await caches.open(`gallery-${own}`)).match("/gallery/used")), own), "the files of the acts kept", 30000);
+    await until(() => page.evaluate(async (own) => Boolean(await (await caches.open(`gallery-${own}`)).match("used")), own), "the files of the acts kept", 30000);
     await wait(4000); // (the browser looks for a newer worker by itself a second after the last page of the window's, and until then an update asked for waits with it)
     anew();
     const cdp = await page.createCDPSession();
@@ -396,6 +396,6 @@ for (const [name, run] of Object.entries(WAYS)) {
     if (pictures) await given.page.screenshot({ path: path.join(pictures, `manners-${name}.png`) }).catch(() => {});
     if (!good) bad += 1;
     console.log(`${good ? "ok    " : "FAILED"} ${name.padEnd(8)} ${words}`);
-  }, { ...(PHONES.includes(name) ? { width: 390, height: 844, mobile: true } : { height: 900 }), most: LONG[name] });
+  }, { base: option("--base", "/"), ...(PHONES.includes(name) ? { width: 390, height: 844, mobile: true } : { height: 900 }), most: LONG[name] });
 }
 process.exitCode = bad ? 1 : 0;

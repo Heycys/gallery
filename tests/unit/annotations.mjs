@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { standsBeside } from "../../src/editor/components/registry.mjs";
-import { alignQuote, annotationsMarkdown, CARD, cardTops, checkAnnotations, cleanAnchor, cleanItem, excerptOf, findAmong, findQuote, locateAnchor, markerLeft, markerTop, RAIL, readItems, sameWords, squash, stackItems, tidyLines } from "../../src/shared/annotations.mjs";
+import { alignQuote, annotationsMarkdown, CARD, cardTop, cardTops, checkAnnotations, cleanAnchor, cleanItem, excerptOf, findAmong, findQuote, locateAnchor, markerLeft, markerTop, RAIL, readItems, sameWords, squash, stackItems, tidyLines } from "../../src/shared/annotations.mjs";
 import { MARGIN, marginLayout, rightRoom } from "../../src/editor/page/margin.mjs";
 import { BAR } from "../../src/editor/page/handle-sizes.mjs";
 import { createAnnotations, reportUnits } from "../../src/editor/annotations.mjs";
@@ -250,7 +250,7 @@ const textNote = (id, blocks, quote, extra = {}) => ({ id, created: "2026-10-23T
     ],
   });
   assert.equal(text, [
-    "以下是我对这份文档的批注，共 3 条。请逐条按“建议”修改底稿；每条给出它在文档里的位置、块的 data-block-id、批注的原文和批注 id。改完一条，运行 `gallery notes done <文件> <批注 id>`。",
+    "以下是我对这份文档的批注，共 3 条。请逐条按“建议”修改底稿；每条给出它在文档里的位置、块的 data-block-id、批注的原文和批注 id。改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。",
     "",
     "- 文档：组件与报告模板示例",
     "- 底稿：D:\\reports\\chart-kit-gallery\\report.html",
@@ -368,24 +368,26 @@ const textNote = (id, blocks, quote, extra = {}) => ({ id, created: "2026-10-23T
   assert.equal(markerLeft(1000, 1040, 1028), 1014, "the window's edge first");
   assert.equal(markerTop({ top: 100, height: 26 }), 101, "the middle of the line");
   assert.equal(markerTop({ top: 100, height: 400 }), 288, "several blocks: their middle");
-  // Cards in the margin (cardTops): by place, each 18 above its anchor, pushed down by
+  // Cards in the margin (cardTops): by place, each with its first line's middle (19 under its
+  // top) level with that of what it is on, pushed down by
   // the one above, 10 between them; the one in front back beside its anchor, only those it would meet
   // making way, each just as far as clears it (the user's 2026-12-17), those after it staying.
   const places = (list, front) => cardTops(list, front).map(({ id, top }) => `${id}:${top}`).join(" ");
-  const stack = [{ id: "c", top: 100, height: 50, created: "3" }, { id: "a", top: 100, height: 50, created: "1" }, { id: "b", top: 100, height: 50, created: "2" }, { id: "d", top: 400, height: 50, created: "4" }];
+  const stack = [{ id: "c", line: 101, height: 50, created: "3" }, { id: "a", line: 101, height: 50, created: "1" }, { id: "b", line: 101, height: 50, created: "2" }, { id: "d", line: 401, height: 50, created: "4" }];
   assert.equal(places(stack), "a:82 b:142 c:202 d:382", "level with each other, the one made first first");
   assert.equal(places(stack, "a"), "a:82 b:142 c:202 d:382", "the first in front is where it was");
   assert.equal(places(stack, "c"), "a:-38 b:22 c:82 d:382", "the last in front: back at its anchor, those before it up, the one after it where it was");
   assert.equal(places(stack, "b"), "a:22 b:82 c:202 d:382", "the middle one in front: the one before it up, the one after it where it was");
   // Some room above: the one before goes up only as far as clears the one moved, not as far as it moved.
-  const close = [{ id: "a", top: 98, height: 20, created: "1" }, { id: "b", top: 150, height: 20, created: "2" }, { id: "c", top: 150, height: 20, created: "3" }, { id: "d", top: 318, height: 20, created: "4" }];
+  const close = [{ id: "a", line: 99, height: 20, created: "1" }, { id: "b", line: 151, height: 20, created: "2" }, { id: "c", line: 151, height: 20, created: "3" }, { id: "d", line: 319, height: 20, created: "4" }];
   assert.equal(places(close), "a:80 b:132 c:162 d:300", "by default c pushed down by b");
   assert.equal(places(close, "c"), "a:72 b:102 c:132 d:300", "c in front: b up 30, a (8 to spare of 30) up 22, d where it was");
   assert.equal(places(close, null), places(close), "none in front: the default again");
-  assert.equal(places([{ id: "a", top: 10, height: 20, created: "1" }, { id: "b", top: 60, height: 20, created: "2" }]), "a:10 b:42", "one nearer the top than 18 stays there");
-  assert.equal(places([{ id: "a", top: 100, height: 20, created: "1" }, { id: "b", top: 120, height: 20, created: "2" }, { id: "c", top: 400, height: 20, created: "3" }, { id: "d", top: 400, height: 20, created: "4" }], "d"), "a:82 b:112 c:352 d:382", "only those touching go up: a gap stops them");
-  assert.equal(places([{ id: "x", top: 100, height: 20, created: "1" }, { id: "y", top: 100, height: 20, created: "1" }]), "x:82 y:112", "made together: by id");
-  assert.deepEqual([CARD.above, CARD.gap, CARD.draft, CARD.end], [18, 10, 14, 50]);
+  assert.equal(places([{ id: "a", line: 11, height: 20, created: "1" }, { id: "b", line: 61, height: 20, created: "2" }]), "a:0 b:42", "on the page's first line: at the page's top, never above it");
+  assert.equal(places([{ id: "a", line: 101, height: 20, created: "1" }, { id: "b", line: 121, height: 20, created: "2" }, { id: "c", line: 401, height: 20, created: "3" }, { id: "d", line: 401, height: 20, created: "4" }], "d"), "a:82 b:112 c:352 d:382", "only those touching go up: a gap stops them");
+  assert.equal(places([{ id: "x", line: 101, height: 20, created: "1" }, { id: "y", line: 101, height: 20, created: "1" }]), "x:82 y:112", "made together: by id");
+  assert.deepEqual([CARD.line, CARD.gap, CARD.end], [19, 10, 50]);
+  assert.deepEqual([cardTop(119), cardTop(19), cardTop(8)], [100, 0, 0], "a card alone: the same");
   // A card and what stands right of the column: the cards stand where a marker does (the user's
   // 2026-11-12), the button beside a block showing only where no card stands (annotate/ markerSpot);
   // past a section's strip the button ends 52 out; the button stands clear of the bar, the strip and all.
@@ -705,14 +707,14 @@ const REPORT = `<!doctype html>
     '  lostaaaa "建议 lostaaaa" on "原来的那句话"',
     `annotations ${path.resolve(file)}: 1 批注 (annotation) finds its words in several places alike and cannot tell which: the reader picks one in Gallery:`,
     '  twiceaaa "建议 twiceaaa" on "同样的话" (2 places)',
-    "  they are the reader's: say in your hand-off which your edit carried out (gallery notes done <file> <id> marks one); never delete them or write them back",
+    "  they are the reader's: say in your hand-off which your edit carried out (gallery notes done <file> <id>… marks them); never delete them or write them back",
   ]);
   assert.match(unplacedLines(file, { lost: [{ id: "a", text: "x", quote: "q", kind: "blocks" }, { id: "b", text: "y", quote: "r", kind: "text" }] })[0], /: 2 批注 \(annotations\) no longer find where they were \(their words rewritten or deleted\): Gallery keeps them,/);
   assert.equal(unplacedLines(file, { lost: [{ id: "a", text: "x", quote: "q", kind: "blocks" }] })[1], '  a "x" on the blocks "q"');
   assert.deepEqual(unplacedLines(file, { lost: [], ambiguous: [] }), [], "none: nothing");
   assert.deepEqual(unplacedLines(file), []);
   // Where they stand (W7), one line while any is open (one of before in review, 待你确认, counted 已完成 since 2026-12-16).
-  assert.deepEqual(standingLines("demo.html", notes), [`annotations ${path.resolve("demo.html")}: 3 open (gallery notes <file> lists them; gallery notes done <file> <id> once you acted on one), 2 completed`]);
+  assert.deepEqual(standingLines("demo.html", notes), [`annotations ${path.resolve("demo.html")}: 3 open (gallery notes <file> lists them; gallery notes done <file> <id>… marks those you acted on), 2 completed`]);
   assert.deepEqual(standingLines("demo.html", JSON.stringify({ v: 1, items: [note("revwaaaa", "x", { status: "review" })] })), [], "only one of before in review: nothing (已完成)");
   assert.deepEqual(standingLines("demo.html", JSON.stringify({ v: 1, items: [note("doneaaaa", "x", { done: true })] })), [], "only resolved ones: nothing");
   assert.deepEqual(standingLines("demo.html", null), []);

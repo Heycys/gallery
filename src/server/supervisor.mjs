@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { npmCommand } from "../shared/distribution.mjs";
 import { readAnnouncement } from "../shared/preview-server.mjs";
-import { READ_SLOTS } from "./folder-discover.mjs";
+import { FILE_THREADS } from "./file-threads.mjs";
 
 // The release server's keeper (docs/render.md, "Live preview"). dist/server.mjs started by a gallery
 // command (./start.mjs) runs as this small process, which runs the server itself as its child (the same
@@ -17,6 +17,9 @@ import { READ_SLOTS } from "./folder-discover.mjs";
 // could not start at all (its port taken: the gallery command reports it as before), or one another
 // Gallery server has taken over from. Its child ends with it: the IPC channel closing tells the worker
 // to stop.
+// It outlives the package it was started from (an upgrade), so everything it runs is loaded as it starts: this module and what it
+// imports, by static imports alone, few and small (not the server: ./start.mjs imports that in its worker). A module imported here
+// is read at every cold start before the server's process is even made (tests/unit/start-modules.mjs holds the list).
 
 /** The worker's exit codes that ask for another worker: an uncaught exception, the package replaced. */
 export const EXIT_CRASHED = 70;
@@ -139,14 +142,7 @@ export async function supervise({
   }
 }
 
-/**
- * How many threads the server's file work has (libuv's pool, read once as a process starts): node's own four, and one for each
- * level of a folder read at once (0.5.4: ./folder-discover.mjs READ_SLOTS, eight), so that a folder whose reads hang (a network
- * drive gone) takes none of those a page's file and a save go through. The user's own UV_THREADPOOL_SIZE stands.
- */
-export const FILE_THREADS = 4 + READ_SLOTS;
-
-/** A worker: `entry` (dist/server.mjs) with `args` and --worker, its output where the keeper's goes. */
+/** A worker: `entry` (dist/server.mjs) with `args` and --worker, its output where the keeper's goes (its threads: ./file-threads.mjs). */
 export function startWorker(entry, args, restarts, env = process.env) {
   return spawn(process.execPath, [entry, ...args, "--worker"], {
     env: { UV_THREADPOOL_SIZE: String(FILE_THREADS), ...env, GALLERY_WORKER_RESTARTS: String(restarts), GALLERY_KEEPER_PID: String(process.pid) },

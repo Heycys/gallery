@@ -23,7 +23,8 @@ import { TEXT_LIMITED_LIMIT } from "./text-tiers.mjs";
 //   edit, limits       whether the block editor edits it and up to what size; the other limits of its kind
 //   module, icon       its adapter's module (loaded once a file of it is shown) and the workbench's icon of its row
 //   engine | planner   who plans its edits: an edit engine (markdown, html) or a planner (data, text); textEdit, wordEdit
-//                      whether a plain text file's text, a plain page's words are edited
+//                      whether a plain text file's text, a plain page's words are edited; cells (a row of bytes') whether the cells of
+//                      an Excel workbook are
 // The descriptions (what the systems above derive their lists from; `capabilitiesOf` of the registry still says, file by file,
 // what it can do: by its size, its encoding, its rights, never by one of these):
 //   group              how a list groups it: "document", "data", "config", "text" or "code"
@@ -58,7 +59,7 @@ import { TEXT_LIMITED_LIMIT } from "./text-tiers.mjs";
 //   binary             (optional: on the xlsx row alone of FORMATS) whether its files are bytes, never text: the registry's adapter
 //                      of such a row reads it by a read of its own, never its default `source.text()` (src/formats/registry.mjs
 //                      throws for one that has none), the server never decodes one as text (its textOf, a command, an export, an
-//                      isolated page: docs/folders.md "Excel workbooks") and no route of an edit takes one; the previews' rows below
+//                      isolated page: docs/folders.md "Excel workbooks") and no route of an edit takes one but a workbook's own; the previews' rows below
 //                      all say it
 //
 // PREVIEWS, below FORMATS: the files Gallery only looks at (a picture, a PDF, a sound, a video: docs/folders.md "Previews"), a second
@@ -107,7 +108,39 @@ const LATEX_LANGUAGES = frozen({
   ".bst": "lang-bst",
 });
 
-/** The formats, in the order a file is matched against them. */
+// A plain text file (docs/folders.md "Plain text"): a .txt or .log, a .json, a .yaml or .yml, shown as its text on a page of its
+// own (the text surface, src/server/folder-text.mjs), its planner "text"; read whole up to 20 MB (src/shared/text-tiers.mjs
+// TEXT_LIMITED_LIMIT: a larger one's size alone, streamed). Searchable as its lines are. `textEdit`: its text edited on that
+// page (its edits planned by src/formats/text/plan.mjs, a JSON's tree by src/formats/json/plan.mjs, written by the
+// DocumentService, its versions kept). 新建 makes a .txt (a .log is no kind of its), a .json, a .yaml (a command's .yml too).
+const plainText = ([id, label, extensions, module, icon, group, made, language]) => frozen({
+  id,
+  label,
+  match: frozen({ extensions: frozen(extensions) }),
+  family: "text",
+  view: "text",
+  edit: false,
+  limits: frozen({ read: TEXT_LIMITED_LIMIT }),
+  module,
+  icon,
+  planner: "text",
+  textEdit: true,
+  group,
+  views: listOf("text"),
+  newKind: frozen({ extensions: frozen(made), titled: false }),
+  language,
+  open: frozen({ external: "system", desktop: true, associate: true }),
+  register: "scan",
+  machine: true,
+  index: "full",
+  large: "tiers",
+  hideable: true,
+});
+
+/**
+ * The formats, in the order a file is matched against them, which is also the order the lists of them have (新建其他…, 显示的格式):
+ * the tables together, then the data, then the texts.
+ */
 export const FORMATS = frozen([
   frozen({
     id: "markdown",
@@ -179,6 +212,34 @@ export const FORMATS = frozen([
     large: "view",
     hideable: true,
   }),
+  // An Excel workbook (docs/folders.md "Excel workbooks"): an .xlsx or .xlsm shown a sheet at a time as a table of the
+  // values it last saved (src/formats/xlsx/, read in a worker by src/server/sheet-pool.mjs, served by src/server/folder-sheets.mjs),
+  // an .xlsm's macros never run. Its cells are edited on that page (`cells`; written by
+  // src/server/sheet-writes.mjs, a file up to `limits.edit`, the rest of it left as it was), never by the block editor. Its files are bytes (`binary`), never decoded as text. 新建
+  // makes a blank .xlsx (src/formats/xlsx/blank.mjs), never an .xlsm (it is there for its macros). No history, no export, no annotations; its name alone searched. The system's own program opens it (Excel, WPS, Numbers), and the
+  // desktop app is never offered for it (the system's own program does it better).
+  frozen({
+    id: "xlsx",
+    label: "Excel",
+    match: frozen({ extensions: listOf(".xlsx", ".xlsm") }),
+    family: "table",
+    view: "sheets",
+    edit: false,
+    cells: true,
+    limits: frozen({ read: 200 * 1024 * 1024, edit: 50 * 1024 * 1024 }),
+    module: "xlsx/index.mjs",
+    icon: "sheets",
+    group: "data",
+    views: listOf("table"),
+    newKind: frozen({ extensions: listOf(".xlsx"), titled: false }),
+    language: null,
+    open: frozen({ external: "system", desktop: true, associate: false }),
+    register: "scan",
+    index: "name",
+    large: "view",
+    hideable: true,
+    binary: true,
+  }),
   // A table of data (docs/folders.md "CSV and JSONL"): a .csv or .tsv shown as a table, a .jsonl or .ndjson as a list of records
   // (or a table of their keys), read a window at a time however large (src/server/folder-data.mjs); edited in place a cell (a
   // record) at a time (its planner "data": each edit written where the file has it, its delimiter, quotes and line endings kept;
@@ -205,6 +266,7 @@ export const FORMATS = frozen([
     large: "window",
     hideable: true,
   }),
+  plainText(["json", "JSON", [".json"], "json/index.mjs", "json", "config", [".json"], "lang-json"]),
   frozen({
     id: "jsonl",
     label: "JSONL",
@@ -226,64 +288,8 @@ export const FORMATS = frozen([
     large: "window",
     hideable: true,
   }),
-  // An Excel workbook (docs/folders.md "Excel workbooks"): an .xlsx or .xlsm shown read only, a sheet at a time as a table of the
-  // values it last saved (src/formats/xlsx/, read in a worker by src/server/sheet-pool.mjs, served by src/server/folder-sheets.mjs),
-  // never written, never calculated (an .xlsm's macros never run); its files bytes (`binary`), never decoded as text. No history,
-  // no 新建, no export, no annotations; its name alone searched. The system's own program opens it (Excel, WPS, Numbers), and the
-  // desktop app is never offered for it (the system's own program does it better).
-  frozen({
-    id: "xlsx",
-    label: "Excel",
-    match: frozen({ extensions: listOf(".xlsx", ".xlsm") }),
-    family: "table",
-    view: "sheets",
-    edit: false,
-    limits: frozen({ read: 200 * 1024 * 1024 }),
-    module: "xlsx/index.mjs",
-    icon: "sheets",
-    group: "data",
-    views: listOf("table"),
-    newKind: false,
-    language: null,
-    open: frozen({ external: "system", desktop: true, associate: false }),
-    register: "scan",
-    index: "name",
-    large: "view",
-    hideable: true,
-    binary: true,
-  }),
-  // A plain text file (docs/folders.md "Plain text"): a .txt or .log, a .json, a .yaml or .yml, shown as its text on a page of its
-  // own (the text surface, src/server/folder-text.mjs), its planner "text"; read whole up to 20 MB (src/shared/text-tiers.mjs
-  // TEXT_LIMITED_LIMIT: a larger one's size alone, streamed). Searchable as its lines are. `textEdit`: its text edited on that
-  // page (its edits planned by src/formats/text/plan.mjs, a JSON's tree by src/formats/json/plan.mjs, written by the
-  // DocumentService, its versions kept). 新建 makes a .txt (a .log is no kind of its), a .json, a .yaml (a command's .yml too).
-  ...[
-    ["text", "Text", [".txt", ".log"], "text/index.mjs", "text", "text", [".txt"], null],
-    ["json", "JSON", [".json"], "json/index.mjs", "json", "config", [".json"], "lang-json"],
-    ["yaml", "YAML", [".yaml", ".yml"], "yaml/index.mjs", "yaml", "config", [".yaml", ".yml"], "lang-yaml"],
-  ].map(([id, label, extensions, module, icon, group, made, language]) => frozen({
-    id,
-    label,
-    match: frozen({ extensions: frozen(extensions) }),
-    family: "text",
-    view: "text",
-    edit: false,
-    limits: frozen({ read: TEXT_LIMITED_LIMIT }),
-    module,
-    icon,
-    planner: "text",
-    textEdit: true,
-    group,
-    views: listOf("text"),
-    newKind: frozen({ extensions: frozen(made), titled: false }),
-    language,
-    open: frozen({ external: "system", desktop: true, associate: true }),
-    register: "scan",
-    machine: true,
-    index: "full",
-    large: "tiers",
-    hideable: true,
-  })),
+  plainText(["yaml", "YAML", [".yaml", ".yml"], "yaml/index.mjs", "yaml", "config", [".yaml", ".yml"], "lang-yaml"]),
+  plainText(["text", "Text", [".txt", ".log"], "text/index.mjs", "text", "text", [".txt"], null]),
   // A LaTeX source (docs/folders.md "LaTeX"): a .tex and the files that go with it (LATEX_EXTENSIONS above), shown and edited as its
   // text on the text surface exactly as a plain text file is (planner "text": the same tiers, plan and write, a byte-order mark and the
   // line endings kept, its versions kept), its column listing it, its words searched; colored by its language (TeX's, a .bib's), its

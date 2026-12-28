@@ -280,7 +280,27 @@ console.log('Checked code/diff: offline highlighting, safe text, exact source te
   assert.equal(env.w.document.querySelector('main').innerHTML, once, 'drawn again: nothing changes');
   env.dom.window.close();
 }
-console.log('Checked formulas in every flow the descriptions name, and only there; what KaTeX could not read marked as 无效的公式.');
+// A Markdown page: what its reader made a formula, and the HTML of the file's own, are drawn; its words are words (`\\\\(foo\\\\)`, `$$`
+// in the file), a paragraph drawn alone (the editor's drawFormulas marks it for the moment) too; one formula's macro holds in the next.
+{
+  const katexRoot = new URL('../../node_modules/katex/dist/', import.meta.url);
+  env = environment(`<main class="doc-page" data-md-page><p id="words">\\(foo\\) $$ a $$ <span class="doc-math-inline">\\(\\gdef\\foo{z}x^2\\)</span></p><blockquote><div class="doc-math-block" id="block">\\[\\foo\\]</div></blockquote><p id="bad"><span class="doc-math-inline">\\(\\frac{\\)</span></p><div class="doc-md-raw"><p id="raw">\\(y\\)</p></div><p id="late">\\(foo\\) <span class="doc-math-inline"></span></p></main>`);
+  env.w.eval(await fs.readFile(new URL('katex.min.js', katexRoot), 'utf8'));
+  env.w.eval(await fs.readFile(new URL('contrib/auto-render.min.js', katexRoot), 'utf8'));
+  env.w.eval(await loadKitFile('math.js'));
+  env.w.DocMath.render(env.w.document);
+  const at = (id) => env.w.document.querySelector(`#${id}`);
+  assert.deepEqual(['words', 'block', 'raw'].map((id) => at(id).querySelectorAll('.katex').length), [1, 1, 1], 'its formulas alone');
+  assert.equal(at('words').firstChild.data, '\\(foo\\) $$ a $$ ', 'the words the file holds');
+  assert.equal(at('block').querySelector('.katex-error, .doc-math-invalid'), null, 'a macro one formula defines, in the next');
+  assert.ok(at('bad').querySelector('.doc-math-invalid'), 'one KaTeX cannot read: marked');
+  at('late').lastChild.textContent = '\\(w\\)';
+  at('late').setAttribute('data-doc-math', '');
+  env.w.DocMath.render(at('late'));
+  assert.deepEqual([at('late').querySelectorAll('.katex').length, at('late').firstChild.data], [1, '\\(foo\\) '], 'and a paragraph alone');
+  env.dom.window.close();
+}
+console.log('Checked formulas in every flow the descriptions name, and only there; on a Markdown page its formulas alone; what KaTeX could not read marked as 无效的公式.');
 
 // Declared charts: of a type the report defines, drawn from their JSON once it is defined (with its
 // data, width, card height and theme colors), again on a redraw and a theme change; a part kept

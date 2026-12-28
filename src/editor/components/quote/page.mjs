@@ -1,16 +1,18 @@
 import { CALLOUT, CALLOUT_FOLDED, CALLOUT_HEAD, calloutName } from "../../../shared/components/markdown.mjs";
-import { CALLOUT_LOOKS, calloutIcon } from "../../../shared/markdown-looks.mjs";
+import { CALLOUT_LOOKS, TITLED_TYPES, calloutIcon, titledIcon, titledType } from "../../../shared/markdown-looks.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { firstHost, heldIn, isEmpty, isHost, newContainer, newHost } from "../../page/core.mjs";
 import { caretAt } from "../../page/caret.mjs";
 import { begin, done, made } from "../../page/made.mjs";
 import { isCallout, labelOf, newCallout } from "./callout.mjs";
 import { rememberCallout } from "../../page/new-blocks.mjs";
+import { pageProfile, quoteFamily } from "../../page/profile.mjs";
 
 // 引用块 on the page: a quote has no 类型 (0.5.2's notes 6.2, the user's: "引用块 只用于引用原文。菜单移除「类型」"; GitHub's
 // alerts are the callout's, components/callout/page.mjs). An Obsidian callout (a quote of its type, an Obsidian vault's
 // 提示块) has 类型 in its block menu: Obsidian's 13 types, with their icons and colors, its own ticked, no 无类型 (Obsidian
-// has no callout of none: one turns into a quote by the grid of 转换为). A type picked keeps its element (the editor's
+// has no callout of none: one turns into a quote by the grid of 转换为). A callout with a title on a Markdown page of no vault
+// (`> [!info]- 标题`, 0.5.5) has GitHub's five first and Obsidian's others after them, each as it is drawn there. A type picked keeps its element (the editor's
 // look(), one undo step), which the commit writes as the word in its `[!type]` line; picked, the one it has too, it is the next new
 // callout's while 自动记忆新建偏好 is on (0.5.2's notes 6.3: ../../page/new-blocks.mjs rememberCallout; a Gallery document's
 // callout takes it where it is one of GitHub's five).
@@ -95,10 +97,13 @@ export function create({ look, struct, say, limitText }) {
       // undo step (look()). A plain quote: none.
       const callout = target?.localName === "blockquote" ? target.getAttribute(CALLOUT) : null;
       if (callout === null || !look || !struct) return [];
-      const own = CALLOUT_LOOKS.find(([name, aliases]) => name === callout || aliases.includes(callout))?.[0] ?? null;
+      const plain = Boolean(pageProfile()) && quoteFamily() === "github";
+      const known = CALLOUT_LOOKS.find(([name, aliases]) => name === callout || aliases.includes(callout))?.[0] ?? null;
+      const own = known === null || !plain ? known : titledType(callout);
+      const icon = plain ? titledIcon : calloutIcon;
       return [{
-        label: t("类型"), icon: calloutIcon(callout),
-        submenu: () => CALLOUT_LOOKS.map(([name]) => ({ label: calloutName(name), icon: calloutIcon(name), current: name === own, run: () => {
+        label: t("类型"), icon: icon(callout),
+        submenu: () => (plain ? TITLED_TYPES : CALLOUT_LOOKS.map(([name]) => name)).map((name) => ({ label: calloutName(name), icon: icon(name), current: name === own, run: () => {
           rememberCallout(name);
           if (name !== callout) setType(target, name);
         } })),

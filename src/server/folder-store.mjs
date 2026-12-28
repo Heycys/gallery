@@ -6,7 +6,7 @@ import { writeAtomic } from "../shared/files.mjs";
 import { folderKey, folderSettingsIn, folderStateDirectory, relativeKey } from "../shared/folders.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
 import { bareFolderId } from "../shared/project-id.mjs";
-import { UNSAID, lookAt, lookIn } from "../shared/there.mjs";
+import { UNSAID, lookAt, lookIn, unsaidError } from "../shared/there.mjs";
 import { createDocumentStates } from "./document-states.mjs";
 import { evidenceAt, sharedFileRegistry } from "./file-registry.mjs";
 import { attachmentDirs, obsidianApp, readObsidianApp } from "./folder-attachments.mjs";
@@ -115,6 +115,21 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
   };
   const isPresent = (record) => Boolean(record && record.state === "present" && !record.trashed);
   let dirty = false;
+  /**
+   * Asked right before something of the folder is renamed (`from`, `to`) or a folder made in it (`to` alone), absolute: `from` and the
+   * folder `to` is in reached through plain folders alone, themselves no link (./document-writes.mjs reachedPlainly; a link at `to`
+   * itself is something there, as ever). A folder on the way swapped for a link to one outside, before the watcher says so, would
+   * have the file of that name out there renamed, the folder made there. Throws "FENCE" (`away`: "from" or "to", the one that is
+   * not), "UNSAID" where the disk does not say.
+   */
+  const plainly = async ({ from = null, to }) => {
+    const into = path.dirname(to);
+    for (const [away, target] of [["from", from], ["to", folderKey(into, platform) === rootKey ? null : into]]) {
+      const plain = target === null || (await reachedPlainly(root, target, { platform, unsaid: UNSAID }));
+      if (plain === UNSAID) throw unsaidError(target);
+      if (!plain) throw Object.assign(new Error(`${target} is a link or reached through one (a symbolic link or a junction): Gallery renames and makes nothing there`), { code: "FENCE", away });
+    }
+  };
 
   const store = {
     id, folderId, root, state, registry, states,
@@ -297,28 +312,42 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
     },
     /**
      * A new file at `relative` (posix) with `text`, never over one there (exclusive: false when one is), through the
-     * fence (it must be one being made: creating()).
+     * fence (it must be one being made: creating()). Whole or not at all: one whose bytes do not all go in (a full disk) is taken
+     * away again while it is the file this call made, then the error thrown.
      */
     async create(relative, text) {
       const target = path.join(root, ...relative.split("/"));
       if (!store.allowed(target)) throw Object.assign(new Error(`Gallery writes no file of a local folder but its documents and their attachments: ${target}`), { code: "FENCE" });
+      let handle;
       try {
-        await fs.writeFile(target, text, { flag: "wx" });
-        return true;
+        handle = await fs.open(target, "wx");
       } catch (error) {
         if (error.code === "EEXIST") return false;
+        throw error;
+      }
+      const made = await handle.stat({ bigint: true }).catch(() => null);
+      try {
+        await handle.writeFile(text);
+        await handle.close();
+        return true;
+      } catch (error) {
+        const there = await fs.lstat(target, { bigint: true }).catch(() => null);
+        await handle.close().catch(() => {});
+        // (a disk that gives no file ids: told by when it was made)
+        if (made && there && there.dev === made.dev && there.ino === made.ino && (made.ino || there.birthtimeNs === made.birthtimeNs)) await fs.rm(target, { force: true }).catch(() => {});
         throw error;
       }
     },
     /**
      * Document `docId`'s file renamed to `toRelative` (posix, in the folder), never over another file (false when one is
-     * there; the same file in another case is no other; "UNSAID" thrown where the disk does not say what is at its path: lookIn). The
-     * store's record is the caller's to move (moveDoc).
+     * there; the same file in another case is no other; "UNSAID" thrown where the disk does not say what is at its path: lookIn),
+     * never through a link ("FENCE": plainly). The store's record is the caller's to move (moveDoc).
      */
     async rename(docId, toRelative) {
       const from = store.fileOf(docId);
       const to = path.join(root, ...String(toRelative).split("/"));
-      if (!from || relativeOf(to) === null) throw Object.assign(new Error(`Gallery renames no file of a local folder but its documents, inside it: ${to}`), { code: "FENCE" });
+      if (!from || relativeOf(to) === null) throw Object.assign(new Error(`Gallery renames no file of a local folder but its documents, inside it: ${to}`), { code: "FENCE", away: from ? "to" : "from" });
+      await plainly({ from, to });
       const same = folderKey(from, platform) === folderKey(to, platform);
       if (!same && (await exists(to))) return false;
       const stat = (await lookIn(from, { follow: true })) ?? (await fs.stat(from));
@@ -375,11 +404,12 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
     },
     /**
      * A new folder at `relative` (posix, inside the folder, its parent there): made, never over anything there (false when
-     * something is). Only a folder: no file is written.
+     * something is), never through a link ("FENCE": plainly). Only a folder: no file is written.
      */
     async makeDir(relative) {
       const target = path.join(root, ...String(relative).split("/"));
       if (relativeOf(target) === null) throw Object.assign(new Error(`Gallery makes no folder outside the local folder: ${target}`), { code: "FENCE" });
+      await plainly({ to: target });
       try {
         await fs.mkdir(target);
         return true;
@@ -391,12 +421,13 @@ export async function openFolderStore({ id, root, state = folderStateDirectory(i
     /**
      * Folder `fromRelative` renamed to `toRelative` (both posix, inside the folder), never over anything there (false when
      * something is; the same folder in another case is none; "UNSAID" thrown where the disk does not say what is at `fromRelative`: as
-     * moveLoose and moveOut do). The records of what is in it are the caller's to move (moveDoc).
+     * moveLoose and moveOut do), never through a link ("FENCE": plainly). The records of what is in it are the caller's to move (moveDoc).
      */
     async renameDir(fromRelative, toRelative) {
       const from = path.join(root, ...String(fromRelative).split("/"));
       const to = path.join(root, ...String(toRelative).split("/"));
-      if (relativeOf(from) === null || relativeOf(to) === null) throw Object.assign(new Error(`Gallery renames no folder outside the local folder: ${to}`), { code: "FENCE" });
+      if (relativeOf(from) === null || relativeOf(to) === null) throw Object.assign(new Error(`Gallery renames no folder outside the local folder: ${to}`), { code: "FENCE", away: relativeOf(from) === null ? "from" : "to" });
+      await plainly({ from, to });
       const stat = await lookIn(from);
       if (!stat?.isDirectory()) return false;
       if (folderKey(from, platform) !== folderKey(to, platform) && (await exists(to))) return false;

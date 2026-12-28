@@ -11,12 +11,11 @@ import { paneFrame } from '../../session/frames';
 import { can } from '../../session/sessionStore';
 import { bindPane, focusedPane, paneState, waitForPane } from '../../session/panes';
 import { openCustomPage, openReport } from '../../state/navigation';
-import { toSide } from '../../state/splitNav';
 import { recentlyLeft } from '../../state/recall';
 import { restOnEntry } from '../../state/ahead';
 import { clickIntent, middleOpens } from '../../state/tabOpen';
 import { keyEntry, tabsStore, type OpenIntent } from '../../state/tabs';
-import { treeStore } from '../../state/tree';
+import { allFilesFolders, treeStore } from '../../state/tree';
 import * as api from '../../workspace/api';
 import { learnFolderDocs, pageOf, pageTitle, reportTitle, workspaceStore } from '../../workspace/store';
 import { splitName } from '../sidebar/SidebarFolder';
@@ -28,8 +27,8 @@ import { t } from '../../../../shared/i18n/index.mjs';
 /**
  * 搜索面板的两种开法（A8 快速打开，docs/folders.md「Quick open」）：all 是 Ctrl/⌘+K 的搜索（顶上一段「文件」按文件名和路径找，下面是文档的标题和正文），
  * files 是桌面版的 Ctrl/⌘+P，只列文件（没有字时列最近打开的）。opening：选中的在哪里打开，当前标签（replace），或新标签（new：桌面版的
- * Ctrl/⌘+T，desktop.ts），或在右侧（side：桌面菜单「视图 › 向右分屏…」、Ctrl/⌘+Shift+\，分屏 SV5：选中的开在分屏的另一栏；
- * 选中时按着 Alt（Alt+Enter、Alt+点击）也是在右侧）；开着的时候又按别的开法，换成那一种
+ * Ctrl/⌘+T，desktop.ts），或在右侧（right：顶栏空白处右键和桌面菜单「视图」的「向右分屏…」、Ctrl/⌘+Shift+\；
+ * 选中时按着 Alt（Alt+Enter、Alt+点击）是开到旁边那一栏，side）；开着的时候又按别的开法，换成那一种
  */
 type SearchMode = 'all' | 'files';
 interface Opened { mode: SearchMode; opening: OpenIntent }
@@ -40,8 +39,8 @@ export const openSearch = () => show('all', 'replace');
 export const openQuickOpen = () => show('files', 'replace');
 /** 桌面版的 Ctrl/⌘+T：同一个快速打开，选中的开在新标签里（已经开着的换过去） */
 export const openQuickOpenInNewTab = () => show('files', 'new');
-/** 桌面菜单「视图 › 向右分屏…」（Ctrl/⌘+Shift+\）：同一个快速打开，选中的开在右侧（没分屏时开出第二栏，分屏时开在不是焦点的那一栏） */
-export const openQuickOpenToSide = () => show('files', 'side');
+/** 「向右分屏…」（顶栏空白处的右键、桌面菜单「视图」、Ctrl/⌘+Shift+\）：同一个快速打开，选中的开在右侧（没分屏时开出第二栏，分屏时总在右边那一栏：splitNav.ts openToRight） */
+export const openQuickOpenToSide = () => show('files', 'right');
 export const closeSearch = () => searchStore.set(null);
 export const toggleSearch = () => (searchStore.get() ? closeSearch() : openSearch());
 export const toggleQuickOpen = () => (searchStore.get()?.mode === 'files' ? closeSearch() : openQuickOpen());
@@ -59,8 +58,8 @@ export function SearchModal() {
 interface FileEntry { slug?: string; folder: string; path: string; name: string; format?: string }
 interface Entry { slug: string; hit?: api.SearchHit; more?: boolean; page?: boolean; file?: FileEntry; head?: string }
 
-/** 「全部文件」开着的文件夹（state/tree.ts scopes）：它们磁盘上没登记的文件也按名字找 */
-const allFolders = () => Object.keys(treeStore.get().scopes).filter(id => workspaceStore.get().folders[id]);
+/** 列着「全部文件」的文件夹（state/tree.ts）：它们磁盘上没登记的文件也按名字找 */
+const allFolders = () => allFilesFolders(treeStore.get()).filter(id => workspaceStore.get().folders[id]);
 
 /** 快速打开列出的文件最多几行：搜索（Ctrl/⌘+K）里只列最好的几个，快速打开里列全（服务器最多答 50 个） */
 const FILES_IN_SEARCH = 5;
@@ -303,7 +302,7 @@ function SearchPanel({ mode, opening }: Opened) {
     // While typing, the previous rows stay visible. Don't open a stale result on a quick Enter.
     if (!entry || (words && (entry.file ? !namedNow : !entry.page && !searched))) return;
     closeSearch();
-    const how: OpenIntent = opening === 'new' || opening === 'side' ? opening : intent; // Ctrl/⌘+T 打开的（TB4）：选中的都进新标签，向右分屏打开的都开在右侧；否则照这一下怎么点的（TB3：Ctrl/⌘ 新标签，Alt 在右侧）
+    const how: OpenIntent = opening === 'new' || opening === 'right' ? opening : intent; // Ctrl/⌘+T 打开的（TB4）：选中的都进新标签，向右分屏打开的都开在右侧；否则照这一下怎么点的（TB3：Ctrl/⌘ 新标签，Alt 在右侧）
     if (entry.file) openFile(entry.file, how);
     else if (entry.page) void openCustomPage(entry.slug, { intent: how });
     else void openFound(light.get(entry.slug), entry.slug, entry.hit, words, how);
@@ -320,8 +319,8 @@ function SearchPanel({ mode, opening }: Opened) {
     if (textFailed) { setFound(null); setRetryText(n => n + 1); }
     if (namesFailed) { setNamed(null); setRetryNames(n => n + 1); }
   };
-  // 向右分屏打开的：输入框里说选中的开在哪一侧（它在左边时说左侧）
-  const hint = files && opening === 'side' ? (toSide() === 'left' ? t('选一个文件，在左侧打开…') : t('选一个文件，在右侧打开…')) : files ? t('按文件名或路径打开…') : t('搜索文档…');
+  // 向右分屏打开的：输入框里说选中的开在右侧
+  const hint = files && opening === 'right' ? t('选一个文件，在右侧打开…') : files ? t('按文件名或路径打开…') : t('搜索文档…');
   const incomplete = (searched && found?.pending) || (namedNow && named?.pending);
   // 文件名那一段还没读完的文件夹（没及时回答、还在读）的名字：侧栏里的叫法，没有就用服务说的
   const reading = namedNow && named?.pending ? (named.roots ?? []).filter(root => root.state === 'waiting' || root.state === 'running').map(root => ws.folders[root.id]?.name || root.name || '').filter(Boolean) : [];

@@ -9,8 +9,7 @@
 //      and in the file, once each; the tab gone from its window; both windows in session.json; none ready any more;
 //   3. let go as soon as it is out, before that window's workbench is there: the window made for it takes it all the same;
 //   4. dragged out and back in: nothing moves, the window made ready is let go of a few seconds later; out again meanwhile: the same one;
-//   5. the tab's menu open: one made ready; Esc: let go of; 在新窗口中打开: it has the tab; its menu closed and the tab dragged out at once,
-//      let go while the window of a moment ago is on its way to the new address: its next page has the tab, not the one that goes;
+//   5. dragged out, given up with Esc, and dragged out again at once: let go while the window of a moment ago is on its way to the new address: its next page has the tab, not the one that goes;
 //   6. its page crashed while the tab is held: let go of, and the tab let go gets a window all the same;
 //   7. with 「在独立小窗口打开」, a small window kept ready: that one is made the main window (its sidebar, a main window's size), and another
 //      small one is kept ready after it; let go while it is on its way from the small window's page to the tab's: the next page has it;
@@ -157,6 +156,10 @@ try {
   await main.click(row("留下"));
   check(await openTab(main, "甲") && !/tab window:/.test(logText()), "1: 甲 beside 留下: nothing made ready");
   await main.evaluate(() => window.addEventListener("pointerup", (event) => { window.__up = { x: event.screenX, y: event.screenY }; }, true));
+  // What gallery status says before the drag, once it has 甲: the page says what it shows 0.3 s after that changed (session/presence.ts),
+  // the command answers in 0.2 s. Asked before the typing, so that the drag begins right after it, the words not saved yet
+  let openBefore = null;
+  check(await until(() => (openBefore = openHere())?.includes("甲")), `1: gallery status has 甲 (${openBefore})`);
   // Words typed at the end of its paragraph, not saved yet as the drag begins
   const frame = await (await main.$("iframe.report-frame:not([data-pending]):not([data-warm])")).contentFrame();
   await frame.evaluate(() => {
@@ -169,7 +172,6 @@ try {
     getSelection().addRange(range);
   });
   await main.keyboard.type("刚打的字");
-  const openBefore = openHere();
   let mark = logText().length;
   await dragOut(main, "甲");
   let kept = await madeAfter(mark);
@@ -185,7 +187,7 @@ try {
   await sleep(1200);
   check(sessionTabs()?.length === 1, `1: …not in session.json (${JSON.stringify(sessionTabs())})`);
   const openNow = openHere();
-  check(openNow === openBefore && openBefore?.includes("甲"), `1: …nor in gallery status (${openBefore} → ${openNow})`);
+  check(openNow === openBefore, `1: …nor in gallery status (${openBefore} → ${openNow})`);
   check((await tabsOf(main)).includes("甲") && !new RegExp(`window ${kept}: on the screen`).test(logText()), "1: 甲 still in its window, the other never shown");
   const sound = () => (logText().slice(mark).match(new RegExp(`tab window: window ${kept}: sound (on|off)`, "g")) ?? []).map((line) => line.split(" ").at(-1)).join();
   check(sound() === "off", `1: …its sound off (${sound()})`);
@@ -237,31 +239,15 @@ try {
   check(await logged(logFile, (text) => new RegExp(`tab window: window ${kept} let go: not wanted`).test(text.slice(mark)), 9000), "4: let go of in the window: the one made ready goes a few seconds later");
   check((await tabsOf(main)).includes("丙") && (await pagesOf(browser)).length === 1 && !given(mark)[0], "4: …nothing moved, no window made");
 
-  // ---- 5. the tab's menu -----------------------------------------------------------------------------------------------------------------------
-  say("5. the tab's menu");
-  mark = logText().length;
-  from = await tabAt(main, "丙");
-  await main.mouse.click(from.x, from.y, { button: "right" });
-  kept = await madeAfter(mark);
-  check(Boolean(kept), "5: its menu open: one made ready");
-  await main.keyboard.press("Escape");
-  check(await logged(logFile, (text) => new RegExp(`tab window: window ${kept} let go: not wanted`).test(text.slice(mark)), 9000), "5: Esc: let go of");
-  mark = logText().length;
-  await main.mouse.click(from.x, from.y, { button: "right" });
-  kept = await madeAfter(mark);
-  await main.evaluate(() => [...document.querySelectorAll(".menu-item")].find((item) => item.querySelector(".mi-label")?.textContent === "在新窗口中打开")?.click());
-  made = await windowWith(browser, main, "丙");
-  check(Boolean(made) && given(mark)[1] === kept && Boolean(given(mark)[2]), `5: 在新窗口中打开: window ${kept} has it (${given(mark)[0]})`);
-  check(await until(async () => !(await tabsOf(main)).includes("丙")), "5: gone from the window it left");
-  if (made) { await call(made, "closeWindow").catch(() => {}); await closed(browser, made); }
-
+  // ---- 5. given up, out again at once -----------------------------------------------------------------------------------------------------------------------
+  say("5. given up, out again at once");
   check(await openTab(main, "己"), "5: 己 in a tab");
   mark = logText().length;
-  from = await tabAt(main, "己");
-  await main.mouse.click(from.x, from.y, { button: "right" });
+  await dragOut(main, "己");
   kept = await madeAfter(mark);
   let going = await holding(await otherPage(browser, main), itself);
   await main.keyboard.press("Escape");
+  await main.mouse.up();
   await sleep(300);
   mark = logText().length;
   await dragOut(main, "己");

@@ -113,6 +113,94 @@ try {
     assert.deepEqual([folderMade.ok, folderMade.dir], [true, "新建文件夹"]);
   }
 
+  // ---------- a rename, a move and 新建文件夹 through a folder just swapped for a link to one outside (before the watcher says so) ----------
+  {
+    const names = ["b.md", "表.csv", "本.xlsx", "页.md", "页/子.md", "里/c.md"];
+    const s = await folder("swapped", { "a.md": "# A\n", "别处/z.md": "# Z\n", "上/下/d.md": "# D\n", ...Object.fromEntries(names.map((name) => [`sub/${name}`, "里面\n"])) }, lifecycle);
+    opened.push(s);
+    const outside = path.join(temporary, "swapped-outside");
+    for (const name of [...names, "下/d.md"]) await write(path.join(outside, ...name.split("/")), "外面\n");
+    const draft = await lifecycle.create(s.side(), { dir: "sub", format: "markdown" });
+    await write(path.join(outside, "未命名.md"), "外面\n");
+    const listing = async (dir) => (await fs.readdir(dir, { recursive: true })).sort();
+    const was = await listing(outside);
+    const swap = async (dir) => {
+      await fs.rename(path.join(s.root, dir), path.join(temporary, `swapped-${dir}-was`));
+      await fs.symlink(outside, path.join(s.root, dir), "junction");
+    };
+    const swapBack = async (dir) => {
+      await fs.rmdir(path.join(s.root, dir)).catch(() => fs.unlink(path.join(s.root, dir))); // (the link alone)
+      await fs.rename(path.join(temporary, `swapped-${dir}-was`), path.join(s.root, dir));
+    };
+    const told = ({ ok, status, reason, message }) => [ok, status, reason, message];
+    const noFile = [false, 404, "missing", "找不到这份文档"];
+    const noFolder = (reason) => [false, 404, reason, "找不到这个文件夹"];
+    const id = (name) => s.idAt(name);
+    const all = names.map((name) => id(`sub/${name}`));
+    await swap("sub");
+    for (const [at, name] of names.entries()) if (name !== "页.md") assert.deepEqual(told(await lifecycle.rename(s.side(), { fileId: all[at], name: `改了${path.extname(name)}` })), noFile, `${name}: the one of its name out there never renamed`);
+    assert.deepEqual(told(await lifecycle.rename(s.side(), { fileId: id("sub/页.md"), name: "改了.md", folder: "with" })), noFolder("missing"), "a page with its subpages' folder: neither");
+    assert.deepEqual(told(await lifecycle.rename(s.side(), { dir: "sub/里", name: "改了" })), noFolder("missing"), "a folder there");
+    assert.deepEqual(told(await lifecycle.rename(s.side(), { dir: "sub", name: "改了" })), noFolder("missing"), "nor the link itself, for a folder it is not");
+    assert.deepEqual([(await lifecycle.retitle(s.side(), { fileId: draft.fileId, stem: "标题" })).renamed, id("sub/未命名.md")], [false, draft.fileId], "a first title: the draft keeps the name it has");
+    assert.deepEqual(told(await lifecycle.makeFolder(s.side(), { dir: "sub" })), noFolder("dir"), "新建文件夹");
+    assert.deepEqual(told(await lifecycle.makeFolder(s.side(), { dir: "sub/里" })), noFolder("dir"), "and further down");
+    assert.deepEqual(told(await lifecycle.makeFolder(s.side(), { under: all[0] })), noFolder("dir"), "in a page's: its subpages' folder neither");
+    assert.deepEqual(told(await lifecycle.move(s.side(), { fileId: all[0], to: "别处" })), noFile, "moved out of it");
+    assert.deepEqual(told(await lifecycle.move(s.side(), { dir: "sub/里", to: "别处" })), noFolder("missing"));
+    assert.deepEqual(told(await lifecycle.move(s.side(), { fileId: id("a.md"), to: "sub" })), noFolder("dir"), "moved into it");
+    assert.deepEqual(told(await lifecycle.move(s.side(), { fileId: id("a.md"), to: "sub/里" })), noFolder("dir"), "and further down");
+    assert.deepEqual(told(await lifecycle.move(s.side(), { dir: "别处", to: "sub" })), noFolder("dir"));
+    assert.equal((await lifecycle.move(s.side(), { fileId: id("a.md"), to: "sub/新/深", make: true })).ok, false, "the folders of the way none either");
+    const many = await lifecycle.moveMany(s.side(), { items: [{ key: "b", fileId: all[0], path: "sub/b.md" }, { key: "t", fileId: all[1], path: "sub/表.csv" }], to: "别处" });
+    assert.deepEqual(many.items.map(({ state, reason }) => [state, reason]), [["skipped", "missing"], ["skipped", "missing"]], "several at once: each said");
+    const into = await lifecycle.moveMany(s.side(), { items: [{ key: "a", fileId: id("a.md"), path: "a.md" }], to: "sub" });
+    assert.deepEqual(into.items.map(({ state, reason }) => [state, reason]), [["failed", "dir"]]);
+    // The folder above its own swapped.
+    await swap("上");
+    assert.deepEqual(told(await lifecycle.rename(s.side(), { fileId: id("上/下/d.md"), name: "改了.md" })), noFile);
+    assert.deepEqual(told(await lifecycle.makeFolder(s.side(), { dir: "上/下" })), noFolder("dir"));
+    await swapBack("上");
+    await swapBack("sub");
+    assert.deepEqual([await listing(outside), await listing(path.join(s.root, "别处")), await s.read("a.md")], [was, ["z.md"], "# A\n"], "outside and inside nothing renamed, made or moved");
+    // Its own folder back: as ever.
+    assert.equal((await lifecycle.rename(s.side(), { fileId: all[0], name: "改了.md" })).to, "sub/改了.md");
+    assert.equal((await lifecycle.rename(s.side(), { fileId: id("sub/页.md"), name: "页二.md" })).folder.to, "sub/页二");
+    assert.equal((await lifecycle.makeFolder(s.side(), { dir: "sub" })).dir, "sub/新建文件夹");
+    assert.equal((await lifecycle.move(s.side(), { fileId: all[1], to: "别处/新/深", make: true })).dest, "别处/新/深/表.csv");
+  }
+
+  // ---------- the same in a folder reached in an ordinary way of its own: none refused ----------
+  {
+    const real = path.join(temporary, "behind");
+    const long = path.join(temporary, "long", "很长的文件夹名".repeat(8), "another long folder name ".repeat(5).trim(), "第三层".repeat(20));
+    const link = path.join(temporary, "behind-link");
+    for (const each of [real, long]) await write(path.join(each, "子", "b.md"), "# B\n");
+    await fs.symlink(real, link, "junction");
+    const roots = [["the opened folder a link itself", link], [`a path of ${long.length} characters`, long]];
+    if (process.platform === "win32") roots.push(["the opened folder named in another case", real.toUpperCase()]);
+    for (const [index, [what, root]] of roots.entries()) {
+      const runtime = createFolderRuntime({ id: `fp-${newFolderId()}`, root, state: path.join(temporary, `ordinary-${index}-state`), watch: false, logger: quiet, lifecycle });
+      opened.push({ runtime });
+      await runtime.ready;
+      const side = () => runtime.side();
+      const b = runtime.store().list().find((doc) => doc.path === "子/b.md").id;
+      const answers = [
+        (await lifecycle.rename(side(), { fileId: b, name: "乙.md" })).to,
+        (await lifecycle.rename(side(), { fileId: b, name: "B.md" })).to,
+        (await lifecycle.rename(side(), { fileId: b, name: "b.md" })).to,
+        (await lifecycle.makeFolder(side(), { dir: "子" })).dir,
+        (await lifecycle.move(side(), { fileId: b, to: "子/新建文件夹" })).dest,
+        (await lifecycle.rename(side(), { dir: "子/新建文件夹", name: "收" })).to,
+        (await lifecycle.move(side(), { fileId: b, to: "子" })).dest,
+        (await lifecycle.rename(side(), { dir: "子/收", name: "放" })).to,
+      ];
+      assert.deepEqual(answers, ["子/乙.md", "子/B.md", "子/b.md", "子/新建文件夹", "子/新建文件夹/b.md", "子/收", "子/b.md", "子/放"], what);
+      await runtime.close();
+      await fs.rmdir(path.join(root, "子", "放"));
+    }
+  }
+
   // ---------- a link found by what it reads as, whatever its writer escaped of the name ----------
   {
     // Typora and Obsidian escape the space alone and leave the Chinese as it is: none of the name's whole spellings.
@@ -385,6 +473,46 @@ try {
     const refused = await refusing.remove(g.side(), { fileId: c.fileId });
     assert.deepEqual([refused.ok, refused.ask, refused.reason], [true, "confirm", "refused"], JSON.stringify(refused));
     assert.ok(await exists(path.join(g.root, "sub", "c.md")), "refused: nothing deleted");
+  }
+
+  // ---------- 新建 and 创建副本 in a folder just swapped for a link to one outside (before the watcher says so): nothing read or made there ----------
+  {
+    const l = await folder("linked", { "a.md": "# A\n", "sub/b.md": "# B\n", "sub/页.md": "# 页\n", "late/b.md": "# B\n" }, lifecycle);
+    opened.push(l);
+    const outside = path.join(temporary, "linked-outside");
+    await write(path.join(outside, "b.md"), "# 外面\n");
+    const swap = async (dir) => {
+      await fs.rename(path.join(l.root, dir), path.join(temporary, `linked-${dir}-was`));
+      await fs.symlink(outside, path.join(l.root, dir), "junction");
+    };
+    const swapBack = async (dir) => {
+      await fs.rm(path.join(l.root, dir), { force: true }).catch(() => fs.rmdir(path.join(l.root, dir))); // (the link alone)
+      await fs.rename(path.join(temporary, `linked-${dir}-was`), path.join(l.root, dir));
+    };
+    const told = ({ ok, status, reason }) => [ok, status, reason];
+    const [b, page, late] = ["sub/b.md", "sub/页.md", "late/b.md"].map(l.idAt);
+    await swap("sub");
+    for (const format of ["gallery-html", "markdown", "csv", "jsonl", "text"]) assert.deepEqual(told(await lifecycle.create(l.side(), { dir: "sub", format })), [false, 404, "dir"], format);
+    assert.deepEqual(told(await lifecycle.create(l.side(), { dir: "sub", format: "markdown", name: "新.md" })), [false, 404, "dir"], "a name given");
+    assert.deepEqual(told(await lifecycle.create(l.side(), { under: page, format: "markdown" })), [false, 404, "dir"], "a subpage of a page there: no folder of its either");
+    assert.deepEqual(told(await lifecycle.duplicate(l.side(), { fileId: b })), [false, 404, "missing"], "the file of its name out there never read");
+    await swapBack("sub");
+    // …and swapped once the check of the folder, the reading of the original were done.
+    for (const act of [(side) => lifecycle.create(side, { dir: "late", format: "markdown" }), (side) => lifecycle.duplicate(side, { fileId: late })]) {
+      let swapped = false;
+      const side = { ...l.side(), namesIn: async (dir) => {
+        const names = await l.side().namesIn(dir);
+        if (!swapped) await swap("late");
+        swapped = true;
+        return names;
+      } };
+      assert.deepEqual([...told(await act(side)), swapped], [false, 404, "dir", true]);
+      await swapBack("late");
+    }
+    assert.deepEqual([await fs.readdir(outside), await fs.readFile(path.join(outside, "b.md"), "utf8")], [["b.md"], "# 外面\n"], "nothing made outside");
+    const copy = await lifecycle.duplicate(l.side(), { fileId: b });
+    assert.deepEqual([copy.ok, await l.read(copy.relativePath)], [true, "# B\n"], "its own folder back: copied as ever");
+    assert.equal((await lifecycle.create(l.side(), { under: page, format: "markdown" })).madeDir, "sub/页");
   }
   console.log("document-lifecycle ok");
 } finally {

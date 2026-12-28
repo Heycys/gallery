@@ -47,6 +47,10 @@ SERVER.push("src/server/folder-link-menu.mjs");
 SERVER.push("src/server/picture-write.mjs");
 // What the store of the files' records refuses (0.5.4: src/server/registry-db.mjs).
 SERVER.push("src/server/registry-db.mjs");
+// What a change of a folder's settings refuses (0.5.5: src/shared/folder-settings.mjs).
+SERVER.push("src/shared/folder-settings.mjs");
+// Why a new file could not be written (0.5.5: src/server/new-files.mjs notMadeSaid).
+SERVER.push("src/server/new-files.mjs");
 const CONTENT = new Set(["未命名文档", "新文档", "写作偏好", "preferences/通用写作.md", "preferences/项目报告写作.md", "Agent 每次写报告前都会先读的写作偏好", "（副本）"]);
 
 const files = (directories) => directories.flatMap((directory) => {
@@ -227,7 +231,7 @@ assert.deepEqual(Object.entries(EN).filter(([key, value]) => forms(key, value).s
   assert.equal(english("已导入 {0} 个页面，{1} 个文件不支持：{2}", 5, 2, "a.xyz, b.xyz"), "Imported 5 pages; 2 files not supported: a.xyz, b.xyz");
   assert.equal(english("将 Gallery 保留的 {0} 项移到系统回收站？", 1), "Move 1 item from Gallery to the system trash?");
   assert.equal(english("将 Gallery 保留的 {0} 项移到系统回收站？", 9), "Move 9 items from Gallery to the system trash?");
-  const annotations = "以下是我对这份文档的批注，共 {0} 条。请逐条按“建议”修改底稿；每条给出它在文档里的位置、块的 data-block-id、批注的原文和批注 id。改完一条，运行 `gallery notes done <文件> <批注 id>`。";
+  const annotations = "以下是我对这份文档的批注，共 {0} 条。请逐条按“建议”修改底稿；每条给出它在文档里的位置、块的 data-block-id、批注的原文和批注 id。改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。";
   assert.ok(english(annotations, 1).startsWith("This is my 1 annotation on this document."));
   assert.ok(english(annotations, 7).startsWith("These are my 7 annotations on this document."));
   assert.equal(english("{0}已成功导入", "a.md"), "a.md imported", "a string entry is filled as before");

@@ -6,6 +6,7 @@ import { isFolderEntry, isFolderId } from "../../shared/project-id.mjs";
 import { entryOfKey, parseExtensionKey } from "../../shared/extension-sidebar.mjs";
 import { tell } from "./present-shell.mjs";
 import { followFiles } from "./assets-live.mjs";
+import { followPictures } from "./pictures-live.mjs";
 import { folderLinkFollower } from "./folder-links.mjs";
 
 // The links of a page shown in 演示视图 (?present: a registered folder's document, its address
@@ -25,6 +26,7 @@ import { folderLinkFollower } from "./folder-links.mjs";
 const own = pageAddress(location.href)?.slug ?? null;
 // A file of the folder written again while it is presented: shown where it stands, as an editing page does (assets-live.mjs).
 followFiles({ slug: own });
+followPictures({ slug: own });
 const openTab = (address) => window.open(address, "_blank", "noopener");
 
 // The kit's jump to block `block` of this page, a step of the history as a link #<block id> is.

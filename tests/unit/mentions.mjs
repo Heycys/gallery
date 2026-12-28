@@ -106,6 +106,11 @@ const names = ["a", "甲", "é", "x1", "二月", "周报", "a note", "plan b", "
     // long texts: a field of many sizes
     for (let round = 0; round < 60; round++) check(Array.from({ length: 1 << random(11) }, () => any([...plain, ...names, "·"])).join(any(["", " ", "\n"])) + any(spelled)(any(names)), html);
   }
+  // A Markdown file's piece of HTML: its address as a browser reads it, a name with a character reference, an escape, both.
+  for (const address of ["R&amp;D/图.png", "R&#38;D/图.png", "R%26D/图.png", "R&#37;26D\\图.png"]) {
+    const text = `# 甲\n\n<img src="${address}" width="200"> 乙 \\* 丙\n`;
+    assert.ok(mentionsOf(["R&D"])(text) && marksSay(["R&D"])(marksOf(text)), address);
+  }
   assert.ok(yes > 5000 && no > 5000, `names there ${yes}, names said not to be there ${no}`);
   assert.equal(marksSay([])(marksOf("text")), false, "no name asked about");
   assert.equal(marksSay(["a"])(new Uint8Array(0)), false, "no text");
@@ -133,6 +138,7 @@ try {
     fs.writeFileSync(path.join(root, "一.md"), "见 [甲](目标%20甲.md)。\n");
     fs.writeFileSync(path.join(root, "项目", "二.md"), "见 [[目标 甲]] 和 [甲](../%E7%9B%AE%E6%A0%87%20%E7%94%B2.md)。\n");
     fs.writeFileSync(path.join(root, "三.md"), "只说到目标 甲，没有链接。\n");
+    fs.writeFileSync(path.join(root, "宽字.md"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("见 [三](笔记%203.md)。\n", "utf16le")]));
     await later(SETTLED);
     const { id, runtime } = await opened(root, { from: undefined }); // (from as many documents as in the application)
     const { side, read } = counting(runtime);
@@ -169,7 +175,9 @@ try {
     const kept = counted.read();
     // ("笔记 1" is in many a note: the ones that name it are read, none of the others.)
     const naming = fs.readdirSync(root, { recursive: true }).filter((name) => /\.md$/.test(name)).filter((name) => mentionsOf(["笔记 1", "笔记 2"])(fs.readFileSync(path.join(root, name), "utf8"))).length;
-    assert.equal(kept.server, naming, `the ones that name it: ${JSON.stringify(kept)}`);
+    assert.equal(kept.server, naming + 1, `the ones that name it, and the one of no UTF-8, of which nothing is kept: ${JSON.stringify(kept)}`);
+    const renamed = await lifecycle.rename(counted.side, { fileId: counted.side.store.list().find((doc) => doc.path === "笔记 3.md").id, name: "笔记 三.md", links: "update" });
+    assert.deepEqual([renamed.updated, renamed.missed, renamed.partial], [0, ["宽字.md"], undefined], "that one, whose link Gallery does not write, is named");
     // a folder of few documents has none of it: read as it always was
     await closed(again.runtime);
     const small = await opened(root, { id, from: 10_000 });

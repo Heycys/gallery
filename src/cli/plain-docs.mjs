@@ -82,7 +82,10 @@ async function readTextFile(doc, asked) {
   // The numbered view (A9): a code file's default and a LaTeX source's (both edited by their lines, as gallery open --line names them),
   // any text file's lines asked (--lines 40-45); --format text and markdown are its text alone.
   if (range && asked.format !== "full") return void console.log(part);
-  if (!range && !((doc.format === "code" || doc.format === "latex") && asked.format === "full")) return void console.log(text);
+  if (!range && !((doc.format === "code" || doc.format === "latex") && asked.format === "full")) {
+    if (!doc.docId && asked.format === "full") console.error(folderLine(doc)); // that no version of it is kept, beside its text alone
+    return void console.log(text);
+  }
   const head = [`${doc.name}（${kind.trim()}，${lines.count} 行）`]; // (textKind leads a Latin word with a space, for 是 JSON 文件)
   head.push(`文件：${doc.file} · ${lines.count} 行 · 行尾 ${endingSaid(read.eol)}${read.bom ? " · 开头有 BOM" : ""} · 上次编辑 ${when(read.stat.mtimeMs)}${version ? ` · 版本 ${versionSaid(version)}` : ""}`);
   head.push(folderLine(doc));

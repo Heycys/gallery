@@ -16,11 +16,13 @@ import { copyText, createTextCards } from "./cards.mjs";
 import { fallbackNote } from "./fallback.mjs";
 import { GONE_PREFIX, KEPT_PREFIX, PAGE_LOCK, createKeptStore, openTextPages } from "./kept.mjs";
 import { watchLeft } from "./left.mjs";
-import { keySaid, referenceCopier, takeMenu } from "./line-ref.mjs";
+import { keySaid, takeMenu } from "../own-menu.mjs";
+import { referenceCopier } from "./line-ref.mjs";
 import { pieceNote, recordLines } from "./raw-record.mjs";
 import { createMarkdownOutline } from "./md-outline.mjs";
 import { chosenOf, createReading, encodingName, rectOf, streamLine } from "./reading.mjs";
 import { streamHost } from "./stream-host.mjs";
+import { createStrip } from "./strip.mjs";
 import { STYLE } from "./style.mjs";
 
 // The plain text page of a file past 20 MB (docs/folders.md "Plain text";
@@ -69,13 +71,13 @@ style.textContent = `${STYLE}\n${DATA_STYLE}\n${`
   .tvs-row { position: absolute; left: 0; top: 0; display: flex; height: var(--tvs-line, 20px); width: max-content; min-width: 100%; font: var(--tv-size) / var(--tvs-line, 20px) var(--tv-font); color: var(--tv-text); white-space: pre; }
   .tvs-row:hover { background: var(--ge-hover); }
   .tvs-num { position: sticky; left: 0; flex: none; box-sizing: border-box; width: calc(var(--tvs-digits, 6) * 1ch + 28px); padding: 0 14px 0 12px; text-align: right; color: var(--tv-number); font-size: var(--tv-number-size); font-variant-numeric: tabular-nums; font-family: var(--tv-mono); background: var(--tv-bg); user-select: none; }
-  .tvs-text { flex: none; padding: 0 24px 0 4px; }
+  .tvs-text { flex: none; padding: 0 calc(24px + var(--tv-strip, 0px)) 0 4px; } /* the widest line's end scrolled out from under the preview strip */
   .tvs-hit { background: var(--tv-match-now); border-radius: 2px; }
   .tvs-row[data-hit] { background: var(--tv-match); }
   .tvs-row[data-picked] { background: var(--tv-select); }
   .tvs-status { position: absolute; left: 16px; bottom: 12px; padding: 4px 10px; border-radius: 12px; background: var(--ge-fill); color: var(--ge-tx2); font: 12.5px/1.4 var(--tv-ui-font); pointer-events: none; }
   .tvs-status[hidden] { display: none; }
-  .tvs-pill { position: absolute; right: 24px; bottom: 16px; height: 28px; padding: 0 12px; border: 0; border-radius: 14px; background: var(--ge-btn-primary); color: var(--ge-btn-primary-text); font: 13px/28px var(--tv-ui-font); cursor: pointer; }
+  .tvs-pill { position: absolute; right: calc(24px + var(--tv-strip, 0px)); bottom: 16px; height: 28px; padding: 0 12px; border: 0; border-radius: 14px; background: var(--ge-btn-primary); color: var(--ge-btn-primary-text); font: 13px/28px var(--tv-ui-font); cursor: pointer; }
   .tvs-pill:hover { background: var(--ge-btn-primary-hover); }
   .tvs-pill[hidden] { display: none; }
   .tvs-search { display: flex; flex-direction: column; gap: 6px; width: min(520px, calc(100vw - 32px)); padding: 6px; }
@@ -150,6 +152,8 @@ const encodingParam = () => (state.chosen ? { encoding: state.chosen } : {});
 
 // ---------- the reading (font, encodings) ----------
 const lineNow = () => streamLine(reading.size, reading.basis);
+// The lines in tiny at the right edge (./strip.mjs; its text below, "the preview strip"): none in an embed.
+const strip = host ? null : createStrip({ root });
 const reading = createReading({
   config,
   root,
@@ -174,6 +178,7 @@ const reading = createReading({
   },
   // Its 显示 card opened or closed: the top bar told (its button grey while it is open).
   onMenu: () => tellBar(),
+  strip,
 });
 
 // ---------- the lines ----------
@@ -264,12 +269,19 @@ function paint({ first, last, topOf }) {
     stage.style.width = `${wide}px`;
   }
   want(first, last);
+  strip?.changed();
 }
 
 root.style.setProperty("--tvs-line", `${lineNow()}px`);
 const scroller = createScroller(scroll, { rowHeight: lineNow(), head: 0, draw: paint });
 
 // ---------- reading windows ----------
+// Page `page` asked of the file unless all its lines are here, or on their way.
+function askMissing(page) {
+  const have = pages.get(page);
+  if (have && have.lines.length >= Math.min(PAGE, state.total - page * PAGE)) return;
+  if (!asking.has(page)) void ask(page);
+}
 function want(first, last) {
   const from = Math.floor(Math.max(0, first - PAGE) / PAGE);
   const to = Math.floor(Math.min(Math.max(0, state.total - 1), last + 2 * PAGE) / PAGE);
@@ -279,11 +291,7 @@ function want(first, last) {
   for (let page = from; page <= to; page++) if (!order.includes(page)) order.push(page);
   for (const page of order) {
     if (page < 0 || page * PAGE >= Math.max(1, state.total)) continue;
-    const have = pages.get(page);
-    const wanted = Math.min(PAGE, state.total - page * PAGE);
-    if (have && have.lines.length >= wanted) continue;
-    if (asking.has(page)) continue;
-    void ask(page);
+    askMissing(page);
   }
   // The pages far from the window go (the least recently drawn first).
   if (pages.size > PAGES_KEPT) {
@@ -311,6 +319,7 @@ function took(answer) {
     const before = state.total;
     state.total = next;
     totalChanged(before, next);
+    strip?.changed("text");
   } else if (answer.done) goPending();
   if (answer.done) whole = true;
   config.encoding = encodingOf(answer);
@@ -327,6 +336,7 @@ async function ask(page) {
   const have = pages.get(page);
   if (!have || answer.lines.length >= have.lines.length) pages.set(page, { lines: answer.lines, at: Date.now() });
   scroller.redraw();
+  strip?.changed("text");
   tellBar();
 }
 // The index still reading, or the file just written: the facts again, now and then, till it is done.
@@ -353,6 +363,75 @@ async function facts() {
   if (!state.done) status.textContent = t("已读 {0} 行…", countSaid(state.total));
   tellBar();
 }
+
+// ---------- the preview strip (./strip.mjs) ----------
+// Of the lines read so far, one row each. Its lines not here are asked of the file once the reader rests (a page of them comes: drawn
+// again), so that a drag down a long file asks for nothing on its way. Marked: the matches found, the record picked, the rows selected.
+const LINE_PLACES = 100_000; // a line's places in the strip's text (a line is cut at 10,000 characters: no two lines share one)
+let wanting = 0;
+strip?.start({
+  watch: scroll,
+  scroller: scroll,
+  frame() {
+    const box = scroll.getBoundingClientRect();
+    const line = lineNow();
+    const whole = state.total * line;
+    return {
+      top: box.top,
+      bottom: box.top + scroll.clientHeight,
+      right: box.left + scroll.clientWidth,
+      width: box.width,
+      line,
+      wrap: 0,
+      start: box.top - scroller.at,
+      fits: whole <= scroll.clientHeight,
+      at: scroller.at,
+      most: whole - scroll.clientHeight,
+    };
+  },
+  count: () => state.total,
+  line: (number) => ({ from: number * LINE_PLACES, words: lineAt(number - 1)?.t ?? null }),
+  topLine() {
+    const row = scroller.topRow();
+    return { line: row + 1, share: (scroller.at - scroller.topOf(row)) / lineNow() };
+  },
+  marks(from, to, put) {
+    const lines = (kind, first, last) => {
+      const start = Math.max(from, first * LINE_PLACES);
+      const end = Math.min(to, (last + 1) * LINE_PLACES - 1);
+      if (start <= end) put(kind, start, end);
+    };
+    if (picked) lines("select", picked.first + 1, picked.last + 1);
+    if (selectedRows && !selectedRows.caret) lines("select", Math.min(selectedRows.anchor, selectedRows.focus), Math.max(selectedRows.anchor, selectedRows.focus));
+    const cased = (words) => (search.matchCase ? words : words.toLowerCase());
+    for (const { n } of search.found) {
+      const at = n * LINE_PLACES >= from && n * LINE_PLACES <= to ? cased(lineAt(n - 1)?.t ?? "").indexOf(cased(search.words)) : -1;
+      if (at >= 0) put("find", n * LINE_PLACES + at, n * LINE_PLACES + at + search.words.length);
+    }
+  },
+  want(first, last) {
+    clearTimeout(wanting);
+    wanting = setTimeout(() => {
+      for (let page = Math.floor((first - 1) / PAGE); page * PAGE < last; page++) askMissing(page);
+    }, 200);
+  },
+  goTo(line, share) {
+    cancelJump();
+    scroller.scrollToAt((line - 1 + share) * lineNow() - scroll.clientHeight / 2);
+  },
+  scrollTo(at) {
+    cancelJump();
+    scroller.scrollToAt(at);
+  },
+  wheel(event) {
+    if (event.ctrlKey) return;
+    cancelJump();
+    const step = event.deltaMode === 1 ? lineNow() : event.deltaMode === 2 ? scroll.clientHeight : 1;
+    scroller.scrollToAt(scroller.at + event.deltaY * step);
+    scroll.scrollLeft += event.deltaX * step;
+  },
+});
+if (strip) document.addEventListener("selectionchange", () => strip.changed("marks"));
 
 // ---------- following ----------
 // The line count changed (the index read further, the file was appended to): the window is where it was, or the end when followed.
@@ -442,6 +521,7 @@ async function searchMore(card, fresh) {
 let resultsNode = null;
 let footNode = null;
 function drawResults(card) {
+  strip?.changed("marks");
   if (!resultsNode?.isConnected) return;
   resultsNode.replaceChildren();
   search.found.forEach((result, at) => {
@@ -636,7 +716,7 @@ async function reveal({ text: words }) {
 // where it began), else, a right press, the row under the pointer, else the row a press put the caret in, the record a table handed
 // (A7: picked), the line a search result took the reader to, the top line. Their words from the pages the page holds, the rest asked
 // of the file a window at a time; past REF_STREAM_MOST lines the place alone, said first. No version (the page has no hash of the
-// file's bytes) and no draft (it never writes). Its ways in: Ctrl+Alt+C (⌘⌥C), the rows' own menu (./line-ref.mjs takeMenu: a right
+// file's bytes) and no draft (it never writes). Its ways in: Ctrl+Alt+C (⌘⌥C), the rows' own menu (../own-menu.mjs takeMenu: a right
 // press, the menu key, Shift+F10) with 复制, 全选 and the reference's two rows, and copyRefCommand (the page command copy-ref's answer).
 const REF_WINDOW = 400; // the most lines a text-window gives (src/server/text-kinds/stream.mjs WINDOW_MOST)
 const refNotice = (text, tone) => session?.notice({ text, tone, room: panelRoom() });

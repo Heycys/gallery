@@ -97,11 +97,21 @@ mac:
       role: Editor
       rank: Alternate
       icon: doc-icons/tsv
+    - ext: [json]
+      name: JSON file
+      role: Editor
+      rank: Alternate
+      icon: doc-icons/json
     - ext: [jsonl, ndjson]
       name: JSON Lines data
       role: Editor
       rank: Alternate
       icon: doc-icons/jsonl
+    - ext: [yaml, yml]
+      name: YAML file
+      role: Editor
+      rank: Alternate
+      icon: doc-icons/yaml
     - ext: [txt]
       name: Text document
       role: Editor
@@ -112,16 +122,6 @@ mac:
       role: Editor
       rank: Alternate
       icon: doc-icons/log
-    - ext: [json]
-      name: JSON file
-      role: Editor
-      rank: Alternate
-      icon: doc-icons/json
-    - ext: [yaml, yml]
-      name: YAML file
-      role: Editor
-      rank: Alternate
-      icon: doc-icons/yaml
   # The hardened runtime, and what the Node the app carries (resources/node/bin/node) needs under it: it is signed with the app's
   # identity (binaries), with the same entitlements as the app's helpers (build/entitlements.mac.plist).
   hardenedRuntime: true

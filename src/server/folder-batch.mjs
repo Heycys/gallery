@@ -16,11 +16,14 @@ import { inVersionStore } from "./folder-scan.mjs";
 // calls is never what a later call acts on (a path taken by another file meanwhile), links between what moves are written
 // once, and one 撤销 puts the whole back. A folder's runtime (./folder-runtime.mjs) makes one and only wires its routes:
 //
-//   POST folder/batch-plan { op: "move" | "trash", items: [{ doc } | { dir } | { file }], to? }
+//   POST folder/batch-plan { op: "move" | "trash", items: [{ doc } | { dir } | { file }], to?, later? }
 //        read only: each item's verdict (ok, noop, refused and why; `covered`: in a folder of the batch, done with it), what
 //        is chosen kept by its identity (a document its file id and path, a folder itemOf: its inode and every path below
 //        it), the impact (how many of each kind, the documents that link to them, favorites, collections, the bin), `ask`
 //        "links" for a move that other documents' links lead to. Kept as `batch` (UNDO_FOR, BATCHES_KEPT a column).
+//        `later` (a delete's): answered as soon as its items are known, its impact without `links` and `bin` (a large folder's notes
+//        asked, the system asked: seconds, sometimes, and neither says what may be deleted), which are looked for meanwhile
+//   POST folder/batch-impact { batch, of: "links" | "bin" }   { [of]: that part of such a plan's impact }, once it is known
 //   POST folder/batch-run { batch, links?, gallery?, confirms?, only? }
 //        the batch's own items only, never paths sent again, each checked again under its hold (another at its path, one
 //        added in a folder, a document renamed since: skipped). A move: the lifecycle's moveMany (one hold, one link plan); a
@@ -170,6 +173,12 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
     }
     const back = kept.inside.map(({ docId, from, to }) => ({ docId, from: to, to: from }));
     const dones = back.map(({ from, to }) => files.expectMove(from, to));
+    // Why what is at `at` did not go back: a folder on its way a link to one outside now (the store's fence: it is not there, or the
+    // place it came from is not), the disk that says nothing of it, another error.
+    const notBack = (error, at) => {
+      if (error.code === "FENCE") return error.away === "from" ? refused(409, "moved", said("「{0}」已经不在移过去的地方了，没有撤销", nameOf(at)), true) : refused(404, "dir", "找不到这个文件夹", true);
+      return refused(409, "unmove", error.code === "UNSAID" ? unsaidSaid(nameOf(at)) : said("没能撤销：{0}", error.message), true);
+    };
     try {
       // A page's subpages' folder back first (the one more likely to be held), then the page.
       if (kept.dir) {
@@ -177,7 +186,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
         try {
           folderBack = await files.renameDir(kept.dir.to, kept.dir.from);
         } catch (error) {
-          return refused(409, "unmove", error.code === "UNSAID" ? unsaidSaid(nameOf(kept.dir.to)) : said("没能撤销：{0}", error.message), true);
+          return notBack(error, kept.dir.to);
         }
         if (!folderBack) return refused(409, "taken", said("「{0}」原来的位置已经有同名的了，没有撤销", nameOf(kept.dir.from)), true);
       }
@@ -199,7 +208,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
         // Told by the watcher as a document where it went (a file of a format the column lists, moved out of where it passes over):
         // its record follows it now, never the store's door for a file no document is.
         if (kept.kind === LOOSE && error.code === "FENCE") return refused(409, "registered", said("「{0}」移过去以后成了 Gallery 认得的文档，没有撤销", nameOf(kept.dest)));
-        return (await forward()) ?? refused(409, "unmove", error.code === "UNSAID" ? unsaidSaid(nameOf(kept.dest)) : said("没能撤销：{0}", error.message), true);
+        return (await forward()) ?? notBack(error, kept.dest);
       }
       if (!moved) return (await forward()) ?? refused(409, "taken", said("「{0}」原来的位置已经有同名的了，没有撤销", nameOf(kept.from)), true);
       made();
@@ -250,7 +259,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
       const placed = file.placed ?? { text: file.after, at: labelsWritten(file) };
       const changeBack = own.isGallery(file.docId)
         ? (text) => splicedOf(relinkHtml(text, { from, to, moved: reverse, beyond }))
-        : (text) => splicedOf(relinkMarkdown(text, { from, to, moved: reverse, dialect: linking, docsBefore: docsThen, docsAfter: docsNow, exists: there, beyond, labels: placesIn(text, placed.text, placed.at) }));
+        : (text) => splicedOf(relinkMarkdown(text, { from, to, moved: reverse, dialect: linking, docsBefore: docsThen, docsAfter: docsNow, exists: there, beyond, html: true, labels: placesIn(text, placed.text, placed.at) }));
       let same = false;
       const done = await own.rewrite(file.docId, (text) => {
         same = text === file.after;
@@ -345,7 +354,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
   }
 
   /** POST folder/batch-plan (above). */
-  async function plan({ op = null, items = null, to = "" } = {}) {
+  async function plan({ op = null, items = null, to = "", later = false } = {}) {
     if (op !== "move" && op !== "trash") return no(400, "op", "不认识的批量操作");
     if (!Array.isArray(items) || !items.length) return no(400, "items", "没有选中任何项");
     if (items.length > BATCH_MOST) return no(400, "most", said("一次最多处理 {0} 项：请分几次做", BATCH_MOST));
@@ -411,7 +420,9 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
       for (const group of byName.values()) if (group.length > 1) for (const entry of group) Object.assign(entry, refuse(entry, "clash", said("这一批里有几项都叫「{0}」，移到「{1}」会重名，都没有移动", entry.name, where)));
     }
     const live = entries.filter((entry) => !entry.covered && entry.verdict === "ok");
-    const inside = (entry) => (entry.kind === "doc" ? [entry.fileId, ...(entry.with ? store().list().filter((doc) => under(doc.path, entry.with)).map((doc) => doc.id) : [])] : entry.kind === LOOSE ? [] : store().list().filter((doc) => under(doc.path, entry.path)).map((doc) => doc.id));
+    let all = null; // (the documents of the folder, thousands of them, listed once for the whole batch)
+    const inFolder = (dir) => (all ??= store().list()).filter((doc) => under(doc.path, dir)).map((doc) => doc.id);
+    const inside = (entry) => (entry.kind === "doc" ? [entry.fileId, ...(entry.with ? inFolder(entry.with) : [])] : entry.kind === LOOSE ? [] : inFolder(entry.path));
     const ids = [...new Set(live.flatMap(inside))];
     const impact = {
       docs: live.filter((entry) => entry.kind === "doc").length,
@@ -423,6 +434,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
       links: { count: 0, names: [] },
     };
     let ask = null;
+    let asked = null; // what of the impact is still looked for (`later`): { links, bin }, a promise each
     if (op === "move" && live.length) {
       const moves = live.flatMap((entry) => [{ from: entry.path, to: joinPath(to, entry.name) }, ...(entry.with ? [{ from: entry.with, to: joinPath(to, entry.withName) }] : [])]);
       const notes = lifecycle.notesOf(own);
@@ -437,21 +449,36 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
       if (others.length) ask = "links";
     }
     if (op === "trash" && live.length) {
-      const references = await lifecycle.referencesOfMany(own, ids, live.flatMap((entry) => [entry.path, ...(entry.with ? [entry.with] : [])]));
-      impact.links = { count: references.links, names: references.names, ...unseenOf(references), ...missed };
-      impact.favorites = references.favorites;
-      impact.collections = references.collections;
+      Object.assign(impact, lifecycle.namedIn(ids));
+      const found = lifecycle.linksToMany(own, ids, live.flatMap((entry) => [entry.path, ...(entry.with ? [entry.with] : [])]));
+      const links = found.then((said) => ({ count: said.links, names: said.names, ...unseenOf(said), ...missed }), (error) => {
+        logger.warn?.(`[gallery] ${root}: which documents link to what is to be deleted is not known: ${error.message}`);
+        return { count: 0, names: [], partial: true, ...missed };
+      });
       // The bin asked once of the column's root (D12's note: never an item at a time, a PowerShell each on Windows); whether it
       // takes each item is known as it is put there (binAsk). Of its place alone (tree-place: `volume`, none of the root read, which
       // Check() would read whole before the card could show).
-      const bin = (await lifecycle.trash.available?.(root, { volume: true }).catch((error) => ({ ok: false, reason: "shell", message: error.message }))) ?? { ok: true };
-      impact.bin = bin.ok ? { ok: true } : { ok: false, reason: bin.reason ?? "check" };
+      const bin = Promise.resolve(lifecycle.trash.available?.(root, { volume: true }) ?? { ok: true })
+        .catch(() => ({ ok: false, reason: "shell" }))
+        .then((said) => (said.ok ? { ok: true } : { ok: false, reason: said.reason ?? "check" }));
+      if (later === true) {
+        asked = { links, bin };
+        delete impact.links;
+      } else [impact.links, impact.bin] = await Promise.all([links, bin]);
     }
     prune();
     const id = randomBytes(9).toString("base64url");
-    batches.set(id, { id, op, to: op === "move" ? to : null, at: Date.now(), entries, running: false, cancelled: false, total: 0, done: 0, results: new Map(), undo: null, asks: new Map(), ran: false, folder: null });
+    batches.set(id, { id, op, to: op === "move" ? to : null, at: Date.now(), entries, running: false, cancelled: false, total: 0, done: 0, results: new Map(), undo: null, asks: new Map(), ran: false, folder: null, asked });
     const mixed = live.filter((entry) => entry.mixed).map((entry) => ({ key: entry.key, ...entry.mixed }));
     return [200, { ok: true, batch: id, op, ...(op === "move" ? { to } : {}), items: entries.map(shown), impact, ...(ask ? { ask } : {}), ...(mixed.length ? { mixed } : {}) }];
+  }
+  /** POST folder/batch-impact (above): a batch run meanwhile, or done, is answered the same. */
+  async function impactOf({ batch: id = null, of = null } = {}) {
+    const batch = batchOf(id);
+    if (!batch) return gone();
+    const found = of === "links" || of === "bin" ? batch.asked?.[of] : null;
+    if (!found) return gone();
+    return [200, { ok: true, batch: batch.id, [of]: await found }];
   }
   // An item as the plan's answer says it (its identity is the batch's alone).
   const shown = (entry) => ({
@@ -734,7 +761,7 @@ export function createFolderBatch({ root, side, lifecycle, store, order, folderM
   }
 
   return {
-    plan, run, status, cancel, undo, dirs, unmoveOne, settleBack, linksBack,
+    plan, impact: impactOf, run, status, cancel, undo, dirs, unmoveOne, settleBack, linksBack,
     // What a selection moved into another column (./folder-batch-across.mjs) looks at its items by, as a plan here does.
     look, saidOr, passedAt, use,
     /** A batch still kept (the tests'). */

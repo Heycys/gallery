@@ -5,8 +5,10 @@
 :root[data-theme="dark"] { color-scheme: dark; --ground: #202020; --edge: rgba(0, 0, 0, .3); --thumb: rgba(255, 255, 255, .18); }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ground); }
 /* The pages' scrollbar the page's, the Gallery document's (the user's 2026-12-18 item 87): the system's own bar, its thumb the
-   gray every view's main scroller has (src/shared/scrollbar/style.mjs PAGE_THUMB: render/kit-build.mjs writes it for the mark). */
-#pdf { position: absolute; inset: 0; overflow: auto; outline: none; scrollbar-color: @page-thumb transparent; scrollbar-width: auto; }
+   gray every view's main scroller has (src/shared/scrollbar/style.mjs PAGE_THUMB: render/kit-build.mjs writes it for the mark).
+   Its room is kept while there is none (0.5.5): a page fitted to the width is as tall as the pane is wide, so where its height is
+   near the pane's the bar took its room, the page shrank and needed no bar, the bar went, and so on every frame. */
+#pdf { position: absolute; inset: 0; overflow: auto; scrollbar-gutter: stable; outline: none; scrollbar-color: @page-thumb transparent; scrollbar-width: auto; }
 .pdfViewer { --page-margin: 0 auto 14px; --page-border: 0; padding: 16px 0 10px; }
 .pdfViewer .page { box-sizing: content-box; margin: 0 auto 14px; border: 0; box-shadow: 0 0 0 1px var(--edge), 0 1px 3px rgba(0, 0, 0, .06); background-color: #fff; }
 .textLayer .highlight { --highlight-bg-color: var(--found); --highlight-selected-bg-color: var(--found-now); border-radius: 2px; }

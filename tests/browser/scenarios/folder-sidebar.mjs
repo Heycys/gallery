@@ -18,7 +18,7 @@ export async function makeLibrary(t, name = "library") {
   await write(path.join(root, "10-later.md"), "Later words.\n");
   await write(path.join(root, "projects", "beta.md"), "Beta.\n");
   await write(path.join(root, "projects", "alpha", "notes.md"), "Alpha notes.\n");
-  await write(path.join(root, "pictures", "a.png"), "not a document");
+  await write(path.join(root, "pictures", "assets", "a.png"), "a document's attachment");
   await write(path.join(root, "node_modules", "pkg", "README.md"), "a package's");
   await write(path.join(root, ".gitignore"), "drafts/\n");
   await write(path.join(root, "drafts", "skipped.md"), "ignored");
@@ -44,6 +44,19 @@ export async function addByCommand(t, workbenchPost, folder, after = "docs") {
   const answer = await workbenchPost(t, "folder-add", { path: folder.root, after });
   if (answer.status === 200 && answer.body?.id) Object.assign(folder, { id: answer.body.id, state: path.join(t.root, "data", "folders", answer.body.id.slice(3)) });
   return answer;
+}
+
+/** 添加文件夹…'s card, opened as a reader does: 新建文档 at the sidebar's head, its last entry (`label`: another language's words). Whether the entry was there. */
+export async function openAddFolder(t, label = "添加文件夹…") {
+  await t.page.click(".sb-new");
+  await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
+  const found = await t.page.evaluate((label) => {
+    const item = [...document.querySelectorAll(".menu .menu-item")].find((node) => node.querySelector(".mi-label")?.textContent === label);
+    item?.click();
+    return Boolean(item);
+  }, label);
+  await t.page.waitForSelector(".folder-form-one input[name=path]", { timeout: 5000 });
+  return found;
 }
 
 export async function folderTree(t, { openHome, waitFor, workbenchPost }) {

@@ -1,12 +1,12 @@
 import { useEffect, useRef } from 'react';
-import { buildRows, createTreeModel, levelOrder, parentOf, shownLevels, waitsAt, type TreeModel } from '../../../shared/tree-rows.mjs';
+import { buildRows, createTreeModel, levelOrder, listsAny, parentOf, shownLevels, viewByDefault, waitsAt, type TreeModel } from '../../../shared/tree-rows.mjs';
 import { createStore, useStore } from '../lib/store';
 import { sessionStore } from '../session/sessionStore';
 import { folderKey, foldersStore, levelSlots, loadEntries, loadLevel, revealFolderDoc, trashingAt, trashingStore } from './folders';
 import { columnWindows } from './columnWindow';
 import * as api from '../workspace/api';
 import { currentEntry, navStore } from './navigation';
-import { allFilesOf, setExpandedKey, treeStore } from './tree';
+import { allFilesByDefault, allFilesOf, setExpandedKey, treeStore } from './tree';
 
 /**
  * 本地文件夹一栏的行模型（文件树第 ④ 步前半，0.5.2；docs/workbench.md「Local folder columns」）：
@@ -157,18 +157,39 @@ function switched(column: string, want: boolean, now: boolean) {
 }
 
 // 开关是同步写的（setAllFiles），这里也同步接着：留着原来那一种在 React 按新开关重画之前就记好了
-let scopesSeen = treeStore.get().scopes;
+let treeSeen = treeStore.get();
 treeStore.subscribe(() => {
-  const scopes = treeStore.get().scopes;
-  if (scopes === scopesSeen) return;
-  const before = scopesSeen;
-  scopesSeen = scopes;
-  for (const column of new Set([...Object.keys(before), ...Object.keys(scopes)])) {
-    const was = before[column] === 'all';
-    const want = scopes[column] === 'all';
+  const now = treeStore.get();
+  const before = treeSeen;
+  treeSeen = now;
+  if (now.scopes === before.scopes) return;
+  for (const column of new Set([...Object.keys(before.scopes), ...Object.keys(now.scopes)])) {
+    const was = allFilesOf(before, column);
+    const want = allFilesOf(now, column);
     if (was !== want) switched(column, want, holdStore.get()[column] ?? was);
   }
 });
+
+/*
+ * 读者没拨过「显示全部文件」的栏默认列什么（用户 2026-12-27：“如果文件夹里面没有gallery直接显示的文件，那么就默认打开显示全部文件夹”；docs/folders.md「All files」）：
+ * 第一层读好时看一次（tree-rows.mjs viewByDefault）：「文档」列得出东西就是「文档」，一样也列不出来、磁盘上有别的文件就是「全部文件」；空文件夹先不定，
+ * 有了东西再看。定了以后到下次载入侧栏都不变：列着「全部文件」时来了第一篇文档，那一栏不会在读者眼前换掉（文档在「全部文件」里也列着）。
+ * 和层是同步写的、同步接着：「这里没有 Gallery 能打开的文件」那一句不会先闪一下
+ */
+const settledView = new Set<string>();
+foldersStore.subscribe(() => {
+  for (const [column, levels] of Object.entries(foldersStore.get().levels)) {
+    const view = settledView.has(column) ? null : viewByDefault(levels['']);
+    if (!view) continue;
+    settledView.add(column);
+    if (view === 'all') allFilesByDefault(column);
+  }
+});
+/** column 那一栏还空着、列什么没定（也没拨过）：放进一个文档以外的文件，它就默认列「全部文件」 */
+export function turnsToAll(column: string) {
+  const root = foldersStore.get().levels[column]?.[''];
+  return !settledView.has(column) && !treeStore.get().scopes[column] && Boolean(root && root !== 'loading' && !('error' in root) && !listsAny(root));
+}
 
 /** 画这一栏的组件用的「画的是不是全部文件」（drawnAllOf，变了就重画） */
 export function useDrawnAll(column: string): boolean {

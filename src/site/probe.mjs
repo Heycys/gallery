@@ -541,5 +541,5 @@ await drive(folder, async ({ page, url, said, asked }) => {
     tell(name, !wrong.length, wrong.length ? `complained: ${wrong.join(" / ").slice(0, 700)}` : `${(performance.now() - from).toFixed(0)} ms${result ? `, ${result}` : ""}`);
     if (pictures) await page.screenshot({ path: path.join(pictures, `probe-${name}-${language}.png`) });
   }
-}, { width: 1536, height: 900, scale: 1.25, most: 400 }).finally(() => fs.rmSync(downloads, { recursive: true, force: true }));
+}, { base: option("--base", "/"), width: 1536, height: 900, scale: 1.25, most: 400 }).finally(() => fs.rmSync(downloads, { recursive: true, force: true }));
 process.exitCode = bad ? 1 : 0;

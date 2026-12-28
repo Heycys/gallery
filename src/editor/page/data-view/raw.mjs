@@ -1,5 +1,4 @@
 import { t } from "../../../shared/i18n/index.mjs";
-import { noteLine } from "./held.mjs";
 import { ICONS } from "./icons.mjs";
 import { countSaid } from "./model.mjs";
 
@@ -14,8 +13,9 @@ import { countSaid } from "./model.mjs";
 //     pressed last while it is still in view (a JSONL's records have no selection; a press on a menu clears the table's), `picked`,
 //     its lines selected there; else the row at the top of the window, put at the top.
 //   - the records that do not read (B4: the 原文 view writes its lines as the reader typed them, a line that is no record all the
-//     same): said on a line over the table, 原文第 N 行解析失败 (the first, as 原文 counts its lines; how many, past one), and its
-//     在原文里看 handing that record to the 原文 view (createBadLine below; the server's want "bad"). Asked as the page opens and as the
+//     same): a small mark in the top bar, 3 处没读懂 (the session's bar `mark`: the workbench's BarMark.tsx; till 2026-12-28 a line
+//     over the table, which pushed it down), its card saying which lines they are as 原文 counts them and what each holds, a line of it
+//     pressed handing that record to the 原文 view (createBadMark below; the server's want "bad"). Asked as the page opens and as the
 //     file is read anew (a write of the 原文 view's, another program's: the page's new generation), never fixed by the page.
 // The clipboard is asked for in the reader's own press, its words to come (as the table's copy of rows not read yet: grid-control.mjs).
 
@@ -32,7 +32,7 @@ export function createRaw(ctx) {
   // The row or record the reader pressed last ({ n, h }): what 原文 shows selected while it is in view and nothing is selected.
   const ROWS = ".dv-rec[data-place], .dv-row[data-place]";
   let pressed = null;
-  let handed = null; // a record handed by the bad line's 在原文里看 (pick): the one 原文 shows, till the reader presses in the table
+  let handed = null; // a record handed by the mark's card (pick): the one 原文 shows, till the reader presses in the table
   ctx.scroll.addEventListener("pointerdown", (event) => {
     handed = null;
     const node = event.target?.closest?.(ROWS);
@@ -121,12 +121,12 @@ export function createRaw(ctx) {
       disabled: places.length > RAW_COPY_ROWS,
       run: () => void copyPlaces(places),
     }),
-    /** B4: the records of the file that do not read (the server's want "bad"): { n, h, line, endLine, count, more }, or null. */
+    /** B4: the records of the file that do not read (the server's want "bad"): { n, h, line, endLine, count, more, rows }, or null. */
     async bad() {
       const answer = await post({ want: "bad" });
       return answer?.ok ? answer.bad ?? null : null;
     },
-    /** The record { n, h } the 原文 view is to show selected (the bad line's 在原文里看), whatever the table's selection. */
+    /** The record { n, h } the 原文 view is to show selected (a line of the mark's card), whatever the table's selection. */
     pick(record) {
       handed = record && Number.isSafeInteger(record.n) ? { n: record.n, h: record.h ?? "", picked: true } : null;
     },
@@ -153,37 +153,38 @@ export function createRaw(ctx) {
 }
 
 /**
- * The line over the table saying which records of the file do not read (above): `raw` (createRaw's), `place(node)` puts it, `face(record)`
- * hands the record to the 原文 view and shows it (in the workbench's frame alone: `framed`). Returns { check() (asked again: at most
- * one ask out, the last one asked again as it ends), now() (the bad records last said, or null) }.
+ * The top bar's mark saying which records of the file do not read (above): `raw` (createRaw's), `tell()` the bar to be told again.
+ * Returns { check() (asked again: at most one ask out, the last one asked again as it ends), now() (the bad records last said, or
+ * null), mark() (the bar's: protocol.ts BarMarkFacts, or null), record(row) (the record { n, h } of the card's line `row`) }.
  */
-export function createBadLine({ raw, place, face, framed = globalThis.window?.parent !== globalThis.window }) {
-  let node = null;
+export function createBadMark({ raw, tell }) {
   let shown = null;
   let running = null;
   let again = false;
-  function draw(bad) {
-    const said = bad ? JSON.stringify([bad.n, bad.h, bad.line, bad.count]) : "";
-    if (said === (shown ? JSON.stringify([shown.n, shown.h, shown.line, shown.count]) : "")) return;
-    shown = bad;
-    node?.remove();
-    node = null;
-    if (!bad) return;
-    // (Its lines as 原文 counts them; not found there, by its number in the table, a record of a CSV's being more than a line.)
-    const line = countSaid(bad.line ?? bad.n);
-    const words = bad.count <= 1 ? (bad.line ? t("原文第 {0} 行解析失败", line) : t("第 {0} 条记录解析失败", line))
-      : bad.more ? t("原文第 {0} 行解析失败，一共 {1} 处以上", line, countSaid(bad.count))
-      : t("原文第 {0} 行解析失败，一共 {1} 处", line, countSaid(bad.count));
-    node = noteLine({ tone: "bad", words, action: framed ? { label: t("在原文里看"), run: () => face({ n: bad.n, h: bad.h }) } : null });
-    node.dataset.dvBad = String(bad.line ?? "");
-    place(node);
-  }
   async function run() {
     do {
       again = false;
-      draw(await raw.bad().catch(() => shown));
+      const bad = await raw.bad().catch(() => shown);
+      if (JSON.stringify(bad) !== JSON.stringify(shown)) {
+        shown = bad;
+        tell();
+      }
     } while (again);
     running = null;
+  }
+  // (Its lines as 原文 counts them; not found there, by its number in the table, a record of a CSV's being more than a line.)
+  const lineSaid = ({ n, line, endLine }) => (!line ? t("第 {0} 条记录", countSaid(n)) : endLine > line ? t("原文第 {0} 到 {1} 行", countSaid(line), countSaid(endLine)) : t("原文第 {0} 行", countSaid(line)));
+  function mark() {
+    if (!shown) return null;
+    const { count, more, rows } = shown;
+    const many = more ? `${countSaid(count)}+` : countSaid(count);
+    return {
+      label: t("{0} 处没读懂", many),
+      short: many,
+      words: t("原文里有 {0} 处写法不对，没能读懂", many),
+      rows: rows.map((row) => ({ label: lineSaid(row), detail: row.text })),
+      foot: count > rows.length ? t("这里是前 {0} 处。点一处，到原文里看", rows.length) : t("点一处，到原文里看"),
+    };
   }
   return {
     check() {
@@ -195,5 +196,7 @@ export function createBadLine({ raw, place, face, framed = globalThis.window?.pa
       return running;
     },
     now: () => shown,
+    mark,
+    record: (row) => shown?.rows[row] ?? null,
   };
 }

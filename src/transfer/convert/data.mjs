@@ -1,4 +1,4 @@
-import { cellsOf, detectDialect, eolOf, recordsOf } from "../../formats/csv/index.mjs";
+import { SAMPLE, cellsOf, detectDialect, eolOf, recordsOf } from "../../formats/csv/index.mjs";
 import { lineOf } from "../../formats/jsonl/index.mjs";
 import { COLUMN_KEY, fileLanguage, fileWords } from "../../shared/file-language.mjs";
 import { said } from "../../shared/i18n/index.mjs";
@@ -25,22 +25,20 @@ import { compactOf } from "../../shared/json-tree.mjs";
 // Each conversion then reads what it wrote back as the target's reader would and compares: what does not come back as it was
 // meant (a header the table would not take for one: `header-guess`) is counted too, so that nothing is said lossless by guess.
 
-/** The sample of a CSV its dialect is detected from (src/server/folder-data.mjs SAMPLE: the table's own). */
-const SAMPLE = 64 * 1024;
 const lineAt = (text, at) => 1 + (text.slice(0, at).match(/\r\n|\r|\n/g) ?? []).length;
 const unreadable = (message) => ({ unreadable: message, text: "", counts: [] });
 const pairs = (counts) => [...counts].filter(([, n]) => n > 0);
 
 /**
- * `text` read as a CSV's rows (the reader's dialect `dialect` { delimiter, quote, header } when it chose one, else the detected
- * one): { rows (each the cells of a record, blank lines left out), delimiter, quote, header, bad (the line of the first record
+ * `text` read as a CSV's rows (by `dialect` { delimiter, quote, header, eol }: its table's, src/formats/csv/ csvReading; what is not
+ * said there detected): { rows (each the cells of a record, blank lines left out), delimiter, quote, header, bad (the line of the first record
  * whose quote does not close, or null) }.
  */
 export function csvRows(text, { name = "", dialect = null } = {}) {
   const sample = text.slice(0, SAMPLE);
   const found = detectDialect(sample, { name, cut: text.length > SAMPLE });
   const { delimiter, quote, header } = dialect ? { delimiter: dialect.delimiter ?? found.delimiter, quote: dialect.quote ?? found.quote, header: typeof dialect.header === "boolean" ? dialect.header : found.header } : found;
-  const eol = eolOf(sample, quote);
+  const eol = dialect?.eol ?? eolOf(sample, quote);
   const rows = [];
   for (const record of recordsOf(text, { quote, eol })) {
     if (record.text === "") continue;
@@ -103,7 +101,7 @@ function rereadJsonl(out, keys, rows) {
 
 // A cell's words as a CSV writes them: in quotes (a quote doubled) when they hold a delimiter of any dialect the table detects, a
 // quote or a line break, so that the file is read as it is written whichever delimiter its first rows would be guessed to have.
-const cellOf = (words, alone) => (/[",;\t|\r\n]/.test(words) ? `"${words.replaceAll('"', '""')}"` : words === "" && alone ? '""' : words);
+export const cellOf = (words, alone) => (/[",;\t|\r\n]/.test(words) ? `"${words.replaceAll('"', '""')}"` : words === "" && alone ? '""' : words);
 
 /** A JSONL `text` as a CSV: { text, counts } or { unreadable }. */
 export function jsonlToCsv(text) {

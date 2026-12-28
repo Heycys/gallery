@@ -1,0 +1,33 @@
+/* 顶栏里的搜索框（FindField.tsx）：整页打开的多维表格头上的那个的样子（kit/database/styles/database.css .search）：按钮原来的位置起一块淡灰底，
+   图标蓝色，字框 160 宽、淡入；右边是找到几个，灰色小字；里面的按钮小一号（24），图标 16 */
+.tb-find { display: flex; align-items: center; height: 28px; padding-right: 2px; border-radius: var(--r-ctl); background: var(--fillQuiet); }
+.tb-find-field { width: 160px; min-width: 0; height: 28px; padding: 0 2px; border: 0; outline: 0; background: none; color: var(--texPri); font: inherit; font-size: 14px; animation: fade-in .12s ease-out; }
+.tb-find-field::placeholder { color: var(--texTer); }
+.tb-find-said { flex: none; padding: 0 6px; font-size: 12px; color: var(--texTer); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tb-find .icon-btn:not(.tb-data-tool) { width: 24px; height: 24px; border-radius: var(--r-small); }
+.tb-find .icon-btn:not(.tb-data-tool) svg { width: 16px; height: 16px; stroke-width: 1.6; }
+.tb-find .icon-btn:disabled { opacity: var(--off); background: none; cursor: default; }
+
+/* 顶栏里的小记号（BarMark.tsx）：琥珀色的图标加几个字，平时没有底色；窄时只留图标和数目 */
+.tb-right .icon-btn.tb-mark { width: auto; gap: 4px; margin-right: 4px; padding: 0 7px 0 5px; color: var(--warnTex); font-size: 12px; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tb-mark svg { width: 18px; height: 18px; stroke-width: 1.45; }
+.tb-mark-short { display: none; }
+@media (max-width: 1000px) { .tb-mark-label { display: none; } .tb-mark-short { display: inline; } }
+.topbar[data-fold] .tb-mark-label { display: none; }
+.topbar[data-fold] .tb-mark-short { display: inline; }
+@container topbar (max-width: 640px) { .topbar.tb-split .tb-mark-label { display: none; } .topbar.tb-split .tb-mark-short { display: inline; } }
+/* 它的卡片：一行两层字（第几行，那里写的什么），写的什么放不下就省略 */
+.menu.bar-mark-card { width: 300px; }
+.bar-mark-card .menu-note { padding: 6px 9px; color: var(--texPri); line-height: 1.5; white-space: pre-line; }
+.bar-mark-card .menu-item { height: auto; padding-block: 6px; }
+.bar-mark-card .mi-detail { line-height: 16px; }
+
+/* 搜索框开着、这一栏又窄（分屏的一栏，窄窗口）：收藏、引用先不画，关上搜索框就回来；框自己也窄一点。它总在顶栏上，不浮到表格上面 */
+@container topbar (max-width: 520px) {
+  .topbar.tb-split .tb-right:has(.tb-find) > :not(.tb-data, :last-child) { display: none; }
+  .topbar.tb-split .tb-find-field { width: 110px; }
+}
+@media (max-width: 720px) {
+  .tb-right:has(.tb-find) > :not(.tb-data, :last-child) { display: none; }
+  .tb-find-field { width: 110px; }
+}

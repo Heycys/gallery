@@ -129,7 +129,8 @@ export function withinAny(relative, dirs) {
 /**
  * The whole folder looked over: `run` (a discovery of its own: ./folder-discover.mjs) read to its end, and what it found held against what
  * Gallery has, `own`: { files() (the paths it lists), lists(relative), dirs (a Set of the folders read), state(dir) (its own discovery's
- * stateOf), evidence(relative) (its record's, or null: none), seen(relative, stat) (of one with no record: whether it is as it was) }.
+ * stateOf), evidence(relative) (its record's, or null: none), seen(relative, stat) (of one with no record: whether it is as it was), bare(relative)
+ * (one listed by its name alone: there or gone, never looked at) }.
  * `statOf(relative)`: evidenceAt's with `ctimeMs`, null where nothing is, undefined where the disk does not say; `atOnce`: that many at a
  * time. `breath`: { due(), taken() }; `stopped()`: whether to give it up.
  * Resolves to null where it was given up, else { paths: a Set of those not as Gallery has them (come, gone, written, replaced; of a
@@ -164,7 +165,7 @@ export async function lookOver({ run, own, statOf, atOnce = 16, breath, stopped 
     const there = [];
     for (const list of [batch.files, batch.custom]) for (const [relative] of list) {
       files.add(relative);
-      if (own.lists(relative)) there.push(relative);
+      if (own.lists(relative)) own.bare?.(relative) || there.push(relative);
       else if (known(parentOf(relative))) paths.add(relative);
     }
     if (breath.due()) await breath.taken();

@@ -5,9 +5,9 @@ import { addByCommand } from "./folder-sidebar.mjs";
 // A folder's own formats (0.5.2, the user's 2026-12-21: 在显示的格式最下面放一个按钮“添加新格式”……用户去输入名称，以及输入这些后缀……点击保存，就可以变成
 // 一个新的文件格式圆角卡片接在后面，默认是勾选上的; docs/folders.md "A folder's own formats"). folderOwnFormats: a folder of a Markdown file,
 // .py files and a .vsix; no format of its own from the start (a new folder has none: the .vsix and the .py files not listed in 文档, 其他文件
-// at the foot, no block after the nine). 文件夹设置… › 添加新格式: a pale text button under the blocks, no border; it opens a small card beside
+// at the foot, no block after the twelve). 文件夹设置… › 添加新格式: a pale text button under the blocks, no border; it opens a small card beside
 // the settings card (名称, 后缀, 保存), the name box focused; 保存 with no name and Enter with an extension Markdown has each say so in one
-// line, nothing written. Python ".py, .pyi" saved: a block after the nine, ticked, its tip its extensions; settings.json keeps it; the .py
+// line, nothing written. Python ".py, .pyi" saved: a block after the twelve, ticked, its tip its extensions; settings.json keeps it; the .py
 // files listed in 文档 (the folder holding one too), the .vsix still not (其他文件 stays). VSIX ".vsix" saved the same way: a second block;
 // the .vsix listed, 其他文件 gone. Esc closes the small card unsaved, the settings card open. Python unticked: its files and folder leave
 // the column, 其他文件 back; ticked again. Its right-click menu (编辑…, 删除): 编辑… the same card filled in, with 删除; renamed Py, .py
@@ -76,11 +76,11 @@ export async function folderOwnFormats(t, { openHome, waitFor, workbenchPost, si
   t.check(await waitFor(t, async () => JSON.stringify(await rows()) === JSON.stringify(["doc:notes.md"]), 12000), "no format of its own: the document alone, the .vsix and the .py not listed", JSON.stringify(await rows()));
   t.check(await waitFor(t, extras, 8000), "其他文件 at the foot (the .vsix and the .py files)");
 
-  // The card: the nine blocks and no other (no example VSIX); 添加新格式 under them, flat.
+  // The card: the twelve blocks and no other (no example VSIX); 添加新格式 under them, flat.
   await sideColumnMenu(t, folder.id, "文件夹设置…");
   await t.page.waitForSelector(".folder-settings-formats .folder-format-add", { timeout: 8000 });
   t.check(JSON.stringify(await blocks()) === "[]", "no block of its own: no example VSIX", JSON.stringify(await blocks()));
-  t.check((await t.page.evaluate(() => document.querySelectorAll(".folder-settings-formats .folder-format").length)) === 9, "the nine built-in blocks");
+  t.check((await t.page.evaluate(() => document.querySelectorAll(".folder-settings-formats .folder-format").length)) === 12, "the twelve built-in blocks");
   const button = await t.page.evaluate(() => {
     const node = document.querySelector(".folder-format-add");
     const style = getComputedStyle(node);
@@ -110,7 +110,7 @@ export async function folderOwnFormats(t, { openHome, waitFor, workbenchPost, si
   t.check((await stored()).formats === undefined, "nothing written", JSON.stringify(await stored()));
   await shot(t, "1-draft-error");
 
-  // Saved: a block after the nine, ticked; settings.json keeps it; the .py files listed, the folder holding one; the .vsix still not (其他文件 stays).
+  // Saved: a block after the twelve, ticked; settings.json keeps it; the .py files listed, the folder holding one; the .vsix still not (其他文件 stays).
   await typeIn(".folder-format-draft-extensions", ".py, .pyi");
   await t.page.click(".folder-format-draft-save");
   t.check(await waitFor(t, async () => (await draft()) === null, 3000), "保存 closes the small card", JSON.stringify(await draft()));

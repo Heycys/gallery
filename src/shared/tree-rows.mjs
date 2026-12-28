@@ -26,7 +26,7 @@ import { isPageFormat, pageStem } from "./subpages.mjs";
  * @typedef {{ version: string, total: number, rows: (LevelSlot | undefined)[], loaded: number, seq: number }} LevelPages
  *   a level read a page at a time (folder/level, 0.5.2): its version, how many rows it has, each place's row (none for a place not read
  *   yet), how many are read, and the number of the request that set its version
- * @typedef {{ folders: LevelFolder[], documents: LevelDoc[], files?: EntriesFile[], pending?: boolean, unsettled?: boolean, subpages?: false, coverage?: LevelCoverage, pages?: LevelPages, wholeSeq?: number }} DocumentsLevel
+ * @typedef {{ folders: LevelFolder[], documents: LevelDoc[], files?: EntriesFile[], pending?: boolean, unsettled?: boolean, subpages?: false, coverage?: LevelCoverage, extras?: "yes" | "no" | "unknown", pages?: LevelPages, wholeSeq?: number }} DocumentsLevel
  *   `files`: the files of the folder's own formats (0.5.2, 添加新格式; docs/folders.md "A folder's own formats"), after its documents, drawn as
  *   全部文件's file rows (SidebarAllFiles.tsx EntryFileRow)
  * @typedef {{ name: string, path: string, dim?: string, listed?: boolean }} EntriesFolder
@@ -90,6 +90,33 @@ const attachments = (folder) => folder.name.toLowerCase() === "assets";
 const isRead = (level) => level !== undefined && level !== "loading" && !(typeof level === "object" && level !== null && "error" in level);
 
 /**
+ * Whether 文档 lists anything on `level`, one that was read: the one place that says so, for the column's `empty` words and for what a
+ * column lists by itself (viewByDefault). A kind of file the level comes to list counts from then on. `hidden`: buildRows'.
+ * @param {DocumentsLevel} level
+ * @param {(path: string) => boolean} [hidden]
+ */
+export const listsAny = (level, hidden = () => false) => (level.pages ? level.pages.total > 0
+  : level.folders.some((folder) => !attachments(folder) && !folder.paired && !hidden(folder.path)) || level.documents.some((doc) => !hidden(doc.path)) || (level.files ?? []).some((file) => !hidden(file.path)));
+
+/**
+ * What a column lists while its reader has not said (state/treeModel.ts; the user's, 2026-12-27: a folder with nothing Gallery lists opens
+ * as 全部文件), by its first level of 文档: `documents` where that lists something, `all` where it lists nothing and 全部文件 has something
+ * (`extras`), null while it is not known yet, and for a folder with nothing in it at all (either view says so).
+ * @param {DocumentsLevel | LevelPending | undefined} root
+ * @returns {TreeView | null}
+ */
+export function viewByDefault(root) {
+  if (!isRead(root)) return null;
+  const level = /** @type {DocumentsLevel} */ (root);
+  if (level.pending || level.unsettled || level.coverage?.direct === "pending") return null;
+  if (listsAny(level)) return "documents";
+  return level.extras === "yes" ? "all" : null;
+}
+
+/** The kind of a folder not read, by why (folder-scan.mjs gaps): "budget", "denied", or "other" (gone while it was read, its disk away, any other error) */
+export const gapKind = (reason) => (reason === "budget" || reason === "denied" ? reason : "other");
+
+/**
  * The lines a column's first level says of what a read did not reach (SidebarFolder.tsx FolderGap): the root's alone, or one for each
  * kind. A folder not read because folders have no end there ("budget") is none of them: its row opens like any other.
  */
@@ -97,7 +124,7 @@ export function gapNotes(coverage) {
   const gaps = coverage.gaps ?? [];
   if (gaps.some((gap) => gap.path === "")) return ["gaps-root"];
   const counts = { denied: 0, other: 0 };
-  for (const [reason, count] of Object.entries(coverage.reasons ?? {})) if (reason !== "budget") counts[reason === "denied" ? "denied" : "other"] += count ?? 0;
+  for (const [reason, count] of Object.entries(coverage.reasons ?? {})) if (reason !== "budget") counts[gapKind(reason)] += count ?? 0;
   return ["denied", "other"].filter((kind) => counts[kind] > 0).map((kind) => `gaps-${kind}`);
 }
 
@@ -155,7 +182,7 @@ export function buildRows({ view, column, levels = {}, expanded = {}, databases 
     const level = levels[dir];
     if (!isRead(level)) { unread(dir, depth, up, level); return; }
     const gaps = depth === 0 && level.coverage?.state === "partial" ? level.coverage : null;
-    const any = level.pages ? level.pages.total > 0 : level.folders.some((folder) => !attachments(folder) && !folder.paired && !hidden(folder.path)) || level.documents.some((doc) => !hidden(doc.path)) || (level.files ?? []).some((file) => !hidden(file.path));
+    const any = listsAny(level, hidden);
     if (!any && (level.coverage?.direct === "pending" || (depth === 0 && level.pending))) { waits(dir, depth, up); return; }
     if (depth === 0 && !any && !gaps) { note(dir, depth, up, "empty"); return; }
     walk(level, "documents", ({ kind, item }, at) => {

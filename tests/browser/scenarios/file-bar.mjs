@@ -13,7 +13,7 @@ import { sizeSaid } from "../../../src/shared/media.mjs";
 // picture, a PDF, a sound, a video and a Markdown file, 全部文件 on. fileBarOneRow:
 // - one tab, then two, each kind: one header in the main area and no head row in the view; the view's content starts at the top
 //   bar's bottom (the first thing under it, at pixel ratios 1.25, 1.5 and 2 too); the PDF's tools in the top bar,
-//   a picture's (they are in the bar at its bottom, the user's 2026-12-22: 顶栏不用塞那么多功能选项), a sound's and a video's none; one tab: the crumbs 「pics / sunset.png」, two: the tab bar;
+//   a picture's (they are in the bar at its bottom, the user's 2026-12-22: 顶栏不用塞那么多功能选项), a sound's and a video's none; one tab: the name alone, 「sunset.png」 (0.5.5, the owner's: its folder no longer before it), two: the tab bar;
 // - the top bar's ···: 复制路径 ⇄ 复制相对路径 / 在文件夹中显示, 用默认程序打开 / (a PDF's 导入为文档) / at its foot the facts in the look of a
 //   CSV's (`.tb-data-facts`): `PNG · 960 × 600 · size`, `PDF · 3 页 · size`, `MP3 · 0:02 · size`, `MP4 · W × H · 0:03 · size`, then
 //   修改于 its time; the size said as a CSV's and a Markdown's are (KB, MB: shared/media.mjs sizeSaid, the 2026-12-17 look check: it
@@ -27,8 +27,7 @@ import { sizeSaid } from "../../../src/shared/media.mjs";
 //   a 360px PDF pane: its tab's name, its page and zoom clear of the window's buttons;
 //   a Markdown document in the focus pane: its bar a document's (no file tools), the file pane's bar still the PDF's;
 // - a narrow window: nothing of the top bar past its edge, the picture's bar inside its pane;
-// - a long name at 960 and 700 wide (the visual check of 2026-12-16): the folder's crumb whole, the file's name cut with its ellipsis;
-//   a long folder's crumb cut with its ellipsis at 40% of the bar's left part at most, the short name whole;
+// - a long name at 960 and 700 wide (the visual check of 2026-12-16): cut with its ellipsis;
 // - English: the ···'s foot `PDF · 3 pages · …`, `Modified …`.
 // GALLERY_TEST_SHOTS=<folder>: pictures (light and dark, 1280×800 at a pixel ratio of 2) of each state, the window's three buttons
 // drawn where the desktop app has them (file-view.mjs windowShot); with GALLERY_TEST_SANDBOX_INPROCESS=1 too, the PDF's frame is
@@ -189,7 +188,6 @@ export async function fileBarOneRow(t, { openHome, waitFor, workbenchPost }) {
   // A long name in a narrow window (the visual check of 2026-12-16: at 960 and 700 the folder's crumb was squeezed to one letter,
   // no ellipsis, beside the picture's tools, which were in the top bar then): the files written then (the pictures before stay as they were), each opened in the tab.
   const LONG_NAME = "long/这是一张名字非常非常长的图片用来看顶栏的面包屑会不会被截断或者撑出容器-final-version-2026-12-16.png";
-  const LONG_FOLDER = "一个名字特别特别特别特别长的文件夹用来看面包屑的上一级会不会被截断/sunset.png";
   const openLong = async (relative) => {
     await t.page.evaluate(async (id, relative) => (await import("/src/workbench/app/state/navigation.ts")).openFileInfo(id, relative), folder.id, relative);
     return waitFor(t, () => has(`.report-pane .file-view[data-file="${relative}"] .image-view-img`), 15000);
@@ -209,7 +207,6 @@ export async function fileBarOneRow(t, { openHome, waitFor, workbenchPost }) {
     await t.page.evaluate(async () => { const { docTabs } = await import("/src/workbench/app/state/tabs.ts"); const { closeOtherTabs } = await import("/src/workbench/app/state/navigation.ts"); await closeOtherTabs(docTabs.store.get().active); });
     if (check) t.check(await waitFor(t, () => t.page.evaluate(() => document.querySelectorAll(".topbar .doc-tab").length === 0), 5000), "the other tabs closed: the crumbs again");
     await write(path.join(root, ...LONG_NAME.split("/")), sunset);
-    await write(path.join(root, ...LONG_FOLDER.split("/")), sunset);
     for (const width of [960, 700]) {
       await t.page.setViewport({ ...viewport, width });
       await t.sleep(600);
@@ -217,20 +214,11 @@ export async function fileBarOneRow(t, { openHome, waitFor, workbenchPost }) {
       await t.sleep(300);
       if (check) {
         const fit = await crumbFit();
-        const [dir, name] = fit.parts;
-        t.check(opened && fit.parts.length === 2 && dir.text === "long" && dir.scroll <= dir.client + 0.5 && name.scroll > name.client && name.cut === "ellipsis" && name.client >= 60 && fit.leftRight <= fit.toolsLeft + 0.5,
-          `${width} wide, a long name: the folder's crumb whole, the name cut with its ellipsis`, JSON.stringify(fit));
+        const [name] = fit.parts;
+        t.check(opened && fit.parts.length === 1 && name.scroll > name.client && name.cut === "ellipsis" && name.client >= 60 && fit.leftRight <= fit.toolsLeft + 0.5,
+          `${width} wide, a long name: cut with its ellipsis`, JSON.stringify(fit));
       }
       await shoot(`long-name-${width}`);
-      const openedFolder = await openLong(LONG_FOLDER);
-      await t.sleep(300);
-      if (check) {
-        const fit = await crumbFit();
-        const [dir, name] = fit.parts;
-        t.check(openedFolder && fit.parts.length === 2 && dir.scroll > dir.client && dir.cut === "ellipsis" && dir.width <= Math.min(220, fit.left * 0.4) + 0.5 && dir.client >= 30 && name.scroll <= name.client + 0.5 && fit.leftRight <= fit.toolsLeft + 0.5,
-          `${width} wide, a long folder: its crumb cut with its ellipsis at 40% of the left part at most, the name whole`, JSON.stringify(fit));
-      }
-      await shoot(`long-folder-${width}`);
     }
     await t.page.setViewport(viewport);
     await t.sleep(400);
@@ -260,7 +248,7 @@ export async function fileBarOneRow(t, { openHome, waitFor, workbenchPost }) {
     t.check(await readyIn(kind), `…its view ready`);
     const now = await layout(t, kind.content);
     t.check(oneRow(now, kind), `${kind.name}, one tab: one top bar, no row under it, the view's ${kind.content} its first thing at the bar's bottom`, JSON.stringify(now));
-    t.check(now.tabs === 0 && JSON.stringify(now.crumbs) === JSON.stringify([kind.relative.split("/")[0], kind.relative.split("/")[1]]), "…the crumbs: its folder / its name", JSON.stringify(now.crumbs));
+    t.check(now.tabs === 0 && JSON.stringify(now.crumbs) === JSON.stringify([kind.relative.split("/")[1]]), "…its name alone", JSON.stringify(now.crumbs));
     t.check(kind.tools ? now.tools.length > 0 : now.tools.length === 0, kind.tools ? "…its tools in the top bar" : "…no tools in the top bar", JSON.stringify(now.tools));
     t.check(now.right !== null && now.right <= now.bar.right + 0.5 && now.bar.scroll <= now.bar.client + 1, "…nothing past the bar's edge", JSON.stringify(now.bar));
     const more = await topbarMore(t);

@@ -84,7 +84,7 @@ export const relsOf = (name) => {
 
 /**
  * A package over `zip` (above), reads counted in `budget`: { find(name), has(name), parse(name, handler) (the part streamed through
- * an XML reader with `handler`), relationships(name) ([{ id, kind, type, target }] of part `name`, external ones left out), types
+ * an XML reader with `handler`), blocks(name) (the part's bytes as they inflate, counted the same way: ./patch/ reads places in them), relationships(name) ([{ id, kind, type, target }] of part `name`, external ones left out), types
  * (the content types: of(name)), entries, opened (the names of the parts read, in order: a test's) }.
  */
 export function openPackage(zip, budget) {
@@ -98,28 +98,49 @@ export function openPackage(zip, budget) {
   const opened = [];
   const find = (name) => (typeof name === "string" ? byName.get(name) ?? byFolded.get(name.toLowerCase()) ?? null : null);
 
-  async function parse(name, handler) {
+  const entryOf = (name) => {
     const entry = find(name);
     if (!entry) throw new BookError("corrupt", `no part ${name}`);
     if (NEVER_READ.some((pattern) => pattern.test(entry.name))) throw new BookError("corrupt", `${entry.name} is never read`);
     opened.push(entry.name);
+    return entry;
+  };
+  // What a part's zip threw, as the workbook's own problem.
+  const said = (entry, error) => {
+    if (error instanceof LimitError || error instanceof BookError || error?.code === "limit" || error?.code === "cancelled") return error;
+    return new BookError("corrupt", `${entry.name}: ${error instanceof XmlError ? error.reason : error?.code === "size" ? "its size is not what the zip says" : String(error?.message ?? error)}`);
+  };
+  async function* inflated(entry) {
+    for await (const chunk of zip.stream(entry)) {
+      budget.inflated += chunk.length;
+      if (budget.inflated > budget.most) throw new LimitError("inflate");
+      yield chunk;
+      budget.check?.();
+    }
+  }
+
+  async function parse(name, handler) {
+    const entry = entryOf(name);
     const reader = createXmlReader(handler);
     try {
-      for await (const chunk of zip.stream(entry)) {
-        budget.inflated += chunk.length;
-        if (budget.inflated > budget.most) throw new LimitError("inflate");
+      for await (const chunk of inflated(entry)) {
         reader.write(chunk);
         if (reader.state.halted) break;
-        budget.check?.();
       }
       reader.end();
     } catch (error) {
-      if (error instanceof LimitError || error instanceof BookError) throw error;
-      if (error instanceof XmlError) throw new BookError("corrupt", `${entry.name}: ${error.reason}`);
-      if (error?.code === "limit" || error?.code === "cancelled") throw error;
-      throw new BookError("corrupt", `${entry.name}: ${error?.code === "size" ? "its size is not what the zip says" : String(error?.message ?? error)}`);
+      throw said(entry, error);
     }
     return reader;
+  }
+
+  async function* blocks(name) {
+    const entry = entryOf(name);
+    try {
+      yield* inflated(entry);
+    } catch (error) {
+      throw said(entry, error);
+    }
   }
 
   // ---------- content types ----------
@@ -192,5 +213,5 @@ export function openPackage(zip, budget) {
     throw new BookError("not-a-workbook", "no workbook part");
   }
 
-  return { entries: zip.entries, opened, find, has: (name) => find(name) !== null, parse, relationships, contentTypes, mainPart };
+  return { entries: zip.entries, opened, find, has: (name) => find(name) !== null, parse, blocks, relationships, contentTypes, mainPart };
 }

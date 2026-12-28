@@ -9,7 +9,7 @@ When `gallery` is not found, look for the desktop app's own command before you a
 - Windows: `%LOCALAPPDATA%\Programs\Gallery\resources\bin\gallery.cmd` (installed elsewhere: `<that folder>\resources\bin\gallery.cmd`). The installer puts that folder on the user's PATH; a terminal opened before the install does not see it yet.
 - macOS: `/Applications/Gallery.app/Contents/Resources/bin/gallery`, or `/usr/local/bin/gallery` once the user chose 安装 gallery 命令… in the app's menu.
 
-Found: use it by that path, in quotes, wherever the skill says `gallery` (`"C:\Users\me\AppData\Local\Programs\Gallery\resources\bin\gallery.cmd" --version`; in PowerShell `& "…\gallery.cmd" --version`), and ask the user to allow that command. The prompt the user copied from 设置 › 安装 Skill… names the path on their machine: use that one.
+Found: use it by that path, in quotes, wherever the skill says `gallery` (`"C:\Users\me\AppData\Local\Programs\Gallery\resources\bin\gallery.cmd" --version`; in PowerShell `& "…\gallery.cmd" --version`). The prompt the user copied from 设置 › 安装 Skill names the path on their machine: use that one.
 
 ## Updating an installation
 

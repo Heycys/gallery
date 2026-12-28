@@ -85,9 +85,13 @@ function telling(said: Reply, webEditing: boolean): Telling | null {
   // 已经发出、还没回答的（unsure），和 1.5 秒内没回答的编辑中的网页（timeout），说一句可能有字没存进文件（MF-5b 复核第二条）
   const receipt = receiptOf(said);
   if (receipt.reason === 'unsure' || (receipt.reason === 'timeout' && webEditing)) return { text: t('刚才那个网页可能有字没存进文件。'), words: null, name: '' };
-  // 表格（CSV、JSONL）页面卡片上的修改（写不进去的、外部改过的那一行的）：页面不另存，随页面走（cards）：同样给「下载成文件」
-  if (receipt.outcome !== 'unstored' || (receipt.reason !== 'unkept' && receipt.reason !== 'unsaved' && receipt.reason !== 'cards')) return null;
+  // Excel 工作簿还在往文件里写（大的要几秒）：剩下的已经交给服务，页面不在了它也接着写（writing），写没写成这里等不到
+  if (receipt.reason === 'writing') return { text: t('刚才那个工作簿还在保存，改动可能没有全部写进文件。'), words: null, name: '' };
+  // 表格（CSV、JSONL）页面卡片上的修改（写不进去的、外部改过的那一行的）：页面不另存，随页面走（cards）：同样给「下载成文件」；
+  // Excel 工作簿没写进文件的改动（Excel 正开着它、卡片上的）也一样（cells）
+  if (receipt.outcome !== 'unstored' || !['unkept', 'unsaved', 'cards', 'cells'].includes(receipt.reason)) return null;
   const text = receipt.reason === 'unsaved' ? t('刚才那个网页有一段字没存进文件。')
+    : receipt.reason === 'cells' ? t('刚才那个工作簿还有改动没写进文件。')
     : receipt.reason === 'cards' ? t('刚才那个文件的卡片上还有修改没写进文件。')
     : t('刚才那个文件还有没写进文件的字，这个浏览器存不下它们（存储空间满了，或被禁用）。');
   return { text, words: receipt.text, name: receipt.name ?? 'text.txt' };
@@ -310,6 +314,7 @@ const OUTCOMES: Record<string, string> = {
   offline: t('没有连上本地服务：修改暂存在浏览器里，连上后自动保存'),
   busy: t('文件一直在变化（例如 Agent 正在写入），稍后会自动再保存'),
   error: t('自动保存已停止，请查看文档里的提示'),
+  excel: t('Excel 正开着这个文件，改动还没存进去。先关掉 Excel，再试一次'), // （工作簿的页面答的：sheet-view/index.mjs save）
 };
 
 /**

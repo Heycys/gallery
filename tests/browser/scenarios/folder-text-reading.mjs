@@ -118,8 +118,8 @@ export async function folderTextReading(t, { openHome, waitFor, workbenchPost })
   const text = await openText(t, waitFor, folder, "文章.txt");
   t.check(Boolean(text), "the .txt's page shows", text ? "" : await framesSaid(t));
   if (!text) return;
-  const prosey = await text.evaluate(() => ({ font: document.querySelector(".tv")?.dataset.font, width: document.querySelector(".cm-content").getBoundingClientRect().width, window: innerWidth }));
-  t.check(prosey.font === "sans" && prosey.width >= prosey.window - 120 && prosey.width > 300, "a .txt reads in the text font at the window's full width", JSON.stringify(prosey));
+  const prosey = await text.evaluate(() => ({ font: document.querySelector(".tv")?.dataset.font, width: document.querySelector(".cm-content").getBoundingClientRect().width, strip: parseFloat(getComputedStyle(document.querySelector(".tv")).getPropertyValue("--tv-strip")) || 0, window: innerWidth }));
+  t.check(prosey.font === "sans" && prosey.width + prosey.strip >= prosey.window - 120 && prosey.width > 300, "a .txt reads in the text font at the window's full width, the preview strip's room left", JSON.stringify(prosey));
   await shot(t, "2-txt-sans");
 
   // The choice kept for .log: the page made again (another file and back) is in the text font still.

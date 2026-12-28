@@ -15,13 +15,14 @@ import { changeFavorites, readFavorites } from "../shared/favorites.mjs";
 import { openInEditor, openableFile } from "./external-editor.mjs";
 import { previewGrantFacts } from "../shared/preview-store.mjs";
 import { recentFacts } from "../shared/recent-files.mjs";
-import { reveal } from "./reveal.mjs";
+import { folderToOpen, reveal } from "./reveal.mjs";
 import { linkValue, ownAddress } from "../shared/web-links.mjs";
 import { layoutOf, slugPattern } from "../shared/places.mjs";
 import { createPage, headOf, listPages, newPageSlug, pageFiles, pageTrashEntries, readPageMeta, renamePage, setPageMeta, trashIdPattern } from "../shared/pages.mjs";
 import { iconKind } from "../shared/emoji/icon-value.mjs";
 import { editExtension, extensionSource, listExtensions } from "../shared/extensions.mjs";
 import { tidyQuery } from "../shared/search.mjs";
+import { windowSet } from "../shared/window-settings.mjs";
 import { createIndex } from "./index.mjs";
 import { createPresence, describeTab } from "./presence.mjs";
 import { addFolder, folderEntry as registeredFolder, folderFacts, folderKey, folderRefusal, folderRoot, folderStateDirectory, foldersEnabled, forgetFolder, looseFacts, readFolders, readdFolderRoot, rejoinFolderRoot, rootReplaced } from "../shared/folders.mjs";
@@ -75,7 +76,7 @@ const THEME_BODY = 90 * 1024 * 1024;
 // `trash`: the server's per-item limit and system bin (src/server/trash-policy.mjs fitsGallery and releaseTrashEntry,
 // src/server/system-trash.mjs systemTrash), handed in as the folders' hooks are: the workbench imports no server module
 // (tests/unit/boundaries.mjs). Without them a page always stays in Gallery's trash, and its entry is never deleted here.
-export function createWorkspaceService({ trash = null, edits, library = null, server = { kind: "dev", version: null, stop: null }, components = null, changed = () => {}, index = null, web = null, projects = {}, presence = createPresence(), records = { get: () => null, loose: () => [] }, folders = { preview: async () => ({ documents: 0, folders: 0, gitignored: 0, obsidian: false, cut: false }), pick: async () => ({ ok: false, reason: "none" }), defaultFolder: () => null }, oldColumns = null, iconThemes = null }) {
+export function createWorkspaceService({ trash = null, edits, library = null, server = { kind: "dev", version: null, stop: null }, components = null, changed = () => {}, index = null, web = null, projects = {}, presence = createPresence(), windows = null, records = { get: () => null, loose: () => [] }, folders = { preview: async () => ({ documents: 0, folders: 0, gitignored: 0, obsidian: false, cut: false }), pick: async () => ({ ok: false, reason: "none" }), defaultFolder: () => null }, oldColumns = null, iconThemes = null }) {
   const root = internalWorkspace();
   // The custom pages thrown away: the data folder's trash/ (shared/places.mjs layoutOf's pageTrash).
   const pageTrashDirectory = () => layoutOf(root).pageTrash;
@@ -109,6 +110,9 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
   const storedFavorites = () => (folders.favorites ? folders.favorites.read() : readFavorites());
   const readJson = (file) => fs.readFile(file, "utf8").then(JSON.parse).catch(() => null);
   const exists = (target) => fs.access(target).then(() => true, () => false);
+  // The folders the last eight folder-previews said they could not read, by the root each answered: what `reveal` shows of a folder not
+  // added yet (its `preview`).
+  const unreadSaid = new Map();
   // A local folder's document's entry ("~fp-<folder id>/<file id>"): { id, doc }, or null.
   const folderEntry = (entry) => {
     const match = FOLDER_ENTRY.exec(String(entry ?? ""));
@@ -685,6 +689,14 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
   // Checked as a change (Host, Origin, the token) but run outside the queue: what may take long (a folder's read, the system's
   // dialog, a site's answer) holds back no save.
   const OUTSIDE = {
+    // gallery settings' settings that a browser keeps for itself (../server/window-settings.mjs): { set } asked of every window open
+    // ({}: what they are now), answered { windows: [{ app, values }] }; { answer, app, values } a window's own answer to it.
+    async "window-settings"(body) {
+      if (!windows) return failure(404, "unknown");
+      if (typeof body.answer === "string") return [200, { ok: true, heard: windows.answer(body) }];
+      const set = windowSet(body.set);
+      return set ? [200, { ok: true, windows: await windows.ask(set) }] : failure(400, "body", "请求格式不对");
+    },
     // 添加本地文件夹…'s preview, before anything is registered: how many Markdown files the folder at `path` holds and in
     // how many folders, how many files and folders its .gitignore files pass over, and whether it looks like an Obsidian
     // vault (`folders.preview`: the server's src/server/folder-scan.mjs, which reads only); refused as a folder that cannot be
@@ -696,10 +708,17 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
       const registry = readFolders();
       const refusal = await folderRefusal(written, { registry });
       if (refusal?.reason === "added" && !folderFacts(registry)[refusal.id]?.collection) return [200, { ok: true, existing: true, root: refusal.root }];
-      if (refusal?.reason === "added") return [200, { ok: true, root: refusal.root, ...(await folders.preview(refusal.root, undefined, { signal })) }];
+      const seen = async (root) => {
+        const count = await folders.preview(root, undefined, { signal });
+        const paths = Object.values(count.unread ?? {}).flatMap(({ gaps }) => gaps.map((gap) => gap.path));
+        unreadSaid.delete(root);
+        if (paths.length) unreadSaid.set(root, new Set(paths));
+        if (unreadSaid.size > 8) unreadSaid.delete(unreadSaid.keys().next().value);
+        return [200, { ok: true, root, ...count }];
+      };
+      if (refusal?.reason === "added") return seen(refusal.root);
       if (refusal) return folderRefused(refusal);
-      const folder = path.resolve(String(written).trim().replace(/^"(.*)"$/, "$1"));
-      return [200, { ok: true, root: folder, ...(await folders.preview(folder, undefined, { signal })) }];
+      return seen(path.resolve(String(written).trim().replace(/^"(.*)"$/, "$1")));
     },
     // A distinct command: an older server must never interpret a warm-up as a click.
     async "folder-pick-prepare"() {
@@ -726,20 +745,27 @@ export function createWorkspaceService({ trash = null, edits, library = null, se
       return [200, { ok: true, ...(await frameableOf(address.value.url)) }];
     },
     // Show in the system's file manager: a local folder (`folder` its id) or a file or folder in it (`path`, relative, posix), a
-    // preference's file (`preference`), a custom page's folder (`page`).
-    async reveal({ page, preference, folder, path: relative }) {
+    // preference's file (`preference`), a custom page's folder (`page`); a folder folder-preview said it could not read (`preview` the
+    // root it answered, `path`), none it did not say. `inside` (打开本地文件夹): of a local folder or a folder in it alone, opened with
+    // what it holds showing; the others are shown selected where they are.
+    async reveal({ page, preference, folder, preview, path: relative, inside = false }) {
       let target = null;
-      if (typeof folder === "string") {
+      if (inside) {
+        const at = typeof folder === "string" ? folderRoot(folder) : null;
+        target = at ? await folderToOpen(at, typeof relative === "string" ? relative : "") : null;
+      }
+      else if (typeof folder === "string") {
         const at = folderRoot(folder);
         const parts = typeof relative === "string" ? relative.split("/").filter(Boolean) : [];
         target = at && !parts.some((part) => part === "." || part === "..") ? path.join(at, ...parts) : null;
       }
+      else if (typeof preview === "string") target = unreadSaid.get(preview)?.has(relative) ? path.join(preview, ...relative.split("/")) : null;
       else if (typeof preference === 'string') {
         try { target = await preferenceFile(preference); } catch { return failure(404, 'missing', '找不到这个文件夹'); }
       }
       else if (typeof page === "string") target = slugPattern.test(page) ? pageFiles(page, root).folder : null;
       if (!target || !(await exists(target))) return failure(404, "missing", "找不到这个文件夹");
-      return [200, { ok: true, path: target, ...(await reveal(target)) }];
+      return [200, { ok: true, path: target, ...(await reveal(target, { inside: Boolean(inside) })) }];
     },
     // 在外部编辑器中打开 (docs/folders.md "Open in an external editor"): the file `path` (relative, posix, a file of a format
     // `folders.formatOf` names, or a picture's, a PDF's, a sound's, a video's: 用默认程序打开, the system's own program alone) of a local folder (`folder`, its id), by the program settings.json of the data folder names or the system's

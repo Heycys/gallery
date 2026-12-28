@@ -38,12 +38,17 @@ function* readingsOf(text, { html = false } = {}) {
   yield fold(text);
   const read = escapesRead(html ? decodeEntities(text) : unescaped(text));
   if (read !== text) yield fold(read);
+  // A Markdown file's pieces of HTML (<img src="R&amp;D/图.png">): an attribute's text, as a Gallery document's.
+  if (html || !text.includes("<") || !/[&\\]/.test(text)) return;
+  const pieces = escapesRead(decodeEntities(text));
+  if (pieces !== text && pieces !== read) yield fold(pieces);
 }
 /**
  * Whether a document's text may hold a reference to one of the files or folders named `names` (names alone, no path):
  * (text, { html }) => boolean, what a move or a delete asks before it parses a document (relinkMarkdown and relinkHtml then say
  * for sure: a name in a sentence is a yes here too). The text is looked at as written, and as those two read an address: a
- * Markdown file's backslash escapes undone, a Gallery document's (`html`) character references, then the %-escapes. Never a list of
+ * Markdown file's backslash escapes undone, a Gallery document's (`html`) character references (a Markdown file's too, in a reading of
+ * their own, where it has HTML: its pieces are read as a Gallery document's attributes), then the %-escapes. Never a list of
  * the name's spellings: which of its characters are escaped is the writer's choice (Typora and Obsidian write
  * 屏幕截图%202026.png, the space alone; neither encodeURI's spelling nor the name itself). Compared as movesOf compares names, NFC
  * and in any case.

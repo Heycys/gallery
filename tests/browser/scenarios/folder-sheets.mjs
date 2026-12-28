@@ -19,8 +19,8 @@ import { addByCommand } from "./folder-sidebar.mjs";
 //   same sheet, 「文件已更新」; written half way: the old one shown under 「文件正在被写入，先显示上一版」, the whole one taken once it
 //   reads; no byte of any workbook written by Gallery; no page error.
 // GALLERY_XLSX_SHOTS=<folder> takes the pictures, light and dark: the workbook, its second sheet, a sheet read in part (the server's
-//   GALLERY_SHEET_CELLS_MOST made small for it: its line), a workbook whose shared strings are read in part (GALLERY_SHEET_BYTES
-//   made small: its line), the error page, the line of an old version shown.
+//   GALLERY_SHEET_CELLS_MOST made small for it: the top bar's mark), a workbook whose shared strings are read in part (GALLERY_SHEET_BYTES
+//   made small: the same mark), the error page, the line of an old version shown.
 
 const SHOTS = process.env.GALLERY_XLSX_SHOTS ?? "";
 const hashOf = async (file) => createHash("sha256").update(await fs.readFile(file)).digest("hex");
@@ -47,7 +47,7 @@ export async function folderSheetProblems(t, { openHome, waitFor, workbenchPost 
   for (const [name, from] of Object.entries(copies)) await fs.copyFile(from, path.join(root, name));
   await fs.writeFile(path.join(root, "~$报表.xlsx"), "owner");
   if (SHOTS) {
-    // A sheet longer than the server's cells (GALLERY_SHEET_CELLS_MOST of the shots' run): read in part, its line.
+    // A sheet longer than the server's cells (GALLERY_SHEET_CELLS_MOST of the shots' run): read in part, the top bar's mark.
     await fs.writeFile(path.join(root, "长表.xlsx"), zipBuffer(book({ sheets: [{ name: "明细", xml: ws(Array.from({ length: 4000 }, (_, at) => row(at + 1, Array.from({ length: 6 }, (_, col) => num(`${String.fromCharCode(65 + col)}${at + 1}`, at * 6 + col)))).join("")) }] })));
     // Shared strings past what the server's budget (GALLERY_SHEET_BYTES of the shots' run) leaves them: read in part, its line.
     const words = Array.from({ length: 40_000 }, (_, at) => `第 ${at + 1} 条说明：${"客户反馈与跟进记录".repeat(8)}`);
@@ -182,11 +182,8 @@ export async function folderSheetProblems(t, { openHome, waitFor, workbenchPost 
     }
     const worded = await open("文字多.xlsx");
     if (worded && process.env.GALLERY_SHEET_BYTES) {
-      const line = await waitFor(t, () => worded.evaluate(() => {
-        const node = document.querySelector('.sv-line[data-line="strings"]');
-        return Boolean(node && !node.hidden && node.textContent.includes("内存不够"));
-      }), 10000);
-      t.check(line, "shared strings read in part for the budget: its line");
+      const mark = () => t.page.evaluate(() => document.querySelector(".topbar .tb-mark-label")?.textContent ?? null);
+      t.check(await waitFor(t, async () => (await mark()) === "只显示了一部分", 10000), "shared strings read in part for the budget: the top bar's mark", String(await mark()));
       t.check((await cells(worded)).includes("⋯"), "a string not read: ⋯");
       await shot("xlsx-strings");
     }
@@ -206,16 +203,17 @@ export async function folderSheetProblems(t, { openHome, waitFor, workbenchPost 
   t.check(notice, "「文件已更新」");
   const third = versionOf("第三版");
   await fs.writeFile(file, third.subarray(0, Math.floor(third.length / 2)));
-  const stale = await waitFor(t, () => frame.evaluate(() => {
-    const line = document.querySelector('.sv-line[data-line="stale"]');
-    return Boolean(line && !line.hidden && line.textContent.includes("文件正在被写入"));
-  }), 15000);
-  t.check(stale, "written half way: the old version shown, said so");
+  const markNow = () => t.page.evaluate(() => document.querySelector(".topbar .tb-mark-label")?.textContent ?? "");
+  t.check(await waitFor(t, async () => (await markNow()) === "先显示上一版", 15000), "written half way: the old version shown, the top bar's mark says so", await markNow());
+  await t.page.click(".topbar .tb-mark");
+  const staleSaid = await t.page.waitForSelector("body > .bar-mark-card .bar-mark-words", { timeout: 4000 }).then((node) => node.evaluate((words) => words.textContent), () => "");
+  t.check(staleSaid.includes("文件正在被写入"), "its card says why", staleSaid);
+  await t.page.keyboard.press("Escape");
   t.check(await frame.evaluate(() => [...document.querySelectorAll(".sv-cell span")].some((node) => node.textContent === "新的一版")), "the old version's cells still shown");
   await shot("xlsx-stale");
   await fs.writeFile(file, third);
-  const whole = await waitFor(t, () => frame.evaluate(() => [...document.querySelectorAll(".sv-cell span")].some((node) => node.textContent === "第三版") && document.querySelector('.sv-line[data-line="stale"]').hidden), 20000);
-  t.check(whole, "the whole file taken once it reads, the line gone");
+  const whole = await waitFor(t, () => frame.evaluate(() => [...document.querySelectorAll(".sv-cell span")].some((node) => node.textContent === "第三版")), 20000);
+  t.check(whole && (await waitFor(t, async () => (await markNow()) === "", 4000)), "the whole file taken once it reads, the mark gone", await markNow());
 
   // ---------- nothing written ----------
   for (const name of Object.keys(copies)) {

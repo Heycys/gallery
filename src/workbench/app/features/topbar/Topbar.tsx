@@ -1,7 +1,7 @@
 import { ExtensionSlot } from '../extensions/runtime';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Icon } from '../../components/Icon';
+import { Icon, pictureIconUrl } from '../../components/Icon';
 import { openMenu, usePopoverOwner } from '../../components/Popover';
 import { toast } from '../../components/Toast';
 import { devicePx, hairline, usePixelRatio } from '../../lib/devicePixels';
@@ -20,7 +20,7 @@ import { SourceChip, useHanding } from './SourceFace';
 import {
   clearSuppressPeek, isPeekSuppressed, leavePeekTrigger, setExpanded, setMobileOpen, showPeek, sidebarStore,
 } from '../../state/sidebar';
-import { addLooseFolder, copyMigrationAsk, copyPageContent, copyPageRich, copyTextReference, savedFirst, createCustomPage, externalEditorTip, openInExternalEditor, renameCustomPage, toggleFavorite } from '../../workspace/commands';
+import { addLooseFolder, copyMigrationAsk, copyPageContent, copyPageRich, copyTextReference, savedFirst, createCustomPage, externalEditorTip, keepWorkbookOriginal, openInExternalEditor, renameCustomPage, toggleFavorite } from '../../workspace/commands';
 import { openExport } from '../transfer/TransferDialogs';
 import { renameNewPage } from '../sidebar/SidebarHead';
 import { pageOf, pageTitle, reportTitle, workspaceStore } from '../../workspace/store';
@@ -35,13 +35,12 @@ import { RenameInput, renamingNow, startRename, stopRename, useRenaming } from '
 import { AnnotateButton } from '../annotate/AnnotateButton';
 import { BacklinksButton } from '../backlinks/BacklinksButton';
 import { LookCard, fullWidthEntry, holdsWideDatabases, holdsWideTables, wideDatabasesEntry, wideTablesEntry } from './LookMenu';
-import { DataFacts, DataTools, dataFolderOf, foldedToolEntries, predictedBar, rememberBar, rememberedBar } from './DataBar';
+import { DataFacts, DataTools, foldedToolEntries, givesTools, predictedBar, rememberBar, rememberedBar } from './DataBar';
 import { DocFacts } from './DocFacts';
 import { jsonLevelsEntry } from './JsonLevels';
-import { revealFolderEntry } from '../../state/folders';
 import { convertEntry } from '../sidebar/convertMenu';
 import { fileOfEntry } from '../../../../shared/project-id.mjs';
-import { TabBar, useTabbed } from './TabBar';
+import { TabBar, TabNames, filePathOf, nameTip, useTabbed } from './TabBar';
 import { moreEntries, pathEntries, type MoreGroups } from './pathEntries';
 import { FileStateLine, fileStateOf } from '../report/DocNotice';
 import { openFolderSettings } from '../sidebar/FolderSettings';
@@ -81,7 +80,7 @@ function useLasting(on: boolean, ms: number) {
 }
 
 /** calm：已保存；busy：待保存、正在保存…；alert：要用户留意的（冲突、内容待处理、离线），出现和消失都不等 */
-type Badge = { text: string; tone: 'muted' | 'warn' | 'danger'; kind: 'calm' | 'busy' | 'alert' };
+type Badge = { text: string; tone: 'muted' | 'warn' | 'danger'; kind: 'calm' | 'busy' | 'alert'; /** 一时存不进去（flags.held）：马上说，不缓冲 */ held?: boolean };
 
 /**
  * 会话状态 → 顶栏上的状态文字（只显示报告页如实上报的状态位）。正在保存不到 SLOW_SAVE 时还说「待保存」：
@@ -98,7 +97,7 @@ function sessionBadge(s: SessionState, slowSave: boolean): Badge | null {
   if (f.waiting === 'held') return { text: t('文件正被别的程序打开或写入，等它停下再存'), tone: 'muted', kind: 'busy' };
   if (f.waiting === 'busy') return { text: t('文件一直在被别的程序修改，等它停下再存'), tone: 'muted', kind: 'busy' };
   if (f.saving) return { text: slowSave ? t('正在保存…') : t('待保存'), tone: 'muted', kind: 'busy' };
-  if (f.pending) return { text: t('待保存'), tone: 'muted', kind: 'busy' };
+  if (f.pending) return { text: t('待保存'), tone: 'muted', kind: 'busy', held: f.held };
   if (f.editing) return { text: t('已保存'), tone: 'muted', kind: 'calm' };
   return null;
 }
@@ -119,7 +118,8 @@ function worseBadge(one: Badge | null, other: Badge | null): Badge | null {
 
 /**
  * 保存状态不闪：已保存 变成 待保存／正在保存… 时先不换字，连着 SAVE_QUIET 毫秒都还没存好才换（这之前又存好了的，字一直是
- * 已保存）；显示出来之后，存好了也至少再停 SAVE_SHOWN 毫秒才换回 已保存。冲突、内容待处理、离线这些要留意的，和别的
+ * 已保存）；显示出来之后，存好了也至少再停 SAVE_SHOWN 毫秒才换回 已保存。页面知道一时存不进去的（held：Excel 正开着这个文件）
+ * 马上说待保存：旁边的记号已经说了原因，不能还说已保存（2026-12-28）。冲突、内容待处理、离线这些要留意的，和别的
  * 状态之间的切换都不缓冲，页面关闭前没存的提示也在页面那边，不经过这里。
  */
 function useSteadyBadge(raw: Badge | null): Badge | null {
@@ -129,7 +129,7 @@ function useSteadyBadge(raw: Badge | null): Badge | null {
   const since = useRef(Date.now()); // held 这一类（calm、busy）是什么时候开始显示的
   const heldKind = held?.kind ?? 'none';
   const rawKind = raw?.kind ?? 'none';
-  const holding = (heldKind === 'calm' && rawKind === 'busy') || (heldKind === 'busy' && rawKind === 'calm');
+  const holding = (heldKind === 'calm' && rawKind === 'busy' && !raw?.held) || (heldKind === 'busy' && rawKind === 'calm');
   useEffect(() => {
     const latest = rawRef.current;
     if (!holding) {
@@ -224,9 +224,12 @@ function usePageScrolled(key: unknown, pane?: PaneId) {
  * （标签条横着滚了，或者单个标签时名字被挤短：左边一点空也没剩、名字还是被截了），页面给的工具（CSV、JSONL、Excel 的搜索、筛选、排序、表格设置，
  * 普通网页的批注、预览宽度，源码视图的查找、显示：DataBar.tsx 的 bar.tools）都收进「···」，排在文件操作后面（foldedToolEntries）；地方够了就回到顶栏上。
  * 每次从不收量起（和文件视图的 FileBar.tsx useSqueeze 一样），所以不会来回跳；顶栏变宽变窄、标签和名字变了、工具换了都重量。单栏照旧不收（窄窗口时左边照旧挤）。
- * 别的：「几分钟前编辑」、视图切换的字、面包屑前面几级、平常的保存状态先按这一栏的宽收（topbar.css 的 @container topbar），文件视图的工具照它们自己的收法
+ * 别的：「几分钟前编辑」、视图切换的字、面包屑前面几级、平常的保存状态先按这一栏的宽收（topbar.css 的 @container topbar），文件视图的工具照它们自己的收法。
+ * finding：搜索框开着（FindField.tsx，它总在顶栏上）。单栏里这时窄到左边剩不下 NAME_ROOM 也收，别的工具给它让地方（用户 2026-12-28）
  */
-function useToolFold(on: boolean) {
+const NAME_ROOM = 200;
+function useToolFold(split: boolean, finding: boolean) {
+  const on = split || finding;
   // 回调 ref：这一条顶栏换成别的样子（标签条整页、文件视图）再换回来时，换上来的那个 header 也量
   const [header, setHeader] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -237,6 +240,7 @@ function useToolFold(on: boolean) {
       return;
     }
     const squeezed = () => {
+      if (!split) return (header.querySelector('.tb-left')?.clientWidth ?? NAME_ROOM) < NAME_ROOM;
       const strip = header.querySelector<HTMLElement>('.tb-left .doc-tabs');
       if (strip) return strip.scrollWidth > strip.clientWidth + 1;
       const left = header.querySelector<HTMLElement>('.tb-left');
@@ -246,8 +250,12 @@ function useToolFold(on: boolean) {
       return left.getBoundingClientRect().right - used < 2;
     };
     const fit = () => {
+      const strip = header.querySelector('.doc-tabs');
+      const at = strip?.scrollLeft ?? 0;
       set(false);
       if (header.querySelector('.tb-data-tool') && squeezed()) set(true);
+      // 量的那一下标签条可能窄到没有，滚动位置跟着没了：放回去，活动的标签还在看得见的地方
+      if (strip && strip.scrollLeft !== at) strip.scrollLeft = at;
     };
     fit();
     const sized = new ResizeObserver(fit);
@@ -259,7 +267,7 @@ function useToolFold(on: boolean) {
       changed.disconnect();
       set(false);
     };
-  }, [on, header]);
+  }, [on, split, header]);
   return [header, setHeader] as const;
 }
 
@@ -319,7 +327,7 @@ const foldWords = (words: string) => words.replace(/\s+/g, ' ').trim();
 type WebRename = { from: string; words: string; selection?: [number, number]; width: number; float: { left: number; top: number; height: number; minWidth: number; maxWidth: number } | null };
 
 export function Topbar({ pane }: { pane?: PaneId } = {}) {
-  return <BarPane.Provider value={pane ?? null}><PaneTopbar given={pane} /></BarPane.Provider>;
+  return <BarPane.Provider value={pane ?? null}><TabNames /><PaneTopbar given={pane} /></BarPane.Provider>;
 }
 
 function PaneTopbar({ given }: { given?: PaneId }) {
@@ -355,7 +363,7 @@ function PaneTopbar({ given }: { given?: PaneId }) {
   const beside = besidePane === 'a' ? sessionA : besidePane === 'b' ? sessionB : null;
   const besideBadge = beside && current !== null && beside.slug === current && beside.connected ? sessionBadge(beside, false) : null;
   const steadyBadge = useSteadyBadge(useBadgeAcrossGap(current, session, session.slug === current ? worseBadge(sessionBadge(session, slowSave), besideBadge) : null));
-  // 单个标签随这一栏的页面滚动显示底线，多标签常显（topbar.css .scrolled、.tb-tabbed）。
+  // 单栏时随页面滚动显示底线，开着几个标签都一样；两栏并排时常显（topbar.css .scrolled、.tb-split）。
   const scrolled = usePageScrolled(`${nav.current?.kind}:${nav.current?.slug}:${session.slug}:${session.connected}`, given);
   const sideBySide = useSideBySide();
   // 「更多」开着时它的按钮是按下的样子：每栏一条顶栏时各认各的（不然两个「···」一起按下去）
@@ -375,7 +383,7 @@ function PaneTopbar({ given }: { given?: PaneId }) {
   // 框怎么开（上面 WebRename）；回车以后、页面写完以前面包屑和浏览器标签页上先显示的新字（hi-title 的视觉检查：回车就收框，不等页面两次往返）
   const [webRename, setWebRename] = useState<WebRename | null>(null);
   const [pendingTitle, setPendingTitle] = useState<{ slug: string; words: string } | null>(null);
-  const [header, foldRef] = useToolFold(sideBySide);
+  const [header, foldRef] = useToolFold(sideBySide, Boolean(session.bar?.find));
   const currentRef = useRef(current);
   currentRef.current = current;
   // 有标签时框浮在哪（相对顶栏）：活动标签的名字的起点、标签的上沿和高；没有活动标签时 null
@@ -425,7 +433,9 @@ function PaneTopbar({ given }: { given?: PaneId }) {
   }, []);
 
   const pending = pendingTitle && pendingTitle.slug === current ? pendingTitle.words : null;
-  const title = page ? pageTitle(page) : provided ? provided.entry.title : pending ?? liveTitle ?? reportTitle(report);
+  // 标题就是文件名的那几种（表格、工作簿、纯文本，givesTools）：页面报的是它打开时的名字，改了名以列表里现在的为准，马上跟着变
+  const ownName = liveTitle !== undefined && report?.format !== 'gallery-legacy' && report && givesTools(report) ? report.name : undefined;
+  const title = page ? pageTitle(page) : provided ? provided.entry.title : pending ?? ownName ?? liveTitle ?? reportTitle(report);
   const shown = Boolean(report || page || provided);
   // 浏览器标签页的标题、图标跟着焦点栏（分屏时另一栏的顶栏不改它们）
   useEffect(() => {
@@ -435,6 +445,8 @@ function PaneTopbar({ given }: { given?: PaneId }) {
   // 不能给空图：Chrome 碰到没有图或加载不出的图，会一直显示上一张，没图标的文档就顶着上一个文档的图标。
   // 所以先把图加载出来再换，加载不出（图片文件没了、表情包里没有）也用默认图标。
   const icon = page ? page.icon : provided ? provided.entry.icon ?? provided.extension.icon ?? null : report ? (liveIcon !== undefined ? liveIcon : report.icon) : null;
+  // 文档自己的图片（上传的、自定义表情）和侧栏那一行同一个地址；别的按值取，不用知道是哪一篇的
+  const picture = report ? pictureIconUrl(icon, { folder: report.workspace, file: fileOfEntry(current), format: report.format }) : null;
   useEffect(() => {
     const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (!link || !focused) return;
@@ -442,14 +454,14 @@ function PaneTopbar({ given }: { given?: PaneId }) {
       link.href = DEFAULT_TAB_ICON;
       return;
     }
-    const href = icon.startsWith('data:image/') ? icon : iconUrl(icon, null, { tab: true }); // 扩展条目的图标可以是 data: 地址；自定义页的图标是表情或图标页签的，没有文件夹里的图
+    const href = picture ?? (icon.startsWith('data:image/') ? icon : iconUrl(icon, null, { tab: true })); // 扩展条目的图标可以是 data: 地址
     let stale = false;
     const probe = new Image();
     probe.onload = () => { if (!stale) link.href = href; };
     probe.onerror = () => { if (!stale) link.href = DEFAULT_TAB_ICON; };
     probe.src = href;
     return () => { stale = true; };
-  }, [focused, icon, current, pageSlug, entryKey]);
+  }, [focused, icon, picture, current, pageSlug, entryKey]);
 
   const menuButton = (
     <button
@@ -563,8 +575,10 @@ function PaneTopbar({ given }: { given?: PaneId }) {
   // 文件夹里的文档（docs/folders.md）：顶栏是它的名字（点它回到顶部）、收藏（3f：添加的文件夹里的文档都能收藏，旧版文档、单独打开的文件没有）和一个「更多」：
   // 历史版本（每一版是 .md 的原文，P3b），再是字体与布局这几项（P2c）
   const starred = report.format !== 'gallery-legacy' && Boolean(report.workspace && ws.folders[report.workspace] && !ws.folders[report.workspace].loose);
-  // CSV、JSONL（DataBar.tsx）：面包屑是「所在文件夹 / 文件名」，查看器的工具在右边，统计在「更多」的底部；旧版 Gallery 文档也是（照设计稿，2b）
-  const dataFolder = dataFolderOf(report);
+  // CSV、JSONL（DataBar.tsx）：查看器的工具在右边，统计在「更多」的底部；旧版 Gallery 文档也是（照设计稿，2b）
+  const tools = givesTools(report);
+  // 名字上停一会儿：全名和文件的完整路径，和标签上的一样（TabBar.tsx；用户 2026-12-28：“所有的都支持光标停在上面一会就出现那个路径的圆角矩形文字”）
+  const filePath = filePathOf({ kind: 'document', slug: current }, ws);
   // 纯文本（MF-1：.txt、.log、JSON、YAML）：照原文显示；MF-3 起 .txt、.log 在页面上能改，MF-7 起 JSON 也能（树和文本），MF-8 起 YAML 也能（右边多大纲、语法错误两个按钮）；
   // 代码文件（code：脚本、源码、样式表、程序的配置）、LaTeX 的源文件（latex：.tex、.bib 等，右边多一个大纲）是同一页，页面上能改，有语法颜色
   const plainText = report.format === 'text' || report.format === 'json' || report.format === 'yaml' || report.format === 'latex' || report.format === 'code';
@@ -586,19 +600,21 @@ function PaneTopbar({ given }: { given?: PaneId }) {
   // 只能看的（普通网页、旧版 Gallery 文档，2b；超过 2 MB 的 Gallery 文档，2a；只能看的纯文本，MF-1、MF-3）：右上角一小块灰底的「只读」，没有编辑入口
   // 普通网页：2 MB 以内能原地改字，没有「只读」；超过 2 MB 页面说只读（bar 的 readOnly），照旧「只读」，提示是页面说的原因（和纯文本的 textLocked 一样看 readOnly）
   const webLocked = report.format === 'web-html' && !face && Boolean(ownBar?.readOnly);
-  // Excel 工作簿（xlsx，docs/folders.md「Excel workbooks」）：只能看，一直是「只读」（页面说它的原因，没连上时是同一句）。
-  // 它的「只读」在左上角文件名的右边，和「已保存」同一处、同样的字和颜色（.session-badge.muted，提示里是原因），右上角不再放
+  // Excel 工作簿（xlsx，docs/folders.md「Editing a workbook」）：能改，左上角是「已保存」；改不了的（有数字签名、设了修改密码、太大……）页面说原因，才是「只读」，
+  // 没连上时先不放（和源码视图一样，免得「只读」出来又没了）。它的「只读」在左上角文件名的右边，和「已保存」同一处、同样的字和颜色（.session-badge.muted，提示里是原因），右上角不再放
   // （用户 2026-12-17 第 26 条）。有标签时面包屑那一栏让给标签条，「已保存」不显示（标签条上只有要留意的状态才有圆点），工作簿的「只读」
   // 就回到右上角，和别的只读文件一样（视觉检查 2026-12-17：不然有标签时工作簿一点只读的标记都没有）
   const workbook = report.format === 'xlsx';
-  const readOnly = workbook || webLocked || report.format === 'gallery-legacy' || textLocked || (report.format === 'gallery-html' && Boolean(report.large));
-  const readOnlyTip = workbook ? (live && session.bar?.readOnly) || t('Excel 工作簿在 Gallery 里只能看；要改，用 Excel 或 WPS 打开') : report.format === 'gallery-legacy' ? t('旧版 Gallery 文档：迁移成单个 .html 后就能编辑') : report.format === 'gallery-html' ? t('超过 2 MB 的 Gallery 文档先只读打开：把内嵌的图片挪到旁边的 assets/ 就能编辑') : plainText ? (live && session.bar?.readOnly) || t('Gallery 现在只能看、不改这种文件') : (live && session.bar?.readOnly) || t('普通网页照原样显示，Gallery 不改它');
+  const workbookLocked = workbook && Boolean(ownBar?.readOnly);
+  const readOnly = workbookLocked || webLocked || report.format === 'gallery-legacy' || textLocked || (report.format === 'gallery-html' && Boolean(report.large));
+  const readOnlyTip = workbook ? ownBar?.readOnly ?? t('这个工作簿只能看，不能改') : report.format === 'gallery-legacy' ? t('旧版 Gallery 文档：迁移成单个 .html 后就能编辑') : report.format === 'gallery-html' ? t('超过 2 MB 的 Gallery 文档先只读打开：把内嵌的图片挪到旁边的 assets/ 就能编辑') : plainText ? (live && session.bar?.readOnly) || t('Gallery 现在只能看、不改这种文件') : (live && session.bar?.readOnly) || t('普通网页照原样显示，Gallery 不改它');
   const fav = ws.meta.favorites.includes(current);
   // 在外部编辑器中打开（MF-2）：添加的文件夹里的文档的那个文件，跟在「在文件夹中显示」后面；旧版 Gallery 文档（一个文件夹）、单独打开的文件没有，
   // Gallery 文档（含它里面整页打开的多维表格）也没有：用户 2026-12-13 说 Gallery 页面没必要有这个选项（Markdown、普通网页、CSV、JSONL、纯文本照旧）
   const external = starred && report.format !== 'gallery-html' ? [{ icon: 'filePen' as const, label: t('在外部编辑器中打开'), tip: externalEditorTip(report.format, report.rel ?? ''), onSelect: () => void openInExternalEditor(report.workspace!, report.rel ?? '') }] : [];
-  // 转换为 ›（MF-18a）：添加的文件夹里能改的 Gallery 文档、Markdown、文本（只能看的、单独打开的文件没有），子菜单列出能转成的格式
-  const convert = starred && !readOnly && !report.large && !(live && session.bar?.readOnly) ? convertEntry(report.workspace!, fileOfEntry(current) ?? '', report.format, report.name ?? title) : null;
+  // 转换为 ›（MF-18a）：添加的文件夹里能改的 Gallery 文档、Markdown、文本（只能看的、单独打开的文件没有），子菜单列出能转成的格式。
+  // 工作簿留在原处，只能看的也能转成 CSV；大的、不是 UTF-8 的 CSV 还能转成 Excel（convertEntry 的 large）
+  const convert = starred ? convertEntry(report.workspace!, fileOfEntry(current) ?? '', report.format, report.name ?? title, !workbook && (readOnly || Boolean(report.large) || (live && Boolean(session.bar?.readOnly)))) : null;
   const badge = steadyBadge;
   // 源码视图（A5，SourceFace.tsx、state/sourceView.ts；用户 2026-12-16）：从「更多 › 切换为源码视图」进去（Markdown、两种 HTML 是 source，CSV、JSONL 是 raw，
   // JSON 是它页面里的文本：jsonText），顶栏不放开关；在源码视图里顶栏才有「源码 ×」（点它回到进来之前的视图），右边是页面给的查找、显示，
@@ -688,25 +704,17 @@ function PaneTopbar({ given }: { given?: PaneId }) {
       <div className="tb-left">
         {leftControls}
         {tabbed ? <TabBar pane={given} status={badge} onCurrent={clickCurrent} /> : <><div className="crumbs">
-          {dataFolder && (
-            <span className="crumb-wrap">
-              <button className="crumb" data-folder-crumb="" data-tip={t('在侧栏里显示')} onClick={() => revealFolderEntry(current)}>
-                <span className="t" data-tip-cut="">{dataFolder.name}</span>
-              </button>
-            </span>
-          )}
           <span className="crumb-wrap">
-            {dataFolder && <span className="crumb-sep">/</span>}
             {webRenaming && opened ? (
               <span className="crumb crumb-rename crumb-rename-grow" data-current style={{ minWidth: opened.width }}>{webRenameBox}</span>
             ) : (
-              <button className="crumb" data-current onClick={clickCurrent}>
-                <span className="t" data-tip-cut="">{title}</span>
+              <button className="crumb" data-current onClick={clickCurrent} {...nameTip(title, filePath)}>
+                <span className="t" data-tip-cut={filePath ? undefined : ''}>{title}</span>
               </button>
             )}
           </span>
         </div>
-        {workbook && !face ? <span className="session-badge muted" data-readonly="" data-tip={readOnlyTip}>{t('只读')}</span>
+        {workbookLocked && !face ? <span className="session-badge muted" data-readonly="" data-tip={readOnlyTip}>{t('只读')}</span>
           : badge && <span key={badge.text} className={cls('session-badge', badge.tone)}>{badge.text}</span>}</>}
       </div>
       {/* 有标签时：框浮在标签条上，从活动标签的字的起点往右长，盖住右边的标签、不推它们，活动标签的宽和字不变（topbar.css .tab-title-float） */}
@@ -715,9 +723,9 @@ function PaneTopbar({ given }: { given?: PaneId }) {
       )}
       <div className="tb-right">
         {face || fell ? <DataTools bar={shownBar ?? NO_BAR} label={t('源码')} extra={chip} later={later} /> : <>
-          {dataFolder && (shownBar || chip) && <DataTools bar={shownBar ?? NO_BAR} extra={chip} later={later} />}
+          {tools && (shownBar || chip) && <DataTools bar={shownBar ?? NO_BAR} extra={chip} later={later} />}
           {report.format === 'web-html' && (shownBar || chip) && <DataTools bar={shownBar ?? NO_BAR} label={t('预览')} extra={chip} later={later} />}
-          {!dataFolder && report.format !== 'web-html' && chip && <DataTools bar={NO_BAR} label={t('视图')} extra={chip} />}
+          {!tools && report.format !== 'web-html' && chip && <DataTools bar={NO_BAR} label={t('视图')} extra={chip} />}
         </>}
         {(sourceLocked || (!face && readOnly && !(workbook && !tabbed))) && <span className="tb-readonly" data-tip={face || fell ? sourceTip : readOnlyTip}><Icon name="eye" />{t('只读')}</span>}
         {/* 「N 个引用」（0.5.2 双链）：添加的文件夹里的文档（能收藏的那些：单独打开的文件、旧版工作区的文档没有），所有格式 */}
@@ -749,7 +757,7 @@ function PaneTopbar({ given }: { given?: PaneId }) {
             const state = fileStateOf(report, ws, Boolean(report.workspace && allFilesOf(treeStore.get(), report.workspace)));
             const place: MenuEntry[] = [
               ...(state.looseRoot ? [{ icon: 'folderInput' as const, label: t('添加所在的文件夹'), tip: state.looseRoot, onSelect: () => void addLooseFolder(state.looseRoot!) }] : []),
-              ...(state.settings ? [{ icon: 'settings' as const, label: t('文件夹设置…'), tip: t('附件位置、排除的路径、远程图片、允许联网'), onSelect: () => openFolderSettings(button, state.settings!, 'unlisted-folder-settings') }] : []),
+              ...(state.settings ? [{ icon: 'settings' as const, label: t('文件夹设置…'), tip: t('排除的路径、远程图片、允许联网、显示的格式'), onSelect: () => openFolderSettings(button, state.settings!, 'unlisted-folder-settings') }] : []),
             ];
             const stateFoot: MenuEntry[] = state.said ? [{ kind: 'foot', content: <FileStateLine said={state.said} /> }] : [];
             const openMore = (groups: MoreGroups) => openMenu(button, moreEntries(paths, { ...groups, open: [...place, ...(groups.open ?? [])], facts: [...(groups.facts ?? []), ...stateFoot] }, folded), { placement: 'bottom-end', ownerKey: moreKey });
@@ -805,6 +813,8 @@ function PaneTopbar({ given }: { given?: PaneId }) {
               openMore({
                 copy: [{ icon: 'copy', label: t('复制内容'), tip: t('复制当前工作表'), disabled: !live || !can('data-tool', session),
                   onSelect: () => copyPageContent(current, pane) }],
+                // 改过的工作簿，改之前的那一份 Gallery 留着（页面说有没有）：放在它旁边，名字后面加「改之前」，不碰正在用的
+                transfer: [...(ownBar?.original ? [{ icon: 'download', label: t('另存一份改之前的…'), tip: t('最近那一天第一次改它之前的样子，放在它旁边'), onSelect: () => keepWorkbookOriginal(current, pane) }] : []), ...transfer],
                 open: external, facts,
               });
               return;

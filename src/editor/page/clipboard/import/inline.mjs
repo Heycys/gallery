@@ -10,6 +10,8 @@
 //   inside a word (snake_case_name).
 //   Inline formulas, as AI answers copy them: $…$, $$…$$, \(…\) and the
 //   escaped \\(…\\) (its inside unescaped too).
+//   ==words== a yellow highlight, by the rule a Markdown page of no vault reads one by
+//   (src/shared/highlight-sides.mjs: `a == b` and `x==1` are words); in code, a formula, an address none.
 // Neighbouring pieces with the same annotations join. A bare address's href is addressOf's (links/address.mjs: www. gets
 // http://).
 //
@@ -33,7 +35,8 @@
 // styled) as the page's nearest (colors.mjs: Yuque's colors are meant, as Word's are).
 
 import { addressOf } from "../../links/address.mjs";
-import { inlineFormulaAt } from "../../../../shared/inline-formula.mjs";
+import { strictSidesIn } from "../../../../shared/highlight-sides.mjs";
+import { inlineFormulaAt, texLike } from "../../../../shared/inline-formula.mjs";
 import { backgroundColor, textColor } from "./colors.mjs";
 
 const WORD = /[\p{L}\p{N}]/u;
@@ -42,7 +45,8 @@ const TRAILING = /[.,:;!?'")\]}>，。：；！？、）】」』]+$/u;
 /** CommonMark's backslash escapes: \ and ASCII punctuation is that punctuation (ChatGPT escapes \_ \* \\). */
 export const unescapeMarkdown = (text) => text.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
-// [pattern, result, what the character before must be (given it, the text and the place)]; a result is
+// [pattern, result, what the character before must be (given it, the text and the place)]; a result (given the match, and
+// where the walk stands: { text, at, highlights }, parseInline) is
 // [its text, its annotation (null: plain text; or several), whether its text is parsed again, the length
 // it takes when not the match's].
 const notWordBefore = (previous) => !previous || !WORD.test(previous);
@@ -57,14 +61,15 @@ const SINGLE_FORMULA = {
 };
 // No formula opens right after a $ that is not escaped (micromark's: "US$$5$" none).
 const notAfterDollar = (previous, text, at) => previous !== "$" || /(?:^|[^\\])\\(?:\\\\)*$/.test(text.slice(0, at - 1));
+const LATEX_FORMULA = /^\\\(([\s\S]+?)\\\)/;
 const RULES = [
   // Inline formulas: \\( … \\) escaped Markdown (ChatGPT's copies; unescaped inside), \( … \) LaTeX's
-  // as it is, $$ … $$, and $ … $ (SINGLE_FORMULA: Pandoc's rule, no space after the opening $ or before
+  // as it is where what it holds is TeX (as a Markdown page reads it: `\(foo\)` is a parenthesis escaped), $$ … $$, and $ … $ (SINGLE_FORMULA: Pandoc's rule, no space after the opening $ or before
   // the closing one, no digit after it, so that "$5 and $6" stays prices; a price's before a formula).
   [/^\\\\\(([\s\S]+?)\\\\\)/, (m) => ["⁍", ["e", unescapeMarkdown(m[1]).trim()], false]],
-  [/^\\\(([\s\S]+?)\\\)/, (m) => ["⁍", ["e", m[1].trim()], false]],
+  [LATEX_FORMULA, (m) => ["⁍", ["e", m[1].trim()], false], (previous, text, at) => texLike(LATEX_FORMULA.exec(text.slice(at))?.[1] ?? "", { before: previous })],
   [/^\$\$(.+?)\$\$/, (m) => ["⁍", ["e", m[1].trim()], false]],
-  [SINGLE_FORMULA, (m) => ["⁍", ["e", m[1]], false], notAfterDollar],
+  [SINGLE_FORMULA, (m) => ["⁍", ["e", /^`([^`]+)`$/.exec(m[1])?.[1] ?? m[1]], false], notAfterDollar], // (GitHub's $`x`$: its backticks no part of it)
   [/^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/, (m) => [m[2].length > 2 && m[2][0] === " " && m[2].at(-1) === " " ? m[2].slice(1, -1) : m[2], ["c"], false]],
   [/^\\([!-/:-@[-`{-~])/, (m) => [m[1], null, false]],
   [/^\*\*\*(?!\s)(.+?)(?<!\s)\*\*\*/, (m) => [m[1], [["b"], ["i"]], true]],
@@ -84,8 +89,56 @@ const RULES = [
   }, notWordBefore],
 ];
 
-// Formulas alone, everything else as it is: text taken from HTML, whose * and _ are the characters.
-const MATH_RULES = RULES.slice(0, 4);
+// A paste's highlight.
+const HIGHLIGHT = [/^==(?!=)/, (m, { text, at, highlights }) => {
+  const close = highlights().get(at);
+  return close === undefined ? null : [text.slice(at + 2, close), ["h", "yellow_background"], true, close + 2 - at];
+}];
+const PASTE_RULES = [...RULES, HIGHLIGHT];
+
+// What the == of a highlight never stand in: formulas, code, a character escaped, an address, a tag, a link's target.
+const TAKEN = [...RULES.slice(0, 6), RULES.at(-1), [/^<(?:\/?[a-z][^<>]*|!--[\s\S]*?--)>/i, () => []], [/^\]\([^()\n]*\)/, () => []]];
+const TAKES = /[\\$`<\]hw]/i;
+// Where each highlight of `text` opens and where it closes (their ==), a pair on one line, a close the nearest opening's before it, as
+// src/formats/markdown/obsidian-marks.mjs pairs them.
+function highlightsIn(text) {
+  const pairs = new Map();
+  let opening = null;
+  for (let at = 0; at < text.length;) {
+    if (text[at] === "\n") opening = null;
+    if (text[at] !== "=") {
+      let taken = 1;
+      if (TAKES.test(text[at])) {
+        const rest = text.slice(at);
+        for (const [pattern, result, before] of TAKEN) {
+          const match = rest.match(pattern);
+          if (!match || (before && !before(text[at - 1], text, at))) continue;
+          taken = result(match)[3] ?? match[0].length;
+          break;
+        }
+      }
+      at += taken;
+      continue;
+    }
+    let end = at;
+    while (text[end] === "=") end++;
+    if (end - at === 2) {
+      const { open, close } = strictSidesIn(text, at, end);
+      if (close && opening !== null) {
+        pairs.set(opening, at);
+        opening = null;
+      } else if (open) opening = at;
+    } else if (end - at === 4 && opening !== null && strictSidesIn(text.slice(0, at), at, at).close && strictSidesIn(text.slice(end), 0, 0).open) {
+      pairs.set(opening, at);
+      opening = at + 2;
+    }
+    at = end;
+  }
+  return pairs;
+}
+
+// Formulas alone, everything else as it is: text taken from HTML, whose * and _ are the characters (and whose \( is no escape: a formula's, whatever it holds).
+const MATH_RULES = [RULES[0], RULES[1].slice(0, 2), ...RULES.slice(2, 4)];
 
 // ---------- a whole document's (readMarkdownDocument) ----------
 
@@ -137,7 +190,7 @@ const picture = (src, alt, title) => ["\u{FFFC}", ["img", src.replace(/^<|>$/g, 
 const unquoted = (text) => (text ? text.slice(1, -1) : "");
 const LINK_TARGET = String.raw`\(\s*(<[^>]*>|[^)\s]+)(?:\s+("[^"]*"|'[^']*'))?\s*\)`;
 
-// A document's rules: a paste's (RULES), and what a Markdown viewer reads besides. `doc`: { refs (Map of the
+// A document's rules: a paste's (RULES; its highlights where `doc.highlights`), and what a Markdown viewer reads besides. `doc`: { refs (Map of the
 // document's link definitions, by label in lower case: { href, title }), footnote(label) (a defined
 // footnote's number, numbered as first referred to; else null), at (the line read), formulas and
 // links (lists each formula and each link to an address that is no web one is added to, at that
@@ -201,9 +254,10 @@ function documentRules(doc) {
     [/^<([^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+)>/, (m) => [m[1], ["a", `mailto:${m[1]}`], false]],
     // GFM's e-mail address autolink: a domain with a dot, not ending in - or _ (a . after it is the sentence's).
     [/^[A-Za-z0-9._+-]+@[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+/, (m) => (/[-_]$/.test(m[0]) ? null : [m[0], ["a", `mailto:${m[0]}`], false]), notWordBefore],
+    ...(doc.highlights ? [HIGHLIGHT] : []),
   ];
-  return rules.map(([pattern, result, before]) => [pattern, (m) => {
-    const made = result(m);
+  return rules.map(([pattern, result, before]) => [pattern, (m, place) => {
+    const made = result(m, place);
     if (made) heard(made[1]);
     return made;
   }, before]);
@@ -216,14 +270,14 @@ export const parseInlineMath = (text) => parseInline(text, MATH_RULES);
  * A line of Markdown as rich text; with `doc` (a whole document's: documentRules), what a Markdown
  * viewer reads besides a paste's rules.
  */
-export const parseInlineMarkdown = (text, doc = null) => parseInline(text, doc ? (doc.rules ??= documentRules(doc)) : RULES); // a document's made once
+export const parseInlineMarkdown = (text, doc = null) => parseInline(text, doc ? (doc.rules ??= documentRules(doc)) : PASTE_RULES); // a document's made once
 
 // A table cell's pictures, a linked one's too (its link left: the cell's picture is what it shows),
 // ahead of a paste's rules (a paste's Markdown table: 单元格里的图片, which a cell holds).
 const CELL_RULES = [
   [new RegExp(String.raw`^\[!\[([^\]]*)\]${LINK_TARGET}\]${LINK_TARGET}`), (m) => picture(m[2], m[1], unquoted(m[3]))],
   [new RegExp(String.raw`^!\[([^\]]*)\]${LINK_TARGET}`), (m) => picture(m[2], m[1], unquoted(m[3]))],
-  ...RULES,
+  ...PASTE_RULES,
 ];
 
 /** A pasted Markdown table's cell as rich text: a paste's rules, and its pictures ![alt](src) (inline.mjs's picture pieces). */
@@ -245,13 +299,16 @@ function parseInline(source, rules) {
   };
   const walk = (text, annotations) => {
     let plain = "";
+    let pairs = null; // the highlights of `text`, found when one is asked for
+    const place = { text, at: 0, highlights: () => (pairs ??= highlightsIn(text)) };
     for (let i = 0; i < text.length;) {
       const rest = text.slice(i);
+      place.at = i;
       let hit = null;
       for (const [pattern, result, before] of rules) {
         const match = rest.match(pattern);
         if (!match || (before && !before(text[i - 1], text, i))) continue;
-        const made = result(match);
+        const made = result(match, place);
         if (made) {
           hit = [match, made];
           break;

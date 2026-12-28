@@ -4,22 +4,26 @@ import { alignCodeBlock, alignInlineCode, alignText, lineStart, skipPrefix } fro
 import { anchorsOf, headingText } from "./anchors.mjs";
 import { frontMatterModel } from "./front-matter.mjs";
 import { isGroup, isTitle, noProperties, pageJson, shortOf, summaryOf } from "../../shared/front-matter.mjs";
-import { shadowIds } from "./ids.mjs";
-import { hashText } from "./parse.mjs";
+import { rereadIds, shadowIds } from "./ids.mjs";
+import { formulaForm } from "./math-block.mjs";
+import { formulaMarks } from "./math-text.mjs";
+import { hashText, parseMarkdown, readTitle } from "./parse.mjs";
 import { closingName, closingsOf, openingTag, safeHref, safeSrc, sanitizeHtml, voidTag } from "./sanitize.mjs";
 import { linkLabel } from "./inline.mjs";
 import { inkClass, inkOfTag, inkPart } from "./ink.mjs";
 import { footnotesOf } from "./notes.mjs";
-import { CALLOUT, CALLOUT_FOLDED, CALLOUT_HEAD as CALLOUT_ROW, CALLOUT_LABEL, CALLOUT_META, TASK, TASK_STATUS, calloutName, readHighlightLine } from "../../shared/components/markdown.mjs";
+import { CALLOUT, CALLOUT_FOLDED, CALLOUT_HEAD as CALLOUT_ROW, CALLOUT_LABEL, CALLOUT_META, FORMULA_MARKS, TASK, TASK_STATUS, calloutName, readHighlightLine } from "../../shared/components/markdown.mjs";
 import { oneEmoji } from "../../shared/emoji/icon-value.mjs";
-import { CALLOUT_KIND, readCalloutLine } from "../../shared/components/callout.mjs";
+import { CALLOUT_KIND, isCalloutKind, readCalloutLine } from "../../shared/components/callout.mjs";
 import { htmlPicture, imgAttributes } from "./pictures.mjs";
 import { cropFor, frameAttributes, headCounts, headOf, looksFor, readNote, readPictureCrops, readPictureSides, sideFor, tableLayout } from "./table-looks.mjs";
 import { PICTURE_RATIO, embedParts, markdownAlt, sizeStyle } from "../../shared/markdown-picture.mjs";
 import { commentSpans, inSpans, tagsOf } from "./obsidian-marks.mjs";
 import { customBox } from "./obsidian-tasks.mjs";
 import { openingFence, readFenceInfo } from "../../shared/code-fence.mjs";
-import { wrapped } from "./wraps.mjs";
+import { foldsBox, titleIn } from "./folds.mjs";
+import { CALLOUT_LINE, TITLED_LINE, calloutType } from "../../shared/markdown-forms.mjs";
+import { iconOpening, layoutHead, layoutOf, wrapped } from "./wraps.mjs";
 import { bookmarkTakes, cardMarkup, cardNote, embedTakes, fileTakes, mentionMarkup, mentionTakes } from "./cards.mjs";
 import { noTarget, wikiLabel, wikiParts } from "../../shared/wikilinks.mjs";
 
@@ -96,21 +100,15 @@ const PICTURE_FILE = /\.(?:png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i;
 // its brackets (spaces alone too: the empty type; `[!]` is none, nor one with a `[` in them: `[![x] y`), a fold sign, then
 // the line's end or a space before its title (`[!tip]Title` is a plain quote), as Obsidian reads one (1.13.7's reading view;
 // the `[` as 1.14.4's).
-const ALERT_LINE = /^\[!(note|tip|important|warning|caution)\][ \t]*$/i;
-const CALLOUT_HEAD = /^\[!([^\][\r\n]+)\]([+-]?)(?=[ \t]|$)/;
-// A callout's brackets read (CALLOUT_HEAD's first group, `inside`; `at` where it starts in the file): { type (its type as
-// Obsidian names it: the words before a `|`, their spaces at the ends taken off, small letters, each run of spaces inside a
-// `-`: `[! bad]` bad, `[!My Type]` my-type), word (those words as the file writes them), typeAt ([start, end) of them in
-// the file; of the spaces alone for the empty type, so that a type given takes their place), meta (what follows the `|`,
-// as written; null with none) }.
-const calloutType = (inside, at) => {
-  const bar = inside.indexOf("|");
-  const typed = bar < 0 ? inside : inside.slice(0, bar);
-  const word = typed.trim();
-  const lead = word ? typed.length - typed.trimStart().length : 0;
-  const typeAt = word ? [at + lead, at + lead + word.length] : [at, at + typed.length];
-  return { type: word.toLowerCase().replace(/\s+/g, "-"), word, typeAt, meta: bar < 0 ? null : inside.slice(bar + 1) };
-};
+// Out of a vault (md-forms, 0.5.5) that is read too, but of brackets that hold a type's name alone (TITLED_LINE: a letter
+// first, then letters, figures, `-` and `_` of any script; `|…` after it), so that DocFX's `[!div class="…"]`,
+// `[!VIDEO https://…]` and `[!INCLUDE [a](b.md)]` stay the words they are; one of GitHub's five with nothing after its `]`
+// is the alert (ALERT_LINE). `[!NOTE] `, one space after it and no more, is the callout whose title has no words: what a title
+// emptied leaves in the file (shared/components/markdown.mjs titleGap), its title row the reader's to type in, where the
+// alert has none. The two look alike, and GitHub reads both as its alert.
+const ALERT_LINE = /^\[!(note|tip|important|warning|caution)\](?! $)[ \t]*$/i;
+/** Whether a line that begins a quote makes something else of it, a callout or a highlight block (as quoteHead reads it, below). */
+export const opensQuote = (line, { obsidian = false } = {}) => (obsidian ? [CALLOUT_LINE] : [ALERT_LINE, TITLED_LINE]).some((head) => head.test(line)) || (!obsidian && Boolean(readHighlightLine(line, oneEmoji) || readCalloutLine(line)));
 // A wikilink's inside read (wikiParts: { target, heading, alias }), what it shows (wikiLabel) and one that is none (noTarget):
 // src/shared/wikilinks.mjs, the rule the writer writes one the page made by too (words.mjs newAtom).
 export { wikiParts };
@@ -155,6 +153,17 @@ function frontBar(node, source, model = frontMatterModel(node.type, source, hash
 export const frontBarOf = (kind, source, inner) => frontBar({ type: kind, value: inner }, source);
 
 /**
+ * Whether an HTML block is shown as its source, though the sanitizer would let it through: a fold's opening of no closing, and a fold whose
+ * title is not read (wraps.mjs): as written, never an empty fold beside its words.
+ */
+export function foldSource(node) {
+  if (node?.type !== "html" || !/<details/i.test(node.value)) return false;
+  let depth = 0;
+  for (const tag of node.value.matchAll(/<(\/?)details(?=[\s>/])/gi)) depth += tag[1] ? -1 : 1;
+  return Boolean(node.whole) || depth > 0;
+}
+
+/**
  * The view of a parsed Markdown file (parse.mjs parseMarkdown). Options: `doc`, the document's id (the page's
  * data-doc-id and part of the seed of new ids); `name`, its file's name (the title when nothing else gives one);
  * `ids`, the ids to keep, by ordinal (put.mjs carries them over a write); `lang`, the page's language; `dialect`
@@ -170,7 +179,7 @@ export const frontBarOf = (kind, source, inner) => frontBar({ type: kind, value:
  *           as the big title;
  *   file    { bom, eol, finalNewline, hash }.
  */
-export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh-CN", dialect = {}, page = Boolean(dialect?.obsidian) } = {}) {
+export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh-CN", dialect = {}, page = Boolean(dialect?.obsidian), earlier = false, before = false } = {}) {
   const wikilinks = Boolean(dialect?.wikilinks);
   const breaks = Boolean(dialect?.breaks);
   const callouts = Boolean(dialect?.obsidian); // Obsidian's callouts in place of GitHub's alerts
@@ -227,15 +236,40 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   // them: a quote's with the mark its lines start with, an item's with its content's indentation), which put.mjs
   // writes a block's lines with when it moves one or makes one. `node` (not enumerable) is its mdast node.
   const parents = [];
+  // The start of the line `at` stands on, the last one asked for kept (many folds on one line: each asks for the same).
+  const known = { from: 0, to: 0 };
+  const startOfLine = (at) => {
+    if (at < known.from || at > known.to) {
+      const since = at > known.to ? known.to : 0;
+      const from = lineStart(md.slice(since, at), at - since);
+      if (from > 0 || since === 0) known.from = since + from;
+      known.to = at;
+    }
+    return known.from;
+  };
+  // How many units more Gallery 0.5.4 and before read in a unit of a formula (ids.mjs rereadIds): of a ```math fence, a code block then, none; of a formula
+  // block of another spelling than `$$` alone above and below, and of the words of a `$$` that closes nowhere (a formula to the file's end then),
+  // null, not known. Undefined for any other unit.
+  const olderFormula = (node, start, end) => {
+    if (node.type === "math") {
+      const source = md.slice(start, end).trimStart();
+      return /^[`~]/.test(source) ? 0 : /^\${2,}[ \t]*[\r\n]/.test(source) && /[\r\n][ \t>]*\${2,}[ \t]*$/.test(source) ? undefined : null;
+    }
+    const words = !dollars ? null : node.type === "paragraph" ? node : node.type === "listItem" && node.children[0]?.type === "paragraph" ? node.children[0] : null;
+    return words && /(?:^|[\r\n])[ \t>]*\${2,}[^$\r\n]*(?:[\r\n]|$)/.test(md.slice(words.position.start.offset, words.position.end.offset)) ? null : undefined;
+  };
+  const dollars = md.includes("$$");
   const unit = (tag, attributes, node, containers = []) => {
     const ordinal = units.length;
     const start = node.position.start.offset;
     // (A list in a quote ends, by the parser, past the `>` of the blank line after it: its lines are its own alone.)
     let end = node.position.end.offset;
-    const last = lineStart(md, end);
+    const last = startOfLine(end);
     if (last > start && /^[ \t]*>[ \t>]*$/.test(md.slice(last, end))) end = md[last - 2] === "\r" && md[last - 1] === "\n" ? last - 2 : last - 1;
-    const record = { type: node.type, start, end, prefix: md.slice(lineStart(md, start), start), parent: parents.at(-1) ?? null, containers };
+    const record = { type: node.type, start, end, prefix: md.slice(startOfLine(start), start), parent: parents.at(-1) ?? null, containers };
     Object.defineProperty(record, "node", { value: node, enumerable: false });
+    const older = before ? undefined : olderFormula(node, start, end);
+    if (older !== undefined) record.older = older; // (rereadIds)
     units.push(record);
     return `<${tag}${attributes} data-block-id="${PLACEHOLDER(ordinal)}"`;
   };
@@ -365,7 +399,14 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     u: ["u", UNDERLINE, "u[class=doc-underline-plain%20doc-underline-thin]"], ins: ["u", UNDERLINE, "u[class=doc-underline-plain%20doc-underline-thin]"],
     sup: ["sup"], sub: ["sub"], mark: ["span", ' class="doc-highlight-yellow"', "mark"], kbd: ["code", "", "code", true], code: ["code", "", "code", true],
   };
-  const htmlFormat = (html) => {
+  // In a fold's title (`context.title`: a <summary>, whose words are HTML's, where people write a tag for its look as they would on
+  // any page) one of these with attributes too (kept as written), and a heading's tag, which GitHub draws large and bold: bold.
+  const htmlFormat = (html, title = false) => {
+    if (title) {
+      const name = /^<([a-z][a-z0-9]*)(?=[\s>/])/i.exec(String(html).trim())?.[1].toLowerCase();
+      if (name && /^h[1-6]$/.test(name)) return { tag: "strong", attributes: "", label: "strong", plain: false };
+      if (name && name !== "span" && Object.hasOwn(HTML_FORMATS, name)) html = `<${name}>`;
+    }
     const ink = inkOfTag(html);
     if (ink) return { tag: "span", attributes: ` class="${inkClass(ink)}"`, label: inkPart(ink.family, ink.name), plain: false };
     const found = /^<([a-z]+)\s*>$/i.exec(String(html).trim());
@@ -378,7 +419,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   const holds = (node) => {
     let known = wordy.get(node);
     if (known === undefined) {
-      known = node.type === "text" || node.type === "inlineCode" ? node.value.trim() !== "" : (node.children ?? []).some(holds);
+      known = node.type === "text" || node.type === "inlineCode" || node.type === "inlineMath" ? node.value.trim() !== "" : (node.children ?? []).some(holds);
       wordy.set(node, known);
     }
     return known;
@@ -396,6 +437,14 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     };
     return { children, closes: closingsOf(children), words: counts(holds), unplaced: counts((child) => !child.position), others: counts((child) => child.type !== "text") };
   };
+  const WRAPPERS = new Set("span font small big p div center label section article header nobr".split(" "));
+  const wraps = (html, style) => {
+    const name = /^<([a-z][a-z0-9]*)(?=[\s>/])/i.exec(html.trim())?.[1].toLowerCase();
+    if (!name) return false;
+    if (WRAPPERS.has(name)) return !inkOfTag(html);
+    const format = htmlFormat(html, true);
+    return format !== null && style.split("/").includes(format.label);
+  };
   const inline = (children, context) => inlineRun(runOf(children), 0, children.length, context);
   // The nodes [from, to) of `run`.
   const inlineRun = (run, from, to, context) => {
@@ -407,7 +456,14 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       if (close > index && children[close].position) {
         const [start, end] = [node.position.start.offset, children[close].position.end.offset];
         const [first, past] = [index + 1, close]; // what it holds
-        const format = htmlFormat(node.value);
+        // (In a fold's title an element that only wraps words, or gives them a format they are in already: its words, its tags kept
+        // where they are, shown as nothing. One of no words at all shows nothing either.)
+        if (context.title && !run.unplaced[past] && wraps(node.value, context.style)) {
+          inlineRun(run, first, past, context);
+          index = close;
+          continue;
+        }
+        const format = htmlFormat(node.value, context.title);
         const words = run.words[past] - run.words[first] > 0;
         const placed = run.unplaced[past] === run.unplaced[first];
         const texts = run.others[past] === run.others[first];
@@ -428,9 +484,10 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
         // page drawn as Obsidian draws it (S12: <small> <big> <var> <samp> <tt> <font color>…, a style's colour and fill alone:
         // sanitize.mjs `looks`), its source written back as it is either way.
         const text = md.slice(start, end);
-        const preview = sanitizeHtml(rawOf(children.slice(index, close + 1)), { inline: true, links: !context.inLink, looks: vaultPage });
+        // (A fold amid words, in a table's cell say: as written, which no words run together could say.)
+        const preview = /^<details[\s>/]/i.test(node.value) ? null : sanitizeHtml(rawOf(children.slice(index, close + 1)), { inline: true, links: !context.inLink, looks: vaultPage });
         mark(start, context.style);
-        atom("html", text, preview.shows ? preview.html : null, "", [start, end]);
+        atom("html", text, preview?.shows ? preview.html : null, "", [start, end]);
         mark(end, context.style);
         index = close;
         continue;
@@ -511,8 +568,8 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   // soft line break shown as one; in a vault a footnote's reference to no footnote, a #tag), each piece's characters mapped to
   // their own source.
   const words = (value, aligned, start, context) => {
-    const cut = atomsOf(value, aligned, Boolean(context.inLink));
-    if (breaks) for (let index = value.indexOf("\n"); index >= 0; index = value.indexOf("\n", index + 1)) cut.push({ from: index, to: index + 1, at: aligned?.from[index], end: aligned?.to[index] });
+    const cut = atomsOf(value, aligned, Boolean(context.inLink || context.title));
+    if (breaks && !context.title) for (let index = value.indexOf("\n"); index >= 0; index = value.indexOf("\n", index + 1)) cut.push({ from: index, to: index + 1, at: aligned?.from[index], end: aligned?.to[index] });
     cut.sort((a, b) => a.from - b.from);
     const plain = (from, to) => {
       if (from >= to) return;
@@ -561,7 +618,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     const { style } = context;
     if (node.type === "text") {
       const value = lines(node.value);
-      words(value, alignText(md, start, end, value), start, context);
+      words(value, alignText(md, start, end, value, { escapes: !context.title }), start, context);
       return;
     }
     mark(start, style);
@@ -641,12 +698,15 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
         endElement(at);
         break;
       }
-      case "inlineMath":
+      case "inlineMath": {
         // A formula: an atom of the editor's (blocks.mjs isAtom), written back as it is.
         stats.atoms.math = (stats.atoms.math ?? 0) + 1;
-        emit(`<span class="doc-math-inline">\\(${escapeText(node.value).replaceAll("\\)", "\\&#41;")}\\)</span>`);
+        // The marks its file has, where they are no `$…$`: one edited keeps them (math-text.mjs formulaSource).
+        const { marks } = formulaMarks(source(node));
+        emit(`<span class="doc-math-inline"${marks ? ` ${FORMULA_MARKS}="${escapeAttribute(marks)}"` : ""}>\\(${escapeText(node.value).replaceAll("\\)", "\\&#41;")}\\)</span>`);
         item("math", range);
         break;
+      }
       case "image":
       case "imageReference": {
         // A picture amid words: the picture (a relative one through the folder's media route, as the page shows it). In a
@@ -738,7 +798,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     stats.raw[node.type] = (stats.raw[node.type] ?? 0) + 1;
     // (In a vault, an HTML block that opens with a comment, `<!-- c --> after`, as Obsidian's live preview reads one: its comments
     // shown faint in its preview, its words edited as ever; and its HTML drawn as Obsidian draws it, as an inline element's is: S12.)
-    const preview = node.type === "html" ? sanitizeHtml(node.value, { words: text === node.value, comments: vaultPage && /^\s*<!--/.test(node.value), looks: vaultPage }) : null;
+    const preview = node.type === "html" && !foldSource(node) ? sanitizeHtml(node.value, { words: text === node.value, comments: vaultPage && /^\s*<!--/.test(node.value), looks: vaultPage }) : null;
     const shown = preview?.limited || node.type === "deep" ? '<div class="doc-md-limit" contenteditable="false"></div>'
       : preview?.shows ? `<div class="doc-md-html" contenteditable="false">${preview.html}</div>` : `<pre contenteditable="false">${escapeText(text)}</pre>`;
     emit(`${unit("div", ` class="doc-md-raw" data-md-kind="${node.type}" data-md="${shortHash(text)}"`, node, containers)}>${shown}</div>`);
@@ -944,10 +1004,13 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       if (status !== null) units[ordinal].box = status;
       parents.push(ordinal);
       const [first, ...rest] = item.children;
-      const text = first?.type === "paragraph" ? first : null;
+      const text = first?.type === "paragraph" && !first.box ? first : null;
       startBlock("text", ordinal, text);
       if (text) inline(text.children, { containers: inside, table: false, style: "" });
+      const blanks = text && rest.length > 0 ? /[ \t\r\n\f]*$/.exec(out.at(-1))[0].length : 0;
+      if (blanks > 0) for (const list of [block.from, block.to, block.node, block.within]) list.length -= blanks; // (`甲 &#x20;` over a block: the page's words end before the blanks, blocks.mjs)
       endBlock();
+      blocks.at(-1).end -= blanks;
       for (const child of wrapped(md, text ? rest : item.children)) flow(child, inside);
       parents.pop();
       emit("</li>");
@@ -956,8 +1019,8 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     emit(node.ordered ? "\n</ol>" : "\n</ul>");
   };
   // A code block: its fence's info string read as Gallery reads it (src/shared/code-fence.mjs, 0.5.2's notes 6.4): its language
-  // the first word (none where that word is an attribute: ``` title="notes.txt"), its title title="…" (its words mapped to the
-  // characters between its quotes, edited there), hidden by showtitle=false and by a fence of no title (doc-code--notitle: drawn
+  // the first word (none where that word is an attribute: ``` title="notes.txt"), its title title="…" or [a.js] (its words mapped
+  // to the characters between its quotes or brackets, edited there), hidden by showtitle=false and by a fence of no title (doc-code--notitle: drawn
   // as a block of no title from the first paint, the kit's code.css, never a title row drawn and then hidden), its long lines
   // scrolled by wrap=false (doc-code--nowrap). Its title (.doc-code-title, empty where it has none) is always there, as a Gallery
   // document's: 显示标题 switches a class, one undo step, and put.mjs writes the info string's attributes.
@@ -968,7 +1031,9 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     const fenced = md[fence] === "`" || md[fence] === "~";
     const opening = fenced ? openingFence(md, start) : null;
     const info = readFenceInfo(opening?.info ?? "");
-    const lang = info.language && node.lang ? ` data-language="${escapeAttribute(node.lang)}"` : "";
+    // (The parser's word, its escapes and references read, but for what is written right against the language: `js{1,3}` is js.)
+    const language = info.language && node.lang ? (node.lang.startsWith(info.language) ? info.language : node.lang) : "";
+    const lang = language ? ` data-language="${escapeAttribute(language)}"` : "";
     const shown = info.title !== null && info.showTitle;
     const looks = `${shown ? "" : " doc-code--notitle"}${info.wrap ? "" : " doc-code--nowrap"}`;
     const ordinal = units.length;
@@ -1002,7 +1067,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     chars("\\[", null);
     const value = lines(node.value);
     emit(escapeText(value).replaceAll("\\]", "\\&#93;"));
-    chars(value, alignCodeBlock(md, fence, node.position.end.offset, value, { fenced: true, containers }), "math", fence);
+    chars(value, alignCodeBlock(md, fence, node.position.end.offset, value, { fenced: true, containers, from: formulaForm(md, fence, node.position.end.offset).from }), "math", fence);
     emit("\\]");
     chars("\\]", null);
     endBlock();
@@ -1227,12 +1292,13 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     return { head, tail: [], tailStart: null, stop };
   };
   // What a quote's first line makes of it (2.4.1 of the plan): GitHub's alert (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
-  // `[!WARNING]`, `[!CAUTION]`, any case, alone on the first line of a quote at the top level that holds more after it:
-  // as github.com reads it, where one in a list or another quote, one with words after its mark and one with nothing
-  // after it are plain quotes) and `[!callout]` (at any depth, with nothing after it too, words after it its first block's:
-  // 0.5.2's notes 6.2, as `[!highlight]` is read), Gallery's callout (提示块) of that type or of none (kind "alert", type
-  // null for none); or, in an Obsidian vault (the dialect's `obsidian`), Obsidian's callout (`[!type]`, `+`
-  // or `-` after it to fold, its title the rest of the line; at any depth, with nothing after it too). Returns { kind
+  // `[!WARNING]`, `[!CAUTION]`, any case, alone on the first line of a quote) and `[!callout]` (with nothing after it too, words
+  // after it its first block's: 0.5.2's notes 6.2, as `[!highlight]` is read), Gallery's callout (提示块) of that type or of none
+  // (kind "alert", type null for none); any other type's name, or one of these with a title or a fold sign (`[!info]`,
+  // `[!WARNING] 标题`, `[!tip]-`, `[!注意]`: md-forms, 0.5.5, what Agents write that GitHub shows as words), a callout with a title
+  // (kind "callout"), read as Obsidian reads one: its type, `+` or `-` after it to fold, its title the rest of the line. Each at
+  // any depth, in a list or another quote too, where GitHub reads none. In an Obsidian vault (the dialect's `obsidian`) every
+  // one of them is Obsidian's callout. Returns { kind
   // ("alert" | "callout" | "highlight"), type (lower case), written (the type's word as the file writes it), typeAt ([start, end) of
   // that word), meta (a callout's metadata after a `|`, as written, or null), fold, marker ([start, end) of `[!TYPE]`
   // and its fold sign), title ({ nodes, start, end }: a callout's), first (the rest of the first paragraph as a paragraph
@@ -1246,19 +1312,50 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   // and the lines between (a heading of more than the head's line) a heading of the same level, of those lines
   // (`swapped`: the heading the outline counts in its place, or null for none).
   const swapped = new Map();
+  // The blocks after a mark's line that Markdown reads as a heading's words (`first`, the setext heading; `opening`, its other lines
+  // as a paragraph, or null; `rest`, the quote's other blocks), as above: { opening, rest }.
+  const underlined = (first, opening, rest, containers) => {
+    if (opening) opening = { type: "heading", depth: first.depth, children: opening.children, position: opening.position };
+    else {
+      // The underline: its line's content past the quote's marks and the spaces and tabs before it (Markdown's
+      // indentation of it: `>\t---` too), to the heading's end.
+      let from = skipPrefix(md, lineStart(md, first.position.end.offset), [...containers, { type: "blockquote" }]);
+      const to = first.position.end.offset;
+      from += /^[ \t]*/.exec(md.slice(from, to))[0].length;
+      const marks = md.slice(from, to);
+      const shown = marks.trimEnd();
+      const position = { start: { offset: from }, end: { offset: to } };
+      const words = { start: { offset: from }, end: { offset: from + shown.length } };
+      const next = rest[0];
+      if (/^-{3,}$/.test(shown)) opening = { type: "thematicBreak", position };
+      else if (shown === "-") {
+        const item = { start: { offset: from }, end: { offset: from + 1 } };
+        opening = { type: "list", ordered: false, start: null, spread: false, children: [{ type: "listItem", spread: false, checked: null, children: [], position: item }], position: item };
+      } else if (next?.type === "paragraph" && next.position && /^[ \t]*(?:\r\n|\n|\r)[^\r\n]*$/.test(md.slice(to, next.position.start.offset))) {
+        // The paragraph on the next line: one of the marks' line and its lines (the line ending between a soft break).
+        const [lead, ...tail] = next.children;
+        const joined = lead?.type === "text" && lead.position?.start.offset === next.position.start.offset
+          ? [{ type: "text", value: `${shown}\n${lead.value}`, position: { start: { offset: from }, end: lead.position.end } }, ...tail]
+          : [{ type: "text", value: `${shown}\n`, position: { start: { offset: from }, end: next.position.start } }, ...next.children];
+        opening = { type: "paragraph", children: joined, position: { start: { offset: from }, end: next.position.end } };
+        rest = rest.slice(1);
+      } else opening = { type: "paragraph", children: [{ type: "text", value: shown, position: words }], position: words };
+    }
+    swapped.set(first, opening.type === "heading" ? opening : null);
+    return { opening, rest };
+  };
   const quoteHead = (node, containers) => {
-    const [first, ...others] = node.children;
-    let rest = others;
+    const [first, ...rest] = node.children;
     if (!first?.position) return null;
     const start = first.position.start.offset;
-    const setext = callouts && first.type === "heading" && md.startsWith("[!", start);
+    const setext = first.type === "heading" && md.startsWith("[!", start);
     if (first.type !== "paragraph" && !setext) return null;
     const split = firstLine(first);
     if (!split || split.head[0]?.type !== "text" || split.head[0].position.start.offset !== start) return null;
     const line = md.slice(start, split.stop);
     const tailParagraph = () => (split.tail.length && split.tailStart !== null ? { type: "paragraph", children: split.tail, position: { start: { offset: split.tailStart }, end: first.position.end } } : null);
-    if (callouts) {
-      const found = CALLOUT_HEAD.exec(line);
+    // A callout with a title (`found`: CALLOUT_LINE's or TITLED_LINE's of the line).
+    const titled = (found) => {
       if (!found || !lines(split.head[0].value).startsWith(found[0])) return null;
       let at = found[0].length;
       while (line[at] === " " || line[at] === "\t") at++;
@@ -1266,45 +1363,18 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       const nodes = [...(own ? [{ type: "text", value: own, position: { start: { offset: start + at }, end: split.head[0].position.end } }] : []), ...split.head.slice(1)];
       const end = nodes.length ? nodes.at(-1).position.end.offset : start + found[0].length;
       const { type, word, typeAt, meta } = calloutType(found[1], start + 2);
-      let opening = tailParagraph();
-      if (setext) {
-        if (opening) opening = { type: "heading", depth: first.depth, children: opening.children, position: opening.position };
-        else {
-          // The underline: its line's content past the quote's marks and the spaces and tabs before it (Markdown's
-          // indentation of it: `>\t---` too), to the heading's end.
-          let from = skipPrefix(md, lineStart(md, first.position.end.offset), [...containers, { type: "blockquote" }]);
-          const to = first.position.end.offset;
-          from += /^[ \t]*/.exec(md.slice(from, to))[0].length;
-          const marks = md.slice(from, to);
-          const shown = marks.trimEnd();
-          const position = { start: { offset: from }, end: { offset: to } };
-          const words = { start: { offset: from }, end: { offset: from + shown.length } };
-          const next = rest[0];
-          if (/^-{3,}$/.test(shown)) opening = { type: "thematicBreak", position };
-          else if (shown === "-") {
-            const item = { start: { offset: from }, end: { offset: from + 1 } };
-            opening = { type: "list", ordered: false, start: null, spread: false, children: [{ type: "listItem", spread: false, checked: null, children: [], position: item }], position: item };
-          } else if (next?.type === "paragraph" && next.position && /^[ \t]*(?:\r\n|\n|\r)[^\r\n]*$/.test(md.slice(to, next.position.start.offset))) {
-            // The paragraph on the next line: one of the marks' line and its lines (the line ending between a soft break).
-            const [lead, ...tail] = next.children;
-            const joined = lead?.type === "text" && lead.position?.start.offset === next.position.start.offset
-              ? [{ type: "text", value: `${shown}\n${lead.value}`, position: { start: { offset: from }, end: lead.position.end } }, ...tail]
-              : [{ type: "text", value: `${shown}\n`, position: { start: { offset: from }, end: next.position.start } }, ...next.children];
-            opening = { type: "paragraph", children: joined, position: { start: { offset: from }, end: next.position.end } };
-            rest = rest.slice(1);
-          } else opening = { type: "paragraph", children: [{ type: "text", value: shown, position: words }], position: words };
-        }
-        swapped.set(first, opening.type === "heading" ? opening : null);
-      }
-      return { kind: "callout", type, written: word, typeAt, meta, fold: found[2], marker: [start, start + found[0].length], title: { nodes, start: nodes.length ? start + at : end, end }, first: opening, rest };
-    }
+      const held = setext ? underlined(first, tailParagraph(), rest, containers) : { opening: tailParagraph(), rest };
+      return { kind: "callout", type, written: word, typeAt, meta, fold: found[2], marker: [start, start + found[0].length], title: { nodes, start: nodes.length ? start + at : end, end }, first: held.opening, rest: held.rest };
+    };
+    if (callouts) return titled(CALLOUT_LINE.exec(line));
     // A highlight block (md-highlight): `[!highlight]`, `|color` in its brackets, its emoji after them (one: oneEmoji), on the first
     // line of a quote at any depth, with nothing after it too (an empty one). Words after them on that line (`> [!highlight] 💡
     // 一行写完`, the one-line form an Obsidian callout's title is written in) begin its first block: the quote's first paragraph
     // from there (`onMark`, the unit put.mjs writes so: its words where they are, a block put before it or it turned another
-    // kind on a line of its own). Anything right after the `]` (a fold sign, `[!highlight]x`) a plain quote.
+    // kind on a line of its own). `[!highlight]x` is a plain quote, one with a fold sign a callout with a title (below).
     const lit = readHighlightLine(line, oneEmoji);
     if (lit) {
+      if (setext) return null;
       const at = (range) => (range ? [start + range[0], start + range[1]] : null);
       const own = lines(split.head[0].value);
       let opening;
@@ -1325,6 +1395,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     // after it too, words after it on that line its first block's (`onMark`, as a highlight block's).
     const boxed = readCalloutLine(line);
     if (boxed) {
+      if (setext) return null;
       const own = lines(split.head[0].value);
       let opening;
       if (boxed.wordsAt === null) {
@@ -1340,11 +1411,13 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       return { kind: "alert", type: null, written: boxed.word, typeAt: [start + boxed.typeAt[0], start + boxed.typeAt[1]], meta: null, fold: "", marker: [start, start + boxed.close], title: null, first: opening, rest, wordsAt: boxed.wordsAt === null ? null : start + boxed.wordsAt };
     }
     const found = ALERT_LINE.exec(line);
-    if (!found || containers.length || split.head.length !== 1 || lines(split.head[0].value).trimEnd() !== line.trimEnd()) return null;
+    if (before && (!found || containers.length)) return null; // (unitsBefore)
+    if (!found) return titled(TITLED_LINE.exec(line));
+    if (split.head.length !== 1 || lines(split.head[0].value).trimEnd() !== line.trimEnd()) return null;
     // Nothing after it: an empty callout of that type (0.5.2: github.com shows such a quote its words; Gallery reads it as the
     // callout it was, one emptied on the page written so and read back, as `[!callout]` and `[!highlight]` alone are).
-    const head = tailParagraph();
-    return { kind: "alert", type: found[1].toLowerCase(), written: found[1], typeAt: [start + 2, start + 2 + found[1].length], meta: null, fold: "", marker: [start, start + line.trimEnd().length], title: null, first: head, rest, wordsAt: null };
+    const held = setext ? underlined(first, tailParagraph(), rest, containers) : { opening: tailParagraph(), rest };
+    return { kind: "alert", type: found[1].toLowerCase(), written: found[1], typeAt: [start + 2, start + 2 + found[1].length], meta: null, fold: "", marker: [start, start + line.trimEnd().length], title: null, first: held.opening, rest: held.rest, wordsAt: null };
   };
   // A quote: a box of blocks (any the page holds: paragraphs, lists, code, headings, formulas, tables, rules, quotes),
   // each line of it under the quote's `>` (written back with the mark the file uses: "> " or ">"). A GitHub alert and
@@ -1355,6 +1428,15 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   // it (div.doc-md-callout-title, no block: its label's words the callout's own text, the page edits them as the
   // callout's title) and its blocks straight in it after that row, the kit drawing it as Obsidian does (its fold
   // button the kit's: runtime/callout.js). No disclosure's shell (feedback of 2026-12-17: "到底是折叠块还是引用块？").
+  // A callout's title row up to its words, and the words (`title`: { nodes, start, end }) with what closes it.
+  const titleRow = (type) => `<div class="${CALLOUT_ROW}"><span class="${CALLOUT_LABEL}" data-md-default="${escapeAttribute(calloutName(type))}">`;
+  const calloutTitle = (ordinal, title, containers) => {
+    startBlock("text", ordinal, { position: { start: { offset: title.start }, end: { offset: title.end } } });
+    block.callout = true;
+    inline(title.nodes, { containers, table: false, style: "" });
+    endBlock();
+    emit("</span></div>");
+  };
   const quote = (node, containers) => {
     const start = node.position.start.offset;
     const inside = [...containers, { type: "blockquote", mark: md[start + 1] === " " ? "> " : ">" }];
@@ -1364,14 +1446,10 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     if (head?.kind === "callout") {
       const fold = head.fold ? ` data-md-fold="${head.fold}"` : "";
       const meta = head.meta === null ? "" : ` ${CALLOUT_META}="${escapeAttribute(head.meta)}"`;
-      emit(`${unit("blockquote", ` ${CALLOUT}="${escapeAttribute(head.type)}"${meta}${fold}${head.fold === "-" ? ` ${CALLOUT_FOLDED}` : ""}`, node, containers)}><div class="${CALLOUT_ROW}"><span class="${CALLOUT_LABEL}" data-md-default="${escapeAttribute(calloutName(head.type))}">`);
-      Object.assign(units[ordinal], { inside, marker: head.marker, written: head.written, typeAt: head.typeAt, title: [head.title.start, head.title.end] });
+      emit(`${unit("blockquote", ` ${CALLOUT}="${escapeAttribute(head.type)}"${meta}${fold}${head.fold === "-" ? ` ${CALLOUT_FOLDED}` : ""}`, node, containers)}>${titleRow(head.type)}`);
+      Object.assign(units[ordinal], { inside, marker: head.marker, written: head.written, typeAt: head.typeAt, meta: head.meta, title: [head.title.start, head.title.end], ...(callouts ? {} : { older: head.first ? 0 : 1 }) }); // (rereadIds)
       parents.push(ordinal);
-      startBlock("text", ordinal, { position: { start: { offset: head.title.start }, end: { offset: head.title.end } } });
-      block.callout = true;
-      inline(head.title.nodes, { containers: inside, table: false, style: "" });
-      endBlock();
-      emit("</span></div>");
+      calloutTitle(ordinal, head.title, inside);
       for (const child of wrapped(md, kids)) {
         emit("\n");
         flow(child, inside);
@@ -1445,35 +1523,100 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     parents.pop();
     emit("\n</div>");
   };
-  // A container of Markdown wrapped in HTML (wraps.mjs: 0.5.2's notes 6.5): `<details><summary>标题</summary>`, a blank line, its
-  // blocks, a blank line, `</details>`, a disclosure (折叠列表, details.doc-details) as a Gallery document's, open where the file's
+  // A container of Markdown wrapped in HTML (wraps.mjs: 0.5.2's notes 6.5): `<details><summary>标题</summary>`, its blocks,
+  // `</details>`, in every spelling of it, a disclosure (折叠列表, details.doc-details) as a Gallery document's, open where the file's
   // `<details open>` is (where the reader starts: whether the reader has it open is the reader's, page/view-state.mjs). Its title the
-  // summary's words (a text block of plain words, each character mapped to where it is in the file: an entity's characters to all of
-  // it; none where it has no summary, its words then a summary put in: put.mjs), its blocks in its content region, each under the
-  // prefixes the container stands in (it adds none of its own: its blocks are of the box around it as Markdown reads them, a GitHub
-  // alert among them at the top level too). Its unit spans its two HTML blocks and all between (deleted whole, moved whole); `wrap`
-  // on it what put.mjs writes by: its opening's and closing's ranges, its summary's, where a summary goes, its `open`.
+  // summary's words (parse.mjs readTitle: a text block, HTML's inline tags and Markdown's marks in it the formats, links and atoms they
+  // are in a paragraph, each character mapped to where it is in the file; none where it has no summary, its words then a summary put
+  // in: put.mjs), its blocks in its content region, each under the prefixes the container stands in (it adds none of its own: its
+  // blocks are of the box around it as Markdown reads them, a GitHub alert among them at the top level too; one whose body is written
+  // four columns in, as HTML is, that indentation: folds.mjs). Its unit spans its two HTML blocks and all between (deleted whole,
+  // moved whole); `wrap` on it what put.mjs writes by: its opening's and closing's ranges, its summary's words' and all its summary holds (`written`), where a summary goes, what its first block
+  // goes after (`first`: its opening, or the layout tags that open its body),
+  // its `open`.
+  const laidOut = new Set(); // the folds' HTML blocks that show nothing (hidden)
   const fold = (node, containers) => {
     const ordinal = units.length;
     const { head } = node;
-    emit(`${unit("details", ` class="doc-details"${head.open ? " open" : ""}`, node, containers)}><summary><span class="doc-details-summary-label">`);
-    const range = (each) => [each.position.start.offset, each.position.end.offset];
-    Object.assign(units[ordinal], { inside: containers, wrap: { tag: node.tag, open: range(node.open), close: range(node.close), summary: head.summary ? [head.summary.start, head.summary.end] : null, at: head.at, opened: head.open } });
-    parents.push(ordinal);
-    const words = head.summary;
-    startBlock("detailsTitle", ordinal, { position: { start: { offset: words ? words.start : head.at }, end: { offset: words ? words.end : head.at } } });
-    if (words?.text) {
-      emit(escapeText(words.text));
-      chars(words.text, { from: words.from, to: words.to }, "detailsTitle", words.start);
+    const inside = node.indent ? [...containers, { type: "listItem", indent: node.indent }] : containers;
+    const title = head.summary ? readTitle(md, head.summary.start, head.summary.end, { obsidian: callouts, quotes: containers.filter((each) => each.type === "blockquote").length }) : { nodes: [], start: head.at, end: head.at };
+    // (A wrapper around all of the words, <span …>标题</span>: the words' edges inside it, so that words typed there stay in it.)
+    for (;;) {
+      const [first] = title.nodes;
+      if (first?.type !== "html" || !wraps(first.value, "") || closingsOf(title.nodes)[0] !== title.nodes.length - 1) break;
+      Object.assign(title, { start: first.position.end.offset, end: title.nodes.at(-1).position.start.offset, nodes: title.nodes.slice(1, -1) });
     }
+    emit(`${unit("details", ` class="doc-details"${head.open ? " open" : ""}`, node, containers)}><summary><span class="doc-details-summary-label">`);
+    Object.assign(units[ordinal], { inside, older: null, wrap: { tag: node.tag, open: [node.open.position.start.offset, node.last.position.end.offset], close: [node.close.position.start.offset, node.close.position.end.offset], summary: head.summary ? [title.start, title.end] : null, written: head.summary ? head.summary.written ?? [head.summary.start, head.summary.end] : null, at: head.at, opened: head.open } });
+    parents.push(ordinal);
+    startBlock("detailsTitle", ordinal, { position: { start: { offset: title.start }, end: { offset: title.end } } });
+    inline(title.nodes, { containers, table: false, style: "", title: true });
     endBlock();
     emit('</span></summary><div class="doc-details-content">');
+    const laid = layoutOf(node.children);
+    for (const each of laid) laidOut.add(each);
+    units[ordinal].wrap.first = layoutHead(md, node.children, laid)?.position.end.offset ?? node.last.position.end.offset;
     for (const child of wrapped(md, node.children)) {
       emit("\n");
-      flow(child, containers);
+      flow(child, inside);
     }
     parents.pop();
     emit(node.children.length ? "\n</div></details>" : "</div></details>");
+  };
+  // A container between two lines of colons (`::: tip 标题`, its blocks, `:::`: src/shared/markdown-forms.mjs): of `details` and `spoiler` a
+  // disclosure, of any other name of the list a callout, each the very block the page makes of `<details>` and of `> [!TIP]` (the page
+  // knows nothing of how the file writes it): one of GitHub's five with no title Gallery's callout, any other, and all of a vault's, a
+  // callout with a title (its type the name in small letters). Its title is Markdown (its nodes the opening line's own), its blocks stand
+  // in the box it does, with no prefix of its own. `wrap` on its unit what put.mjs writes by: its two lines (`open`, `close`), what its first
+  // block goes after (`first`), its title's words (`summary`, null for none), and what its opening line says (`says`: folds.mjs settle).
+  // One written by its indentation (`!!! note "标题"`, `??? note`: markLine) the same, its blocks under a prefix of those columns, as a footnote's; a fold of a
+  // type its title's name while it has no words.
+  const box = (node, containers) => {
+    const { box: says } = node;
+    const ordinal = units.length;
+    const folds = foldsBox(says);
+    const inside = says.form === "indent" ? [...containers, { type: "listItem", indent: says.indent }] : containers;
+    const boxed = !folds && !callouts && says.title === null && isCalloutKind(says.name);
+    const wrap = { tag: "box", open: [says.at, says.end], close: [node.close.position.start.offset, node.close.position.end.offset], first: says.end, summary: says.title, opened: folds && says.open, says: { ...says, close: undefined } };
+    const title = { nodes: titleIn(md, node.open, says) ?? [], start: says.title?.[0] ?? says.titleAt, end: says.title?.[1] ?? says.titleAt };
+    if (folds) emit(`${unit("details", ` class="doc-details"${says.open ? " open" : ""}`, node, containers)}><summary><span class="doc-details-summary-label"${says.form === "indent" && says.name ? ` data-md-default="${escapeAttribute(calloutName(says.name))}"` : ""}>`);
+    else if (boxed) emit(`${unit("div", ` class="doc-callout" ${CALLOUT_KIND}="${says.name}"`, node, containers)}>`);
+    else emit(`${unit("blockquote", ` ${CALLOUT}="${says.name}"`, node, containers)}>${titleRow(says.name)}`);
+    Object.assign(units[ordinal], { inside, older: null, wrap });
+    if (!folds) Object.assign(units[ordinal], { written: says.word, typeAt: says.nameAt });
+    parents.push(ordinal);
+    if (folds) {
+      startBlock("detailsTitle", ordinal, { position: { start: { offset: title.start }, end: { offset: title.end } } });
+      inline(title.nodes, { containers, table: false, style: "" });
+      endBlock();
+      emit('</span></summary><div class="doc-details-content">');
+    } else if (!boxed) calloutTitle(ordinal, title, containers);
+    for (const child of wrapped(md, node.children)) {
+      emit("\n");
+      flow(child, inside);
+    }
+    parents.pop();
+    const end = folds ? "</div></details>" : boxed ? "</div>" : "</blockquote>";
+    emit(folds && node.children.length === 0 ? end : `\n${end}`);
+  };
+  // A callout of Notion's export, `<aside>` … `</aside>` (wraps.mjs): a highlight block of no color, the emoji it opens with its icon, its
+  // blocks a fold's; `highlight` as a `[!highlight]` one's, `wrap` as a fold's.
+  const aside = (node, containers) => {
+    const ordinal = units.length;
+    const inside = node.indent ? [...containers, { type: "listItem", indent: node.indent }] : containers;
+    const range = (each) => [each.position.start.offset, each.position.end.offset];
+    const { icon, iconAt, wordsAt, kids } = iconOpening(md, node, inside);
+    emit(`${unit("div", ' class="doc-panel"', node, containers)}>`);
+    // (`older`: read as other blocks before 0.5.5, not said how many, for the ids kept of a file from then: ids.mjs.)
+    Object.assign(units[ordinal], { inside, older: null, highlight: { color: null, icon, iconAt, wordsAt }, wrap: { tag: node.tag, open: range(node.open), close: range(node.close), summary: null, written: null, at: node.head.at, opened: false, first: iconAt?.[1] ?? node.open.position.end.offset } });
+    parents.push(ordinal);
+    if (icon !== null) emit(`\n${unit("div", ' class="doc-icon"', { type: "icon", position: { start: { offset: iconAt[0] }, end: { offset: iconAt[1] } } }, inside)}>${escapeText(icon)}</div>`);
+    for (const child of wrapped(md, kids)) {
+      emit("\n");
+      flow(child, inside);
+    }
+    parents.pop();
+    emit("\n</div>");
   };
   // A run of paragraphs and headings wrapped in `<div align="center">` (or `right`, `style="margin-left: 2em"` its indent, both;
   // wraps.mjs alignOf), a blank line, its blocks, a blank line, `</div>` (0.5.2's notes 6.5, 052-md-align): no container of the
@@ -1481,17 +1624,17 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   // paragraph's and a heading's, components/align.mjs), so that the page aligns and indents them as a Gallery document's. Its
   // alignment and indent are its blocks' (put.mjs writes the runs of the page's blocks of one look side by side: one block of
   // another look splits the run). One holding anything else (a list, a picture, a comment; nothing) is none: its two HTML blocks
-  // read-only blocks of their own, what is between them the page's blocks as ever.
+  // read-only blocks of their own (in a fold nothing: `laidOut`), what is between them the page's blocks as ever.
   const aligned = (node, containers) => {
     const kids = node.children;
     if (kids.length === 0 || !kids.every((kid) => kid.type === "heading" || (kid.type === "paragraph" && wordsAlone(kid)))) {
-      raw(node.open, containers);
+      flow(node.open, containers);
       for (const child of wrapped(md, kids)) {
         emit("\n");
         flow(child, containers);
       }
       emit("\n");
-      raw(node.close, containers);
+      flow(node.close, containers);
       return;
     }
     const { head } = node;
@@ -1522,9 +1665,10 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
     parents.pop();
     emit("\n</section>\n");
   };
-  // What GitHub shows nothing of between blocks: a link's definition, an HTML block of comments alone.
+  // What GitHub shows nothing of between blocks: a link's definition, an HTML block of comments alone; in a fold, one of tags that only
+  // lay its blocks out (`laidOut`: wraps.mjs layoutOf).
   const comment = (node) => node.type === "html" && /^\s*(?:<!--[\s\S]*?-->\s*)+$/.test(node.value);
-  const hidden = (node) => node.type === "definition" || comment(node);
+  const hidden = (node) => node.type === "definition" || comment(node) || laidOut.has(node);
   // Gallery's own note of its tables' looks (table-looks.mjs: a comment of the top level opening `<!-- gallery` and a line end,
   // the one put.mjs writes, one of no table's look left in it too): hidden in a vault as well.
   const galleryNote = (node, containers) => containers.length === 0 && /^<!--[ \t]*gallery[ \t]*(?:\r\n|\n|\r)/.test(node.value);
@@ -1546,7 +1690,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
       case "math": return formula(node, containers);
       case "table": return table(node, containers);
       case "footnoteDefinition": return containers.length ? footnote(node, containers) : undefined; // at the top level: the area's (area())
-      case "wrap": return node.tag === "div" ? aligned(node, containers) : fold(node, containers);
+      case "wrap": return { div: aligned, aside, box, details: fold }[node.tag](node, containers);
       default: return raw(node, containers);
     }
   };
@@ -1573,7 +1717,9 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   } else title = { text: nameOf(name), source: "file", start: -1, end: -1 };
 
   emit(`<!doctype html>\n<html lang="${escapeAttribute(lang)}"><head><meta charset="utf-8"><title>${escapeText(title.text)}</title></head><body>\n`);
-  emit(`<main class="doc-page" data-doc-id="${escapeAttribute(doc)}" data-md-page>\n<header class="doc-header"><h1 class="doc-title">`);
+  // (A vault's page says so, wherever it is shown, an export too: its callouts are drawn as Obsidian draws them, a plain folder's
+  // titled ones beside GitHub's alerts and like them: the kit's markdown.css.)
+  emit(`<main class="doc-page" data-doc-id="${escapeAttribute(doc)}" data-md-page${callouts ? '="obsidian"' : ""}>\n<header class="doc-header"><h1 class="doc-title">`);
   startBlock("title", null, titleNode);
   if (titleNode) inline(titleNode.children, { containers: [], table: false, style: "" });
   else if (title.source === "front-matter") {
@@ -1595,7 +1741,7 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   area();
   emit("</main>\n</body></html>\n");
 
-  const given = shadowIds({ doc, hash: parsed.hash, count: units.length, given: ids });
+  const given = shadowIds({ doc, hash: parsed.hash, count: units.length, given: rereadIds(ids, units, { earlier, before: before ? null : () => unitsBefore(parsed, { name, dialect, page }) }) });
   units.forEach((each, ordinal) => (each.id = given[ordinal]));
   // Every heading of the document in order (one in a read-only block too: GitHub counts it), its anchor GitHub's.
   const found = [];
@@ -1638,4 +1784,12 @@ export function renderView(parsed, { doc = "", name = "", ids = null, lang = "zh
   // text with other ids is rendered from it (editor/formats.mjs): the tree is only ever read (2026-12-12).
   Object.defineProperty(made, "parsed", { value: parsed, enumerable: false });
   return made;
+}
+
+// The units ({ type, start }) Gallery 0.5.4 and before read in a text (`parsed`; its folder's dialect): a container between two lines of colons the
+// paragraphs its lines are, a callout with a title, and GitHub's own in another block, the quote it is in a folder that is no vault. For the
+// ids it kept of them (ids.mjs rereadIds), and its formula blocks (`$$` alone above and below their TeX, or none below: to the file's end): asked for once, of a text that has such a block, as it is first read since. (A fold written so that it showed
+// as its tags then is not told apart here: as many units they are not.)
+function unitsBefore(parsed, { name, dialect, page }) {
+  return renderView(parseMarkdown(parsed.md, { obsidian: parsed.obsidian, before: true }), { name, dialect, page, before: true }).units;
 }

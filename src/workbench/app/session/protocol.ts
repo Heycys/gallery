@@ -32,6 +32,11 @@ export interface SessionFlags {
    */
   waiting?: 'held' | 'busy' | null;
   /**
+   * 等着存的一时存不进去，页面已经知道（Excel 工作簿页：别的程序正开着文件、服务不在，顶栏的记号在旁边说为什么）：顶栏马上说「待保存」，
+   * 不照平常先留着「已保存」等它存好
+   */
+  held?: boolean;
+  /**
    * 源码、原文视图（A5，只有它说）：这份文档在文档视图里打的字还有没写进文件的，只留在这个浏览器里（编辑页的崩溃缓冲，那个标签页已经不在了：
    * src/editor/page/text-view/unwritten.mjs）。源码显示的是文件现在的样子，没有这些字；复制内容、保存一份副本… 照它说一句（state/sourceView.ts）
    */
@@ -59,7 +64,7 @@ interface Envelope { protocol: ProtocolId; v: typeof VERSION; slug: string }
 
 export type ReportMessage = Envelope & (
   | { type: 'ready'; commands: string[]; title: string | null; icon?: string | null; look?: DocLook; state: SessionFlags; annotations?: number; outline?: boolean; card?: boolean; bar?: DataBar; databases?: PageDatabase[]; full?: string | null; unrun?: boolean }
-  | { type: 'state'; title: string | null; icon?: string | null; look?: DocLook; state: SessionFlags; annotations?: number; outline?: boolean; card?: boolean; cardAt?: number; bar?: DataBar; databases?: PageDatabase[]; full?: string | null; unrun?: boolean }
+  | { type: 'state'; title: string | null; icon?: string | null; look?: DocLook; state: SessionFlags; annotations?: number; outline?: boolean; card?: boolean; cardAt?: number; bar?: DataBar; databases?: PageDatabase[]; full?: string | null; unrun?: boolean; /** 第几条状态（当场交来的会先到：connection.ts onNow） */ turn?: number }
   | ({ type: 'reply'; id: string } & Reply)
   | { type: 'key'; key: string }
   | ({ type: 'notice' } & Notice)
@@ -67,9 +72,10 @@ export type ReportMessage = Envelope & (
   | { type: 'noticeRoom'; room: number }
   /**
    * 文件变了，请工作台重新显示这份报告：在看不见的 iframe 里载入，画好后一下子换上；发出后这个页面不再保存任何东西。live：这期间它照样能点、能打字
-   * （分屏里跟着的页面：按下、打的字进它自己的框，交给下一页，src/editor/page/split-follow.mjs），工作台不把它设成 inert
+   * （分屏里跟着的页面：按下、打的字进它自己的框，交给下一页，src/editor/page/split-follow.mjs），工作台不把它设成 inert。keys：不是跟着的编辑页也一样
+   * （读者停一下它就请重新显示，读者可能正好接着打），下一页一开始就写，不跟着
    */
-  | { type: 'reload'; live?: boolean }
+  | { type: 'reload'; live?: boolean; keys?: boolean }
   /** 页面里的链接要去另一份文档（信封的 slug 还是发送者自己的）；tab：按着 Ctrl、⌘ 或中键点的，在新标签里开（只在工作台的 keys 说了 tabs 时发，桌面版） */
   | ({ type: 'open'; tab?: boolean } & PagePlace)
   /** 页面里的链接去了本页的一个块：工作台加一条历史（地址不变），后退时请页面回到 place（show-place） */
@@ -100,11 +106,12 @@ export type ReportMessage = Envelope & (
  * views 是 JSONL 的两个视图（记录、表格），tools 是搜索、筛选、排序、文件格式（on：开着，蓝色），facts 是「更多」菜单底部的一两行统计。
  * 点一个按钮发命令 data-tool（tool 是它的 id，anchor 是按钮在 iframe 里的位置，菜单和卡片在框顶它的下面开）。
  * 本地文件夹里的普通网页（MF-4）也用它：tools 是「预览宽度」（图标 width）和有报错时的「这个网页有 N 处报错」（图标 warn，badge 是数目），没有 views。
- * 纯文本页（MF-3）也用它：tools 只有「查找」，facts 是行数、大小、换行和编码；readOnly 是它只能看时的原因（顶栏「只读」的提示）；
+ * 纯文本页（MF-3）也用它：tools 只有「查找」，facts 是行数、大小、换行和编码；readOnly 是它只能看时的原因（顶栏「只读」的提示，能改时没有）；
+ * Excel 工作簿页也用它：original 是留着改之前的那一份（「更多」里「另存一份改之前的…」，点了发 data-tool { tool: 'original' }），sheet 是正看着的工作表（转换为 CSV 时先勾它）；
  * Markdown 的原文降级页（A6）多一个 fallback（原因），tools 多一个「大纲」（图标 outline）
  */
 export interface DataBar {
-  views: DataTool[]; tools: DataTool[]; facts: string[]; readOnly?: string;
+  views: DataTool[]; tools: DataTool[]; facts: string[]; readOnly?: string | null; original?: boolean; sheet?: string;
   /** 原文降级（A6）：Markdown 因 large、encoding、slow、heavy 不当作文档读，文档页就是它的原文；顶栏照源码视图画、没有视图开关 */ fallback?: string;
   /** 说这一栏的是文件的哪种视图（源码视图的文本页说 source、raw；文档视图不说）：换视图时工作台认得出挂着的会话是不是显示着的那一种（Topbar.tsx ownBar） */ face?: 'source' | 'raw';
   /** 普通网页的 <title> 能在这里改（hi-title：服务的标题查询说能改时才有）：「···」里有「修改网页标题」，面包屑原地变成改名框，按 Enter 发 retitle { value, from } */ title?: { editable: true };
@@ -113,7 +120,21 @@ export interface DataBar {
    * 全部展开要到第几层（deepest）。「···」里「复制路径」下面有「展开层级 ›」（JsonLevels.tsx），点了发 json-level { level } 或 { apply: true }
    */
   levels?: { level: number | 'all'; deepest: number };
+  /** 搜索框开着（它在顶栏里、搜索按钮原来的位置：FindField.tsx）：没有就是关着 */ find?: BarFind;
+  /** 顶栏里一个不出声的小记号，停上去或点一下，下面的小卡片把话说全（BarMark.tsx） */ mark?: BarMarkFacts;
 }
+/**
+ * 顶栏里开着的搜索框（用户 2026-12-28：“csv的顶栏的搜索按钮，应该是和之前一样直接在顶栏上内嵌显示的搜索框”；CSV、JSONL、Excel 工作簿）。words 是页面认的字，
+ * hint 是空着时的灰字，said 是找到几个（「64 行」「1/12」），steps：有「上一个」「下一个」（Excel；false 是这时没有可去的，淡着）；focus：页面请它拿焦点的时刻（ms，0 是不要）。
+ * 框里的事发 data-tool { tool: 'search', find: { act: 'type' | 'enter' | 'next' | 'previous' | 'close', words?, back? } }：back 是焦点回到表格
+ */
+export interface BarFind { words: string; hint: string; said?: string; steps?: boolean; focus: number }
+/**
+ * 顶栏里的记号（用户 2026-12-28：“原文第 18 行解析失败”那一条不要占着表格的上面，“直接几个字，或一个图标就够了，显示在顶栏里面的”）：label 是图标旁的几个字，
+ * short 是地方窄时只留的数目（没有就只留图标），words 是卡片里的整句；rows 是一行行的位置（label 第几行，detail 那里写的什么），点一行发
+ * data-tool { tool: 'mark', row }；foot 是卡片底下的灰字
+ */
+export interface BarMarkFacts { label: string; short?: string; words: string; rows?: { label: string; detail?: string }[]; foot?: string }
 /**
  * on：开着（蓝色：有筛选、排序、搜索的字，查找条开着，用户 2026-12-16 的「搜索按钮点击显示后变成蓝色的激活状态」）；
  * open：它在页面里开的菜单或卡片正开着（灰底，和工作台自己的菜单按钮开着时一样：topbar.css .menu-open；再按一下页面把它关上）
@@ -153,10 +174,10 @@ export interface PageSpot { x: number; y: number; [field: string]: unknown }
 /** download：可以存成文件的字（提示条带「下载成文件」；分屏 split-live 里没等到编辑权、没写进去的字，src/editor/page/split-follow.mjs） */
 /**
  * unsaved：这句话说的是有修改没保存、在页面左下方的卡片上选。读者已经去了别的文档时，那张卡片不在眼前，工作台改说是哪一篇（ReportView.tsx sayUnsaved）：
- * count 是几处，clash 是因为文件里的同一处也改了，words 是里面有读者写的字（再打开那一篇时列在右下方）
+ * count 是几处，clash 是因为文件里的同一处也改了，words 是里面有读者写的字（再打开那一篇时列在右下方；side 是 left 的在左下方：Excel 工作簿的，卡片原样回来）
  */
 export interface Notice { text: string; tone?: 'info' | 'error'; hold?: number; room?: number; download?: { text: string; name: string }; unsaved?: Unsaved }
-export interface Unsaved { count: number; clash: boolean; words: boolean }
+export interface Unsaved { count: number; clash: boolean; words: boolean; side?: 'left' }
 
 export const isReportMessage = (data: unknown): data is ReportMessage =>
   !!data && typeof data === 'object' && (PROTOCOLS as string[]).includes((data as ReportMessage).protocol) && (data as ReportMessage).v === VERSION

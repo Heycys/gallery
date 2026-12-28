@@ -280,7 +280,7 @@ const nasty = ["yes", "No", "ON", "off", "y", "N", "true", "FALSE", "null", "Nul
 
 // ---------- the table's converters ----------
 {
-  assert.deepEqual(["csv>jsonl", "jsonl>csv", "json>yaml", "yaml>json"].filter((key) => !CONVERTERS[key]), [], "a converter of each");
+  assert.deepEqual(["csv>jsonl", "csv>xlsx", "jsonl>csv", "json>yaml", "yaml>json"].filter((key) => !CONVERTERS[key]), [], "a converter of each");
   for (const key of ["csv>jsonl", "jsonl>csv", "json>yaml", "yaml>json"]) assert.equal(CONVERTERS[key].lossless, "check");
   const run = (type, payload) => convertInWorker(payload);
   const converted = await convertDocument({ from: "json", to: "yaml", text: '{"a":[1,2],"a":3}', file: "/x/a.json", stem: "a", root: "/x", run });

@@ -106,6 +106,9 @@ const integerOf = (words) => {
   return found ? { sign: found[1], digits: found[2] } : null;
 };
 
+/** Whether CSV cells `values` hold codes, not amounts, by what they are alone (rule 3 above, without the header's name). */
+export const valuesAreCodes = (values) => holdsCodes(values.map((value) => cellOf(value, "csv")).filter((cell) => cell.kind === "text" && cell.words !== ""), "", "csv");
+
 /** Whether a column's filled cells (`filled`: detection's cells) hold codes, not amounts (rule 3 above). */
 function holdsCodes(filled, name, format) {
   if (namesCode(name)) return true;

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeAtomic } from "./files.mjs";
-import { FORMATS } from "./format-rows.mjs";
+import { FORMATS, PREVIEWS } from "./format-rows.mjs";
 import { formatsOf } from "./custom-formats.mjs";
 import { withLock } from "./file-lock.mjs";
 import { assetsDirectory, dataDirectory, folderDataDirectory } from "./gallery-paths.mjs";
@@ -508,10 +508,11 @@ export const DEFAULT_SETTINGS = Object.freeze({ version: 1, exclude: [], gitigno
 /**
  * The formats a folder's column may leave out (settings.json `hidden`: 文件夹设置…'s 显示哪些格式, MF-1; docs/folders.md "Which
  * formats show"), in the order the card lists them: every format its scan lists (a row's `register` "scan") but a Gallery
- * document's (gallery-html, and an old one, gallery-legacy: `hideable` false), which is always listed. Made of the format
- * registry's rows (./format-rows.mjs); the card's switches are held to it by tests/unit/folder-formats.mjs.
+ * document's (gallery-html, and an old one, gallery-legacy: `hideable` false), which is always listed; and since 0.5.5 the files
+ * Gallery only looks at (PREVIEWS: a picture, a PDF, a sound, a video). Made of the format registry's rows (./format-rows.mjs); the
+ * card's switches are held to it by tests/unit/folder-formats.mjs.
  */
-export const HIDEABLE_FORMATS = Object.freeze(FORMATS.filter((row) => row.hideable && row.register === "scan").map((row) => row.id));
+export const HIDEABLE_FORMATS = Object.freeze([...FORMATS.filter((row) => row.hideable && row.register === "scan"), ...PREVIEWS].map((row) => row.id));
 /**
  * The ids of `asked` a folder may hide with its own formats `formats`: of HIDEABLE_FORMATS, then of `formats`, each in its order (what
  * settings.json's `hidden` keeps, read or written).

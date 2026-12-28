@@ -10,8 +10,8 @@
 //   swapped (order only, nothing loaded); a card open in one pane lifts that pane alone over the dim; a record's bar not borrowed.
 // - splitNarrowCollapse: the window narrowed to 700: only the focus pane shown, the other one hidden but alive (its page not loaded
 //   again, the words typed in it still there, inert, as wide as it was); widened: both back. The line under the top bar (topbar.css
-//   .tb-tabbed and .scrolled) is --borSec in both themes: a single pane has it only once scrolled; it stays under a tab strip, so under each
-//   pane's strip side by side (even of one tab, 0.5.2) and under the strip for both panes when folded.
+//   .tb-split and .scrolled) is --borSec in both themes: always there under each of two panes side by side; one pane, or one shown alone when
+//   folded, has it only once scrolled, a tab strip or not (the user's 2026-12-28).
 // - splitWarmBudget: the pages kept out of sight dropped as the window splits; web pages in a pane: the one
 //   shown kept, none behind it.
 import fs from "node:fs/promises";
@@ -229,6 +229,12 @@ export async function splitPanesBasic(t, helpers) {
   await t.page.mouse.move(at.x, at.y);
   await t.page.mouse.down();
   await t.page.mouse.move(at.x + 120, at.y, { steps: 4 });
+  // Only the line held shows: the sidebar's own edge stays quiet meanwhile, and the other way round.
+  const lines = () => t.page.evaluate(() => Object.fromEntries([["split", ".split-divider"], ["sidebar", ".sb-resizer"]].map(([name, at]) => [name, getComputedStyle(document.querySelector(at), "::after").backgroundColor !== "rgba(0, 0, 0, 0)"])));
+  await t.sleep(250);
+  let shown = await lines();
+  t.check(shown.split && !shown.sidebar, "the split's line dragged: it shows, the sidebar's does not", JSON.stringify(shown));
+  if (process.env.GALLERY_TEST_SHOTS) await t.page.screenshot({ path: `${process.env.GALLERY_TEST_SHOTS}/split-line.png` });
   await t.page.mouse.up();
   held = await state(t);
   now = await panes(t);
@@ -247,6 +253,19 @@ export async function splitPanesBasic(t, helpers) {
   held = await state(t);
   now = await panes(t);
   t.check(held.ratio === 0.5 && Math.abs(now[0].width - now[1].width) <= 1, "a double click: half and half", JSON.stringify({ held, now }));
+  const edge = await t.page.evaluate(() => { const box = document.querySelector(".sb-resizer").getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; });
+  await t.page.mouse.move(edge.x, edge.y);
+  await t.page.mouse.down();
+  await t.page.mouse.move(edge.x + 40, edge.y, { steps: 4 });
+  await t.sleep(250);
+  shown = await lines();
+  t.check(shown.sidebar && !shown.split, "the sidebar's edge dragged: it shows, the split's line does not", JSON.stringify(shown));
+  await t.page.mouse.move(edge.x, edge.y, { steps: 4 });
+  await t.page.mouse.up();
+  await t.page.mouse.move(edge.x + 300, edge.y);
+  await t.sleep(250);
+  shown = await lines();
+  t.check(!shown.sidebar && !shown.split, "let go: neither shows", JSON.stringify(shown));
   t.check((await origin(a)) === originA && (await origin(b)) === originB && (await panes(t)).every((pane) => !pane.pending), "nothing loaded again by the drags");
 
   // The sides swapped (the kernel's swapped): b on the left, the ratio 1 − r, the frames not moved, nothing loaded.
@@ -313,10 +332,10 @@ export async function splitNarrowCollapse(t, helpers) {
   t.check(await openToSide(t, entries["乙.md"]), "乙 opened to the side");
   const b = await paneFrame(t, waitFor, "b", ids["乙.md"]);
   if (!b) return void t.check(false, "乙 shown in b");
-  // Each side has one tab, and (0.5.2) a strip of it, so each bar has its line at the top as any strip's does; scrolling a page changes nothing.
+  // Each side has one tab, and (0.5.2) a strip of it, and two panes side by side always have the line, at the top too; scrolling a page changes nothing.
   for (const pane of ["a", "b"]) {
     t.check(await scrollPane(t, pane, 0) === 0 && await lineIs(t, waitFor, "1", pane) && (await barLine(t, pane)).split && (await barLine(t, pane)).tabbed,
-      `pane ${pane} starts at the top with its strip's line`, JSON.stringify(await barLine(t, pane)));
+      `pane ${pane} starts at the top with its line`, JSON.stringify(await barLine(t, pane)));
   }
   for (const [value, pane, other] of [["light", "b", "a"], ["dark", "a", "b"]]) {
     await scheme(t, value);
@@ -347,8 +366,8 @@ export async function splitNarrowCollapse(t, helpers) {
   t.check(shown.visibility === "visible" && Math.abs(shown.width - area) <= 1 && hidden.visibility === "hidden" && hidden.inert && Math.abs(hidden.width - widthA) <= 1 && shown.line === "auto",
     "b fills the area, a hidden, inert, as wide as before, no focus line", JSON.stringify({ now, area, widthA }));
   t.check((await t.page.$$(".split-divider")).length === 0, "no divider while folded");
-  t.check((await lineIs(t, waitFor, "1")) && (await barLine(t)).tabbed && !(await barLine(t)).split && !(await barLine(t)).scrolled,
-    "folded, b at its top: a tab strip keeps the line", JSON.stringify(await barLine(t)));
+  t.check((await lineIs(t, waitFor, "0")) && (await barLine(t)).tabbed && !(await barLine(t)).split && !(await barLine(t)).scrolled,
+    "folded, b alone at its top: no line under the strip", JSON.stringify(await barLine(t)));
   t.check((await origin(a)) === originA && (await a.evaluate(() => document.body.textContent.includes("甲的第一段。折叠前的字"))), "a's page not loaded again, its words still in it");
   await shots(t, "split-folded");
 
@@ -357,14 +376,14 @@ export async function splitNarrowCollapse(t, helpers) {
   t.check(await waitFor(t, async () => !(await state(t)).folded, 3000), "not folded once wide again");
   now = await panes(t);
   t.check(now.every((pane) => pane.visibility === "visible" && !pane.inert) && Math.abs(now[0].width - now[1].width) <= 1 && (await t.page.$$(".split-divider")).length === 1, "both panes back, half each, the divider between", JSON.stringify(now));
-  t.check((await lineIs(t, waitFor, "1")) && (await barLine(t)).split && (await barLine(t)).tabbed, "side by side again with one tab each: the strip's line at the top", JSON.stringify(await barLine(t)));
+  t.check((await lineIs(t, waitFor, "1")) && (await barLine(t)).split && (await barLine(t)).tabbed, "side by side again with one tab each: the line at the top", JSON.stringify(await barLine(t)));
   t.check((await origin(a)) === originA, "a's page still the one it was");
   t.check(await waitFor(t, async () => (await fs.readFile(path.join(made.root, "甲.md"), "utf8")).includes("折叠前的字"), 6000), "a's words in its file");
-  // Closing the split leaves both tabs in one pane. Only after closing the other tab does the line fade.
+  // Closing the split leaves both tabs in one pane: the line goes at once, and comes with scrolling alone.
   await t.page.evaluate(async (module) => (await import(module)).closeSide("a"), SPLIT);
   t.check(await waitFor(t, async () => (await state(t)).other === null, 3000), "a closed: one pane", JSON.stringify(await state(t)));
-  t.check((await state(t)).tabs === 2 && (await scrollPane(t, "b", 0)) === 0 && await lineIs(t, waitFor, "1") && (await barLine(t)).tabbed && !(await barLine(t)).scrolled,
-    "one pane with two tabs at the top: the line stays", JSON.stringify({ state: await state(t), line: await barLine(t) }));
+  t.check((await state(t)).tabs === 2 && (await scrollPane(t, "b", 0)) === 0 && await lineIs(t, waitFor, "0") && (await barLine(t)).tabbed && !(await barLine(t)).split,
+    "one pane with two tabs at the top: no line", JSON.stringify({ state: await state(t), line: await barLine(t) }));
   const kept = await t.page.evaluate(async () => (await import("/src/workbench/app/state/tabs.ts")).tabsStore.get().active);
   t.check(await call(t, "closeOtherTabs", kept) === 1 && (await state(t)).tabs === 1, "only b's tab left");
   t.check(await lineIs(t, waitFor, "0") && !(await barLine(t)).split && !(await barLine(t)).tabbed, "one tab again at its top: no line", JSON.stringify(await barLine(t)));

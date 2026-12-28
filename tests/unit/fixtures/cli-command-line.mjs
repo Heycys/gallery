@@ -7,7 +7,7 @@ import { COMMANDS, OVERVIEW, RETIRED, RETIRED_NEXT, TRY_SYNOPSIS, USAGE, WORKSPA
 // each command), and, when it has run, the help it read as JSON on the last line of its output, for the caller's checks of
 // what each command prints.
 // The dispatcher: --version, help, a command's --help; --workspace anywhere before "--" and the commands of the old
-// workspaces (gallery init, workspaces, move, link, copy, column, trash) retired, one line, exit 1; mistakes with the usage
+// workspaces (gallery init, workspaces, link, copy, column, trash) retired, one line, exit 1; mistakes with the usage
 // they are said with.
 assert.deepEqual(readCommandLine(["--version"]), { version: true });
 assert.deepEqual(readCommandLine([]), { help: OVERVIEW });
@@ -17,7 +17,7 @@ assert.deepEqual(readCommandLine(["--workspace", "w", "check", "a"]), { retired:
 assert.deepEqual(readCommandLine(["new", "a", "--workspace=w"]), { retired: WORKSPACE_RETIRED }, "--workspace=<dir> too");
 assert.deepEqual(readCommandLine(["new", "a", "--", "--workspace", "x"]), { command: "new", argv: ["a", "--", "--workspace", "x"] }, "after -- every argument is the command's, even one that reads like --workspace");
 assert.deepEqual(readCommandLine(["init", "here", "--from", "old"]), { retired: `${RETIRED.init}${RETIRED_NEXT}` }, "init is gone with the old workspaces");
-assert.deepEqual(readCommandLine(["move", "a", "b"]), { retired: `${RETIRED.move}${RETIRED_NEXT}` });
+assert.deepEqual(readCommandLine(["move", "a", "b"]), { command: "move", argv: ["a", "b"] }, "a file's now (0.5.5), no place in the old outline");
 // gallery component is gallery block's other name: the same command, its usage the same.
 assert.deepEqual(readCommandLine(["component", "list"]), { command: "block", argv: ["list"] });
 // A command with subcommands says a line for each (gallery help block), or one in full (tests/unit/cli-pages-blocks.mjs); USAGE.block is the whole of it.
@@ -40,6 +40,20 @@ assert.match(slugRefusal(undefined, { none: true }), /0\.5\.0 起没有“全部
 assert.equal(usageFailureText(USAGE.qa, "x"), `x\n${USAGE.qa.split("\n")[0]}   (gallery qa --help says more)`);
 assert.equal(usageFailureText("Usage: npm run skill:package", "x"), "x\nUsage: npm run skill:package   (npm run skill:package -- --help says more)");
 for (const command of COMMANDS) assert.ok(USAGE[command].startsWith(`Usage: gallery ${command}`), `${command}'s usage`);
+// --brief: the usage lines alone. The overview of block and page, a line for each subcommand, is the same with it.
+for (const name of COMMANDS) {
+  const compact = readCommandLine(["help", name, "--brief"]).help;
+  const full = readCommandLine(["help", name]).help;
+  assert.ok(compact && full.startsWith(compact), name);
+  if (name === "block" || name === "page") assert.equal(compact, full);
+  else assert.ok(compact.length < full.length && compact.split("\n").slice(1).every((line) => /^\s/.test(line)), name);
+}
+assert.match(readCommandLine(["help", "read", "--brief"]).help, /--rows/);
+assert.match(readCommandLine(["help", "export", "--brief"]).help, /--out/);
+assert.match(readCommandLine(["help", "set", "--brief"]).help, /--wide-databases/);
+assert.equal(readCommandLine(["help", "block", "try", "--brief"]).help, TRY_SYNOPSIS);
+assert.ok(readCommandLine(["help", "page", "not-a-command", "--brief"]).error);
+assert.deepEqual(readCommandLine(["read", "--help", "--brief"]), readCommandLine(["help", "read", "--brief"]), "--help --brief is the same");
 // gallery block's usage says what check prints and writes: the note on pinyin by the rule it
 // goes by, the way back line and its notes, and every picture it leaves (component-look.mjs), the
 // overviews first, as the Pictures line names them.

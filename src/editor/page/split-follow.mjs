@@ -18,6 +18,10 @@ import { Z } from "../../shared/layers.mjs";
 // coming after all (a press again), it is all put in. The page shown anew meanwhile (the other pane's write changed its blocks): the
 // old page takes the keys on (the workbench leaves it usable: going()), nothing of its own acting on them, and hands what was typed to
 // the next page as it goes (carryTyped).
+//
+// Any page shown anew goes so, following or not, in a workbench or alone in its tab (docs/editor.md "Typed as the page is shown
+// again"): the reader pauses, the page asks to be shown again, and they type on that very moment. The page writes nothing more by then;
+// its field takes the keys from the moment it goes, and the next page puts them in where the caret was.
 
 /**
  * Where place `at` of a text stands once `changes` of that text are made ({ from, to, insert }, in order and apart: the other pane's
@@ -96,6 +100,8 @@ export function createFollow({ following = false, ask = () => {}, keep = () => n
   let timer = 0;
   mark(on ? "follow" : "write");
 
+  // Whether what the reader types here is the field's: the page follows, or goes (following or not).
+  const taking = () => on || leaving;
   const current = () => (box && (box.value || back) ? [{ text: box.value, kept, back }] : []);
   const stretches = () => [...parts, ...current()];
   // All the words typed, said (again, once more is typed after the right never came).
@@ -148,7 +154,7 @@ export function createFollow({ following = false, ask = () => {}, keep = () => n
   // The keys from now on in a field of its own over the caret (see above). The field there already, the keyboard not in it (a press
   // again, another key): the stretch in it ends where it was, the keys go on at the caret now.
   function engage() {
-    if (!field || !on || (!claiming && !refusedNow)) return;
+    if (!field || !(leaving || (on && (claiming || refusedNow)))) return;
     if (box) {
       if (doc.activeElement === box) return;
       if (composing) return void focusBox();
@@ -197,12 +203,12 @@ export function createFollow({ following = false, ask = () => {}, keep = () => n
   // checked, a link followed, a block dragged: lost with the page); a press still puts the caret (where the keys go on), a key that
   // types goes to the field.
   const hush = (event) => {
-    if (!leaving || !on || event.target === box) return;
+    if (!leaving || event.target === box) return;
     event.stopPropagation();
     if (event.type === "click" || event.type === "auxclick" || event.type === "dblclick" || event.type === "contextmenu" || event.type === "dragstart" || event.type === "drop") event.preventDefault();
   };
   const onDown = (event) => {
-    if (!on || !event.isTrusted || event.target === box) return;
+    if (!taking() || !event.isTrusted || event.target === box) return;
     down = true;
     claim();
     hush(event);
@@ -213,7 +219,7 @@ export function createFollow({ following = false, ask = () => {}, keep = () => n
     engage();
   };
   const onKey = (event) => {
-    if (!on || !event.isTrusted || event.target === box) return;
+    if (!taking() || !event.isTrusted || event.target === box) return;
     claim();
     // A key that types (a character, Enter, Backspace, Delete, an input method's, a paste): the field takes it, the page's own keys
     // never seeing it (an Enter of the editor's would split the block it was pressed in). One that types nothing (a modifier alone,
@@ -232,7 +238,7 @@ export function createFollow({ following = false, ask = () => {}, keep = () => n
   };
   // The keyboard brought here without a press (the workbench's Ctrl/⌘+1, 2 or a tab clicked: its keysTo), not a focus of the page's own.
   const onFocus = (event) => {
-    if (!on || event.target === box || down || !doc.hasFocus()) return;
+    if (!taking() || event.target === box || down || !doc.hasFocus()) return;
     claim();
     engage();
   };
@@ -342,10 +348,17 @@ export function createFollow({ following = false, ask = () => {}, keep = () => n
       if (refusedNow) return void sayAll();
       claim(true);
     },
-    /** The page goes (shown anew): nothing of its own acts on what the reader does from now on, the keys taken still (typed()). */
+    /**
+     * The page goes (shown anew): nothing of its own acts on what the reader does from now on, the keys taken still (typed()). Where the
+     * keyboard is in its text, by the field from now on, not from the next key: an input method, a panel of the system's or dictation puts
+     * words in with no key a page hears.
+     */
     going() {
       leaving = true;
+      if (doc.activeElement?.closest?.("[contenteditable='true']") && (typeof doc.hasFocus !== "function" || doc.hasFocus())) engage();
     },
+    /** Whether an input method composes in the field now (a page going is not taken away in the middle of a word: ReportView swapWhenLeft). */
+    composing: () => composing,
     /** What was typed while the right is asked for, stretch by stretch (a page going away meanwhile hands it to the next: carried), or null. */
     typed: () => {
       const list = stretches();
@@ -377,16 +390,20 @@ export function carryTyped(key, typed, store = globalThis.sessionStorage) {
     if (list.length) store.setItem(CARRY(key), JSON.stringify({ parts: list, at: Date.now() }));
   } catch {}
 }
-/** The words carried for view `key`, a list of stretches (taken once; past 30 s none), or null. */
-export function takeCarried(key, store = globalThis.sessionStorage) {
+/**
+ * The words carried for view `key`, a list of stretches (taken once), or null. Past 30 s none are put in unasked (the page did not come
+ * back as it went: the server away, the reader gone to another document meanwhile): `late(list)` has them, to say them.
+ */
+export function takeCarried(key, store = globalThis.sessionStorage, late = () => {}) {
   try {
     const raw = store.getItem(CARRY(key));
     if (raw === null) return null;
     store.removeItem(CARRY(key));
     const value = JSON.parse(raw);
-    if (!value || Date.now() - Number(value.at) >= 30000) return null;
+    if (!value) return null;
     const list = Array.isArray(value.parts) ? value.parts : [value];
     const kept = list.filter((one) => one && typeof one.text === "string" && (one.text || one.back));
+    if (kept.length && Date.now() - Number(value.at) >= 30000) return void late(kept) ?? null;
     return kept.length ? kept : null;
   } catch {
     return null;

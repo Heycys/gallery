@@ -1,6 +1,9 @@
 import { codeSpan, destination, displayWidth, escapeWords } from "./escape.mjs";
-import { itemBody, itemMarker, linesOf, ownLines, unitLines } from "./source.mjs";
-import { CALLOUT, CALLOUT_FOLD, CALLOUT_META, HIGHLIGHT_COLORS, TASK, calloutBrackets, highlightLine } from "../../shared/components/markdown.mjs";
+import { blankLine, itemBody, itemMarker, lineBefore, lineEnd, lineStart, linesOf, ownLines, skipPrefix, unitLines } from "./source.mjs";
+import { openIn } from "./folds.mjs";
+import { boxSays, headChanges, indentOf, isBox } from "./boxes.mjs";
+import { opensQuote } from "./render.mjs";
+import { CALLOUT, CALLOUT_FOLD, CALLOUT_META, HIGHLIGHT_COLORS, TASK, calloutBrackets, highlightLine, titleGap } from "../../shared/components/markdown.mjs";
 import { oneEmoji } from "../../shared/emoji/icon-value.mjs";
 import { CALLOUT_KIND, CALLOUT_WORD, isCalloutKind } from "../../shared/components/callout.mjs";
 import { htmlPicture, htmlPictureLines } from "./pictures.mjs";
@@ -8,7 +11,8 @@ import { PICTURE_RATIO, embedParts, markdownAlt, shareOfWidth, sizeHint, sizeTex
 import { READING_WIDTH, SPAN_SIZE } from "../../shared/media.mjs";
 import { parseMarkdown } from "./parse.mjs";
 import { tileSlots } from "../../shared/table-slots.mjs";
-import { fenceInfo } from "../../shared/code-fence.mjs";
+import { editFenceInfo, fenceInfo, openingFence } from "../../shared/code-fence.mjs";
+import { formulaLines } from "./math-block.mjs";
 import { NOTITLE, NOWRAP } from "../../shared/code-lines.mjs";
 import { alignCell } from "./table-looks.mjs";
 import { ALIGN_CLOSE, alignHead, detailsHead } from "./wraps.mjs";
@@ -31,8 +35,8 @@ const textOf = (node) => (node.nodeName === "#text" ? node.value : (node.childNo
 /** Whether a unit of the engine's result (or the view's) is a highlight block (div.doc-panel: a Markdown file's `> [!highlight]`, md-highlight). */
 export const isPanel = (entry) => entry?.tag === "div" && classes(entry.scan.node).includes("doc-panel");
 /**
- * Whether a unit of the engine's result (or the view's) is Gallery's callout (div.doc-callout: a Markdown file's `> [!WARNING]`
- * at the top level, of GitHub's type, or `> [!callout]`, of none; 0.5.2's notes 6.2).
+ * Whether a unit of the engine's result (or the view's) is Gallery's callout (div.doc-callout: a Markdown file's `> [!WARNING]`,
+ * of GitHub's type, or `> [!callout]`, of none; 0.5.2's notes 6.2).
  */
 export const isCalloutBox = (entry) => entry?.tag === "div" && classes(entry.scan.node).includes("doc-callout");
 /** A callout's `[!TYPE]` line (`entry` the engine's: isCalloutBox): GitHub's type as the document writes its alerts, `[!callout]` for none. */
@@ -67,8 +71,8 @@ export const isTask = (entry, list) => Boolean(entry && ((list && listKind(list)
 /** Whether two lists would read as one when nothing stands between them (the same kind of marker). */
 export const sameFamily = (a, b) => (a.tag === "ol") === (b.tag === "ol");
 
-// A unit's whole markup and words as compared (attributes in order, no whitespace between elements, no ids): two units
-// with the same key are the same block.
+// A unit's whole markup and words as compared (attributes in order, no whitespace between elements, no ids, and no name an empty title
+// shows: it is its type's, and the page gives a fold back without it): two units with the same key are the same block.
 export function keyOf(node, { ids = false } = {}) {
   const out = [];
   const write = (each) => {
@@ -77,7 +81,7 @@ export function keyOf(node, { ids = false } = {}) {
       return;
     }
     if (!each.tagName) return;
-    const attributes = (each.attrs ?? []).filter((entry) => (ids || entry.name !== "data-block-id") && !entry.name.startsWith("data-ge-")).map((entry) => `${entry.name}=${entry.value}`).sort().join(" ");
+    const attributes = (each.attrs ?? []).filter((entry) => (ids || entry.name !== "data-block-id") && entry.name !== "data-md-default" && !entry.name.startsWith("data-ge-")).map((entry) => `${entry.name}=${entry.value}`).sort().join(" ");
     out.push(`<${each.tagName} ${attributes}>`);
     for (const child of each.childNodes ?? []) write(child);
     out.push(`</${each.tagName}>`);
@@ -96,9 +100,9 @@ export function generate(ctx, id, item = null) {
   if (!entry) return { reason: "unsupported" };
   if (entry.tag === "li") return itemLines(ctx, id, item ?? { marker: "-", spaces: 1, todo: false });
   // As it was: its own lines (a list whose marker must change, beside a list of its family, item by item).
-  if (was && ctx.intact(id) && !ctx.markerChanged(id)) {
+  if (was && ctx.intact(id) && !ctx.markerChanged(id) && !ctx.letsOut(id)) {
     const lines = ownLines(ctx.md, ctx.unitOf(id));
-    if (lines) return { lines, reused: true };
+    if (lines) return { lines: headed(ctx, entry, lines), reused: true };
   }
   const restored = ctx.restoredLines(id);
   // (A list put back beside a list of its family takes the other marker: its items' markers changed in its bytes, one
@@ -110,6 +114,8 @@ export function generate(ctx, id, item = null) {
   if (swapped) return { lines: swapped, reused: true };
   const node = entry.scan.node;
   if (isAlignBox(entry)) return alignLines(ctx, id, entry);
+  // (A container of colons moved with a change in it: in its own spelling, where that can say it.)
+  if (was && isBox(ctx.unitOf(id)) && boxSays(ctx.unitOf(id), was, entry)) return boxLines(ctx, id, entry);
   switch (entry.tag) {
     case "p": {
       const words = ctx.wordsOf(id, { mode: "lines" });
@@ -126,8 +132,9 @@ export function generate(ctx, id, item = null) {
     }
     case "ul": case "ol": return listLines(ctx, id);
     case "blockquote": {
-      // An Obsidian callout (a quote of its type): `[!type]` (its metadata after a `|` in the brackets, as the file wrote
-      // it; the empty type `[! ]`), its fold sign and its title on its first line, its blocks under the mark.
+      // A callout with a title (a quote of its type: Obsidian's, or a plain folder's): `[!type]` (its metadata after a `|` in the
+      // brackets, as the file wrote it; the empty type `[! ]`), its fold sign and its title on its first line (none on one of
+      // GitHub's types outside a vault: the space that keeps its title row, titleGap), its blocks under the mark.
       const type = attr(node, CALLOUT);
       if (type !== undefined) {
         const meta = attr(node, CALLOUT_META);
@@ -135,7 +142,7 @@ export function generate(ctx, id, item = null) {
         const title = ctx.calloutTitle(id);
         if (title.reason) return title;
         const fold = attr(node, CALLOUT_FOLD) ?? "";
-        return quoteLines(ctx, entry, [`${calloutBrackets(type, meta)}${fold === "-" || fold === "+" ? fold : ""}${title.text ? ` ${title.text}` : ""}`]);
+        return quoteLines(ctx, entry, [`${calloutBrackets(type, meta)}${fold === "-" || fold === "+" ? fold : ""}${title.text ? ` ${title.text}` : ctx.dialect.obsidian ? "" : titleGap(type, { meta, fold })}`]);
       }
       // A quote: its blocks under its mark, a blank line of the mark between them; a GitHub alert its `[!TYPE]` line
       // first (written in capitals, as GitHub's own examples are, unless the document writes its alerts otherwise).
@@ -225,13 +232,14 @@ export function generate(ctx, id, item = null) {
       if (kinds.includes("doc-panel")) {
         const panel = panelOf(ctx, entry);
         if (panel.reason) return panel;
+        if (panel.color === null && ctx.unitOf(id)?.wrap?.tag === "aside") return asideLines(ctx, panel);
         return quoteLines(ctx, entry, [highlightLine(panel.color, panel.icon)], panel.blocks);
       }
       if (kinds.includes("doc-code")) return codeLines(ctx, id, node);
       if (kinds.includes("doc-math-block")) {
         const tex = ctx.texOf(id);
         if (tex === null) return { reason: "unsupported" };
-        return { lines: ["$$", ...tex.split("\n"), "$$"] };
+        return { lines: formulaLines(tex, { fence: (ctx.attempt.tier ?? 0) >= 2 }) };
       }
       if (kinds.includes("doc-table-wrap")) return tableLines(ctx, id, node);
       if (kinds.includes("doc-md-raw")) {
@@ -430,8 +438,8 @@ function noteLines(ctx, entry) {
 }
 
 // A disclosure's lines (折叠列表, 0.5.2's notes 6.5: a container wrapped in HTML, wraps.mjs): `<details>` (` open` where the engine's
-// has it: the file's, the page never sends the reader's), its title its summary's plain words (degrade.mjs made them so),
-// on one line; a blank line, its blocks a blank line between two, a blank line, `</details>`. Its blocks take no prefix of its
+// has it: the file's, the page never sends the reader's), its title its summary's words (a new one's
+// plain; one the file has written as openingLines does), on one line; a blank line, its blocks a blank line between two, a blank line, `</details>`. Its blocks take no prefix of its
 // own (they are of the box it stands in as Markdown reads them). One holding nothing (an empty paragraph on the page: Markdown
 // holds none) its two lines a blank line apart (it reads back as one of no blocks).
 function detailsLines(ctx, id, entry) {
@@ -439,7 +447,9 @@ function detailsLines(ctx, id, entry) {
   if (classes(node).some((name) => name !== "doc-details")) return { reason: "unsupported" };
   const title = ctx.detailsTitle(id);
   if (title.reason) return title;
-  const lines = [detailsHead(attr(node, "open") !== undefined, title.text), ""];
+  const open = attr(node, "open") !== undefined;
+  // (One the file has, moved or put in a box with its blocks changed: its opening as it is written there, openingLines.)
+  const lines = [...(title.was ? openingLines(ctx, title.was, open, title.words) : [detailsHead(open, title.text, title.words)]), ""];
   for (const child of entry.children) {
     const made = generate(ctx, child);
     if (made.reason) return made;
@@ -447,6 +457,56 @@ function detailsLines(ctx, id, entry) {
   }
   lines.pop();
   return { lines: [...lines, "", "</details>"] };
+}
+
+// The lines of a container of colons the file has (boxes.mjs), its blocks or its opening changed: its opening line with what of it changed,
+// its blocks a blank line apart, its closing line, in as far as it is; a blank line under the opening and over the closing where the file has one there.
+// (One written by its indentation: its blocks' lines in by those columns, no closing.)
+function boxLines(ctx, id, entry) {
+  const { md } = ctx;
+  const unit = ctx.unitOf(id);
+  const { open: [start], close, says } = unit.wrap;
+  const under = lineEnd(md, start);
+  const end = start + md.slice(start, under).replace(/[\r\n]+$/, "").length; // (the space at its end that keeps an emptied title's place with it)
+  const title = ctx.boxTitle(id);
+  if (title.reason) return title;
+  let head = md.slice(start, end);
+  for (const change of headChanges(md, says, { was: ctx.old.get(id), now: entry, title: title.text, lineEnd: end, vault: Boolean(ctx.dialect.obsidian) }).reverse()) head = head.slice(0, change.start - start) + change.text + head.slice(change.end - start);
+  const over = lineStart(md, close[0]);
+  const lines = [head, ...(under < over && blankLine(md, under, lineEnd(md, under), unit.containers) ? [""] : [])];
+  for (const [index, child] of entry.children.entries()) {
+    const made = generate(ctx, child);
+    if (made.reason) return made;
+    if (index) lines.push("");
+    lines.push(...made.lines.map((line) => (line === "" ? "" : " ".repeat(indentOf(unit)) + line)));
+  }
+  if (indentOf(unit)) return { lines };
+  if (entry.children.length && blankLine(md, lineBefore(md, over), over, unit.containers)) lines.push("");
+  return { lines: [...lines, md.slice(Math.min(close[0], skipPrefix(md, over, unit.containers ?? [])), close[1]).trimEnd()] };
+}
+
+// An <aside> of the file written again (moved with its words changed, say): as Notion's export writes one, its emoji on a line of its own.
+function asideLines(ctx, { icon, blocks }) {
+  const lines = ["<aside>", ...(icon ? [icon] : []), ""];
+  for (const child of blocks) {
+    const made = generate(ctx, child);
+    if (made.reason) return made;
+    lines.push(...made.lines, "");
+  }
+  return { lines: [...lines, "</aside>"] };
+}
+
+// The lines of a disclosure's opening in the file (`unit` the view's), without the prefixes of the containers it stands in: its tags and
+// their attributes as written, `open` put in or taken out where it changed, its summary's words `words` (null: as they are; a summary
+// put in where it had none).
+function openingLines(ctx, unit, open, words) {
+  const { md } = ctx;
+  const { open: [start, end], at, summary, opened } = unit.wrap;
+  const name = start + /^[ \t]*<details/i.exec(md.slice(start, at))[0].length;
+  const [from, to] = opened && !open ? openIn(md.slice(name, at - 1)).map((each) => name + each) : [name, name];
+  const title = words === null ? "" : summary ? md.slice(at, summary[0]) + words + md.slice(summary[1], end) : `<summary>${words}</summary>${md.slice(at, end)}`;
+  const text = md.slice(start, from) + (open && !opened ? " open" : "") + md.slice(to, at) + (words === null ? md.slice(at, end) : title);
+  return linesOf(text, 0, text.length).map((line, index) => text.slice(index === 0 ? 0 : skipPrefix(text, line.start, unit.containers ?? []), line.start + line.text.length).trimEnd());
 }
 
 // A run of aligned blocks (052-md-align: align-runs.mjs, a box of put's of the blocks side by side of one look): its opening as the
@@ -474,6 +534,17 @@ function alignLines(ctx, id, entry) {
 // with an empty first item). A disclosure's <details> line ends the head's paragraph as a quote's mark does (an HTML block of
 // CommonMark's sixth kind interrupts a paragraph: wraps.mjs reads it so).
 const UNDER_HEAD = new Set(["p", "ul", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "details"]);
+// A paragraph's own lines where it goes: put first in a quote whose callout its words would make it (`[!tip] 甲`), a backslash before
+// them, taken off again where it goes from there (put.mjs headWords: the same of one that stays).
+function headed(ctx, entry, lines) {
+  if (entry.tag !== "p") return lines;
+  const quote = ctx.tree.get(entry.parent);
+  const first = quote?.tag === "blockquote" && quote.children[0] === entry.id && ![CALLOUT, "data-md-alert"].some((name) => attr(quote.scan.node, name) !== undefined);
+  const mark = first ? opensQuote(lines[0], ctx.dialect) && /^\[![^\]]*\]/.exec(lines[0])?.[0] : ctx.removedStore?.get(`head:${entry.id}`)?.mark;
+  if (!mark || (!first && !lines[0].startsWith(`\\${mark}`))) return lines;
+  if (first) ctx.deleted.set(`head:${entry.id}`, { mark });
+  return [first ? `\\${lines[0]}` : lines[0].slice(1), ...lines.slice(1)];
+}
 function quoteLines(ctx, entry, head, children = entry.children) {
   const mark = ctx.quoteMark();
   const lines = head.map((line) => mark + line);
@@ -567,7 +638,12 @@ function codeLines(ctx, id, node) {
   const heading = elementsOf(node).find((child) => classes(child).includes("doc-code-title"));
   const words = heading ? textOf(heading) : "";
   const shown = Boolean(heading) && !classes(node).includes(NOTITLE);
-  const info = fenceInfo({ language: attr(node, "data-language") ?? "", title: shown || words !== "" ? words : null, showTitle: shown, wrap: !classes(node).includes(NOWRAP) });
+  const title = shown || words !== "" ? words : null;
+  const want = { language: attr(node, "data-language") ?? "", title, showTitle: title === null || shown, wrap: !classes(node).includes(NOWRAP) };
+  // (The file's own block, moved and changed at once: its info string's other words stay.)
+  const unit = ctx.unitOf(id);
+  const was = unit?.type === "code" ? openingFence(ctx.md, unit.start) : null;
+  const info = was ? editFenceInfo(was.info, want) : fenceInfo(want);
   if (info === null) return { reason: "unsupported" };
   let [char, length] = ctx.fenceStyle();
   if (char === "`" && info.includes("`")) [char, length] = ["~", 3];

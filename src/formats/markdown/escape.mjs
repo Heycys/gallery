@@ -6,6 +6,7 @@
 import { cjkDelimiterCan } from "./cjk-emphasis.mjs";
 import { formulaRun } from "../../shared/inline-formula.mjs";
 import { tagsOf } from "../../shared/obsidian-tags.mjs";
+import { strictSidesIn } from "../../shared/highlight-sides.mjs";
 
 const BACKSLASH = 92;
 
@@ -45,6 +46,23 @@ const firstChar = (text) => (text ? [...text][0] : "");
 // escaped at every tier, so that no run of two of them the reader typed stands in the file for Obsidian to read as one.
 const OBSIDIAN_PAIRS = "=%";
 const paired = (ch, previous, next) => OBSIDIAN_PAIRS.includes(ch) && (previous === ch || next === ch);
+/**
+ * Outside a vault: where in `text` the first = stands of each == that could open or close a highlight there (src/shared/highlight-sides.mjs
+ * strictSides) or part two (`==甲====乙==`), a Set; `a == b` and `x==1` have none. `before` and `after`: what stands around it.
+ */
+export function highlightMarks(text, before = "", after = "") {
+  const whole = before + text + after;
+  const found = new Set();
+  for (const run of whole.matchAll(/={2,}/g)) {
+    const start = run.index;
+    const end = start + run[0].length;
+    const sides = run[0].length === 2 ? strictSidesIn(whole, start, end) : { open: run[0].length === 4 };
+    if (!sides.open && !sides.close) continue;
+    const first = Math.max(start, before.length);
+    if (first < Math.min(end, before.length + text.length)) found.add(first - before.length);
+  }
+  return found;
+}
 
 // A `#` at a line's start opens a heading only as CommonMark's ATX one does: one to six of them, then a space, a tab or the line's
 // end. Tier 1 escapes no other (`#tag` there is words to CommonMark, a tag to Obsidian: the reader's, written as typed).
@@ -64,20 +82,30 @@ function tagIndices(text, before, following) {
 
 /**
  * Words written at a place of the Markdown: `tier` 0 as they are, 1 with what may read as syntax escaped, 2 with every
- * ASCII punctuation character escaped. `before` and `after`: the characters around them; `lineStart`: they start a
- * line (past its container prefix), where # > - + = and a number with . or ) open blocks; `cell`: in a table's cell,
+ * ASCII punctuation character escaped, 3 the same but an opening ( and [, which a backslash would make a formula's marks of (`\(n\)`):
+ * those a character reference (`&#40;`). `before` and `after`: the characters around them; `lineStart`: they start a
+ * line (past its container prefix), where # > - + =, a number with . or ) and three colons open blocks; `cell`: in a table's cell,
  * where | ends the cell. `following`: what the block goes on with after them (`after` and on), for tier 0's `$` and a `#`'s.
- * `obsidian`: the folder's dialect is Obsidian's, == and %% typed escaped (OBSIDIAN_PAIRS), a #tag typed written as one at
+ * `obsidian`: the folder's dialect is Obsidian's, == and %% typed escaped (OBSIDIAN_PAIRS; elsewhere, from tier 1, a == that could be a
+ * highlight's: highlightMarks), a #tag typed written as one at
  * tier 2 too (tagIndices) but where `tagsAsWords` (the last way of writing it put.mjs tries: a big title's words, which hold
- * none, `# 标题 \#t`).
+ * none, `# 标题 \#t`). `references`: the words are a fold's title's (HTML's words, where a backslash is one: wraps.mjs), so each
+ * escape is a character reference (`&#42;`), and an & and a < one at every tier; a backslash and an underscore are words there.
+ * `dollar`: a `$` that starts the line stands right before them.
  */
-export function escapeWords(text, { tier = 0, before = "", after = "", following = after, lineStart = false, cell = false, obsidian = false, tagsAsWords = false } = {}) {
+export function escapeWords(text, { tier = 0, before = "", after = "", following = after, lineStart = false, cell = false, obsidian = false, tagsAsWords = false, references = false, dollar = false } = {}) {
+  const NAMED = { "&": "&amp;", "<": "&lt;" };
+  const escape = references ? (ch) => NAMED[ch] ?? `&#${ch.charCodeAt(0)};` : tier >= 3 ? (ch) => (ch === "(" || ch === "[" ? `&#${ch.charCodeAt(0)};` : `\\${ch}`) : (ch) => `\\${ch}`;
+  const plain = references ? (ch) => NAMED[ch] ?? ch : (ch) => ch;
   if (tier === 0) {
     // As they are, but a `$` before a digit (a price's) that Pandoc's rule alone pairs with a later `$` into a formula:
     // Gallery may read it as words (a price's reading, src/shared/inline-formula.mjs), where other Markdown readers would
     // not (the review of md-syntax, 2026-12-13: `价格$5，公式$x$` typed so): `\$`. From the last to the first, each read
     // with the ones after it as written (`$0.28 到 \$0.20 ……：$E=mc^2$` pairs the first then). In a cell, `|` as `\|`.
     const escaped = new Set();
+    // And two `$` at a line's head, which open a formula block: words while none closes it, but the next `$$` of the note would, now to other readers
+    // and later to this one, with all that stands between. Each `$` typed there, then.
+    if (dollar ? text[0] === "$" : lineStart && /^[ \t]*\$/.test(text) && /^[ \t]*\$\$/.test(text + following)) for (let index = 0; index < text.length; index++) if (text[index] === "$") escaped.add(index);
     const unit = (at) => (at < text.length ? text[at] : following[at - text.length]);
     // Whether the `$` at `index` opens a formula by Pandoc's rule, the `$` after it escaped as decided.
     const pairs = (index) => {
@@ -89,40 +117,65 @@ export function escapeWords(text, { tier = 0, before = "", after = "", following
       }
     };
     for (let index = text.length - 1; index >= 0; index--) {
-      if (text[index] === "$" && /[0-9]/.test(unit(index + 1) ?? "") && (index > 0 ? text[index - 1] : before.at(-1)) !== "$" && pairs(index)) escaped.add(index);
+      if (text[index] === "$" && !escaped.has(index) && /[0-9]/.test(unit(index + 1) ?? "") && (index > 0 ? text[index - 1] : before.at(-1)) !== "$" && pairs(index)) escaped.add(index);
     }
     let result = "";
     for (let index = 0; index < text.length; index++) {
       const ch = text[index];
       const pair = obsidian && paired(ch, index > 0 ? text[index - 1] : before.at(-1), index + 1 < text.length ? text[index + 1] : after[0]);
-      result += escaped.has(index) ? "\\$" : (ch === "|" && cell) || pair ? `\\${ch}` : ch;
+      result += escaped.has(index) || (ch === "|" && cell) || pair ? escape(ch) : plain(ch);
     }
     return result;
   }
   if (tier >= 2) {
     const tags = obsidian && !tagsAsWords ? tagIndices(text, before, following) : new Set();
-    if (tags.size === 0) return text.replace(ALL_ASCII_PUNCTUATION, (ch) => `\\${ch}`);
+    if (tags.size === 0) return text.replace(ALL_ASCII_PUNCTUATION, escape);
     let result = "";
     for (let index = 0; index < text.length; index++) {
       const ch = text[index];
       const kept = tags.has(index) && !(ch === "_" && edgeOfWord(index > 0 ? text[index - 1] : lastChar(before), index + 1 < text.length ? text[index + 1] : firstChar(following)));
-      result += !kept && ASCII_PUNCTUATION.test(ch) ? `\\${ch}` : ch;
+      result += !kept && ASCII_PUNCTUATION.test(ch) ? escape(ch) : plain(ch);
     }
     return result;
   }
   let result = "";
   const chars = [...text];
-  for (let index = 0; index < chars.length; index++) {
+  const pairs = !obsidian && text.includes("=") ? highlightMarks(text, before, after) : null;
+  let at = 0; // where `ch` stands in `text`
+  for (let index = 0; index < chars.length; at += chars[index++].length) {
     const ch = chars[index];
     const previous = index > 0 ? chars[index - 1] : lastChar(before);
     const next = index + 1 < chars.length ? chars[index + 1] : firstChar(after);
     const boundary = edgeOfWord(previous, next);
-    const risky = "\\`*[]<&~$".includes(ch) || (ch === "|" && cell) || (ch === "_" && boundary) || (ch === "!" && next === "[") || (obsidian && paired(ch, previous, next));
-    const opening = lineStart && result === "" && (ch === "#" ? ATX.test(chars.slice(index).join("") + following) : /^[>+=-]$/.test(ch));
+    const risky = "`*[]<&~$".includes(ch) || (!references && (ch === "\\" || (ch === "_" && boundary))) || (ch === "|" && cell) || (ch === "!" && next === "[") || (obsidian ? paired(ch, previous, next) : Boolean(pairs?.has(at)));
+    const opening = lineStart && result === "" && (ch === "#" ? ATX.test(chars.slice(index).join("") + following) : ch === ":" ? (chars.slice(index, index + 3).join("") + following).startsWith(":::") : /^[>+=-]$/.test(ch));
     const numbered = lineStart && /^\d+$/.test(chars.slice(0, index).join("")) && /[.)]/.test(ch);
-    result += risky || opening || numbered ? `\\${ch}` : ch;
+    result += risky || opening || numbered ? escape(ch) : plain(ch);
   }
   return result;
+}
+
+// What may stand before a line's words: its containers' marks (a quote's, an item's, a footnote's label). No to-do's box: to other readers the words begin with it.
+const LEAD = /^(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t]|\[\^[^\]\r\n]+\]:)*$/;
+
+/**
+ * Whether the words of `line` (a line of a file, its containers' marks and all) begin with a `$$` that other readers of Markdown take for a formula's
+ * opening, all of the note to its next `$$`, or to its end, the formula (here one that closes nowhere is words: math-block.mjs formulaAt). In
+ * bits: 1 as remark-math reads it (no other `$` on the line), 2 as Obsidian does (no other `$$`); 0 where it opens none.
+ */
+export function opensFormula(line) {
+  const at = line.indexOf("$$");
+  if (at < 0 || !LEAD.test(line.slice(0, at))) return 0;
+  const rest = line.slice(at).replace(/^\$+/, "");
+  return (rest.includes("$") ? 0 : 1) | (rest.replace(/\\./g, "").includes("$$") ? 0 : 2);
+}
+/** The same of the `$$` at `at` of `md` (0 where its line's words do not begin there). */
+export function openedAt(md, at) {
+  let [from, to] = [at, at];
+  while (from > 0 && md[from - 1] !== "\n" && md[from - 1] !== "\r") from--;
+  while (to < md.length && md[to] !== "\n" && md[to] !== "\r") to++;
+  const line = md.slice(from, to);
+  return line.indexOf("$$") === at - from ? opensFormula(line) : 0;
 }
 
 /** Inline code holding `text`: fenced by one backtick more than the longest run in it, spaced when it must be. */

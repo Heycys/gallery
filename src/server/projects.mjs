@@ -24,11 +24,11 @@ import { createDocumentStates } from "./document-states.mjs";
 import { cachePath } from "../core/documents/index.mjs";
 import { contentEvidence, evidenceAt, sharedFileRegistry } from "./file-registry.mjs";
 import { formatOf } from "../formats/registry.mjs";
-import { galleryStarter } from "./gallery-starter.mjs";
+import { notMadeSaid, starterOf } from "./new-files.mjs";
 import { verdict } from "../formats/gallery-html/index.mjs";
 import { FOLDER_READ_LIMIT, GALLERY_READ_LIMIT } from "../shared/folders.mjs";
-import { fileLanguage, htmlLang } from "../shared/file-language.mjs";
 import { saying } from "../shared/i18n/index.mjs";
+import { newKindOf } from "../shared/new-kinds.mjs";
 import { migrateFolderState } from "./state-migration.mjs";
 import { isFolderId } from "../shared/project-id.mjs";
 import { createFolderRuntime } from "./folder-runtime.mjs";
@@ -581,11 +581,11 @@ export function createProjects({ watch = true, ...options } = {}) {
   // The Gallery copies of this computer, and the one run that brings them level (./copies.mjs): GET and POST /__gallery/copies.
   const copies = createCopies({ logger: options.logger ?? console });
   // 3d: a file of any format Gallery shows (a .md, a .csv, a .jsonl, a plain page; MF-1 a .txt, .log, .json, .yaml, .yml, shown read only), not an .html alone; `create` makes an .html
-  // (the starter) or a .md (`# title`, or empty), as the lifecycle's create does.
+  // (the starter), a .md (`# title`, or empty) or an .xlsx (a blank workbook), as the lifecycle's create does (./new-files.mjs).
   const looseName = (name) => /\.html?$/i.test(name) || Boolean(formatOf(name));
   async function openLooseFile({ path: written, create = false, title = "", recent = false } = {}) {
     if (typeof written !== "string" || !path.isAbsolute(written) || !looseName(written)) return looseFailure(400, "path", "要一个 .html、.md、.csv、.jsonl、.txt、.json 或 .yaml 文件的完整路径");
-    if (create && !/\.(?:html?|md|markdown)$/i.test(written)) return looseFailure(400, "format", "只能新建 Gallery 文档（.html）或 Markdown（.md）");
+    if (create && !/\.(?:html?|md|markdown|xlsx)$/i.test(written)) return looseFailure(400, "format", /\.xlsm$/i.test(written) ? newKindOf("xlsx").refusal : "只能新建 Gallery 文档（.html）、Markdown（.md）或 Excel 工作簿（.xlsx）");
     const real = (folder) => { try { return fs.realpathSync.native(folder); } catch { return path.resolve(folder); } };
     // By its real path (2b): the folders on its way and the file itself resolved (a link is its target), so that a write renamed
     // over it writes the target, never a plain file put in a link's place; the target's place decides its scope.
@@ -609,12 +609,13 @@ export function createProjects({ watch = true, ...options } = {}) {
       if (there) return looseFailure(409, "taken", "这个文件已经有了，不会覆盖它");
       if (!(await fs.promises.stat(path.dirname(target)).then((stat) => stat.isDirectory(), () => false))) return looseFailure(404, "dir", "这个文件所在的文件夹不存在");
       const words = typeof title === "string" ? title.replace(/\s+/g, " ").trim() : "";
-      const text = /\.html?$/i.test(target) ? await galleryStarter({ title: words, lang: htmlLang(fileLanguage()) }) : words ? `# ${words}\n` : "";
       try {
-        await fs.promises.writeFile(target, text, { flag: "wx" });
+        await fs.promises.writeFile(target, await starterOf(/\.html?$/i.test(target) ? "gallery-html" : formatOf(target).id, { title: words }), { flag: "wx" });
         created = true;
       } catch (error) {
         if (error.code === "EEXIST") return looseFailure(409, "taken", "这个文件已经有了，不会覆盖它");
+        const why = notMadeSaid(error);
+        if (why) return looseFailure(403, "access", why);
         throw error;
       }
     }

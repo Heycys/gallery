@@ -35,6 +35,9 @@ scripts that make them.
   same entries. They go to a folder under the system's temporary folder unless `--out` says another.
 - `make-excel.ps1` makes `excel/` and the answers again, on a Windows machine with Excel (see below). `scrub.mjs` cleans what Excel
   wrote before it is kept.
+- `input-specs.mjs` and `make-input.ps1` the words typed into a cell and what Excel makes of each (`answers/input/`, for
+  `tests/unit/xlsx-input.mjs`): the script writes them into its own hidden Excel, a Chinese Excel's way (`FormulaLocal`) and the
+  object model's English way (`Formula`), and notes the value, the number format and its built-in id. No workbook is kept.
 
 ## Making the Excel files again
 

@@ -12,6 +12,8 @@ import { el } from "./tree.mjs";
 // get through (the file held by another program: Excel keeps a CSV it has open so; the server away) is a card too, the
 // reader's words kept: 再试一次, 放弃. Words typed for a field that never opened (its row not read in time, gone) are a card
 // too: why, the words, 复制我的文字, 放弃. The workbench says how many wait (the session's `conflicts`: 1 处冲突待处理).
+// An Excel workbook's (../sheet-view/edit.mjs) stand in the same panel, each worded by the page (`card`): a cell is said by its
+// address, and what may be done with it is that page's.
 
 const STYLE = `
   .dv-conflicts .ge-conflict-label { display: flex; gap: 6px; margin: 10px 0 3px; color: var(--ge-tx2); font-size: 12px; }
@@ -21,7 +23,7 @@ const STYLE = `
 `;
 
 /** The conflicts' panel: keepMine(entry), useTheirs(entry) and retry(entry) (what the buttons do), onChange() (how many changed). */
-export function createConflicts({ keepMine, useTheirs, retry = () => {}, onChange = () => {} }) {
+export function createConflicts({ keepMine = () => {}, useTheirs = () => {}, retry = () => {}, onChange = () => {} } = {}) {
   const style = document.createElement("style");
   style.textContent = `${PANEL_STYLE}${STYLE}`;
   document.head.append(style);
@@ -46,7 +48,8 @@ export function createConflicts({ keepMine, useTheirs, retry = () => {}, onChang
       panelShown(panel);
     }
     const head = el("div", "ge-conflicts-head");
-    head.append(el("span", "", t("{0} 处冲突", entries.length)));
+    // (A workbook's: some are no conflict, the words refused.)
+    head.append(el("span", "", entries.some((entry) => entry.card && entry.card.file === undefined) ? t("{0} 处没有存进文件", entries.length) : t("{0} 处冲突", entries.length)));
     panel.replaceChildren(head, ...entries.map(card));
     onChange();
   }
@@ -54,7 +57,7 @@ export function createConflicts({ keepMine, useTheirs, retry = () => {}, onChang
   function card(entry) {
     const node = el("div", "ge-conflict");
     const { op, theirs, column } = entry;
-    const mine = op.words === undefined ? null : String(op.words);
+    const mine = entry.card ? entry.card.mine : op.words === undefined ? null : String(op.words);
     const actions = el("div", "ge-actions");
     const button = (words, run, { primary = false, quiet = false } = {}) => {
       const made = el("button", "ge-btn", words);
@@ -78,6 +81,25 @@ export function createConflicts({ keepMine, useTheirs, retry = () => {}, onChang
       node.append(el("div", "ge-conflict-label", t("你的版本")));
       node.append(el("div", `ge-version${mine === "" ? " empty" : ""}`, mine === "" ? t("（空）") : mine));
     };
+    if (entry.card) {
+      // One the page words itself (a workbook's): why, the reader's words, the file's where they are said, its own buttons.
+      const { said, file = null, actions: own = [], copy = true } = entry.card;
+      node.append(el("p", "", said));
+      if (mine !== null) yours();
+      if (file !== null) {
+        node.append(el("div", "ge-conflict-label", t("文件里的（外部修改）")));
+        node.append(el("div", `ge-version${file === "" ? " empty" : ""}`, file === "" ? t("（空）") : file));
+      }
+      for (const { label, run, primary = false } of own) {
+        actions.append(button(label, () => {
+          drop();
+          run?.();
+        }, { primary }));
+      }
+      if (copy && mine !== null) actions.append(copyMine());
+      node.append(actions);
+      return node;
+    }
     if (entry.kind === "lost") {
       // Words typed for a field that never opened (its row not read before the cell moved away, never come, gone, one that
       // cannot be written: index.mjs pendingOpen): said why, the words kept to copy; nothing to try again (no record named).
@@ -158,7 +180,8 @@ export function createConflicts({ keepMine, useTheirs, retry = () => {}, onChang
      * A conflict: { op (the edit refused), where, theirs (the row as the file holds it now, or null: gone), line (its words),
      * column (a cell's), theirsText (a JSONL value's or key's words in the file now, null for none there) }; or a write that
      * did not get through: { kind: "retry", reason, op, where }; or words typed that were never written: { kind: "lost",
-     * said (why), op: { words } }.
+     * said (why), op: { words } }; or one the page words itself: { place (its cell's address), card: { said, mine (its words, or
+     * null), file (the file's words, or null: not said), actions: [{ label, run, primary }] (each takes the card away), copy } }.
      */
     add(entry) {
       entries.push(entry);
@@ -167,11 +190,28 @@ export function createConflicts({ keepMine, useTheirs, retry = () => {}, onChang
     get count() {
       return entries.length;
     },
+    /** What stands on the cards, as it was given (add). */
+    get list() {
+      return [...entries];
+    },
+    /** Those of a workbook's that are no conflict: words refused. */
+    get refused() {
+      return entries.filter((entry) => entry.card && entry.card.file === undefined).length;
+    },
+    /** The cards that go now for `gone(entry)` (the reader wrote that cell again: what the card asked is answered). */
+    drop(gone) {
+      const kept = entries.filter((entry) => !gone(entry));
+      if (kept.length === entries.length) return;
+      entries.splice(0, entries.length, ...kept);
+      draw();
+    },
     /**
      * What the cards hold of the reader's that is in no file (nor in this browser: the page keeps nothing of them), as the page
-     * goes: { n (the row, null for none), words } of each card that has words (a row put in or taken out, an undo, has none).
+     * goes: { n (the row, null for none), words, place (a workbook's cell) } of each card that has words (a row put in or taken out, an
+     * undo, has none).
      */
     held() {
+      if (entries.some((entry) => entry.card)) return entries.filter((entry) => entry.card && entry.card.mine !== null).map((entry) => ({ n: null, place: entry.place, words: String(entry.card.mine) }));
       return entries.filter((entry) => entry.op?.words !== undefined).map((entry) => ({ n: Number.isInteger(entry.op.n) ? entry.op.n : Number.isInteger(entry.where?.n) ? entry.where.n : null, words: String(entry.op.words) }));
     },
   };

@@ -15,7 +15,9 @@ import { projectRoot } from "../../src/shared/paths.mjs";
 // reasons of its texts and units, what it removed, made, gave up, keyed, relinked, retitled, its outside texts, its file
 // facts' grids, parts and atoms), the smallest of each, those alone that replay the same outside the test that made them
 // (a commit of a component package's block reads the catalog of that test's workspace). Each is replayed with the ids it
-// gave and the seals it made, in order, and its answer must be what it was, every field.
+// gave and the seals it made, in order, and its answer must be what it was, every field. (Their frames were worked out anew on
+// 2026-12-29, when a document's Native ID stopped being a part of one, identitySpans: 115 of them, each what it was by the rule of
+// before, every other field as recorded.)
 
 const golden = JSON.parse(gunzipSync(fs.readFileSync(path.join(projectRoot, "tests", "fixtures", "receipts", "golden.json.gz"))).toString("utf8"));
 assert.ok(golden.length >= 100, "the golden commits are there");

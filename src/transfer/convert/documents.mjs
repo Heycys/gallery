@@ -4,14 +4,15 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { makePlace } from "../../core/documents/place.mjs";
 import { frontOfGallery, propertyCount } from "../../formats/gallery-html/property-table.mjs";
-import { parseTree } from "../../formats/markdown/parse.mjs";
+import { foldedText, parseTree } from "../../formats/markdown/parse.mjs";
+import { highlightMarks } from "../../formats/markdown/escape.mjs";
 import { galleryTextOf } from "../folder-import.mjs";
 import { fillReport, importMarkdown } from "../import.mjs";
 import { VIEWS, markdownText, nodesOf, openForReading, viewOf, wholeReadings } from "../read-view.mjs";
 import { KEPT_KEY, OWN_TEXT_BLOCK, descriptionOf, frontMatterLines, headerlessTableLines, htmlBlockLines, ownAttributes, ownParagraphLines, placeIn } from "../markdown.mjs";
 import { CODE, MATH } from "../../editor/components/kit.mjs";
 import { HIGHLIGHT_COLORS, MARKDOWN_ATOM, MARKDOWN_RAW } from "../../shared/components/markdown.mjs";
-import { calloutKindOf, calloutNested } from "../../shared/components/callout.mjs";
+import { calloutKindOf } from "../../shared/components/callout.mjs";
 import { iconValueOf, oneEmoji } from "../../shared/emoji/icon-value.mjs";
 import { LOSS_KEYS } from "./losses.mjs";
 import { isInkClass } from "../../editor/page/marks.mjs";
@@ -107,17 +108,20 @@ function headingMark(all, at) {
 /**
  * Words `data` (a text node's) as Markdown reads them as words: a backslash before each character that would open its syntax
  * (CommonMark's and GFM's, and the $ of a formula, as src/formats/markdown/parse.mjs reads a file): \ ` * [ ] < $ ~
- * anywhere, a # that would open or close a heading (headingMark), a _ but one inside a word (snake_case reads as words), a & that would start an entity, and at a line's start
+ * anywhere, a # that would open or close a heading (headingMark), a _ but one inside a word (snake_case reads as words), a & that would start an entity, a == that could be a highlight's (escape.mjs highlightMarks), and at a line's start
  * (the node's own: a backslash too many mid-line is read as nothing) a > + = - and a number's . or ). A | is the table
- * writer's (it escapes it in a cell; a line of a paragraph makes no table alone).
+ * writer's (it escapes it in a cell; a line of a paragraph makes no table alone). A ] that ends a line stays as it is but in a link's
+ * words (`linked`): `\[x^2\]` alone on a line, and `\[` and `\]` on lines of their own, are a formula (math-block.mjs).
  */
-export function markdownWords(data) {
-  return String(data ?? "")
-    .replace(/[\\`*[\]<$~]/g, "\\$&")
+export function markdownWords(data, { linked = false } = {}) {
+  const lit = highlightMarks(String(data ?? ""));
+  const words = String(data ?? "")
+    .replace(/[\\`*[\]<$~=]/g, (mark, at) => (mark === "=" && !lit.has(at) ? mark : `\\${mark}`))
     .replace(/#/g, (mark, at, all) => (headingMark(all, at) ? "\\#" : mark))
     .replace(/_/g, (mark, at, all) => (WORDLIKE.test(all[at - 1] ?? "") && WORDLIKE.test(all[at + 1] ?? "") ? mark : "\\_"))
     .replace(/&(?=#?[A-Za-z0-9]+;)/g, "\\&")
     .replace(/(^|\n)([ \t]*)(?:([>+=-])|(\d{1,9})([.)]))/g, (all, lead, space, mark, digits, dot) => (mark ? `${lead}${space}\\${mark}` : `${lead}${space}${digits}\\${dot}`));
+  return linked ? words : words.replace(/\\\](?=[ \t]*(?:\n|$))/g, "]");
 }
 
 // The unit a DOM node stands in (its closest), as nodesOf read it.
@@ -187,7 +191,7 @@ function asMarkdownWords(opened, model, { breaks = false } = {}) {
     if (node && asHtml.has(node.el)) continue;
     // Words in no block (straight in the page: written as a paragraph) are Markdown's too.
     if (node ? !keptAll(node) : parent.closest("[data-ge-unit]")) continue;
-    text.data = markdownWords(text.data);
+    text.data = markdownWords(text.data, { linked: Boolean(parent.closest("a")) });
   }
 }
 
@@ -291,11 +295,13 @@ const VAULT_MARKS = new RegExp(`==(?:${Object.entries(HIGHLIGHT_EMOJI).filter(([
  */
 export const misreadCount = (expected, markdown, { obsidian = false } = {}) => {
   const leaves = [];
-  for (const [node] of walk(parseTree(markdown))) {
+  for (const [node] of walk(parseTree(foldedText(markdown)))) {
     // A code block's title its fence's title="…" (0.5.2's notes 6.4: src/shared/code-fence.mjs), before its code.
     if (node.type === "code") leaves.push(readFenceInfo(`${node.lang ?? ""} ${node.meta ?? ""}`).title ?? "");
     if (LEAVES.has(node.type)) leaves.push(node.value ?? "");
-    else if (node.type === "html") leaves.push(htmlWords(node.value ?? ""));
+    else if (node.type === "highlight") leaves.push("=="); // (before an emoji of its colour, taken off with it: VAULT_MARKS)
+    // (A disclosure's title holds a formula as `$…$`, which the page reads: writers.mjs summaryHtml.)
+    else if (node.type === "html") leaves.push(htmlWords((node.value ?? "").replace(/^\s*<details[\s>][\s\S]*/i, (head) => head.replace(/\$(?=\S)([^$\n]*)(?<=\S)\$(?!\d)/g, "$1"))));
   }
   if (!obsidian) return notFound(expected, squeezed(leaves.join("")));
   return notFound(expected.map((words) => words.replace(VAULT_MARKS, "")), squeezed(leaves.join("")).replace(VAULT_MARKS, ""));
@@ -437,9 +443,6 @@ export function markdownLossCounts(opened, model, { obsidian = false, alignKept 
     if (obsidian && node.kind === PANEL) add("highlight-vault");
     // A callout of no type in a vault: Obsidian's of type callout, which Obsidian draws as a note, its title "Callout".
     if (obsidian && node.kind === CALLOUT && !calloutKindOf(node.el)) add("callout-vault");
-    // A callout of a type where GitHub reads no alert (in a list item, a quote…), out of a vault: written of none, `[!callout]`
-    // (writers.mjs), its type lost.
-    if (!obsidian && node.kind === CALLOUT && calloutKindOf(node.el) && calloutNested(node.el)) add("callout-nested");
     // A look of the kit's; a paragraph of an attribute Markdown cannot write, where it is not written as its own HTML.
     if ((node.kind === PANEL ? panelLooked(node) : lostLook(node, alignKept)) || (OWN_TEXT_BLOCK.test(node.el.localName) && !node.el.closest("header") && ownAttributes(node.el).length > 0 && !ownParagraphLines(node.el, sourceOf(node.el)))) add("looks");
     if (!node.el.hasAttribute("data-ge-block")) continue;
@@ -568,7 +571,7 @@ const OBSIDIAN = /!?\[\[[^\]\n]+\]\]|==[^=\n]+==|%%[\s\S]*?%%|(?:^|\s)\^[A-Za-z0
 export function markdownInCounts(md, notes = []) {
   const counts = new Map();
   const add = (key, n = 1) => counts.set(key, (counts.get(key) ?? 0) + n);
-  const text = md.replace(/^\uFEFF/, "");
+  const text = foldedText(md.replace(/^\uFEFF/, "")); // (a compact fold's blocks as the import reads them)
   const tree = parseTree(text);
   for (const [node, up] of walk(tree)) {
     // A code block of indented lines (no fence): the import reads it as a paragraph (its lines as words), or as what the line
@@ -589,6 +592,7 @@ export function markdownInCounts(md, notes = []) {
     } else if (node.type === "table" && (node.align ?? []).some(Boolean)) add("align");
     else if (node.type === "blockquote" && up.some((each) => each.type === "blockquote")) add("nested");
     else if (node.type === "text") add("obsidian", (node.value.match(OBSIDIAN) ?? []).length);
+    else if (node.type === "highlight") add("obsidian");
     else if (node.type === "link" && node.url.startsWith("#")) add("anchors");
   }
   for (const note of notes) {
@@ -615,7 +619,7 @@ export async function markdownToGallery(file, md, { scratch }) {
   let text = await galleryTextOf(page, { describedAs: () => "", fill: (payload) => fillReport(payload) });
   const folder = path.dirname(file);
   // The pictures the Markdown refers to by a path of the disk (an image, a definition an image reference names, an <img> of HTML).
-  const tree = parseTree(md.replace(/^\uFEFF/, ""));
+  const tree = parseTree(foldedText(md.replace(/^\uFEFF/, "")));
   const hrefs = new Set();
   for (const [node] of walk(tree)) {
     if ((node.type === "image" || node.type === "definition") && typeof node.url === "string") hrefs.add(node.url);
@@ -708,11 +712,12 @@ export async function roundtripCheck(md, text, { file = null, stem = "", root = 
  * The conversion worker's job (../worker.mjs `convert`): `from` "gallery-html" into Markdown (`dialect` the folder's) or plain text (galleryOut), or
  * "markdown" into a Gallery document (./markdown-gallery.mjs markdownGallery, on the Markdown page's view, `dialect` the folder's
  * and `wikiTargets` the pictures its embeds name; `legacy`: the import's way, markdownToGallery, what a file past the view's time
- * is converted by), or a data or configuration file into its group's other (MF-18b: ./data.mjs, ./config.mjs). Resolves to
- * { text, counts, copies? } or { unreadable }.
+ * is converted by), or a data or configuration file into its group's other (MF-18b: ./data.mjs, ./workbook.mjs, ./config.mjs; `kept`
+ * what Gallery keeps of a CSV's columns). Resolves to { text, counts, copies? }, { bytes, counts } (a workbook) or { unreadable }.
  */
-export async function convertInWorker({ from, to, source, file, stem, place, targets, root, scratch, dialect, wikiTargets = {}, legacy = false }) {
-  // MF-18b: a CSV and a JSONL into each other, a JSON and a YAML into each other (nothing here reads a page).
+export async function convertInWorker({ from, to, source, file, stem, place, targets, root, scratch, dialect, wikiTargets = {}, kept = null, legacy = false }) {
+  // MF-18b: a CSV and a JSONL into each other, a CSV into a workbook, a JSON and a YAML into each other (nothing here reads a page).
+  if (from === "csv" && to === "xlsx") return (await import("./workbook.mjs")).csvToWorkbook(source, { name: file ? path.basename(file) : "", stem, dialect, table: kept });
   if (from === "csv" && to === "jsonl") return (await import("./data.mjs")).csvToJsonl(source, { name: file ? path.basename(file) : "", dialect });
   if (from === "jsonl" && to === "csv") return (await import("./data.mjs")).jsonlToCsv(source);
   if (from === "json" && to === "yaml") return (await import("./config.mjs")).jsonToYaml(source);

@@ -79,7 +79,7 @@ assert.ok(said.endsWith("\n") && !said.endsWith("\n\n"), "ends in one line end")
 assert.doesNotMatch(said, /data-block-id|块：/, "no block id: a Markdown file has none");
 assert.ok(said.startsWith("以下是我对这份 Markdown 文件的批注，共 6 条。"), "a line saying what it is and how many");
 assert.match(said.split("\n")[0], /只改它给出的行，不要往文件里加批注标记、注释或 id/, "says what not to write into the file");
-assert.match(said.split("\n")[0], /改完一条，运行 `gallery notes done <文件> <批注 id>`。$/, "and how to mark one done");
+assert.match(said.split("\n")[0], /改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。$/, "and how to mark one done");
 assert.deepEqual(said.split("\n").slice(2, 4), ["- 文档：方案说明", "- 源文件：D:/docs/方案 说明.md"], "the title and the file's path");
 const parts = said.split(/\n(?=## )/).map((part) => part.trimEnd());
 assert.equal(parts.length, 7, "the head and six notes");
@@ -133,7 +133,7 @@ assert.match(mdNotesMarkdown({ title: "t", path: "a.md", items: [{ ...found, quo
 // ---------- in English ----------
 const english = mdNotesMarkdown(data, enWords);
 assert.ok(english.startsWith("These are my 6 annotations on this Markdown file."), "English: what it is, how many (annotations, as a Gallery document's and a plain page's)");
-assert.match(english.split("\n")[0], /After you act on one, run `gallery notes done <file> <annotation id>`\.$/, "English: what to run once one is acted on");
+assert.match(english.split("\n")[0], /mark the ones you acted on together with one `gallery notes done <file> <annotation id>…`\.$/, "English: what to run once one is acted on");
 assert.match(english, /- Document: 方案说明\n- Source file: D:\/docs\/方案 说明\.md/, "English: the title and the path");
 assert.match(english, /## 1\. D:\/docs\/方案 说明\.md:12\n\n> /);
 assert.match(english, /## 2\. D:\/docs\/方案 说明\.md:14-15 · whole block · line numbers may be out of date\n\nThese lines are from the last time the file was read/);

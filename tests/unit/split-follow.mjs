@@ -17,8 +17,10 @@ import { changeBetween, lineEdits } from "../../src/editor/page/text-view/line-e
 //   all where the right comes, the notice taken away); a press again during a claim (the field already there, the keyboard not in it)
 //   ends the stretch in it, the keys going on at the new caret, write() putting each in in turn; adopt: words of an earlier page put in at
 //   once where the page writes, first of what it puts in where it follows; going(): nothing of the page's own hears a press, a click
-//   or a key, a key that types still going to the field; the root marked as it goes;
-// - carryTyped and takeCarried: what was typed (stretch by stretch) handed to the next page of the view, once, none past 30 s; in the
+//   or a key, a key that types still going to the field; a page that writes, going: the field at once where the keyboard is in its text,
+//   nothing asked, a press meanwhile starting a stretch of its own; composing(); the root marked as it goes;
+// - carryTyped and takeCarried: what was typed (stretch by stretch) handed to the next page of the view, once, past 30 s given to
+//   `late` (to be said), never put in; in the
 //   order the workbench swaps pages (the next page started, told to write, before the one it replaces goes): taken as it is told to;
 // - placeAfter: a caret where the other pane's last write put words in goes after them (the reader typed after it), one before a
 //   change stays, one after it moves by what it put in or took away, one in what it replaced goes to its end.
@@ -315,6 +317,50 @@ assert.ok(CLAIM_FOR >= 2000, "words wait a while for the right");
   follow.stop();
 }
 
+{
+  // a page that writes, shown anew (going): what is typed from then on is the field's, at once where the keyboard is in its text (an
+  // input method's or the system's panel puts words in with no key), nothing asked of the workbench; a press: a stretch of its own
+  const text = doc.querySelector("#text");
+  text.setAttribute("contenteditable", "true");
+  text.tabIndex = -1;
+  text.focus();
+  const win = standIn();
+  let asked = 0;
+  let at = 1;
+  const follow = createFollow({ win, ask: () => (asked += 1), keep: () => ({ at }) });
+  assert.equal(win.fire("keydown", { key: "a", target: text }).stopped, false, "a page that writes: its own keys");
+  assert.equal(field(), null);
+  follow.going();
+  assert.ok(field() && doc.activeElement === field(), "the field takes the keyboard as the page goes");
+  assert.equal(follow.composing(), false);
+  field().dispatchEvent(new dom.window.CompositionEvent("compositionstart"));
+  assert.equal(follow.composing(), true, "a word composed in it");
+  field().value = "接着打";
+  field().dispatchEvent(new dom.window.CompositionEvent("compositionend"));
+  assert.equal(follow.composing(), false);
+  const down = win.fire("pointerdown", { target: text });
+  assert.equal(down.stopped, true, "nothing of the page's own hears the press");
+  text.focus();
+  at = 5;
+  win.fire("pointerup", { target: text });
+  assert.equal(win.fire("click", { target: text }).prevented, true, "nor the click");
+  field().value = "别处";
+  assert.deepEqual(follow.typed().map((one) => [one.text, one.kept.at]), [["接着打", 1], ["别处", 5]], "each where its caret was");
+  assert.equal(asked, 0, "the right not asked for");
+  assert.equal(follow.claiming(), false);
+  follow.stop();
+  text.blur();
+  // the keyboard elsewhere (a dialog over the page, the pane beside): no field until a key or a press comes here
+  const other = createFollow({ win, keep: () => null });
+  other.going();
+  assert.equal(field(), null, "the keyboard not in the text: left where it is");
+  assert.equal(win.fire("keydown", { key: "b" }).stopped, true);
+  assert.ok(field(), "a key that types: the field");
+  other.stop();
+  text.removeAttribute("contenteditable");
+  text.removeAttribute("tabindex");
+}
+
 // ---------- carryTyped, takeCarried ----------
 {
   const map = new Map();
@@ -351,7 +397,10 @@ assert.ok(CLAIM_FOR >= 2000, "words wait a while for the right");
   carryTyped("doc", { text: "辰" }, store);
   const raw = JSON.parse(map.get("gallery-split-typed:doc"));
   map.set("gallery-split-typed:doc", JSON.stringify({ ...raw, at: Date.now() - 31000 }));
-  assert.equal(takeCarried("doc", store), null, "past 30 s: none");
+  const late = [];
+  assert.equal(takeCarried("doc", store, (list) => late.push(...list)), null, "past 30 s: none to put in");
+  assert.deepEqual(late.map((one) => one.text), ["辰"], "told, to be said");
+  assert.equal(map.size, 0, "once");
 }
 
 {

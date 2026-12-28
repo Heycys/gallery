@@ -61,7 +61,7 @@ export async function askFolderEdits(doc, route, body, { wait = 30000 } = {}) {
  */
 export async function keepFile(doc, { starter = false } = {}) {
   if (!doc?.docId) return false;
-  // A file of bytes (an Excel workbook: read only, no versions of it kept, as it has no history: docs/folders.md "Excel workbooks").
+  // A file of bytes (an Excel workbook: no versions of it kept, as it has no history: docs/folders.md "Excel workbooks").
   if (formatOf(doc.file ?? "")?.binary === true) return false;
   const answer = await askFolderEdits(doc, "/__gallery/folder/keep", starter ? { starter: true } : {}, { wait: 10_000 }).catch(() => null);
   return answer?.ok === true && answer.kept === true;

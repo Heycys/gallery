@@ -63,16 +63,17 @@ export function placeLines(lines, prefixes, eol) {
   return lines.map((line, index) => (line === "" ? prefixes.blank : (index === 0 ? prefixes.first : prefixes.rest) + line) + eol).join("");
 }
 
+const TAG_AFTER = /^[ \t]*<\/?(?:details|summary|aside)(?=[\s>/])/i;
 /**
  * A unit's lines (render.mjs's units[ordinal], in `md`): { from (its first line's start), to (past its last line's
  * ending), shared (its first line starts with more than its containers' prefixes and its own indentation: a marker
- * of an item it is the first block of, say) }.
+ * of an item it is the first block of, say; or its last line goes on past it with a fold's tag, `正文</details>`: folds.mjs) }.
  */
 export function unitLines(md, unit) {
   const from = lineStart(md, unit.start);
   const to = lineAfter(md, unit.end);
   const content = skipPrefix(md, from, unit.containers ?? []);
-  const shared = !/^[ \t]*$/.test(md.slice(content, unit.start));
+  const shared = !/^[ \t]*$/.test(md.slice(content, unit.start)) || (to > unit.end && TAG_AFTER.test(md.slice(unit.end, to)));
   return { from, to, shared };
 }
 

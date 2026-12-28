@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { addByCommand } from "./folder-sidebar.mjs";
+import { addByCommand, openAddFolder } from "./folder-sidebar.mjs";
 
 // ① of the file tree's plan (docs/folders.md "Scanning", What a read did not reach), in the real browser. folderCoverage: a folder of
 // more than 20,000 folders (A of 20,500, a document in the last of them; Z/last.md), 20,000 all a read went through until 0.5.4: previewed
@@ -50,7 +50,7 @@ export async function folderCoverage(t, { openHome, waitFor, workbenchPost, side
     await t.page.waitForSelector(`.section[data-folder="${seed.id}"] .row.folder-doc[data-path="seed.md"]`, { timeout: 15000 });
 
     // 添加文件夹…'s card: no line under the count.
-    await sideColumnMenu(t, seed.id, "添加文件夹…");
+    await openAddFolder(t);
     const box = '.folder-form-one input[name="path"]';
     await t.page.waitForSelector(box, { timeout: 5000 });
     await t.page.evaluate((selector) => { const input = document.querySelector(selector); input.focus(); input.select(); }, box);

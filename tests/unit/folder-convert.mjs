@@ -150,7 +150,7 @@ try {
       const refused = await lifecycle.convert(c.side(), { fileId: c.idAt(name), to: "markdown" });
       assert.deepEqual([refused.ok, refused.reason, refused.message], [false, "locked", reason], `${name}: ${JSON.stringify(refused)}`);
     }
-    assert.equal((await lifecycle.convert(c.side(), { fileId: c.idAt("表.csv"), to: "markdown" })).reason, "format", "a CSV converts into a JSONL alone (MF-18b), never out of its group");
+    assert.equal((await lifecycle.convert(c.side(), { fileId: c.idAt("表.csv"), to: "markdown" })).reason, "format", "a CSV converts into a workbook or a JSONL (MF-18b), never out of its group");
     assert.equal((await lifecycle.convert(c.side(), { fileId: c.idAt("长.txt"), to: "text" })).reason, "format", "into itself: nothing");
     assert.deepEqual((await fs.readdir(c.root)).sort(), ["坏.txt", "大.txt", "表.csv", "长.txt", "零.txt"].sort(), "nothing written");
   }

@@ -13,9 +13,18 @@ export async function run(argv) {
     for (const item of items) console.log(`${item.enabled ? '' : '[已停用] '}${item.name}\n  ${item.file}`);
     return;
   }
-  if (!['on', 'off'].includes(action) || !name || extra.length || options.size) throw new UsageError('gallery preferences on|off <name>');
-  const items = await listPreferenceDocuments(), matches = items.filter(item => item.id === name || item.name === name || item.file === name);
-  if (matches.length !== 1) throw new UsageError('Name one preference shown by gallery preferences list --all.');
-  await changePreferenceDocuments({ action: 'enabled', id: matches[0].id, enabled: action === 'on' });
-  console.log(`${action === 'on' ? '已启用' : '已停用'} ${matches[0].name}`);
+  const usage = action === 'order' ? 'gallery preferences order <name>...' : 'gallery preferences on|off <name>';
+  if (!['on', 'off', 'order'].includes(action) || !name || (action !== 'order' && extra.length) || options.size) throw new UsageError(usage);
+  const items = await listPreferenceDocuments();
+  const matches = [name, ...extra].map(word => items.filter(item => item.id === word || item.name === word || item.file === word));
+  if (matches.some(found => found.length !== 1)) throw new UsageError('Name each preference as gallery preferences list --all shows it.');
+  // Those named first, in the order named; the others after them, as they stood (0.5.5).
+  if (action === 'order') {
+    const first = [...new Set(matches.map(([item]) => item))], order = [...first, ...items.filter(item => !first.includes(item))];
+    await changePreferenceDocuments({ action: 'order', order: order.map(item => item.id) });
+    console.log(`改好了，排在前面的优先：${order.map(item => item.name).join('、')}`);
+    return;
+  }
+  await changePreferenceDocuments({ action: 'enabled', id: matches[0][0].id, enabled: action === 'on' });
+  console.log(`${action === 'on' ? '已启用' : '已停用'} ${matches[0][0].name}`);
 }

@@ -105,6 +105,8 @@ Mention Gallery, and say what to use and what to make of it. For example:
 
 The document appears in the sidebar. You can open it and edit it while the agent is still writing: Gallery merges what you both do.
 
+You can also ask it to edit an Excel workbook, rename a file or change Gallery’s settings: “Switch Gallery to dark”, for example.
+
 ### See what it changed
 
 What the agent added is green, and what it deleted is red. When you have read it, choose one of the two buttons at the bottom:
@@ -132,11 +134,16 @@ Click a file in the sidebar to open it. What you change is saved into that file.
 | Markdown | Write and edit it like a Gallery document |
 | CSV and JSONL | Edit it as a table, sort it and filter it |
 | Code, JSON and other text | Edit it as text |
-| Excel, PDF and pictures | View it |
+| Excel | Edit cells, write formulas, change colors, alignment, number formats and column widths, add and rename sheets, start a new workbook |
+| PDF, pictures, sound and video | View it or play it |
 
-- **Edit a table:** double-click a cell. Click a column’s name to sort, filter, insert or delete.
+- **Markdown from other tools:** folding blocks and callouts written the way Obsidian, VitePress or Notion write them are recognized, and you can edit them.
+- **Edit a CSV or JSONL table:** double-click a cell. Click a column’s name to sort, filter, insert or delete.
+- **Edit an Excel workbook:** click a cell and type. Start with `=` for a formula, and right-click to change colors and number formats. Rows and columns can’t be inserted or deleted yet.
 - **See JSONL as a table:** click **Table** at the top right.
+- **Turn a CSV into Excel, or Excel into CSV:** click `···` at the top right and choose **Convert to**. A workbook stays where it is; a CSV goes to the system’s Recycle Bin (Trash on a Mac), and **Undo** right after brings it back.
 - **Code files are missing?** Click **Other files** at the end of the folder to list them.
+- **Don’t want pictures in the list?** Right-click the folder’s name, choose **Folder settings…**, and untick **Image** under **Formats shown**. Pictures in a document’s `assets` folder are never listed.
 
 <img src="images/manual/en/csv.webp" width="780" alt="A CSV file open as a table. A double click on a cell of the Status column has opened its three options: On target, Watching and Below target.">
 
@@ -144,7 +151,8 @@ Click a file in the sidebar to open it. What you change is saved into that file.
 
 - **Search:** click the magnifying glass at the top of the sidebar and type a few words. It looks through the files of every folder.
 - **Open several tabs:** hold <kbd>Ctrl</kbd> and click files in the sidebar.
-- **See two files side by side:** drag a file from the sidebar to the right half of the page and let go.
+- **Get a closed tab back:** right-click an empty part of the top bar and choose **Reopen tab**.
+- **See two files side by side:** drag a file from the sidebar to the right half of the page and let go, or right-click a tab and choose **Split right**. Drag a tab to the other side’s tabs to move it there.
 - **Favorites:** click the star at the top right, and the file is listed under **Favorites** in the sidebar.
 - **Rename, move or delete:** right-click a file in the sidebar. What you delete can be restored under **Settings › Trash**.
 
@@ -155,6 +163,8 @@ Click a file in the sidebar to open it. What you change is saved into that file.
 1. Open the file, click `···` at the top right, and choose **Version history**.
 2. Click a time on the right to see the file as it was then, with what changed that time.
 3. Click **Restore** and confirm. What you have now is kept as a version too, so you can always come back to it.
+
+Excel workbooks have no version history. After you edit one in Gallery, click `···` and choose **Save a copy from before the changes…**. This puts a copy beside it, from before the first edit on the last day you edited it in Gallery. Edits made in Excel leave none.
 
 <img src="images/manual/en/history.webp" width="1180" alt="The version history: every change by its time on the right, and on the left the version that is selected, its changes in green and red.">
 
@@ -175,6 +185,8 @@ To show a document to people in the room, choose **Present** in the same menu, a
 2. Click **Check for Updates**. If there is a new version, click **Download**, and then **Restart and update**.
 
 If you use the command line, you can run `gallery update` instead.
+
+If something does not work, or you have an idea, choose **Send feedback** on the same page. It opens the issues page on GitHub.
 
 ---
 

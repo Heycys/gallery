@@ -436,6 +436,39 @@ try {
   assert.deepEqual(await typedBy({ col: 3, op: "is-not", value: "已付款" }), ["甲", "丙", "戊", "己"]);
   assert.deepEqual(await typedBy({ col: 4, op: "gt", value: "12345678901234567890" }), ["甲"]);
   assert.deepEqual(await names({ filters: [{ col: 3, op: "is", value: "已付款" }], sort: { col: 1, desc: true } }), ["乙", "丁"]);
+
+  // A folder on their way swapped for a link to one outside, before the watcher says so: nothing out there shown, looked up or written, of one
+  // open before either (404, as a Markdown file there); its own folder back, as they were.
+  {
+    const inner = path.join(root, "换");
+    const outer = path.join(temporary, "swapped-outside");
+    const names = ["开过.csv", "没开过.csv", "开过.jsonl", "没开过.jsonl"];
+    for (const name of names) {
+      await write(path.join(inner, name), name.endsWith(".csv") ? "名称,数\n里面,1\n" : '{"名称":"里面"}\n');
+      await write(path.join(outer, name), name.endsWith(".csv") ? "名称,数\n外面的,1\n外面的,2\n" : '{"名称":"外面的"}\n{"名称":"外面的"}\n');
+    }
+    await runtime.noticed(names.map((name) => `换/${name}`));
+    const ids = new Map(names.map((name) => [name, idOf(`换/${name}`)]));
+    for (const name of names) if (!name.startsWith("没")) assert.match((await get(`/generated/${ids.get(name)}.html`)).body, /里面/);
+    const outside = async () => Promise.all(names.map((name) => fs.readFile(path.join(outer, name), "utf8")));
+    const was = await outside();
+    await fs.rename(inner, path.join(temporary, "swapped-was"));
+    await fs.symlink(outer, inner, "junction");
+    try {
+      for (const [name, doc] of ids) {
+        const answers = [await get(`/generated/${doc}.html`), await get(`/__gallery/folder/rows?doc=${doc}&from=0&count=9`)];
+        for (const [route, body] of [["data-calc", { view: null, calc: {}, go: true }], ["data-table", { redetect: true }], ["data-edit", { op: { kind: "delete", row: 1, h: "0".repeat(16) } }], ...(name.endsWith(".csv") ? [["table-dialect", { dialect: null }]] : [])]) answers.push(await post(`/__gallery/folder/${route}`, { slug: doc, ...body }));
+        assert.deepEqual(answers.map(({ status }) => status), answers.map(() => 404), `${name}: ${JSON.stringify(answers.map(({ status, body }) => [status, String(JSON.stringify(body)).slice(0, 120)]))}`);
+        assert.doesNotMatch(JSON.stringify(answers), /外面的/, name);
+      }
+      assert.equal(await runtime.data().noticed(ids.get("开过.csv")), "gone", "its news while it is open: gone, never the rows out there");
+      assert.deepEqual(await outside(), was, "nothing written outside");
+    } finally {
+      await fs.rm(inner, { force: true }).catch(() => fs.rmdir(inner)); // (the link alone)
+      await fs.rename(path.join(temporary, "swapped-was"), inner);
+    }
+    for (const [name, doc] of ids) assert.match((await get(`/generated/${doc}.html`)).body, /里面/, `${name}: its own again`);
+  }
   assert.equal((await get(`/__gallery/folder/rows?doc=${idOf("notes.md")}`)).status, 404, "a Markdown document has no rows");
 } finally {
   server.close();

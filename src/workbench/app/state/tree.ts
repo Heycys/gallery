@@ -12,10 +12,15 @@ interface TreeState {
   /** key = "fav"（收藏），或一栏的 id；「临时文件」（TEMP）没有这一项时是收着的，存了 false 才展开（sectionCollapsed） */
   collapsedSections: Record<string, boolean>;
   /**
-   * 本地文件夹那一栏列什么（A4，docs/folders.md「All files」）：key 是文件夹 id，"all" 是「全部文件」（磁盘上的全部文件夹和文件）；没有这一项是「文档」
-   * （默认，和以前一样：Gallery 能打开的文档和装着它们的文件夹）。每个文件夹各记各的，存在这台浏览器上，升级不动它
+   * 本地文件夹那一栏列什么（A4，docs/folders.md「All files」）：key 是文件夹 id，"all" 是「全部文件」（磁盘上的全部文件夹和文件），"documents" 是「文档」
+   * （Gallery 能打开的文档和装着它们的文件夹）；读者自己拨过的才有这一项，没有的按默认（byDefault）。每个文件夹各记各的，存在这台浏览器上，升级不动它
    */
-  scopes: Record<string, 'all'>;
+  scopes: Record<string, 'all' | 'documents'>;
+  /**
+   * 读者没拨过的栏里，默认列「全部文件」的（「文档」一样也列不出来、磁盘上有别的文件：treeModel.ts 读到第一层时定）；别的默认是「文档」。
+   * 不存：下次载入侧栏时再看一遍，那时有了文档就是「文档」了
+   */
+  byDefault: Record<string, true>;
 }
 
 const KEY = KEYS.tree;
@@ -24,11 +29,14 @@ function stored(): TreeState {
   const state = storage.get<Partial<TreeState>>(KEY) ?? {};
   const { reports: _old, ...rest } = state.collapsedSections ?? {};
   void _old;
-  const scopes = Object.fromEntries(Object.entries(state.scopes ?? {}).filter(([id, scope]) => isFolderId(id) && scope === 'all')) as Record<string, 'all'>;
-  return { expanded: state.expanded ?? {}, collapsedSections: rest, scopes };
+  const scopes = Object.fromEntries(Object.entries(state.scopes ?? {}).filter(([id, scope]) => isFolderId(id) && (scope === 'all' || scope === 'documents'))) as TreeState['scopes'];
+  return { expanded: state.expanded ?? {}, collapsedSections: rest, scopes, byDefault: {} };
 }
 export const treeStore = createStore<TreeState>(stored());
-treeStore.subscribe(() => storage.set(KEY, treeStore.get()));
+treeStore.subscribe(() => {
+  const { byDefault: _, ...kept } = treeStore.get();
+  storage.set(KEY, kept);
+});
 
 /** 收藏（"fav"），或一栏的 id */
 export type SectionKey = string;
@@ -52,17 +60,16 @@ export const sectionCollapsed = (state: Pick<TreeState, 'collapsedSections'>, ke
 export function toggleSection(key: SectionKey) {
   treeStore.set(s => ({ ...s, collapsedSections: { ...s.collapsedSections, [key]: !sectionCollapsed(s, key) } }));
 }
-/** 本地文件夹 id 那一栏是不是「全部文件」（A4） */
-export const allFilesOf = (state: TreeState, id: string) => state.scopes[id] === 'all';
-/** 本地文件夹 id 那一栏换成「全部文件」（all）或「文档」 */
+/** 本地文件夹 id 那一栏是不是「全部文件」（A4）：读者拨过的照他拨的，没拨过的按默认 */
+export const allFilesOf = (state: Pick<TreeState, 'scopes' | 'byDefault'>, id: string) => (state.scopes[id] ? state.scopes[id] === 'all' : Boolean(state.byDefault[id]));
+/** 是「全部文件」的那几栏 */
+export const allFilesFolders = (state: Pick<TreeState, 'scopes' | 'byDefault'>) => [...new Set([...Object.keys(state.scopes), ...Object.keys(state.byDefault)])].filter(id => allFilesOf(state, id));
+/** 读者把本地文件夹 id 那一栏换成「全部文件」（all）或「文档」：记下来，以后就照这个 */
 export function setAllFiles(id: string, all: boolean) {
-  treeStore.set(s => {
-    if (allFilesOf(s, id) === all) return s;
-    const scopes = { ...s.scopes };
-    if (all) scopes[id] = 'all'; else delete scopes[id];
-    return { ...s, scopes };
-  });
+  treeStore.set(s => (allFilesOf(s, id) === all ? s : { ...s, scopes: { ...s.scopes, [id]: all ? 'all' : 'documents' } }));
 }
+/** 没拨过的 id 那一栏这次默认列「全部文件」 */
+export const allFilesByDefault = (id: string) => treeStore.set(s => ({ ...s, byDefault: { ...s.byDefault, [id]: true } }));
 
 export function openSection(key: SectionKey) {
   treeStore.set(s => (sectionCollapsed(s, key) ? { ...s, collapsedSections: { ...s.collapsedSections, [key]: false } } : s));

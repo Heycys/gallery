@@ -1,6 +1,6 @@
 import { parse } from "parse5";
 import { documentOfScan, scan } from "../../editor/source/blocks.mjs";
-import { linkOf, noItemEdges, spacedTokens, spells, styleParts, tokensOf } from "./inline.mjs";
+import { linkOf, noItemEdges, spacedTokens, spells, styleParts, tokensOf, unmarked } from "./inline.mjs";
 
 // The check of a write: the new Markdown's view, rendered
 // with the ids carried over, against the engine's result. The units (ids, kinds, places), every element's tag and
@@ -148,7 +148,7 @@ function wordsOf(html, { code, exact }) {
   return tokens.map((token) => {
     const parts = styleParts(token.style);
     const link = parts.map(linkOf).find((url) => url !== null) ?? null;
-    return { t: token.t, ch: token.ch, html: token.html, node: token.text, link, parts: parts.filter((part) => linkOf(part) === null).sort() };
+    return { t: token.t, ch: token.ch, html: token.t === "a" ? unmarked(token.html) : token.html, node: token.text, link, parts: parts.filter((part) => linkOf(part) === null).sort() };
   });
 }
 

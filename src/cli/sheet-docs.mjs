@@ -1,10 +1,14 @@
 import { parseAt, quoteSheet as sheetAddress } from "../editor/page/sheet-view/map.mjs";
-import { createDisplay, formulaShown } from "../formats/xlsx/display.mjs";
+import { digitOf } from "../formats/xlsx/digits.mjs";
+import { createDisplay } from "../formats/xlsx/display.mjs";
+import { typedFormula } from "../formats/xlsx/formula/index.mjs";
 import { KIND, createSheetStore, lettersOf, limitsOf, rangeOf } from "../formats/xlsx/index.mjs";
 import { runSheet, stopSheetPool } from "../server/sheet-pool.mjs";
+import { charactersOfPx, plainPx } from "../shared/column-widths.mjs";
 import { fileLanguage } from "../shared/file-language.mjs";
 import { versionOfFile, versionSaid } from "./locate.mjs";
 import { fileArgument, folderLine } from "./markdown-docs.mjs";
+import { areaSaid, formatWords, looksIn, widthsIn } from "./sheet-looks.mjs";
 
 // gallery read and gallery check of an Excel workbook (.xlsx, .xlsm: X5 of the Excel work; docs/folders.md "Excel workbooks", "The
 // commands"), as the page shows it: the sheets as the file lists them, each cell as it shows (the number format applied: a date, a
@@ -12,10 +16,11 @@ import { fileArgument, folderLine } from "./markdown-docs.mjs";
 // hidden sheets, rows and columns of the file left out. Read only: it writes nothing and keeps no version of the file (the plan's no
 // history). Read as the server reads it, in the same worker and within the same limits (../server/sheet-pool.mjs, the reader of
 // ../formats/xlsx/; GALLERY_SHEET_* make them smaller), in this process: never the server's, no server needed.
-//   gallery read <file> [--sheet <name>] [--rows <N | N-M>] [--format full|text|markdown|json]
+//   gallery read <file> [--sheet <name>] [--rows <N | N-M>] [--looks] [--format full|text|markdown|json]
 //       the directory (each sheet: its name, whether it shows, the rows and columns its <dimension> says) and the rows of the file's
 //       active sheet (the one asked with --sheet): rows 1 to 50, or --rows (the sheet's own row numbers, those hidden left out);
-//       at most ROWS_MOST rows or BYTES_MOST bytes of them, said where it stops.
+//       at most ROWS_MOST rows or BYTES_MOST bytes of them, said where it stops. --looks: how those rows' cells look (bold, colours,
+//       number formats …) and how wide the sheet's columns are, in the words gallery cells takes (./sheet-looks.mjs).
 //   gallery check <file>...   whether it reads, and what its sheets will show: the formulas that have no result, the workbook that
 //       asks for its formulas to be calculated on opening, the cells that are errors; one that does not open (an open password, an
 //       old .xls under the name, a damaged file) fails, as any file Gallery shows would.
@@ -25,10 +30,18 @@ export const ROWS_MOST = 2000;
 export const BYTES_MOST = 200_000;
 /** The rows a read lists when none are asked for. */
 export const ROWS_FIRST = 50;
+/** A sheet of no more rows than this is offered whole. */
+const ROWS_WHOLE = 500;
 /** The most characters of a cell's text read (a longer one is cut, as the page's windows cut it). */
 const CELL_MOST = 1000;
 /** The sheets whose <dimension> the directory asks for (the rest are named alone). */
 const HEADS_MOST = 64;
+/** The cells of the rows read whose looks are asked, the empty ones among them, at most (past it those with something in them alone), and the lines of them printed. */
+const LOOK_CELLS_MOST = 200_000;
+const LOOKS_SAID = 200;
+/** As far as empty cells are looked at past a sheet's own at least, where those rows are asked: a row or a column may be given its look before its words. */
+const LOOK_ROWS = 200;
+const LOOK_COLS = 26;
 /** How many times a file another program holds is tried (a pause between). */
 const BUSY_TRIES = 3;
 
@@ -113,8 +126,9 @@ async function headOf(file, book, stat, index, limits) {
 
 /**
  * Sheet `index`'s cells read into a store: { store, head, degraded (null or { reason, rows }), failure (a reason, when nothing of it
- * was read), whole (read to its end) }. `through` (from 0): the read stops once the rows up to it are in, where the rows come in
- * order (a store of rows written out of order is read whole: a row asked for may be at the end).
+ * was read), whole (read to its end), guarded (the sheet is protected; false too where it was not read to its end, where the file says
+ * so) }. `through` (from 0): the read stops once the rows up to it are in, where the rows come in order (a store of rows written out of
+ * order is read whole: a row asked for may be at the end).
  */
 export async function readCells(file, book, stat, index, limits, { through = null } = {}) {
   const info = book.sheets[index];
@@ -148,14 +162,14 @@ export async function readCells(file, book, stat, index, limits, { through = nul
       // stopped on purpose: what was read stands (a row written out of order after it may be missing: read again whole)
       if (!store.ordered) continue;
       store.finish({ rows: store.rowsRead, degraded: null });
-      return { store, head, degraded: null, failure: null, whole: false };
+      return { store, head, degraded: null, failure: null, whole: false, guarded: false };
     } else {
       const reason = answer.timedOut ? "time" : answer.failed ? "failed" : answer.result?.problem ?? "failed";
       if (store.count === 0 && reason !== "time" && reason !== "changed") failure = reason;
       degraded = { reason, rows: store.rowsRead };
       store.finish({ degraded, rows: store.rowsRead });
     }
-    return { store, head, degraded, failure, whole: true };
+    return { store, head, degraded, failure, whole: true, guarded: answer.result?.meta?.guarded === true };
   }
   throw new Error("unreachable");
 }
@@ -165,12 +179,14 @@ const hiddenColOf = (cols) => {
   return (col) => hidden.some((each) => col >= each.min && col <= each.max);
 };
 
-// A cell as the command says it: its address, what it shows (a long one cut), its value as Excel's bar writes it, its formula and
-// what the file keeps of its result.
+// A cell's value as JSON has one: a number, true or false (a date, a time, a percent: the words of Excel's bar, `raw`, as every other).
+const valueOf = (cell, raw) => (cell.kind === KIND.BOOL ? cell.num === 1 : cell.kind === KIND.NUMBER && raw === String(Number(cell.num.toPrecision(15))) ? Number(raw) : raw);
+// A cell as the command says it: its address, what it shows (a long one cut), its value, its formula and what the file keeps of its
+// result.
 function cellOf(display, cell) {
   const shown = display.show(cell, { most: CELL_MOST });
   const formula = cell.formula;
-  if (shown.text === "" && shown.state === null && !formula) return null;
+  if (shown.text === "" && shown.state === null && (!formula || formula.type === "part")) return null;
   const text = shown.state === "uncalculated" ? "" : shown.text;
   return {
     ref: `${lettersOf(cell.col)}${cell.row + 1}`,
@@ -178,8 +194,9 @@ function cellOf(display, cell) {
     text,
     type: shown.type,
     state: shown.state,
-    value: shown.state === "uncalculated" ? null : display.raw(cell),
-    ...(formula ? { formula: formulaShown(formula.text), ...(formula.anchor ? { sharedFrom: `${lettersOf(formula.anchor.col)}${formula.anchor.row + 1}` } : {}) } : {}),
+    value: shown.state === "uncalculated" ? null : valueOf(cell, display.raw(cell)),
+    ...(formula && formula.type !== "part" ? { formula: typeof formula.text === "string" ? `=${typedFormula(formula.text, null, { array: formula.type === "array" })}` : null } : {}),
+    ...(formula?.anchor ? { [formula.type === "part" ? "arrayFrom" : "sharedFrom"]: `${lettersOf(formula.anchor.col)}${formula.anchor.row + 1}` } : {}),
     ...(shown.stored !== null && shown.stored !== undefined ? { stored: shown.stored } : {}),
   };
 }
@@ -215,6 +232,34 @@ function windowOf(display, read, from, to) {
     current.cells.push(found);
   }, { most: CELL_MOST });
   return { rows, hiddenRows: [...hiddenRows].filter((row) => row >= from && row <= to).sort((a, b) => a - b), stopped, uncalculated };
+}
+
+// How the cells of rows `from` to `to` (from 0) of a read sheet look and how wide its columns are, as gallery cells takes both: { looks:
+// [{ area, look }], widths: [{ columns, width }], defaultWidth }. An empty cell's look is the file's to say (the styles job).
+async function looksOf(file, book, stat, index, limits, { store, head }, display, lang, from, to) {
+  const { name, part } = book.sheets[index];
+  const bottom = Math.min(to, Math.max(store.extent.rows, from + LOOK_ROWS) - 1);
+  const cols = Math.max(store.extent.cols, LOOK_COLS);
+  const formats = new Map(); // a place → its format
+  const empty = [];
+  for (let row = from; row <= bottom; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const own = store.styleAt(row, col);
+      if (own === undefined) empty.push({ row, col });
+      else formats.set(row * cols + col, own);
+    }
+  }
+  if (empty.length && formats.size + empty.length <= LOOK_CELLS_MOST) {
+    const answer = await runSheet("styles", { file, part, cells: empty, expect: { size: stat.size, mtimeMs: stat.mtimeMs } }, { key: file, limits }).done;
+    if (answer.result?.ok) empty.forEach(({ row, col }, at) => formats.set(row * cols + col, answer.result.styles[at]));
+  }
+  const words = new Map([...new Set(formats.values())].map((xf) => [xf, formatWords(book.styles, display, lang, xf)]));
+  const digit = digitOf(book.styles?.font);
+  return {
+    looks: looksIn(from, bottom, cols, (row, col) => formats.get(row * cols + col), words).map(({ area, look }) => ({ area: areaSaid(area, name), look })),
+    widths: widthsIn(head?.cols, digit).map(({ area, width }) => ({ columns: areaSaid(area, name), width })),
+    defaultWidth: charactersOfPx(plainPx(head, digit), digit),
+  };
 }
 
 // ---------- gallery read ----------
@@ -299,6 +344,7 @@ export async function readWorkbook(doc, asked) {
     heads.set(picked.index, read?.head ?? null);
     const dims = new Map([...heads].map(([at, head]) => [at, dimensionOf(head, at === picked.index ? read : null)]));
     const listed = read ? windowOf(display, read, range.line - 1, range.endLine - 1) : { rows: [], hiddenRows: [], stopped: null, uncalculated: 0 };
+    const shapes = asked.looksAsked && read ? await looksOf(doc.file, book, stat, picked.index, limits, read, display, lang, range.line - 1, (listed.stopped ?? range.endLine) - 1) : null;
     const version = await versionOfFile(doc.file);
     const sheetFacts = book.sheets.map((sheet, at) => ({ name: sheet.name, state: sheet.state, kind: sheet.kind, active: at === picked.index, ...(dims.get(at) ? { dimension: heads.get(at)?.dimension ?? null, rows: dims.get(at).rows, cols: dims.get(at).cols } : {}) }));
     const rangeAt = { from: range.line, to: range.endLine };
@@ -311,8 +357,9 @@ export async function readWorkbook(doc, asked) {
         document: { file: doc.file, folder: doc.root ?? null, path: doc.relative ?? null, format: "xlsx", size: stat.size, edited: new Date(stat.mtimeMs).toISOString(), version, macro: book.macro === true, fullCalcOnLoad: book.fullCalc === true, date1904: book.date1904 === true, sheets: sheetFacts },
         format: "json",
         mode: "read",
-        sheet: { name: info.name, index: picked.index, kind: info.kind, range: rangeAt, ...(read ? { rows: dims.get(picked.index)?.rows ?? null, cols: dims.get(picked.index)?.cols ?? null, read: read.whole ? (read.degraded ? "degraded" : "whole") : "to-the-rows-asked", ...(read.degraded ? { degraded: read.degraded } : {}) } : {}) },
+        sheet: { name: info.name, index: picked.index, kind: info.kind, range: rangeAt, ...(read ? { rows: dims.get(picked.index)?.rows ?? null, cols: dims.get(picked.index)?.cols ?? null, read: read.whole ? (read.degraded ? "degraded" : "whole") : "to-the-rows-asked", ...(read.guarded ? { protected: true } : {}), ...(read.degraded ? { degraded: read.degraded } : {}) } : {}) },
         rows: listed.rows.map((row) => ({ row: row.row + 1, cells: row.cells.map(({ col, ...cell }) => ({ ...cell, col: lettersOf(col) })) })),
+        ...(shapes ?? {}),
         hiddenRows: listed.hiddenRows.map((row) => row + 1),
         uncalculated: listed.uncalculated,
         more,
@@ -343,8 +390,9 @@ export async function readWorkbook(doc, asked) {
       head.push(`  ${at + 1}. ${sheet.name}${at === picked.index ? " *" : ""}  ${sheetState(sheet.state)}${size ? `  ${size}` : ""}`);
     });
     if (hidden) head.push(`隐藏的工作表 Gallery 不显示，命令也不读它们的格子（要读用你自己的工具）。`);
-    if (book.fullCalc) head.push("提示：工作簿要求打开时重新计算公式（fullCalcOnLoad：openpyxl、XlsxWriter 常这样写），Gallery 不计算，这张表里公式格的结果都当作没有，显示「（未计算）」。");
-    head.push(`只读：Gallery 只显示这个文件，不改它也不存它的历史；要改它就用 Excel、WPS 或你自己的工具（openpyxl 等）。下面是各格显示出来的字（日期、百分比、前导零照 Excel 的样子），公式格是文件里存的结果；左栏是文件里的行号，隐藏的行和列没有列出。`);
+    if (book.fullCalc) head.push("提示：工作簿要求打开时重新计算公式（fullCalcOnLoad：openpyxl、XlsxWriter 常这样写）：这样的工作簿 Gallery 一个公式也不算（用 gallery cells 写进去的也不算），这张表里公式格的结果都当作没有，显示「（未计算）」；用 Excel 打开存一次就有。");
+    head.push(`改几格用 gallery cells ${called} --set "表名!B12=值"，改样子加 --look "表名!A1:D1=bold fill:blue"（图表、透视表和其余的表原样${book.fullCalc ? "" : "，公式跟着算"}；openpyxl 这类程序写回会丢掉图表、公式没有结果）${shapes ? "" : "；现在的样子和列宽加 --looks 看"}；用户也能在页面上改格子里的内容；不留历史版本。下面是各格显示出来的字（日期、百分比、前导零照 Excel 的样子），公式格是文件里存的结果；左栏是文件里的行号，隐藏的行和列没有列出。`);
+    if (read?.guarded) head.push(`提示：「${info.name}」是受保护的工作表：没锁的格子照样用 gallery cells 改内容；给到锁着的格子时，它说是哪一格，什么也不写。要改锁着的，让用户在 Excel 里撤销保护。`);
     if (info.kind !== "worksheet") {
       console.log([...head, "", `「${info.name}」是${KIND_SAID[info.kind] ?? info.kind}。`].join("\n"));
       return;
@@ -352,13 +400,20 @@ export async function readWorkbook(doc, asked) {
     const where = `${seen} 的第 ${range.line}–${range.endLine} 行${asked.rowsAsked ? "" : "（没有指定 --rows：前 50 行）"}`;
     const body = listed.rows.length ? gridLines(listed.rows, { numbers: true }) : ["（这几行没有内容）"];
     const foot = [];
+    if (shapes) {
+      const { looks, widths, defaultWidth } = shapes;
+      foot.push(looks.length ? "这些格子的样子（就是 gallery cells --look 的写法；没列出的是普通样子）：" : "这些格子都是普通样子（没有加粗、颜色、对齐和数字格式）。");
+      for (const { area, look } of looks.slice(0, LOOKS_SAID)) foot.push(`  ${area}=${look}`);
+      if (looks.length > LOOKS_SAID) foot.push(`  …还有 ${count(looks.length - LOOKS_SAID)} 处（用 --rows 读少几行，或者 --format json）`);
+      foot.push(`列宽（--width 的写法）：${widths.map((each) => `${each.columns}=${each.width}`).join("、")}${widths.length ? "；其余的列" : "都"}是默认的 ${defaultWidth}`, "");
+    }
     if (read?.degraded) foot.push(`提示：这张表只读到一部分：${degradedSaid(read.degraded)}。`);
     if (listed.hiddenRows.length) foot.push(`这几行里隐藏的行没有列出：${listed.hiddenRows.slice(0, 20).map((row) => row + 1).join("、")}${listed.hiddenRows.length > 20 ? "…" : ""}。`);
-    if (listed.uncalculated) foot.push(`其中 ${count(listed.uncalculated)} 个公式格显示「（未计算）」（文件里没有保存它们的结果，或工作簿要求打开时重新计算）：Gallery 不计算公式（gallery check ${called} 说明在哪几张表）。`);
+    if (listed.uncalculated) foot.push(`其中 ${count(listed.uncalculated)} 个公式格显示「（未计算）」（文件里没有保存它们的结果，或工作簿要求打开时重新计算）：Gallery 打开文件时不算公式（gallery check ${called} 说明在哪几张表）。`);
     if (moreSaid) foot.push(moreSaid);
     else {
       const total = dims.get(picked.index)?.rows;
-      foot.push(total && range.endLine < total ? `这是第 ${range.line}–${range.endLine} 行，这张表约 ${count(total)} 行：读别的行用 gallery read ${called} --sheet ${/\s/.test(info.name) ? `"${info.name}"` : info.name} --rows ${range.endLine + 1}-${range.endLine + ROWS_FIRST}；别的表加 --sheet <名字>；--format json 带公式和值。` : `这张表第 ${range.line}–${range.endLine} 行都在上面，没有省略。`);
+      foot.push(total && range.endLine < total ? `这是第 ${range.line}–${range.endLine} 行，这张表约 ${count(total)} 行：读别的行用 gallery read ${called} --sheet ${/\s/.test(info.name) ? `"${info.name}"` : info.name} --rows ${range.endLine + 1}-${Math.min(range.endLine + ROWS_FIRST, total)}${total <= ROWS_WHOLE ? `，一次读完整张用 --rows 1-${total}` : ""}；别的表加 --sheet <名字>；--format json 带公式和值。` : `这张表第 ${range.line}–${range.endLine} 行都在上面，没有省略。`);
     }
     console.log([...head, "", `${where}：`, ...body, "", ...foot].join("\n"));
   } finally {
@@ -419,6 +474,7 @@ export async function checkWorkbooks(docs, { allow = false } = {}) {
         let unsaved = 0;
         const hiddenSheets = book.sheets.filter((sheet) => sheet.state !== "visible").length;
         said = `${count(book.sheets.length - hiddenSheets)} 个显示的工作表${hiddenSheets ? `，${count(hiddenSheets)} 个隐藏的没有查` : ""}`;
+        const guarded = [];
         if (book.macro) findings.push({ level: "note", where: "", message: "启用宏的工作簿（.xlsm）：Gallery 只显示格子里的值，从不运行宏" });
         for (let index = 0; index < book.sheets.length; index++) {
           const info = book.sheets[index];
@@ -429,6 +485,7 @@ export async function checkWorkbooks(docs, { allow = false } = {}) {
             findings.push({ level: "fail", where, message: `这张表读不出来（${read.failure}）` });
             continue;
           }
+          if (read.guarded) guarded.push(`「${info.name}」`);
           if (read.degraded) findings.push({ level: "note", where, message: `这张表只读到一部分：${degradedSaid(read.degraded)}；下面的数是读到的部分的` });
           const none = [];
           const errors = [];
@@ -437,8 +494,8 @@ export async function checkWorkbooks(docs, { allow = false } = {}) {
           let sheetErrors = 0;
           read.store.each(0, Math.max(0, read.store.extent.rows - 1), (cell) => {
             const address = `${lettersOf(cell.col)}${cell.row + 1}`;
-            if (cell.formula) {
-              sheetFormulas += 1;
+            if (cell.formula && (cell.formula.type !== "part" || cell.kind === KIND.NONE)) {
+              if (cell.formula.type !== "part") sheetFormulas += 1; // an array is one formula
               if (cell.kind === KIND.NONE) {
                 sheetNone += 1;
                 if (none.length < ADDRESSES_SAID) none.push(address);
@@ -451,10 +508,11 @@ export async function checkWorkbooks(docs, { allow = false } = {}) {
           }, { most: 32 });
           formulas += sheetFormulas;
           unsaved += sheetNone;
-          if (sheetNone) findings.push({ level: "note", where, message: `${count(sheetNone)} 个公式文件里没有保存结果（${none.join("、")}${sheetNone > none.length ? " …" : ""}）：Gallery 不计算公式，页面上这些格显示「未计算」。写成算好的值，或在交接里说明要在 Excel 里打开重新计算（openpyxl 写的公式没有结果）` });
+          if (sheetNone) findings.push({ level: "note", where, message: `${count(sheetNone)} 个公式文件里没有保存结果（${none.join("、")}${sheetNone > none.length ? " …" : ""}）：Gallery 打开文件时不算公式，页面上这些格显示「未计算」。写成算好的值，或在交接里说明要在 Excel 里打开重新计算（openpyxl 写的公式没有结果）` });
           if (sheetErrors) findings.push({ level: "note", where, message: `${count(sheetErrors)} 个格是错误值（${errors.join("、")}${sheetErrors > errors.length ? " …" : ""}）：页面上照文件显示成红字` });
         }
-        if (book.fullCalc && formulas) findings.push({ level: "note", where: "", message: `工作簿要求打开时重新计算公式（fullCalcOnLoad，openpyxl、XlsxWriter 常这样写）：Gallery 不计算，把 ${count(formulas)} 个公式的结果都当作没有，页面上显示「未计算」（${unsaved ? `其中 ${count(unsaved)} 个文件里本来就没有保存结果，` : ""}文件里存着的结果在格子栏里写着）。要让读者直接看到结果，用能算出结果的程序（Excel、WPS）打开存一次，或写成算好的值` });
+        if (book.fullCalc && formulas) findings.push({ level: "note", where: "", message: `工作簿要求打开时重新计算公式（fullCalcOnLoad，openpyxl、XlsxWriter 常这样写）：这样的工作簿 Gallery 一个公式也不算（用 gallery cells 写进去的也不算），把 ${count(formulas)} 个公式的结果都当作没有，页面上显示「未计算」（${unsaved ? `其中 ${count(unsaved)} 个文件里本来就没有保存结果，` : ""}文件里存着的结果在格子栏里写着）。要让读者直接看到结果，用能算出结果的程序（Excel、WPS）打开存一次，或写成算好的值` });
+        if (guarded.length) said += `，受保护的 ${count(guarded.length)} 个：${guarded.slice(0, ADDRESSES_SAID).join("、")}${guarded.length > ADDRESSES_SAID ? " …" : ""}`;
         if (formulas) said += `，${count(formulas)} 个公式${unsaved ? `，${count(unsaved)} 个文件里没有保存结果` : ""}${book.fullCalc ? "，工作簿要求打开时重新计算" : ""}`;
       }
       if (doc.root && doc.passed) findings.push({ level: "note", where: "", message: "侧栏不列出这个文件" });

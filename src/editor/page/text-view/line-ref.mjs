@@ -3,6 +3,7 @@ import { REF_ASK_CHARS, REF_ASK_LINES, fenceTagOf, placesAlone, rangesSize, refe
 import { TEXT_LINE_SHOWN } from "../../../shared/text-tiers.mjs";
 import { closeCard, closeMenu, menuOpen, openCard, openMenu } from "../data-view/cards.mjs";
 import { el } from "../data-view/tree.mjs";
+import { keySaid, takeMenu } from "../own-menu.mjs";
 import { addStyle } from "../ui.mjs";
 import { copyText } from "./cards.mjs";
 
@@ -21,7 +22,7 @@ import { copyText } from "./cards.mjs";
 // the whole of it (仍然复制, 复制看得到的部分) or the place alone (只复制位置); nothing is cut without the reader's word. The
 // clipboard refusing: a card holding the text and a 复制 of its own (a press of the reader's is what the browser waits for).
 // Those cards and the clipboard are referenceCopier's, which a JSON's tree's rows (./json.mjs, by copyRanges) and the page of a file
-// past 20 MB (./stream.mjs, its whole lines) share; takeMenu is the menu in place of the browser's, the editor's and those rows'.
+// past 20 MB (./stream.mjs, its whole lines) share; the menu in place of the browser's is ../own-menu.mjs takeMenu's, the editor's and those rows'.
 
 const STYLE = `
   /* The reference's cards (a note's, a question's, the text when the clipboard refused): Gallery's floating card, as the data
@@ -52,14 +53,6 @@ function scrollerOf(node) {
   return null;
 }
 
-const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
-const KEY_SAID = MAC ? { mod: "⌘", alt: "⌥", shift: "⇧" } : { mod: "Ctrl", alt: "Alt", shift: "Shift" };
-/** A key as the menu's hints say it: "mod+alt+c" is Ctrl+Alt+C (⌘⌥C on a Mac). */
-export const keySaid = (combo) => {
-  const text = combo.split("+").map((key) => KEY_SAID[key] ?? key.toUpperCase());
-  return MAC ? text.join("") : text.join("+");
-};
-
 // The rows other parts of the page add to the editor's menu (a Markdown source's 批注…), in the order added.
 const extraRows = [];
 /**
@@ -78,29 +71,6 @@ export function addTextMenuRows(rows) {
 let made = null;
 /** The reference of the text page's selection now (src/shared/line-reference.mjs's object, no note), or null before its editor is. */
 export const textReference = () => made?.reference() ?? null;
-
-/**
- * A page's own menu in place of the browser's on `element` (the text page's editor, the rows of a file past 20 MB): a right press in
- * it, the menu key, Shift+F10; Shift with the right button the browser's own, as ever; `skip()` true (an input method composing):
- * nothing. `open({ point })`: `point` the pointer's (a rect of no size), null when the keyboard asked for it (the menu key, F10
- * pressed last in `keysOf`, or no place of the pointer's, or no right button: but a Mac's Control with a click is the pointer's).
- */
-export function takeMenu(element, { keysOf = element, skip = () => false, open }) {
-  // The key pressed last and when: a menu the keyboard asked for is told from Shift with the right button by it.
-  let lastKey = { key: "", at: 0 };
-  keysOf.addEventListener("keydown", (event) => {
-    lastKey = { key: event.key, at: performance.now() };
-  }, { capture: true });
-  element.addEventListener("contextmenu", (event) => {
-    if (event.defaultPrevented) return;
-    const keyed = (lastKey.key === "ContextMenu" || lastKey.key === "F10") && performance.now() - lastKey.at < 600;
-    const keys = keyed || (!event.clientX && !event.clientY) || (event.button !== 2 && !(MAC && event.ctrlKey));
-    if (event.shiftKey && !keys) return;
-    if (skip()) return;
-    event.preventDefault();
-    open({ point: keys ? null : { left: event.clientX, right: event.clientX, top: event.clientY, bottom: event.clientY }, event });
-  });
-}
 
 /**
  * The cards and the clipboard of a reference whose ranges are read already: the text page's editor's (createLineRef), a JSON's

@@ -1,7 +1,7 @@
 import "./workspace-env.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ALERT_LOOKS, CALLOUT_LOOKS } from "../../src/shared/markdown-looks.mjs";
+import { ALERT_LOOKS, CALLOUT_LOOKS, TITLED_TYPES, alertIcon as menuAlertIcon, calloutIcon, titledIcon, titledType } from "../../src/shared/markdown-looks.mjs";
 import { CALLOUT_KINDS } from "../../src/shared/components/callout.mjs";
 import { CALLOUT_TYPE, calloutName } from "../../src/shared/components/markdown.mjs";
 
@@ -80,13 +80,28 @@ const alertIcon = (declarations) => {
   const found = /--doc-md-alert-icon:\s*url\("data:image\/svg\+xml,([^"]*)"\)/.exec(declarations);
   return found ? decodeURIComponent(found[1]).match(/ d='([^']*)'/)?.[1] ?? null : null;
 };
+// A callout with a title outside a vault (0.5.5: `main[data-md-page]` of no `obsidian`) has the colors and icon of its type's alert, the
+// note's where it is none's (below).
+const PLAIN = ':where(main[data-md-page]:not([data-md-page="obsidian"]))';
+const plainNames = { note: null, tip: ["tip", "hint"], important: ["important"], warning: ["warning", "attention"], caution: ["caution"] };
+const plainOf = (type) => `${PLAIN} blockquote${plainNames[type] ? `:is(${plainNames[type].map((name) => `[data-md-callout="${name}"]`).join(", ")})` : "[data-md-callout]"}`;
 for (const [type, name, [light], path] of ALERT_LOOKS) {
-  const rule = new RegExp(`^blockquote\\[data-md-alert="${type}"\\], \\.doc-callout\\[data-callout="${type}"\\] \\{([^}]*)\\}`, "m").exec(css);
-  assert.ok(rule, `${type}: one rule for the old quote and the callout`);
+  const rule = new RegExp(`^blockquote\\[data-md-alert="${type}"\\], \\.doc-callout\\[data-callout="${type}"\\], ${literal(plainOf(type))} \\{([^}]*)\\}`, "m").exec(css);
+  assert.ok(rule, `${type}: one rule for the old quote, the callout and a plain folder's callout with a title`);
   assert.ok(rule[1].includes(`light-dark(${light},`), `${type}: its color (${light})`);
   assert.equal(alertIcon(rule[1]), path, `${type}: its Octicon`);
   assert.match(css, new RegExp(`^blockquote\\[data-md-alert="${type}"\\]::before, \\.doc-callout\\[data-callout="${type}"\\]::before \\{ content: "${name}"; \\}`, "m"), `${type}: its name, ${name}`);
 }
+// Outside a vault: every type but the ten Obsidian alone has, with their aliases, takes the alert's color, line and icon (GitHub's
+// five, their aliases, and any name neither has, `[!注意]`), in a rule after the thirteen's; what the block menu calls each the same
+// (titledType, titledIcon); the box a line at its left, no fill, square.
+const OTHERS = CALLOUT_LOOKS.filter(([type]) => !CALLOUT_KINDS.includes(type)).flatMap(([type, aliases]) => [type, ...aliases]);
+const mapped = css.lastIndexOf(`${PLAIN} blockquote[data-md-callout]:not(${OTHERS.map((name) => `[data-md-callout="${name}"]`).join(", ")}) { --doc-md-callout: var(--doc-md-alert); --doc-md-callout-line: var(--doc-md-alert-line); --doc-md-callout-icon: var(--doc-md-alert-icon); }`);
+assert.ok(mapped > css.lastIndexOf('blockquote[data-md-callout="quote"]'), "outside a vault: GitHub's look for all but Obsidian's own types, after their rules");
+assert.deepEqual(TITLED_TYPES, [...CALLOUT_KINDS, "abstract", "info", "todo", "success", "question", "failure", "danger", "bug", "example", "quote"], "the menu's rows there: GitHub's five, then Obsidian's others");
+assert.deepEqual(["important", "caution", "hint", "attention", "tldr", "faq", "注意", ""].map(titledType), ["important", "caution", "tip", "warning", "abstract", "question", "note", "note"], "what each is drawn as");
+assert.deepEqual(["warning", "attention", "bug", "注意"].map(titledIcon), [menuAlertIcon("warning"), menuAlertIcon("warning"), calloutIcon("bug"), menuAlertIcon("note")], "and its icon in the menu");
+assert.match(css, new RegExp(`^${literal(PLAIN)} blockquote\\[data-md-callout\\] \\{[^}]*border-left:\\s*\\.25em solid var\\(--doc-md-callout-line, var\\(--doc-md-callout\\)\\);\\s*border-radius:\\s*0;\\s*background:\\s*none;`, "m"), "a line at its left, no fill");
 const calloutCss = readFileSync(new URL("../../src/render/kit/styles/callout.css", import.meta.url), "utf8");
 assert.match(calloutCss, new RegExp(`^${literal(TYPED)} \\{[^}]*background:\\s*none`, "m"), "a callout of a type: no fill (callout.css), the five alone");
 assert.doesNotMatch(calloutCss, /\.doc-callout\[data-callout\]\s*[{,:]/, "no fill taken off another value's");

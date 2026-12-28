@@ -20,7 +20,9 @@ import { JSDOM } from "jsdom";
 //   kept, silent, lost; the outcome written < nothing < stored < held < unstored), saying one toast, the focused pane's first;
 //   both pages still attached after it (取消 keeps them);
 // - leaveReport, closeReport and handOver by pane; handOver asks every pane that shows the file and takes the worst grant;
-// - paneFrame, paneOfFrame, paneAtPoint on a jsdom document.
+// - paneFrame, paneOfFrame, paneAtPoint on a jsdom document;
+// - the connection to a frame's page (session/connection.ts): a state handed over at once (the event gallery-session: a find's field
+//   asked to take the focus) is there before the messages still on their way, and an older one of those does not undo it.
 
 const require = createRequire(import.meta.url);
 const { closeAnswer, closeCase } = require("../../desktop/main/close.cjs");
@@ -45,6 +47,7 @@ const bundled = await build({
       'export { CLOSE_WITHIN, closeCaseOf, closeReport, closeWindow, handOver, leaveReport, worseVerdict } from "./src/workbench/app/session/guard.ts";',
       'export { paneAtPoint, paneFrame, paneOfFrame } from "./src/workbench/app/session/frames.ts";',
       'export { IDLE } from "./src/workbench/app/session/protocol.ts";',
+      'export { connectFrame } from "./src/workbench/app/session/connection.ts";',
     ].join("\n"),
     resolveDir: fileURLToPath(new URL("../../", import.meta.url)),
     loader: "ts",
@@ -56,7 +59,7 @@ const wb = await import(`data:text/javascript;base64,${Buffer.from(bundled.outpu
 const {
   IDLE, NO_SESSION, sessionStore, attachSession, detachSession, focusSession, focusedPane, paneState, paneStore, paneConnection, panesShown,
   isPending, anyPending, can, bindFocused, bindPane, attachedConnection, command, waitForSession,
-  closeReport, closeWindow, closeCaseOf, worseVerdict, handOver, leaveReport, paneFrame, paneOfFrame, paneAtPoint,
+  closeReport, closeWindow, closeCaseOf, worseVerdict, handOver, leaveReport, paneFrame, paneOfFrame, paneAtPoint, connectFrame,
 } = wb;
 
 // ---------- stand-ins ----------
@@ -558,6 +561,47 @@ await check("paneFrame, paneOfFrame, paneAtPoint: by the pane's report area", as
     assert.equal(paneAtPoint(250, 10), null);
     document.querySelector('[data-pane="b"]').remove();
     assert.equal(paneFrame("b"), null, "no such pane");
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+await check("a state handed over at once, the messages before it still on their way", () => {
+  const { window } = new JSDOM("<!doctype html><iframe></iframe>", { url: "http://127.0.0.1/" });
+  const saved = { window: globalThis.window, location: globalThis.location };
+  Object.assign(globalThis, { window, location: window.location });
+  try {
+    const frame = window.document.querySelector("iframe");
+    const envelope = { protocol: "gallery/session", v: 2, slug: "doc" };
+    const post = (fields) => window.dispatchEvent(new window.MessageEvent("message", { source: frame.contentWindow, origin: window.location.origin, data: { ...envelope, ...fields } }));
+    const atOnce = (fields) => frame.dispatchEvent(new window.CustomEvent("gallery-session", { detail: { ...envelope, ...fields } }));
+    const conn = connectFrame(frame, { slug: "doc", onReady() {}, onKey() {}, onNotice() {} });
+    let now = null;
+    let said = 0;
+    conn.subscribe((snapshot) => { now = snapshot; said += 1; });
+    const bar = (focus) => ({ views: [], tools: [], facts: [], ...(focus ? { find: { words: "", hint: "", focus } } : {}) });
+    const state = (turn, focus) => ({ type: "state", title: "t", state: IDLE, bar: bar(focus), ...(turn ? { turn } : {}) });
+    atOnce(state(2, 5));
+    assert.equal(now.connected, false, "a page not heard of yet: nothing");
+    assert.equal(now.bar, undefined);
+    post({ type: "ready", commands: [], title: "t", state: IDLE, bar: bar(0) });
+    atOnce(state(2, 5));
+    assert.equal(now.bar.find.focus, 5, "there as the event is over");
+    const before = said;
+    post(state(1, 0));
+    post(state(2, 5));
+    assert.equal(now.bar.find?.focus, 5, "the state before it, heard after it, does not close the field");
+    assert.equal(said, before, "nor is the same one said twice");
+    post(state(3, 0));
+    assert.equal(now.bar.find, undefined, "the next one counts");
+    post({ type: "ready", commands: [], title: "t", state: IDLE, bar: bar(0) });
+    post(state(1, 7));
+    assert.equal(now.bar.find.focus, 7, "another page counts from its own first");
+    post(state(0, 0));
+    assert.equal(now.bar.find, undefined, "a page that does not number its states is heard as ever");
+    conn.dispose();
+    atOnce(state(9, 9));
+    assert.equal(now.bar.find, undefined, "let go of: nothing");
   } finally {
     Object.assign(globalThis, saved);
   }

@@ -135,6 +135,12 @@ export function groupOf(state: SplitState, tabs: TabsState, pane: PaneId): strin
   return ids.filter(id => !aside.has(id) || id === tabs.active);
 }
 
+/** 一条标签条（ids，照顺序）上离 id 最近的另一个：左边的，左边没有就右边的（用户 2026-12-28：「左边没有就右边，就近」）；只有它、没有它时 null */
+export function nearestIn(ids: readonly string[], id: string): string | null {
+  const at = ids.indexOf(id);
+  return at < 0 ? null : ids[at - 1] ?? ids[at + 1] ?? null;
+}
+
 /** 标签 tabId 在哪一栏的那一组（groupOf）里：另一栏的（它显示着的、两栏同一个标签时是焦点栏）、焦点栏的 */
 export function groupOfTab(state: SplitState, tabId: string, active: string | null): PaneId {
   const other = state.other;

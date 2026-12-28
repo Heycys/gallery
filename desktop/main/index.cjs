@@ -432,7 +432,7 @@ function main() {
   // Another small one is kept ready once it is quiet again. Else a window of its own, of the size it will have (window.json's). It draws
   // as a shown one does all along: what it holds is drawn by the time it is shown (its first picture took 0.2 s of the tab's wait).
   let restTabWindow = () => {};
-  // Until a tab is let go into it, it is silent: a tab's menu opened alone loads the tab's page there, and a web page may play as it comes.
+  // Until a tab is let go into it, it is silent: a tab held outside loads its page there, and a web page may play as it comes.
   function soundOf(window, on) {
     window.webContents.setAudioMuted(!on);
     log(`tab window: window ${window.id}: sound ${window.webContents.isAudioMuted() ? "off" : "on"}`);
@@ -1265,16 +1265,17 @@ function main() {
       make: makeTabWindow,
       wanted: () => asking !== null && Date.now() < asking.until && answered && !quitting && Boolean(serverOrigin()) && galleryWindows().length > 0 && galleryWindows().length < MOST_WINDOWS,
     });
-    // 检查更新… asks the app (desktop/main/updates.cjs, D4): GitHub through Electron's net (the system's proxy), the app's version.
+    // 检查更新… asks the app (desktop/main/updates.cjs, D4): GitHub by the updates' own way out (update-net.cjs), the app's version.
+    const updateNet = require("./update-net.cjs").createUpdateNet({ net, session, env, log });
     const mac = process.platform === "darwin";
     const enabled = app.isPackaged && !test && !env.GALLERY_UPDATE_FEED &&
       (process.platform === "win32" || (mac && require("../package.json").gallerySigned === "yes"));
     installer = require("./install-update.cjs").createInstaller({
       version, enabled, dir: path.join(files.userData, "updates"), log, quit: () => app.quit(),
-      fetchImpl: (url, init) => net.fetch(url, init), updater: mac && enabled ? electron.autoUpdater : null,
+      fetchImpl: updateNet.fetch, updater: mac && enabled ? electron.autoUpdater : null,
     });
     require("./updates.cjs").registerUpdates({
-      ipcMain, app, net, trusted: (event) => askedBy(event), env,
+      ipcMain, app, net: updateNet, trusted: (event) => askedBy(event), env,
       prepare: enabled ? latest => installer.request("download", latest) : null,
     });
     ipcMain.handle("gallery:install-update", (event, action, latest) => {

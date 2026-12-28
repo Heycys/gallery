@@ -7,7 +7,7 @@ import { homeFailure, makeDefaultHome } from "../editor/home-page.mjs";
 import { ensureDefaultFolder } from "./default-folder.mjs";
 import { internalWorkspace } from "../shared/gallery-paths.mjs";
 import { createProjects } from "./projects.mjs";
-import { installShippedIconThemes } from "./icon-themes.mjs";
+import { bringShippedIconThemes } from "./icon-themes.mjs";
 import { devServes } from "./request-guard.mjs";
 import { sourceWatched } from "./app-routes.mjs";
 import { earlyScript, withEarlyScript } from "../workbench/early-script.mjs";
@@ -23,9 +23,9 @@ import { earlyScript, withEarlyScript } from "../workbench/early-script.mjs";
 const workbenchPage = path.join(projectRoot, "src", "workbench", "app", "index.html");
 
 /** Prepare the app host's first start, as the release's server does (./production.mjs): the default folder, Gallery's own block
- * packs, their updates, the file icon theme Gallery ships (once), and the initial home page. No workspace is made, <data>/workspace
- * least of all (G9): Gallery's own things are the global places', named by the app root (shared/gallery-paths.mjs internalWorkspace,
- * a path never made). */
+ * packs, their updates, and the initial home page (the file icon theme Gallery ships comes once it listens, below). No workspace is
+ * made, <data>/workspace least of all (G9): Gallery's own things are the global places', named by the app root
+ * (shared/gallery-paths.mjs internalWorkspace, a path never made). */
 export async function prepareHost() {
   const root = internalWorkspace();
   // The default folder (我的文档), registered once at the first start (./default-folder.mjs).
@@ -34,8 +34,6 @@ export async function prepareHost() {
   // Gallery's own packs installed (once each, then as this Gallery's), its blocks as they were added
   // brought up to this Gallery's, now and whenever the catalog reads them.
   await installOfficialPacks(root, { log: (line) => console.log(`[gallery] ${line}`) });
-  // The file icon theme Gallery ships (Material Icon Theme), imported once into the asset folder, not used (./icon-themes.mjs).
-  await installShippedIconThemes({ log: (line) => console.log(`[gallery] ${line}`) });
   followOnRead(root, (line) => console.log(`[gallery] ${line}`));
   followShipped(root);
   const home = await makeDefaultHome(root);
@@ -69,7 +67,11 @@ export function reportPreview() {
       server.httpServer?.once("listening", () => {
         const port = server.httpServer.address()?.port;
         if (!port) return;
-        routes.listening(port).then(() => server.httpServer.once("close", () => routes.close()), async error => { server.config.logger.error(error.message); await routes.close(); await server.close(); });
+        routes.listening(port).then(() => {
+          // The file icon theme Gallery ships, imported once, after the server listens as the release's is (./icon-themes.mjs).
+          const iconThemes = bringShippedIconThemes({ log: (line) => console.log(`[gallery] ${line}`), arrived: (theme) => routes.changed("addDir", theme) });
+          server.httpServer.once("close", () => { void iconThemes.stop(); void routes.close(); });
+        }, async error => { server.config.logger.error(error.message); await routes.close(); await server.close(); });
       });
       // Registered here, before Vite's own middlewares, so these routes win over Vite's static files and its SPA fallback.
       server.middlewares.use(routes.handle);

@@ -4,17 +4,19 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { parseFragment } from "parse5";
 import { chooseTarget, readReference, referenceHref, referencePath } from "../../src/core/documents/references.mjs";
 import { newFolderId, newNativeId } from "../../src/core/ids.mjs";
 import { createDocumentLibrary } from "../../src/server/document-library.mjs";
 import { SHADOW_IDS_FILE, createDocumentStates } from "../../src/server/document-states.mjs";
 import { sharedFileRegistry } from "../../src/server/file-registry.mjs";
-import { beyondRoots, movesOf, relinkHtml, relinkMarkdown } from "../../src/server/folder-relink.mjs";
+import { beyondRoots, mentionsOf, movesOf, relinkHtml, relinkMarkdown } from "../../src/server/folder-relink.mjs";
 import { MENTIONS_WAIT, createFolderRuntime } from "../../src/server/folder-runtime.mjs";
 import { galleryStarter } from "../../src/server/gallery-starter.mjs";
 import { documentLinksOf, withoutDocumentLinks } from "../../src/server/gallery-export.mjs";
 import { createIndex } from "../../src/workbench/index.mjs";
 import { scan } from "../../src/editor/source/blocks.mjs";
+import { cssReferences } from "../../src/shared/css-references.mjs";
 import { ruleRefs, withRefs } from "../../src/shared/document-refs.mjs";
 import { mentionTakes } from "../../src/shared/resource-rules.mjs";
 
@@ -84,6 +86,71 @@ import { mentionTakes } from "../../src/shared/resource-rules.mjs";
   const reasons = (rule) => withRefs(rule ? ruleRefs(rule) : null, () => scan(page).locks.map((lock) => lock.reason));
   assert.deepEqual(reasons("relative"), [], "a folder's document: the block editable");
   assert.deepEqual(reasons(null), ["mention"], "the old layout's: its block read-only, as before");
+}
+
+// ---------- a new name with a space, where the address stands without quotes or in a srcset (0.5.5) ----------
+{
+  const again = (html, from, to, reader = "首页.html") => relinkHtml(html, { from: reader, moved: movesOf([{ from, to }]) }).text;
+  assert.equal(again("<a href=目标.md title=x>去</a>", "目标.md", "新 名(1).md"), "<a href=\"新 名(1).md\" title=x>去</a>", "without quotes: they are written round a value that needs them");
+  assert.equal(again("<a href=目标.md title=x>去</a>", "目标.md", "新名.md"), "<a href=新名.md title=x>去</a>", "one that does not need them stays as it was written");
+  assert.equal(again("<a href=目标.md#节 title=x>去</a>", "目标.md", "它's 名.md"), "<a href=\"它&#39;s 名.md#节\" title=x>去</a>", "its fragment inside them");
+  assert.equal(again("<img src=图/a.png alt=x>", "图", "图 片"), "<img src=\"图 片/a.png\" alt=x>", "a picture's folder");
+  assert.equal(again("<img srcset=\"图/a.png 1x, 图/b.png 2x\">", "图", "图 片,新"), "<img srcset=\"图%20片%2C新/a.png 1x, 图%20片%2C新/b.png 2x\">", "a srcset: a space ends an address there and a comma a candidate, so both are escaped");
+  assert.equal(again("<img srcset=图/a.png>", "图", "图 片"), "<img srcset=图%20片/a.png>", "a srcset without quotes");
+  assert.equal(again("<img srcset=\"图%20片/a.png 1x\">", "图 片", "图"), "<img srcset=\"图/a.png 1x\">", "and one written so is read back");
+  assert.equal(again("<p style=background:url(图/a.png)>x</p>", "图", "图 片"), "<p style=background:url(图%20片/a.png)>x</p>", "a style without quotes: no space either");
+  assert.equal(again("<p style=\"background:url(图/a.png)\">x</p>", "图", "图 片"), "<p style=\"background:url(图%20片/a.png)\">x</p>", "nor behind a backslash in one with quotes, which the next rename would not read back");
+  for (const name of ["图　片", "图\u00a0片"]) {
+    assert.equal(again("<img srcset=\"图/a.png 1x, 图/b.png 2x\">", "图", name), `<img srcset="${name}/a.png 1x, ${name}/b.png 2x">`, "white space that is not ASCII's ends no address: as it is");
+    assert.equal(again("<img srcset=图/a.png>", "图", name), `<img srcset=${name}/a.png>`);
+    assert.equal(again(`<img srcset="${name}/a.png 1x">`, name, "图"), "<img srcset=\"图/a.png 1x\">", "and read back");
+    assert.equal(again("<p style=background:url(图/a.png) id=k>x</p>", "图", name), `<p style=background:url(${encodeURIComponent(name).replaceAll("%E5%9B%BE", "图").replaceAll("%E7%89%87", "片")}/a.png) id=k>x</p>`, "a style without quotes: escaped as UTF-8, an export's reader ends an address at any white space");
+  }
+  // A style's address follows one rename after another, whatever the names hold, and the last one, back, gives the bytes again: written so
+  // that this reads it (relinkHtml), the look for who names a file (mentionsOf) and an export (cssReferences).
+  for (const html of ["<p style=background:url(图/a.png) id=k>x</p>", "<p style=\"background:url(图/a.png)\">x</p>", "<p style=\"background:url('图/a.png')\">x</p>", "<p style=\"background:url(&quot;图/a.png&quot;)\">x</p>", "<style>p { background: url(图/a.png) }</style>", "<style>p { background: url(\"图/a.png\") }</style>"]) {
+    let text = html;
+    let last = "图";
+    for (const name of ["图 片", "图　片", "图\u00a0片", "　图", "图 (1)", "它's", "a&b", "50%", "图"]) {
+      assert.ok(mentionsOf([last])(text, { html: true }), `${last} looked for in ${text}`);
+      const next = again(text, last, name);
+      assert.notEqual(next, text, `${last} to ${name}: ${text}`);
+      [text, last] = [next, name];
+      const css = /^<style>([\s\S]*)<\/style>$/.exec(text)?.[1] ?? parseFragment(text).childNodes[0].attrs.find((at) => at.name === "style").value;
+      assert.deepEqual(cssReferences(css).map((reference) => decodeURIComponent(reference.value)), [`${name}/a.png`], text);
+    }
+    assert.equal(text, html, "back as it was");
+  }
+  // A picture's tag in a Markdown document: its crop note names the address itself, without the quotes the tag got.
+  const cropped = (tag, src) => `${tag}\n\n<!-- gallery\n{"image":1,"src":"${src}","original":"p.png","crop":"10 0 80 100"}\n-->\n`;
+  assert.equal(relinkMarkdown(cropped("<p align=\"center\"><img src=图/a.png></p>", "图/a.png"), { from: "笔记.md", moved: movesOf([{ from: "图", to: "图=片" }]), html: true }).text, cropped("<p align=\"center\"><img src=\"图=片/a.png\"></p>", "图=片/a.png"), "a tag in Markdown the same, its crop's line with it");
+  assert.equal(relinkMarkdown(cropped("<p align=\"center\"><img src=图/a.png></p>", "图/a.png"), { from: "笔记.md", moved: movesOf([{ from: "图", to: "图 片" }]), html: true }).text, cropped("<p align=\"center\"><img src=图%20片/a.png></p>", "图%20片/a.png"), "a space there as in a Markdown link");
+}
+
+// ---------- an address that is no path (data:, blob:, https:, //, #), in a srcset and in a style, never touched (0.5.5) ----------
+{
+  const away = (html) => relinkHtml(html, { from: "a.html", to: "子/a.html" }).text;
+  const png = "data:image/png;base64,iVBORw0KGgo/AA+B==";
+  const svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='url(%23g)'/%3E%3C/svg%3E";
+  for (const html of [
+    `<img srcset="${png}">`, `<img srcset="${png} 1x, ${png} 2x">`, `<img srcset='${png}, ${png} 2x'>`, `<img srcset=${png}>`,
+    "<picture><source srcset=\"data:image/svg+xml,%3Csvg%20viewBox='0,0,1,1'%3E 2x\"></picture>",
+    "<img srcset=\"blob:https://x.example/1,2 1x, https://x.example/w_1,h_2/a.png 2x, HTTP://x.example/a,b.png 3x, //x.example/c,d.png 4x, #e,f 5x\">",
+    `<video poster="${png}"></video>`, `<img src="data&#58;image/png;base64,AA/B">`, `<object data="${png}"></object>`,
+    `<p style="background:url(${png})">x</p>`, `<p style="background:url(&quot;${png}&quot;)">x</p>`, `<p style='background:url(&#39;${png}&#39;)'>x</p>`, `<p style='background:url("${png}")'>x</p>`,
+    `<p style="background:url(&quot;${svg}&quot;)">x</p>`, `<style>p { background: url("${svg}") } q { mask: url(#m) }</style>`,
+    `<svg><image href="${png}"/></svg>`, `<link rel="preload" as="image" imagesrcset="${png} 1x" imagesizes="1px">`,
+  ]) assert.equal(away(html), html, html);
+  // Beside them the files' addresses follow, each candidate's comma and descriptors as they stood.
+  assert.equal(away(`<img srcset="${png} 1x, 图/a.png 2x,\n  b.png 300w , ./c.png">`), `<img srcset="${png} 1x, ../图/a.png 2x,\n  ../b.png 300w , ../c.png">`);
+  assert.equal(away(`<img srcset="${png}, a.png 2x">`), `<img srcset="${png}, ../a.png 2x">`, "the comma an address ends in ends its candidate");
+  assert.equal(away("<img srcset=\"a,b.png 1x, R&amp;D/图　片.png 2x\">"), "<img srcset=\"../a,b.png 1x, ../R&amp;D/图　片.png 2x\">", "a comma in an address its own; white space is ASCII's alone; its entities as they stood");
+  assert.equal(away("<img srcset=\"a.png&#10;1x,&#10;b.png 2x\">"), "<img srcset=\"../a.png&#10;1x,&#10;../b.png 2x\">", "white space written as a reference");
+  assert.equal(away("<p style=\"background:url(&quot;a.png&quot;), url(&#39;图 (1).png&#39;)\">x</p>"), "<p style=\"background:url(&quot;../a.png&quot;), url(&#39;../图 (1).png&#39;)\">x</p>", "a style's quotes as the attribute writes them: the address inside them");
+  assert.equal(relinkHtml("<p style=\"background:url(&quot;R&amp;D/a.png&quot;)\">x</p>", { from: "a.html", moved: movesOf([{ from: "R&D", to: "它's&新" }]) }).text, "<p style=\"background:url(&quot;它%27s&amp;新/a.png&quot;)\">x</p>", "and read and written as an attribute's text");
+  // A picture of megabytes inside: neither slow nor past the stack.
+  const large = `data:image/png;base64,${"iVBORw0KGgo/".repeat(1_000_000)}`;
+  for (const html of [`<img srcset="${large} 1x">`, `<p style="background:url(&quot;${large}&quot;)">x</p>`, `<style>p{background:url(${large})}</style>`]) assert.ok(away(html) === html, html.slice(0, 40));
 }
 
 // ---------- a moved document's links into another registered folder (folder-relink.mjs `beyond`, 3e's review) ----------

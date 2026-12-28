@@ -20,8 +20,11 @@ import { tags } from "@lezer/highlight";
 import { createFindPanel } from "./find.mjs";
 import { spacesForTab } from "./indent.mjs";
 import { cutMarks, setCuts } from "./cuts.mjs";
+import { stripTints } from "./strip.mjs";
 // A Markdown file's 批注 on its source view (md-notes-source): appended to an editor with a file's first note (./notes.mjs).
 export { noteMarks, setNotes, showNotes } from "./notes.mjs";
+// What the text page's preview strip draws of the editor.
+export { stripChange, stripMarks } from "./strip.mjs";
 
 export { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, EditorView, Text, Transaction, cutMarks, closeSearchPanel, forEachDiagnostic, lintGutter, linter, openSearchPanel, redo, setCuts, searchPanelOpen, setDiagnostics, undo, undoDepth };
 
@@ -177,6 +180,8 @@ const HIGHLIGHT = HighlightStyle.define([
   { tag: tags.attributeName, color: "var(--tv-token-string)" },
   { tag: tags.invalid, color: "var(--ge-red)" },
 ]);
+/** The same colors for the preview strip (./strip.mjs). */
+export const tints = stripTints(HIGHLIGHT.specs);
 
 // Gallery's look (above): the variables are the page's (text-view/style.mjs), so a theme the workbench sets follows.
 const LOOK = EditorView.theme({

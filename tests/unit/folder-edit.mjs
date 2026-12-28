@@ -563,11 +563,11 @@ const THREE = "Alpha paragraph here, with a few words.\n\nBeta paragraph here, w
     const answer = await page.commit();
     assert.equal(answer.wrote, true, JSON.stringify(answer));
   }
-  assert.equal(service.removedHeld("doc-aaaaaaaa"), 2, "two kept, the oldest gone");
+  assert.equal(service.removedHeld("doc-aaaaaaaa"), 2, "two kept (the last deleted, the last writes), the oldest gone");
   clock += 60001;
   page.type("Five", "Five, typed.");
   await page.commit();
-  assert.equal(service.removedHeld("doc-aaaaaaaa"), 0, "none older than its time");
+  assert.equal(service.removedHeld("doc-aaaaaaaa"), 1, "none older than its time: the last writes alone (put.mjs keepWrite), of which this commit is one");
   await service.drain();
 }
 

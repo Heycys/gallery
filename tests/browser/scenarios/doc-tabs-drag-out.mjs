@@ -13,8 +13,7 @@
 //   在新标签页打开, which opens the page and moves it.
 // - tabDragOutDesktopStub: the desktop app's window (window.galleryDesktop with openWindow a stand-in that records what it is given
 //   and opens the address as a browser's tab): the drag out asks openWindow with the address (?handoff=) and the point it was let go
-//   at (the pointerup's screenX, screenY); the tab menu's 在新窗口中打开 moves the tab the same way (no point), a file of 全部文件
-//   too (a picture named with %41 in it: the address's # and the handoff's record still agree), and a tab is gone only after the new
+//   at (the pointerup's screenX, screenY); a file of 全部文件 the same (a picture named with %41 in it: the address's # and the handoff's record still agree), and a tab is gone only after the new
 //   page took it.
 // - tabDragOutReady (0.5.4, state/windowHandoff.ts readyNewWindow): the same shell with a readyWindow that records what it is asked, the
 //   window made ready a page this test opens at that address, and openWindow giving it the address as the shell does (onOpenAddress):
@@ -23,7 +22,7 @@
 //   nothing shown (its top bar and sidebar there, no tab of a document), says so to the shell, and has the sample's page begun behind.
 //   Let go: the same handoff's id, that very page shown (not loaded again) with the words, the element at the window's top and the
 //   caret where they were, ?waiting= gone from the address, the tab gone. another held outside, its page scrolled since: another id, its
-//   page loaded anew at the new place. The tab's menu open: asked; Esc: null.
+//   page loaded anew at the new place.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { MEDIA_DIR } from "../../fixtures/media/index.mjs";
@@ -70,19 +69,6 @@ async function dragTo(t, key, to) {
 // Out of the window, as drawn: `key` lifted and leaving, faded, every tab in its own place (no transform), the order `keys`.
 const leavingAs = (strip, key, keys) => JSON.stringify(strip.keys) === JSON.stringify(keys) && JSON.stringify(strip.lifted) === JSON.stringify([key])
   && JSON.stringify(strip.leaving) === JSON.stringify([key]) && strip.transforms.every((transform) => transform === "") && strip.opacity[key] < 0.6;
-// The item of the tab menu of `key` called `label` chosen (a right click on the tab, Gallery's menu card).
-async function tabMenu(t, key, label) {
-  const at = await tabAt(t.page, key);
-  if (!at) return false;
-  await t.page.mouse.click(at.x, at.y, { button: "right" });
-  await t.page.waitForSelector(".menu-item", { timeout: 5000 }).catch(() => {});
-  return t.page.evaluate((label) => {
-    const item = [...document.querySelectorAll(".menu-item")].find((node) => node.querySelector(".mi-label")?.textContent === label);
-    item?.click();
-    return Boolean(item);
-  }, label);
-}
-
 export async function tabDragOutWeb(t, helpers) {
   const { paragraph } = helpers;
   const pages = watchPages(t);
@@ -356,15 +342,6 @@ export async function tabDragOutReady(t, helpers) {
     stands = await waiting.evaluate(() => document.querySelectorAll("iframe.report-frame").length);
     t.check(stands === 1, "…which is gone", String(stands));
 
-    // The tab's menu.
-    await t.page.bringToFront();
-    const last = await tabAt(t.page, C);
-    if (last) {
-      await t.page.mouse.click(last.x, last.y, { button: "right" });
-      t.check(await until(t, async () => (await asked()).length === 7 && (await asked())[6] !== null, 5000), "the tab's menu open: a window made ready", JSON.stringify(await asked()));
-      await t.page.keyboard.press("Escape");
-      t.check(await until(t, async () => (await asked()).length === 8 && (await asked())[7] === null, 3000), "Esc: not wanted", JSON.stringify(await asked()));
-    }
     t.check(pages.errors.length === 0, "no error on the windows", pages.errors.join(" | "));
     t.check(t.takeErrors().length === 0, "no page error");
   } finally {
@@ -399,7 +376,7 @@ export async function tabDragOutDesktopStub(t, helpers) {
     if (opened) t.check(Boolean(await shownFrame(t, opened, pagePath(t, "sample"))), "…which shows the sample");
     await t.page.bringToFront();
 
-    // A file of 全部文件 (a picture, %41 in its name) in a tab of its own, moved by the tab menu's 在新窗口中打开.
+    // A file of 全部文件 (a picture, %41 in its name) in a tab of its own, dragged out too.
     const name = "截图%41.jpg";
     await fs.writeFile(path.join(t.studio, name), await fs.readFile(path.join(MEDIA_DIR, "image", "photo.jpg")));
     const fileKey = `~${t.project}/${name}`;
@@ -408,11 +385,12 @@ export async function tabDragOutDesktopStub(t, helpers) {
     t.check(await until(t, () => picture(t.page), 15000), "the picture in a tab of its own");
     t.check(JSON.stringify((await tabsOf(t.page)).keys) === JSON.stringify([A, C, fileKey]), "three tabs, the picture's the last", JSON.stringify(await tabsOf(t.page)));
     await listen(t.page);
-    t.check(await tabMenu(t, fileKey, "在新窗口中打开"), "its menu has 在新窗口中打开");
+    t.check(await dragTo(t, fileKey, { y: -40 }), "the picture dragged above the window");
+    await t.page.mouse.up();
     t.check(await until(t, async () => (await calls()).calls.length === 2, 15000), "openWindow asked again");
     asked = await calls();
     const [fileAddress, fileAt] = asked.calls[1] ?? [];
-    t.check(/\?handoff=[a-z2-7]{20}#/.test(fileAddress ?? "") && fileAt === null && asked.opens === 0, "…with ?handoff=, no point, no window.open", JSON.stringify(asked));
+    t.check(/\?handoff=[a-z2-7]{20}#/.test(fileAddress ?? "") && Boolean(fileAt) && asked.opens === 0, "…with ?handoff= and the point, no window.open", JSON.stringify(asked));
     opened = await pages.next();
     t.check(Boolean(opened), "the new window opened");
     t.check(await until(t, async () => JSON.stringify((await tabsOf(t.page)).keys) === JSON.stringify([A, C]), 40000), "the picture moved to it", JSON.stringify(await tabsOf(t.page)));
@@ -425,9 +403,10 @@ export async function tabDragOutDesktopStub(t, helpers) {
     }
     await t.page.bringToFront();
 
-    // third by the menu: gone only once the new window took it.
+    // third the same: gone only once the new window took it.
     await listen(t.page);
-    t.check(await tabMenu(t, C, "在新窗口中打开"), "third's 在新窗口中打开");
+    t.check(await dragTo(t, C, { y: -40 }), "third dragged above the window");
+    await t.page.mouse.up();
     opened = await pages.next();
     t.check(Boolean(opened), "the new window opened");
     t.check(await until(t, async () => JSON.stringify((await tabsOf(t.page)).keys) === JSON.stringify([A]), 40000), "third moved to it", JSON.stringify(await tabsOf(t.page)));

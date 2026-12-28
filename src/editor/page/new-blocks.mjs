@@ -1,4 +1,4 @@
-import { CALLOUT_KIND, calloutNested } from "../../shared/components/callout.mjs";
+import { CALLOUT_KIND } from "../../shared/components/callout.mjs";
 import { newCalloutType, newHighlightLook, rememberNewBlock } from "../../shared/new-blocks.mjs";
 import { backgroundClass } from "../components/colors.mjs";
 import { ICON, iconElement } from "../components/icon/index.mjs";
@@ -43,8 +43,7 @@ export const newObsidianCallout = () => newCalloutType("obsidian");
 /**
  * A container of `type` the page has just made (convert.mjs, its blocks in it and in its place) dressed as the reader's
  * default says: a highlight block its icon (first in it; its type's `leadIcon`, 💡, where the reader set none the page writes)
- * and background, where the page writes them; a callout its type, where GitHub reads one (`calloutNested`: none in a list item, a
- * quote, another callout...). Another type opens with its `leadIcon` where it has one (the third argument: its type's description, registry.mjs).
+ * and background, where the page writes them; a callout its type. Another type opens with its `leadIcon` where it has one (the third argument: its type's description, registry.mjs).
  */
 export function dressNew(container, type, { leadIcon } = {}) {
   if (type === "highlight") {
@@ -54,7 +53,7 @@ export function dressNew(container, type, { leadIcon } = {}) {
     if (wordless(container)) watch(container);
   } else if (type === "callout") {
     const kind = newCalloutType("gallery"); // (a vault's page makes an Obsidian callout: newObsidianCallout)
-    if (kind && !calloutNested(container)) container.setAttribute(CALLOUT_KIND, kind);
+    if (kind) container.setAttribute(CALLOUT_KIND, kind);
   } else if (leadIcon) container.prepend(iconElement(container.ownerDocument, leadIcon));
   return container;
 }

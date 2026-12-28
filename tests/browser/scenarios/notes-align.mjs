@@ -490,7 +490,7 @@ export async function notesAlignCopyLang(t, context) {
       const ids = (await at.items(kind)).filter((item) => item.status === "open").map((item) => item.id);
       const idLabel = language === "en" ? "Annotation id: " : "批注 id：";
       t.check(ids.length === 2 && ids.every((id) => text.includes(`\n${idLabel}${id}\n`)), `${language} ${kind}: each note's id in the copy`, JSON.stringify({ ids, text }));
-      const run = language === "en" ? "After you act on one, run `gallery notes done <file> <annotation id>`." : "改完一条，运行 `gallery notes done <文件> <批注 id>`。";
+      const run = language === "en" ? "When you have made the changes, mark the ones you acted on together with one `gallery notes done <file> <annotation id>…`." : "改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。";
       t.check(text.split("\n")[0].endsWith(run), `${language} ${kind}: its first line says what to run once one is acted on`, text.split("\n")[0]);
       if (language === "en") {
         t.check(/^These are my 2 annotations on this/.test(text) && !text.includes("undefined"), `en ${kind}: its first line in English, with how many (annotations on both)`, text.slice(0, 300));
@@ -676,7 +676,8 @@ const stackNow = (frame) => frame.evaluate((notes) => {
     const range = document.createRange();
     range.setStart(text, 0);
     range.setEnd(text, 1);
-    anchors[name] = range.getBoundingClientRect().top;
+    const line = range.getBoundingClientRect();
+    anchors[name] = line.top + line.height / 2;
   }
   return { cards, anchors, margin: layer?.hasAttribute("data-margin") ?? false };
 }, STACK_NOTES);
@@ -706,8 +707,8 @@ export async function notesAlignStack(t, context) {
     const before = await stackNow(frame);
     await shoot(t, `${kind}-stack-default`);
     // The cards of B, C and D pushed down by the one above (they are what the user saw: cards close together).
-    t.check(before.cards.C.top > before.anchors.C - 18 + 1 && before.cards.D.top > before.anchors.D - 18 + 1, `${kind}: by default C and D pushed down from their places (the first of them on its own)`, JSON.stringify(before));
-    t.check(Math.abs(before.cards.B.top - (before.anchors.B - 18)) <= 1, `${kind}: by default B beside its paragraph`, JSON.stringify(before));
+    t.check(before.cards.C.top > before.anchors.C - 19 + 1 && before.cards.D.top > before.anchors.D - 19 + 1, `${kind}: by default C and D pushed down from their places (the first of them on its own)`, JSON.stringify(before));
+    t.check(Math.abs(before.cards.B.top - (before.anchors.B - 19)) <= 1, `${kind}: by default B beside its paragraph`, JSON.stringify(before));
     // D pressed: in front, beside its paragraph.
     const box = await (await frame.frameElement()).boundingBox();
     const field = await frame.evaluate((name) => { const node = [...document.querySelectorAll(".ge-note-card textarea")].find((each) => each.value.charAt(0) === name); const rect = node.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; }, STACK_CLICKED);
@@ -717,7 +718,7 @@ export async function notesAlignStack(t, context) {
     await shoot(t, `${kind}-stack-front`);
     const order = named.slice().sort((a, b) => before.cards[a].top - before.cards[b].top);
     const k = order.indexOf(STACK_CLICKED);
-    t.check(front.cards[STACK_CLICKED].front && Math.abs(front.cards[STACK_CLICKED].top - (front.anchors[STACK_CLICKED] - 18)) <= 1, `${kind}: the card pressed in front, beside its paragraph (18 above its first line)`, JSON.stringify({ card: front.cards[STACK_CLICKED], anchor: front.anchors[STACK_CLICKED] }));
+    t.check(front.cards[STACK_CLICKED].front && Math.abs(front.cards[STACK_CLICKED].top - (front.anchors[STACK_CLICKED] - 19)) <= 1, `${kind}: the card pressed in front, its first line level with its paragraph's`, JSON.stringify({ card: front.cards[STACK_CLICKED], anchor: front.anchors[STACK_CLICKED] }));
     // Above it: each only as far up as clear of the one below it (10 between), none that has room moving at all.
     const want = { [STACK_CLICKED]: front.cards[STACK_CLICKED].top };
     for (let index = k - 1; index >= 0; index -= 1) {

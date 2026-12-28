@@ -1,11 +1,14 @@
 import { CELL_ALIGN_CLASSES } from "../../../../shared/components/table.mjs";
 import { readFenceInfo } from "../../../../shared/code-fence.mjs";
+import { texLike } from "../../../../shared/inline-formula.mjs";
 import { languageFromFence } from "./languages.mjs";
 import { decodeEntities, parseCellMarkdown, parseInlineMarkdown, unescapeMarkdown } from "./inline.mjs";
+import { closesBox, closesFold, layoutAlone, opensBox, opensFold, partFolds, readFold, readFoldTitle, unmarkedFolds } from "./folds.mjs";
 import { spec } from "./rich.mjs";
-import { isTaskStatus, readHighlightLine } from "../../../../shared/components/markdown.mjs";
-import { oneEmoji } from "../../../../shared/emoji/icon-value.mjs";
-import { readCalloutLine } from "../../../../shared/components/callout.mjs";
+import { CALLOUT_TYPE, calloutName, isTaskStatus, readHighlightLine } from "../../../../shared/components/markdown.mjs";
+import { emojiAhead, oneEmoji } from "../../../../shared/emoji/icon-value.mjs";
+import { isCalloutKind, readCalloutLine } from "../../../../shared/components/callout.mjs";
+import { CALLOUT_LINE, TITLED_LINE, calloutType, foldsBox, openingLine } from "../../../../shared/markdown-forms.mjs";
 import { CARD_LANGUAGE } from "../../../../shared/code-languages.mjs";
 import { badgeOf, cardRegions, convertCard } from "../../../../shared/visual/cards.mjs";
 
@@ -20,6 +23,11 @@ import { badgeOf, cardRegions, convertCard } from "../../../../shared/visual/car
 //   blocks), a quote whose first line is [!highlight] (its background after a |, its emoji after it: how Gallery
 //   writes its highlight block, own/writers.mjs) or a GitHub alert marker a callout of what follows it,
 //   <aside> callouts </aside> (the first line an emoji and text), ![images](…).
+//   What other tools write besides, as the page of a Markdown file reads it (0.5.5: docs/folders.md "Other tools' spellings";
+//   a paste's alone): a quote whose first line is [!any type] with a title or a fold sign after it, `::: tip 标题` … `:::`,
+//   `!!! note "标题"` over a body four spaces in, a spec { type: "titled_callout", title, props: { type, fold?, meta? } } (one of
+//   GitHub's five with no title the callout above); `::: details 标题` … `:::`, `??? note "标题"` a toggle; <aside> in any of its
+//   spellings (folds.mjs parts all of them); ==words== (inline.mjs).
 //   Indentation (any number of spaces; own/export.mjs writes 4) makes blocks of the line above; empty
 //   lines are skipped; inline text is inline.mjs's. An item whose line holds "&nbsp;" alone is one of
 //   no words, as a page export (复制页面内容's) writes an item of none over what it holds (own/
@@ -65,7 +73,7 @@ import { badgeOf, cardRegions, convertCard } from "../../../../shared/visual/car
 //               item's blocks it holds; a table cell's its own, amid its words (单元格里的图片: the
 //               import makes each a file of the page's, transfer/import.mjs); elsewhere (a heading,
 //               a disclosure's title) a picture of the web a link, any other its alt text, noted
-//   HTML        <details><summary> … </details> a toggle, its blocks read as Markdown; an HTML block
+//   HTML        <details><summary> … </details> a toggle in any spelling (folds.mjs), its blocks read as Markdown; an HTML block
 //               of pictures alone (<p align="center"><img …></p>, a link around them) its picture
 //               blocks, of an <hr> a divider, of line breaks or empty tags nothing; any other HTML
 //               block (CommonMark's: a block element's tag starting a line, up to an empty line;
@@ -98,8 +106,9 @@ import { badgeOf, cardRegions, convertCard } from "../../../../shared/visual/car
 // A GitHub alert or `[!callout]` becomes Gallery's callout of that type or of none (0.5.2: a spec { type: "report_callout",
 // props: { kind } }, to-blocks.mjs), a Gallery highlight a callout spec (a highlight block in to-blocks.mjs).
 // read(null) reads the remaining lines. For `> [!highlight] 💡 一行写完` and `> [!callout] 一行写完`, read("一行写完") includes
-// the words after the mark as the start of the first paragraph.
-function highlightQuote(line, read, { allowEmptyAlert = false } = {}) {
+// the words after the mark as the start of the first paragraph. `titled` (a paste's): the line of a callout with a title, as the page
+// it is pasted on reads one (a vault's CALLOUT_LINE, else TITLED_LINE).
+function highlightQuote(line, read, { allowEmptyAlert = false, titled = null } = {}) {
   const text = line.trim();
   // Parse its body as blocks so a list stays inside the callout. A pasted marker without a body remains literal text. Whole-
   // document import also accepts empty alerts.
@@ -115,7 +124,16 @@ function highlightQuote(line, read, { allowEmptyAlert = false } = {}) {
     return spec("report_callout", [], {}, blocks.length ? blocks : [spec("text")]);
   }
   const head = readHighlightLine(text, oneEmoji);
-  if (!head) return null;
+  if (!head) {
+    const found = titled?.exec(text);
+    if (!found) return null;
+    const { type, meta } = calloutType(found[1], 0);
+    const title = text.slice(found[0].length).trim();
+    const blocks = read(null);
+    // (A mark alone, nothing after it and nothing under it, stays its words, as an alert's does.)
+    if (!CALLOUT_TYPE.test(type) || (!title && !found[2] && !blocks.length)) return null;
+    return spec("titled_callout", parseInlineMarkdown(title), { type, ...(meta !== null ? { meta } : {}), ...(found[2] ? { fold: found[2] } : {}) }, blocks);
+  }
   const blocks = read(head.wordsAt === null ? null : text.slice(head.wordsAt));
   const made = callout(head.icon ?? "", blocks); // its emoji the icon, as an <aside>'s
   if (!head.icon) made.props.iconless = true;
@@ -130,6 +148,26 @@ function callout(head, children, inline = parseInlineMarkdown) {
   const text = (match ? head.slice(match[0].length) : head).trim();
   const blocks = text ? [spec("text", inline(text)), ...children] : children;
   return spec("callout", [], match ? { icon: match[1] } : {}, blocks.length ? blocks : [spec("text")]);
+}
+
+// A container of a paste (folds.mjs opensBox), its opening line's words `head` and the lines of its body, `read` making them blocks: Notion's
+// <aside> a highlight block, the emoji its first line opens with its icon; a fold (`::: details 标题`, `??? note "标题"`) a toggle, one of a type and no title
+// under its type's name, as its page shows it; a callout of one of GitHub's five with no title the callout of that type, any other one with a title.
+function container(head, body, read) {
+  if (head[0] === "<") {
+    const at = body.findIndex((line) => line.trim());
+    const first = body[at]?.trim() ?? "";
+    const icon = emojiAhead(first);
+    const words = icon ? first.slice(icon.length).trim() : "";
+    const blocks = [...(words ? [spec("text", parseInlineMarkdown(words))] : []), ...read(icon ? body.slice(at + 1) : body)];
+    return spec("callout", [], icon ? { icon } : { iconless: true }, blocks.length ? blocks : [spec("text")]);
+  }
+  const says = openingLine(head);
+  const title = says.title ? parseInlineMarkdown(head.slice(...says.title)) : [];
+  const blocks = read(body);
+  if (foldsBox(says)) return spec("toggle", title.length || says.form !== "indent" || !says.name ? title : [[calloutName(says.name)]], {}, blocks);
+  if (!title.length && isCalloutKind(says.name)) return spec("report_callout", [], { kind: says.name }, blocks.length ? blocks : [spec("text")]);
+  return spec("titled_callout", title, { type: says.name }, blocks);
 }
 
 /** A table spec of rows of rich text (columns c0, c1, …); `looks`, each column's look of its cells (a class, or none); `lines`: each row's line in a document (what the import notes of its pictures is at it). */
@@ -155,11 +193,15 @@ const dedent = (lines, n) => lines.map((line) => line.replace(new RegExp(`^[ \\t
 // A pasted disclosure's title (its <summary>'s HTML, Markdown too): read with a document's rules (inline.mjs: its tags as their
 // marks, its entities as their characters), none of a document's own (its links, footnotes, formulas: `PASTED` is none), a
 // picture in it its words.
-const PASTED = {};
+const PASTED = { highlights: true };
 const summaryInline = (html) => textOnly(parseInlineMarkdown(html, PASTED), 0, { notes: [] });
 
 /** Markdown (or any plain text) as block specs. `statuses`: a vault's page's paste (profile.mjs taskStatuses), Obsidian's task statuses read. */
-export const fromMarkdown = (text, { statuses = false } = {}) => parseLines(text.replace(/\r\n?/g, "\n").split("\n"), null, 0, statuses);
+export function fromMarkdown(text, { statuses = false } = {}) {
+  const parted = partFolds(text.replace(/\r\n?/g, "\n"), { boxes: true, asides: true });
+  const specs = parseLines(parted.text.split("\n"), null, 0, statuses);
+  return parted.lineAt ? unmarkedFolds(specs) : specs;
+}
 
 // ---------- an AI answer's text ----------
 // What another program's plain text pastes as (read.mjs, and a paste after blocks selected: clipboard/index.mjs), 0.5.2's
@@ -258,6 +300,8 @@ function displayMathStart(line) {
     if (!line.startsWith(d.open)) continue;
     const rest = line.slice(d.open.length).trimEnd();
     if (!rest.endsWith(d.close) && rest.includes(d.close)) return null; // text after its end: an inline one
+    // `\[1\]`, `\[1] …`: brackets escaped, no formula (as a Markdown page reads it: src/shared/inline-formula.mjs texLike).
+    if (d.open === "\\[" && (rest.endsWith(d.close) ? !texLike(rest.slice(0, -d.close.length), { strict: true }) : /^[^[\]]*\]/.test(rest))) return null;
     return { ...d, rest, single: rest.endsWith(d.close) };
   }
   return null;
@@ -307,7 +351,8 @@ const HEADING = /^(#{1,6})\s+(.*?)(?:\s+#+)?$/;
 // The line of an item of no words over what it holds, as a page export writes it (own/writers.mjs lineOf).
 const NO_WORDS = "&nbsp;";
 
-function parseLines(lines, doc = null, base = 0, statuses = false) {
+// (`folded`: the lines of a fold's body, whose tags of layout alone show nothing, as on a Markdown file's page.)
+function parseLines(lines, doc = null, base = 0, statuses = false, folded = false) {
   const root = [];
   const stack = [{ depth: -1, children: root }];
   const add = (block, indent) => {
@@ -315,7 +360,7 @@ function parseLines(lines, doc = null, base = 0, statuses = false) {
     stack.at(-1).children.push(block);
     stack.push({ depth: indent, children: block.children });
   };
-  const lineOf = (i) => (doc ? doc.firstLine + base + i : 0);
+  const lineOf = (i) => (doc ? doc.lineAt(base + i) : 0);
   // Inline text: parseInlineMarkdown's rules (inline.mjs) for a paste; a document's rules, its pictures links or words (textOnly), for a document.
   const inline = (text, i) => (doc ? textOnly(docInline(doc, text, lineOf(i)), lineOf(i), doc) : parseInlineMarkdown(text));
   // A table's cell, which holds pictures (单元格里的图片): a document's rules or a paste's, its pictures kept.
@@ -332,6 +377,7 @@ function parseLines(lines, doc = null, base = 0, statuses = false) {
     if (!raw.trim()) continue;
     const indent = indentOf(raw);
     const line = raw.trim();
+    if (folded && !doc && layoutAlone(line)) continue;
     let block;
     let blocks = null; // several blocks of one source (a paragraph and its pictures)
     let m;
@@ -347,8 +393,13 @@ function parseLines(lines, doc = null, base = 0, statuses = false) {
       // Its info string as a Markdown page reads it (src/shared/code-fence.mjs): none of its words its language where the first is
       // an attribute (``` title="notes.txt", what Gallery's copy writes of a titled block of no language), the whole of it the rest.
       const rest = line.slice(fence.length);
-      const named = readFenceInfo(rest).language ? m[2] : "";
-      if (doc) block = documentCode(named, named ? m[3] : rest, code, lineOf(start), doc);
+      const read = readFenceInfo(rest).language;
+      const named = read && m[2].startsWith(read) ? read : read && m[2];
+      // (A fence of `math` alone: GitHub's formula block.)
+      if (rest.trim() === "math" && code.trim()) {
+        block = spec("equation", [[code]]);
+        doc?.formulas.push({ tex: code, line: lineOf(start), display: true });
+      } else if (doc) block = documentCode(named, named ? rest.trimStart().slice(named.length) : rest, code, lineOf(start), doc);
       else {
         // Its title, its row and its wrapping as a Markdown page reads them: a fence of no title one whose title row is hidden,
         // which a Markdown page writes back as the same fence.
@@ -375,7 +426,7 @@ function parseLines(lines, doc = null, base = 0, statuses = false) {
         body.push(lines[at]);
       }
       block = spec("report_callout", [], { alert: m[1].toLowerCase() }, parseLines(dedent(body, indent), doc, base + start + 1));
-    } else if ((math = displayMathStart(line))) {
+    } else if ((math = displayMathStart(line)) && (math.single || doc || lines.slice(i + 1).some((each) => each.trimEnd().endsWith(math.close)))) {
       if (math.single) {
         block = spec("equation", mathTitle([math.rest.slice(0, -math.close.length)], math.unescape));
         if (doc && block.title.length) doc.formulas.push({ tex: block.title[0][0], line: lineOf(i), display: true });
@@ -439,9 +490,19 @@ function parseLines(lines, doc = null, base = 0, statuses = false) {
       }
       block = spec("equation", [[tex]]);
       doc.formulas.push({ tex, line: lineOf(start), display: true });
-    } else if (line === "<aside>") {
-      // A callout as Notion's Markdown writes it: its first line an icon and text, then its blocks, up to its own </aside> (a
-      // callout in a highlight block has its own too).
+    } else if (opensBox(line)) {
+      // A paste's container: the lines up to its closing's mark (one in it has its own).
+      const held = [];
+      for (let depth = 0; i < lines.length; i++) {
+        const each = lines[i].trim();
+        depth += opensBox(each) ? 1 : closesBox(each) ? -1 : 0;
+        if (depth <= 0) break;
+        held.push(lines[i]);
+      }
+      block = container(line.slice(1), dedent(held.slice(1), indent), (body) => parseLines(body, null, 0, statuses, folded));
+    } else if (doc && line === "<aside>") {
+      // A whole document's callout as Notion's Markdown writes it: its first line an icon and text, then its blocks, up to its own
+      // </aside> (a callout in a highlight block has its own too).
       const start = i;
       const body = [];
       for (let depth = 1, at = i + 1; at < lines.length; at++) {
@@ -454,26 +515,21 @@ function parseLines(lines, doc = null, base = 0, statuses = false) {
       const inner = dedent(body, indent);
       const first = inner.findIndex((l) => l.trim());
       const head = first < 0 ? "" : inner[first].trim();
-      block = doc
-        ? callout(head, first < 0 ? [] : parseLines(inner.slice(first + 1), doc, base + start + first + 2), (text) => inline(text, start + first + 1))
-        : callout(head, first < 0 ? [] : parseLines(inner.slice(first + 1), null, 0, statuses));
-    } else if (/^<details(?=[\s>]|$)/i.test(line)) {
-      // A disclosure of HTML: its summary its title, what is between its tags read as Markdown. A paste's too: Gallery writes
-      // a disclosure so for other programs (own/writers.mjs, its title's HTML in <summary>), which give it back as plain text.
+      block = callout(head, first < 0 ? [] : parseLines(inner.slice(first + 1), doc, base + start + first + 2), (text) => inline(text, start + first + 1));
+    } else if (opensFold(line)) {
+      // A disclosure of HTML, in any of its spellings (folds.mjs): its summary its title, what is between its tags read as Markdown. A
+      // paste's too: Gallery writes a disclosure so for other programs (own/writers.mjs, its title's HTML in <summary>), which give it
+      // back as plain text.
       const start = i;
-      const body = [];
-      let depth = 0;
-      for (; i < lines.length; i++) {
-        body.push(lines[i]);
-        depth += (lines[i].match(/<details(?=[\s>])/gi) ?? []).length - (lines[i].match(/<\/details\s*>/gi) ?? []).length;
+      const held = [];
+      for (let depth = 0; i < lines.length; i++) {
+        const each = lines[i].trim();
+        depth += opensFold(each) ? 1 : closesFold(each) ? -1 : 0;
         if (depth <= 0) break;
+        held.push(lines[i]);
       }
-      const text = body.join("\n");
-      const summary = /<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary\s*>/i.exec(text);
-      let inner = text.replace(/^\s*<details(?:\s[^>]*)?>/i, "").replace(/<\/details\s*>\s*$/i, "");
-      if (summary) inner = inner.replace(summary[0], "");
-      const title = summary ? summary[1].replace(/\s+/g, " ").trim() : "";
-      block = spec("toggle", !summary ? [] : doc ? inline(title, start) : summaryInline(title), {}, doc ? parseLines(dedent(inner.split("\n"), indent), doc, base + start) : parseLines(dedent(inner.split("\n"), indent), null, 0, statuses));
+      const { title, body, skipped } = readFold(held);
+      block = spec("toggle", title === null ? [] : readFoldTitle(title, (words) => (doc ? inline(words, start) : summaryInline(words))), {}, parseLines(dedent(body, indent), doc, base + start + skipped, statuses, true));
     } else if (doc && (html = htmlStart(line))) {
       // An HTML block: up to an empty line, or up to its end tag's line (<pre>, <script>, a comment).
       const start = i;
@@ -493,10 +549,12 @@ function parseLines(lines, doc = null, base = 0, statuses = false) {
       }
       const written = dedent(body, indent).join("\n").trim();
       const bare = written.replace(/<!--[\s\S]*?-->/g, "").replace(PICTURE_TAGS, "").trim();
-      if (doc.yuque) block = spec("html", [], { html: written, line: lineOf(start) }); // read as the paste reads HTML (yuque.mjs)
+      // A fold not closed, or a closing of none: the words it is (as HTML it would take in, or let go, what stands after it).
+      if ((written.match(/<details(?=[\s>/])/gi) ?? []).length !== (written.match(/<\/details(?=[\s>])/gi) ?? []).length) block = spec("text", [[written]]);
+      else if (doc.yuque) block = spec("html", [], { html: written, line: lineOf(start) }); // read as the paste reads HTML (yuque.mjs)
       else if (!bare && /<img\s/i.test(written)) blocks = paragraphBlocks(docInline(doc, written.replace(/\s+/g, " "), lineOf(start)), lineOf(start)); // pictures alone (<p align="center"><img …></p>): picture blocks
       else if (!bare && /<hr\b/i.test(written)) block = spec("divider");
-      else if (!bare) continue; // line breaks or empty tags alone: a viewer's spacing
+      else if (!bare || (folded && layoutAlone(bare))) continue; // line breaks or empty tags alone: a viewer's spacing
       else block = spec("html", [], { html: written, line: lineOf(start) });
     } else if (/^>/.test(line)) {
       if (doc) {
@@ -511,14 +569,15 @@ function parseLines(lines, doc = null, base = 0, statuses = false) {
         i--;
         blocks = documentQuote(body, doc, base + start);
       } else {
-        // Lines of > in a row are one quote: its first lines (up to an empty line or a nested >) its
+        // Lines of > in a row are one quote: its first lines (up to an empty line, a fold, a container or a nested >) its
         // text, the rest its blocks (a nested > a quote of its own).
         const body = [];
         for (; i < lines.length && /^\s*>/.test(lines[i]); i++) body.push(lines[i].trim().replace(/^>\s?/, ""));
         i--;
-        const end = body.findIndex((l) => !l.trim() || /^>/.test(l.trim()));
+        const end = body.findIndex((l) => !l.trim() || /^>/.test(l.trim()) || opensFold(l.trim()) || opensBox(l.trim()));
         const head = end < 0 ? body : body.slice(0, end);
-        block = highlightQuote(body[0], (words) => parseLines(words === null ? body.slice(1) : [words, ...body.slice(1)], null, 0, statuses)) ?? spec("quote", parseInlineMarkdown(head.join("\n")), {}, end < 0 ? [] : parseLines(body.slice(end), null, 0, statuses));
+        block = highlightQuote(body[0], (words) => parseLines(words === null ? body.slice(1) : [words, ...body.slice(1)], null, 0, statuses), { titled: statuses ? CALLOUT_LINE : TITLED_LINE })
+          ?? spec("quote", parseInlineMarkdown(head.join("\n")), {}, end < 0 ? [] : parseLines(body.slice(end), null, 0, statuses));
       }
     } else if (doc && tableAt(lines, i)) {
       // GFM's table: its header row, its delimiter row, then its rows.
@@ -637,7 +696,7 @@ function displayEnd(lines, start, close) {
 
 /** Whether a line (trimmed) starts a block that ends a paragraph before it (a whole document's). */
 function startsBlock(line) {
-  return FENCE.test(line) || Boolean(displayMathStart(line)) || BEGIN.test(line) || HEADING.test(line) || /^>/.test(line) || HR.test(line)
+  return opensFold(line) || closesFold(line) || FENCE.test(line) || Boolean(displayMathStart(line)) || BEGIN.test(line) || HEADING.test(line) || /^>/.test(line) || HR.test(line)
     || /^[-*+•](\s|$)/.test(line) || /^\d+[.)](\s|$)/.test(line) || /^\|/.test(line) || /^=+$/.test(line)
     || line === "<aside>" || (htmlStart(line)?.kind ?? "tag") !== "tag" || FOOTNOTE_DEFINITION.test(line);
 }
@@ -871,7 +930,7 @@ function documentQuote(body, doc, base) {
     outside.add(KINDS[s.type] ?? "block");
     out.push(s);
   }
-  if (outside.size) doc.notes.push({ line: doc.firstLine + base, kind: "quote", text: `a quote holds paragraphs alone: its ${[...outside].join(", ")} kept in place, out of it` });
+  if (outside.size) doc.notes.push({ line: doc.lineAt(base), kind: "quote", text: `a quote holds paragraphs alone: its ${[...outside].join(", ")} kept in place, out of it` });
   return out.map((each) => (Array.isArray(each) ? spec("quote", each[0].title, {}, each.slice(1)) : each));
 }
 
@@ -911,7 +970,7 @@ function takeDefinitions(lines, doc) {
         i = j;
       }
       const key = m[1].toLowerCase();
-      if (!doc.definitions.has(key)) doc.definitions.set(key, { line: doc.firstLine + start, text: paragraphs.filter((each) => each.length).map(joinLines).join("\n"), number: 0 });
+      if (!doc.definitions.has(key)) doc.definitions.set(key, { line: doc.lineAt(start), text: paragraphs.filter((each) => each.length).map(joinLines).join("\n"), number: 0 });
     } else if ((m = LINK_DEFINITION.exec(line)) && /^<|[./:#]/.test(m[2])) {
       const label = m[1].trim().replace(/\s+/g, " ").toLowerCase();
       if (!doc.refs.has(label)) doc.refs.set(label, { href: m[2].replace(/^<|>$/g, ""), title: m[3] ? m[3].slice(1, -1) : "" });
@@ -930,8 +989,10 @@ function takeDefinitions(lines, doc) {
  * writes besides (this file's header; a paste's, yuque.mjs).
  */
 export function readMarkdownDocument(text, { firstLine = 1, yuque = false } = {}) {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  const doc = { firstLine, yuque, refs: new Map(), definitions: new Map(), order: [], notes: [], formulas: [], links: [], at: firstLine };
+  const parted = partFolds(text.replace(/\r\n?/g, "\n"));
+  const lines = parted.text.split("\n");
+  // (`lineAt`: the file's line of a line read, its folds' tags parted onto lines of their own.)
+  const doc = { firstLine, lineAt: (line) => firstLine + (parted.lineAt?.(line) ?? line), yuque, refs: new Map(), definitions: new Map(), order: [], notes: [], formulas: [], links: [], at: firstLine };
   doc.footnote = (label) => {
     const definition = doc.definitions.get(label.toLowerCase());
     if (!definition) {
@@ -945,7 +1006,8 @@ export function readMarkdownDocument(text, { firstLine = 1, yuque = false } = {}
     return definition.number;
   };
   takeDefinitions(lines, doc);
-  const specs = parseLines(lines, doc);
+  const read = parseLines(lines, doc);
+  const specs = parted.lineAt ? unmarkedFolds(read) : read;
   // Each note's text, read in turn (one may refer to another, numbered then), then those never referred to.
   for (let index = 0; index < doc.order.length; index++) doc.order[index].title = textOnly(docInline(doc, doc.order[index].text, doc.order[index].line), doc.order[index].line, doc);
   for (const definition of doc.definitions.values()) {

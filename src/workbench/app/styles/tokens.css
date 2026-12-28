@@ -10,7 +10,6 @@
   --texPri: #2c2c2b; --texSec: #7d7a75; --texTer: #a19e99; --texAcc: #5f5e59; --texDis: #bcbab6;
   --icoPri: #5c5a55; --icoSec: #8e8b86; --sidIco: #91918e;
   --borPri: #e6e5e3; --borSec: #f0efed; --borPriTra: rgba(28,19,1,.11); --borStrTra: rgba(27,21,0,.19);
-  --crumbSep: #d4d3cf;
   --bacPri: #ffffff; --bacSec: #f9f8f7; --bacEle: #ffffff; --popBac: #ffffff;
   /* 侧栏底色（一层暖灰）；侧栏与编辑区之间不画线。深色是 #242423，比页面略亮
      （2026-11-17：原来的 #141413 比页面还暗，用户要它稍微白一点） */
@@ -104,7 +103,6 @@
     --texPri: #f0efed; --texSec: #ada9a3; --texTer: #7d7a75; --texAcc: #bcbab6; --texDis: #5f5e59;
     --icoPri: #a9a69e; --icoSec: #ada9a3; --sidIco: #9b9b9b;
     --borPri: #383836; --borSec: #2c2c2b; --borPriTra: rgba(255,255,235,.1); --borStrTra: rgba(255,252,235,.306);
-    --crumbSep: #383836;
     --bacPri: #191919; --bacSec: #202020; --bacEle: #202020; --popBac: #252525;
     --sidBac: #242423;
     --pageBac: #181818;
@@ -148,7 +146,6 @@
   --texPri: #f0efed; --texSec: #ada9a3; --texTer: #7d7a75; --texAcc: #bcbab6; --texDis: #5f5e59;
   --icoPri: #a9a69e; --icoSec: #ada9a3; --sidIco: #9b9b9b;
   --borPri: #383836; --borSec: #2c2c2b; --borPriTra: rgba(255,255,235,.1); --borStrTra: rgba(255,252,235,.306);
-  --crumbSep: #383836;
   --bacPri: #191919; --bacSec: #202020; --bacEle: #202020; --popBac: #252525;
   --sidBac: #242423;
   --pageBac: #181818;

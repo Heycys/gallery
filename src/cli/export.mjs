@@ -3,9 +3,11 @@ import path from "node:path";
 import { reportNotes } from "../render/pipeline.mjs";
 import { writeAtomic } from "../shared/files.mjs";
 import { imageSources } from "../shared/export-wrap.mjs";
+import { LOOK } from "../shared/document-look.mjs";
 import { PAPERS, closeSharedBrowser, encodePictures, pictureCopies } from "../transfer/browser.mjs";
 import { RetiredError, UsageError, commandArguments, slugRefusal } from "./arguments.mjs";
 import { previewFileNotes } from "./natural.mjs";
+import { lookSaid } from "./set.mjs";
 
 // gallery export <file.html>... (./usage.mjs; exportFiles below): each Gallery document that is one .html exported as the
 // workbench's 导出 makes it, to the data folder's exports/ or --out. A word that names no file (a slug, an old workspace's address)
@@ -202,8 +204,8 @@ export async function exportFiles(argv) {
       continue;
     }
     // A Markdown file, a data file, a plain text file (by its path too since MF-16c): no export of its kind, said by its kind's name.
-    // An Excel workbook (X5): Gallery shows it read only; it is itself the file for a reader, nothing to export.
-    if (formatOf(asked.file)?.binary === true) { console.error(`问题：${asked.file} 是 Excel 工作簿：Gallery 只读显示它，不支持导出（它本身就是能交给读者的文件）。`); failed = true; continue; }
+    // An Excel workbook (X5): it is itself the file for a reader, nothing to export.
+    if (formatOf(asked.file)?.binary === true) { console.error(`问题：${asked.file} 是 Excel 工作簿，不支持导出（它本身就是能交给读者的文件）。`); failed = true; continue; }
     if (!/\.html?$/i.test(asked.file)) { console.error(`问题：${asked.file} 是${/\.(?:md|markdown)$/i.test(asked.file) ? " Markdown 文件" : textKind(formatOf(asked.file)?.id) ?? "数据文件"}：这种文件没有导出，它本身就是交给读者的文件（导出只给 Gallery 文档${/\.(?:md|markdown)$/i.test(asked.file) ? "；Markdown 文件只能导出成 Word：加 --format docx" : ""}）。`); failed = true; continue; }
     const named = await galleryFileNamed(asked.file, { exists: true });
     if (named.refused) { console.error(`问题：${named.refused}`); failed = true; continue; }
@@ -253,6 +255,9 @@ export async function exportFiles(argv) {
       console.log(`Exported ${target} (${file.data.length.toLocaleString("en-US")} bytes)`);
       picturesLine(file.pictures);
       wordLine(file.notes);
+      // A Word file is laid out by Word's own styles: what the user sees in Gallery is not what it looks like there.
+      const worn = format === "docx" ? ["font", "size", "spacing", "width"].filter((field) => look[field] && look[field] !== LOOK[field][0]).map((field) => `${field} ${lookSaid(field, look[field])}`) : [];
+      if (worn.length) console.log(`  look: ${worn.join(", ")} not in the Word file (its text has Word's own styles); a PDF or an offline HTML file keeps them`);
       // Said whenever a file may reach the network for its pictures (--allow-images), and from where.
       if (images.length > 0) console.log(`  network: its pictures may load from ${images.join(" ")} (its policy's img-src); nothing else in it reaches the network but an embed's page, as in any export`);
       if (unread?.reason === "leak") console.log("提示：这篇的卡片要读的文档数据里有只属于这台电脑的编号，导出的文件里没有放卡片数据。");

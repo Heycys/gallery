@@ -224,7 +224,8 @@ export async function folderDataSelect(t, helpers) {
   t.check(await waitFor(t, async () => (await fs.readFile(file)).equals(before), 5000), "Ctrl+Z: as it was");
   // Searched (北京: rows 2, 5, 8, … shown): one value pasted over the second and third rows shown writes rows 5 and 8.
   await t.page.evaluate(() => document.querySelector('.tb-data [data-tool="search"]').click());
-  t.check(await waitFor(t, () => frame.evaluate(() => document.activeElement?.closest?.(".dv-search") !== null && document.activeElement?.tagName === "INPUT"), 3000), "搜索: its field");
+  const inField = () => t.page.evaluate(() => Boolean(document.activeElement?.closest(".topbar .tb-find")) && document.activeElement.tagName === "INPUT");
+  t.check(await waitFor(t, inField, 3000), "搜索: its field, in the top bar");
   await t.page.keyboard.type("北京");
   await keys(t, "Enter");
   t.check(await waitFor(t, () => frame.evaluate(() => document.querySelector('.dv-row[data-place="1"] .dv-cell[data-col="0"]')?.textContent.trim() === "5" && document.querySelector('.dv-row[data-place="2"] .dv-cell[data-col="0"]')?.textContent.trim() === "8"), 5000), "searched: rows 5 and 8 the second and third shown");
@@ -238,7 +239,7 @@ export async function folderDataSelect(t, helpers) {
   await keys(t, "Control", "z");
   t.check(await waitFor(t, async () => (await fs.readFile(file)).equals(before), 5000), "Ctrl+Z: as it was");
   await t.page.evaluate(() => document.querySelector('.tb-data [data-tool="search"]').click());
-  await waitFor(t, () => frame.evaluate(() => document.activeElement?.closest?.(".dv-search") !== null && document.activeElement?.tagName === "INPUT"), 3000);
+  await waitFor(t, inField, 3000);
   await keys(t, "Escape");
   t.check(await waitFor(t, () => frame.evaluate(() => document.querySelector('.dv-row[data-place="1"] .dv-cell[data-col="0"]')?.textContent.trim() === "2"), 5000), "the search cleared: every row");
   t.check(requests.kinds().every((kind) => kind === "paste" || kind === "undo" || kind === null || kind === "?"), "every change of cells a paste's request", requests.kinds().join(","));

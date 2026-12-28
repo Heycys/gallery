@@ -1,0 +1,16 @@
+{"file":"edit/44-macro-edited","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"opens":true,"calculation":-4105,"vba":false,"names":[],"sheets":[
+  {"name":"宏","state":-1,"protected":false,"used":"A1:D5","charts":0,"pivots":0,"tables":[],"conditionalFormats":0,"comments":0,"hyperlinks":0,"pictures":0,"validation":[],"merges":[],"hiddenRows":[],"hiddenCols":[],"cells":[
+   {"a":"A1","text":"名称","t":"string","v":"名称"},
+   {"a":"B1","text":"数量","t":"string","v":"数量"},
+   {"a":"C1","text":"单价","t":"string","v":"单价"},
+   {"a":"A2","text":"苹果","t":"string","v":"苹果"},
+   {"a":"B2","text":"50","t":"number","v":50},
+   {"a":"C2","text":"5.5","t":"number","v":5.5},
+   {"a":"D2","text":"275","t":"number","v":275,"f":"=B2*C2"},
+   {"a":"A3","text":"梨","t":"string","v":"梨"},
+   {"a":"B3","text":"5","t":"number","v":5},
+   {"a":"C3","text":"4","t":"number","v":4},
+   {"a":"D3","text":"20","t":"number","v":20,"f":"=B3*C3"},
+   {"a":"A5","text":"合并","t":"string","v":"合并","bold":true}
+  ]}
+]}

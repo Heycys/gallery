@@ -13,7 +13,7 @@ import { commandArguments, UsageError } from "./arguments.mjs";
 // itself, no block to look for: its selection `src/a.ts:12:3 到 15:9`, its caret `src/a.ts:40:7` (textPlaces), with the version of the file
 // the page's text is of, and whether the file is that version still (entry.fileVersion: a line may have moved when it is not).
 // An Excel workbook's page (X5) tells the cells selected, `销售!B2:C5` (the sheet's name, the range as Excel writes it: entry.selection.cells),
-// the first words of them and how many; no version of the file (a workbook is read only: nothing of it moves under the reader).
+// the first words of them and how many, and whether what the reader changed is saved; no version of the file.
 
 const seconds = (value) => (value < 5 ? "刚刚" : value < 60 ? `${value} 秒前` : value < 3600 ? `${Math.round(value / 60)} 分钟前` : `${Math.round(value / 3600)} 小时前`);
 const SAVED = {
@@ -82,10 +82,11 @@ function entryLines(entry, at, last) {
   const head = `${at + 1}. ${entry.kind === "page" ? "@" : ""}${entry.slug}（${entry.title || "未命名"}）${entry.kind === "page" ? "  自定义页" : ""}${last ? "  最近用的" : ""}`;
   const lines = [head, `   ${viewing(entry)}，${seconds(entry.idle)}有操作`];
   if (entry.file) lines.push(`   文件：${entry.file}`);
-  // An Excel workbook's page (X5): the cells selected, by their sheet and range; nothing of it is saved or edited.
+  // An Excel workbook's page (X5): the cells selected, by their sheet and range.
   if (isCellsPlace(entry)) {
     const many = entry.selection.length > 1 ? `，共 ${entry.selection.length.toLocaleString("en-US")} 格` : "";
     lines.push(`   选中：${entry.selection.text ? `${quoted(entry.selection.text)}${entry.selection.truncated ? "…" : ""}` : "（空格）"}（${cellsSaid(entry.selection.cells)}${many}）`);
+    lines.push(`   保存：${saved(entry)}`);
     return lines;
   }
   // A text page: what is selected, or the caret, by the file's lines, the page's own (A9: ./locate.mjs, place.mjs).
@@ -140,7 +141,7 @@ export function statusLines(answer, port) {
   if (first && isCellsPlace(first) && first.file) {
     const { sheet, range } = first.selection.cells;
     const rows = range.match(/\d+/g);
-    lines.push(`提示：用户说「这个格」「这几格」「这里」，指的多半是第一个：选中的格子，在 ${first.file} 的工作表「${sheet}」的 ${range}（gallery read <文件> --sheet ${/\s/.test(sheet) ? `"${sheet}"` : sheet} --rows ${rows[0]}${rows[1] && rows[1] !== rows[0] ? `-${rows[1]}` : ""} 读那几行，行号和 Excel 的一样；Gallery 只读它，要改用 Excel、WPS 或你自己的工具）。`);
+    lines.push(`提示：用户说「这个格」「这几格」「这里」，指的多半是第一个：选中的格子，在 ${first.file} 的工作表「${sheet}」的 ${range}（gallery read <文件> --sheet ${/\s/.test(sheet) ? `"${sheet}"` : sheet} --rows ${rows[0]}${rows[1] && rows[1] !== rows[0] ? `-${rows[1]}` : ""} 读那几行，行号和 Excel 的一样；改这几格用 gallery cells <文件> --set "表名!B12=值"，用户也能在页面上改）。`);
     return lines;
   }
   if (first && isTextPlace(first) && first.file) {

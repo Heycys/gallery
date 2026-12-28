@@ -44,7 +44,7 @@ async function freePort() {
   assert.ok(lines.includes("   源码：第 14–16 行（整块）"), "a block's lines said as the block's");
   assert.ok(!lines.some((line) => /块 |data-block-id/.test(line)), "no block said: a Markdown file has no data-block-id");
   assert.ok(lines.some((line) => line.startsWith("提示：按行号改源文件，只改它给出的行，不要往文件里加批注标记、注释或 id")), "what to do with the lines");
-  assert.ok(lines.at(-1).startsWith("提示：改完一条就运行 gallery notes done 记.md"), lines.at(-1));
+  assert.ok(lines.at(-1).startsWith("提示：改好的几条一起标：gallery notes done 记.md"), lines.at(-1));
   // The lines may have moved: said, with what to do.
   lines = said([item({ stale: true })]);
   assert.ok(lines.includes("   源码：第 12 行（行号可能过期）") && lines.some((line) => /^ {3}行号是上次算的，文件后来改过，可能已经不准：先用下面的原文在文件里核对/.test(line)), lines.join("\n"));
@@ -261,7 +261,7 @@ try {
   // gallery check says how many are open, and none lost.
   result = await gallery(["check", "记.md"]);
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /^annotations .*记\.md: 3 open \(gallery notes <file> lists them; gallery notes done <file> <id> once you acted on one\)$/m, result.stdout);
+  assert.match(result.stdout, /^annotations .*记\.md: 3 open \(gallery notes <file> lists them; gallery notes done <file> <id>… marks those you acted on\)$/m, result.stdout);
   assert.ok(!result.stdout.includes("no longer find"), result.stdout);
 
   // The paragraph of mdnote03 rewritten: it no longer finds its words; it says where it was last, and is never moved onto the new

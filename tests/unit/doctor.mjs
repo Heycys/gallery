@@ -126,7 +126,7 @@ try {
     assert.match(ahead.next, /gallery update/);
     // The desktop app's own gallery: the user updates the app (设置 › 检查更新…), never npm beside it.
     const aheadDesktop = await examine({ version: VERSION, env, cwd: root, desktop: true, browser: { path: "/x/chrome" } });
-    assert.equal(aheadDesktop.next, "告诉用户在 Gallery 的设置里点「检查更新…」，把 Gallery 桌面版升到技能的版本（8.0.0 或更新的；不要用 npm 另装一套 Gallery），然后开一个新的会话");
+    assert.equal(aheadDesktop.next, "告诉用户在 Gallery 的「设置 › 关于 Gallery」里点「检查更新」，把 Gallery 桌面版升到技能的版本（8.0.0 或更新的；不要用 npm 另装一套 Gallery），然后开一个新的会话");
   }
 
   // npm's newer version, as the cache knows it, never asked: a problem to ask the user about, after the skill's.

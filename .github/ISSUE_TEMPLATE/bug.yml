@@ -17,7 +17,7 @@ body:
     id: gallery
     attributes:
       label: Gallery version
-      description: The first line of `gallery --version`
+      description: The first line of `gallery --version`, or Settings › About Gallery
     validations:
       required: true
   - type: dropdown
@@ -25,6 +25,7 @@ body:
     attributes:
       label: How Gallery is installed
       options:
+        - Desktop app (the installer from Releases)
         - npm global install (npm i -g @heycys/gallery)
         - npx (npx -y @heycys/gallery …)
         - From source (a clone of this repository)
@@ -41,14 +42,14 @@ body:
     id: browser
     attributes:
       label: Browser and version
-      placeholder: Chrome 131, Edge 131, Safari 18…
+      placeholder: Chrome 131, Edge 131, Safari 18, the desktop app…
     validations:
       required: true
   - type: input
     id: node
     attributes:
       label: Node.js version
-      description: "`node --version`"
+      description: "`node --version`. The desktop app brings its own: write “desktop app”."
     validations:
       required: true
   - type: input

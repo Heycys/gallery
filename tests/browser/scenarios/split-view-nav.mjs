@@ -376,7 +376,7 @@ export async function splitCloseSide(t, helpers) {
   if (!b) return void t.check(false, "乙 shown in b");
   t.check(await t.page.evaluate(() => window.__splitTest.listening("close-tab")), "Ctrl/⌘+W heard while split");
 
-  // 关闭这一侧, the side with the focus, words just typed: asked once, its words in its file, its tab still there, 甲 alone.
+  // One side closed (关闭左侧), the side with the focus, words just typed: asked once, its words in its file, its tab still there, 甲 alone.
   t.check(await pressAtEnd(t, "b", "乙的第一段"), "a press in b");
   await t.page.keyboard.type("关前的字");
   t.check((await asksOf(t, f.ids["乙.md"])) === 0, "(not asked before)");

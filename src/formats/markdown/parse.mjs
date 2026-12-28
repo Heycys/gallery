@@ -7,34 +7,39 @@ import { frontmatter } from "micromark-extension-frontmatter";
 import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
 import { alignText } from "./align.mjs";
 import { cjkEmphasis } from "./cjk-emphasis.mjs";
-import { boundTree, deepLines, maskLines } from "./deep.mjs";
-import { githubMath } from "./math-text.mjs";
+import { boundTree, deepLines, frontMatterEnd, maskLines } from "./deep.mjs";
+import { BODY_END, cutText, mayHoldBoxes, mayHoldFolds, mayHoldMarks, placed, scanFolds, settle } from "./folds.mjs";
+import { formulaBlocks, mayHoldFormulas } from "./math-block.mjs";
+import { UNDERSCORE, formulasBefore, inlineFormulas } from "./math-text.mjs";
 import { blockComments, mayHoldBlockComments, obsidianMarks, obsidianMarksFromMarkdown } from "./obsidian-marks.mjs";
 import { obsidianTasks } from "./obsidian-tasks.mjs";
 import "./micromark-fix.mjs"; // micromark's EditMap without its copy of every event at each container closed (O(n²))
 import { FinishedTokenizerUsed, finishedTokenizers } from "./micromark-light.mjs"; // the tokenizers micromark is done with let go (memory)
 
-// Reading a Markdown file: CommonMark with GFM, $ and $$
-// formulas (one $ each side by Pandoc's rule and a price's: math-text.mjs), * _ ~ by the CJK-friendly amendment
-// (cjk-emphasis.mjs) and front matter (YAML ---, TOML +++), always on; in an Obsidian vault (`obsidian`, its folder's dialect)
-// its ==highlights== too (obsidian-marks.mjs), a strikethrough of ~~ alone (a lone ~ words, as Obsidian reads it) and a task of
+// Reading a Markdown file: CommonMark with GFM, formulas in every
+// spelling Agents write (one $ each side by Pandoc's rule and a price's, \(x\): math-text.mjs; $$ and \[ \] as blocks: math-block.mjs; GitHub's
+// own $`x`$ and ```math: formulasOf), * _ ~ by the CJK-friendly amendment
+// (cjk-emphasis.mjs), ==highlights== by a strict rule (highlight-sides.mjs strictSides) and front matter (YAML ---, TOML +++), always on; in an
+// Obsidian vault (`obsidian`, its folder's dialect) its ==highlights== as Obsidian reads them, a strikethrough of ~~ alone (a lone ~ words, as Obsidian reads it) and a task of
 // any one character in its box (`- [/] x`, done: obsidian-tasks.mjs). Only
 // the syntax tree is used, never the parser's HTML (the view is ours: render.mjs). The file's BOM is taken off before parsing and put back when it is written, so that
 // every offset is one of the string without it, in UTF-16 code units; its line endings stay as written (CRLF too).
 
 const FRONT_MATTER = ["yaml", "toml"];
+const FRONT = frontmatter(FRONT_MATTER);
 const GFM = gfm();
+const INLINE_FORMULAS = inlineFormulas();
 const OPTIONS = {
   // (cjkEmphasis after GFM: its constructs for * _ ~ are tried before GFM's and micromark's own.)
-  extensions: [GFM, cjkEmphasis(GFM), githubMath(), frontmatter(FRONT_MATTER), finishedTokenizers],
-  mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown(), frontmatterFromMarkdown(FRONT_MATTER)],
+  extensions: [GFM, cjkEmphasis(GFM), INLINE_FORMULAS, FRONT, obsidianMarks({ strict: true }), finishedTokenizers],
+  mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown(), frontmatterFromMarkdown(FRONT_MATTER), obsidianMarksFromMarkdown()],
 };
 // A vault's (the Obsidian alignment's S5): GFM's strikethrough of two ~ alone, its own and the amendment's, and ==highlights==;
 // (S7) a task's status of Obsidian's (obsidian-tasks.mjs).
 const VAULT_GFM = gfm({ singleTilde: false });
 const MARKS = obsidianMarks();
 const VAULT_OPTIONS = {
-  extensions: [VAULT_GFM, cjkEmphasis(VAULT_GFM, { single: false }), githubMath(), frontmatter(FRONT_MATTER), MARKS, obsidianTasks(), finishedTokenizers],
+  extensions: [VAULT_GFM, cjkEmphasis(VAULT_GFM, { single: false }), INLINE_FORMULAS, FRONT, MARKS, obsidianTasks(), finishedTokenizers],
   mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown(), frontmatterFromMarkdown(FRONT_MATTER), obsidianMarksFromMarkdown()],
 };
 const optionsOf = (obsidian) => (obsidian ? VAULT_OPTIONS : OPTIONS);
@@ -50,6 +55,37 @@ function readMarkdown(md, options) {
   }
 }
 
+// A text read with its formula blocks (math-block.mjs: they are found in `source` itself): one whose container ends before it closes is none, and the text
+// read once more; a few rounds of that, then with those alone that stand on one line.
+const FORMULA_ROUNDS = 6;
+function formulaRead(source, options, read) {
+  if (!mayHoldFormulas(source)) return read(source, options);
+  const refused = new Set();
+  for (let round = 0; ; round++) {
+    const late = [];
+    const tree = read(source, { ...options, extensions: [...options.extensions, formulaBlocks(source, { refused, late, short: round >= FORMULA_ROUNDS })] });
+    if (!late.length) return tree;
+    for (const at of late) refused.add(at);
+  }
+}
+// GitHub's other two spellings, which micromark reads as what they look like: `` $`x`$ ``, a formula of `x` in backticks (GitHub takes them off, so
+// that no other mark in it is read), and a ```math fence, a code block whose info string is that word alone (one closed: an unclosed one is code to
+// the end of its container). Each made the formula it is, whoever reads the tree.
+const CODED = /\$`|(?:`{3}|~{3})[ \t]*math[ \t]*(?:[\r\n]|$)/;
+function formulasOf(tree, md) {
+  if (!CODED.test(md)) return tree;
+  const visit = (node) => {
+    if (node.type === "inlineMath" && node.position && /^\$`[^`]+`$/.test(`$${node.value}`) && md.startsWith("$`", node.position.start.offset)) node.value = node.value.slice(1, -1);
+    else if (node.type === "code" && node.lang === "math" && !node.meta && /(?:\r\n|\n|\r)[ \t>]*(?:`{3,}|~{3,})[ \t]*$/.test(md.slice(node.position.start.offset, node.position.end.offset))) {
+      node.type = "math";
+      delete node.lang;
+    }
+    for (const child of node.children ?? []) visit(child);
+  };
+  visit(tree);
+  return tree;
+}
+
 // A vault's text read (by `read`, with `options`, a vault's): read again, its block comments' == words (obsidian-marks.mjs
 // blockComments, found in the text nodes of the first read), when it may hold one; else the first read. (A comment on one line
 // the first read guards itself.)
@@ -59,6 +95,71 @@ function vaultRead(source, options, read) {
   const blocks = blockComments(source, tree);
   if (!blocks.length) return tree;
   return read(source, { ...options, extensions: options.extensions.map((extension) => (extension === MARKS ? obsidianMarks({ blocks }) : extension)) });
+}
+
+// A fold's title (its <summary>'s words: wraps.mjs), read as the words of one paragraph: HTML's inline tags and Markdown's inline marks,
+// no block in it (`1. 概述`, `# 标题` and `- x` are words there) and no backslash escape (HTML has none: `D:\.cache` keeps its own,
+// as GitHub shows it; Gallery writes a character reference where it needs one). An underscore is words too: titles name files and
+// functions (`__init__.py`), and GitHub shows them so; bold and italic there are `**` and `*`, as people write them.
+const TITLE_NONE = ["list", "headingAtx", "thematicBreak", "blockQuote", "codeIndented", "codeFenced", "htmlFlow", "definition", "setextUnderline", "table", "mathFlow", "gfmFootnoteDefinition", "tasklistCheck", "obsidianTaskStatus", "characterEscape", "hardBreakEscape"];
+const titleOptions = (options) => ({ ...options, extensions: [...options.extensions.filter((extension) => extension !== FRONT), { disable: { null: TITLE_NONE } }] });
+const TITLE_OPTIONS = titleOptions(OPTIONS);
+const VAULT_TITLE_OPTIONS = titleOptions(VAULT_OPTIONS);
+// What may be anything but a character of a title.
+const TITLE_MARKS = /[*~`<&$[\]=%#@^\r\n]|\\\(|www\.|:\/\/|[ \t]{2}/i;
+/**
+ * The words of a fold's title in md[start, end) as inline nodes (mdast's, their ranges in `md`), the prefixes of its later lines (the
+ * marks of the `quotes` quotes it stands in, no more of them: a > past those is a word of it) and the spaces at its ends left out,
+ * the lines of nothing but them too: { nodes, start, end }.
+ */
+export function readTitle(md, start, end, { obsidian = false, quotes = 0 } = {}) {
+  const prefix = new RegExp(`^(?:[ \\t]*>){0,${quotes}}[ \\t]*`);
+  if (quotes) {
+    let [from, to, at] = [end, end, start];
+    for (const line of md.slice(start, end).split(/(?<=\n|\r(?!\n))/)) {
+      const words = at === start ? line : line.slice(prefix.exec(line)[0].length);
+      if (words.trim()) {
+        from = Math.min(from, at + line.length - words.trimStart().length);
+        to = at + line.trimEnd().length;
+      }
+      at += line.length;
+    }
+    [start, end] = [from, to];
+  }
+  while (start < end && /\s/.test(md[start])) start++;
+  while (end > start && /\s/.test(md[end - 1])) end--;
+  const source = md.slice(start, end);
+  const at = (from, to) => ({ start: { offset: from }, end: { offset: to } });
+  if (!source) return { nodes: [], start, end };
+  if (!TITLE_MARKS.test(source)) return { nodes: [{ type: "text", value: source, position: at(start, end) }], start, end };
+  // Its lines without what stands before their words (a quote's marks, indentation), and where each character of them is.
+  let text = "";
+  const places = [];
+  for (const line of source.matchAll(/([^\r\n]*)(\r\n|\n|\r|$)/g)) {
+    if (!line[0]) break;
+    const lead = line.index === 0 ? 0 : prefix.exec(line[1])[0].length;
+    for (let index = lead; index < line[0].length; index++) places.push(start + line.index + index);
+    text += line[0].slice(lead);
+  }
+  const tree = formulasOf(readMarkdown(text.replaceAll("_", UNDERSCORE), obsidian ? VAULT_TITLE_OPTIONS : TITLE_OPTIONS), text);
+  repairPositions(tree, text);
+  const block = tree.children.length === 1 && tree.children[0].type === "paragraph" ? tree.children[0] : null;
+  if (!block) return { nodes: [{ type: "text", value: source, position: at(start, end) }], start, end };
+  const visit = (node) => {
+    for (const key of ["value", "url", "title", "alt", "label", "identifier"]) if (typeof node[key] === "string") node[key] = node[key].replaceAll(UNDERSCORE, "_");
+    if (node.position) node.position = at(places[node.position.start.offset] ?? end, node.position.end.offset > 0 ? places[node.position.end.offset - 1] + 1 : start);
+    for (const child of node.children ?? []) visit(child);
+  };
+  for (const node of block.children) visit(node);
+  return { nodes: block.children, start, end };
+}
+/** Whether `written` in a fold's title reads as the plain words `text`, on a vault's page too. */
+export function titlePlain(written, text) {
+  return [false, true].every((obsidian) => {
+    const { nodes } = readTitle(written, 0, written.length, { obsidian });
+    const plain = text.trim();
+    return plain ? nodes.length === 1 && nodes[0].type === "text" && nodes[0].value === plain : nodes.length === 0;
+  });
 }
 
 const BOM = String.fromCharCode(0xfeff);
@@ -73,7 +174,7 @@ export const hashText = (text) => createHash("sha256").update(text).digest("hex"
 export function parseTree(md, extensions = null, { obsidian = false } = {}) {
   const base = optionsOf(obsidian);
   const options = extensions ? { ...base, extensions: [...base.extensions, ...extensions] } : base;
-  const tree = obsidian ? vaultRead(md, options, readMarkdown) : readMarkdown(md, options);
+  const tree = formulasOf(formulaRead(md, options, (source, own) => (obsidian ? vaultRead(source, own, readMarkdown) : readMarkdown(source, own))), md);
   repairPositions(tree, md);
   return tree;
 }
@@ -168,27 +269,82 @@ function fileOptions(options) {
 }
 const FILE_OPTIONS = fileOptions(OPTIONS);
 const VAULT_FILE_OPTIONS = fileOptions(VAULT_OPTIONS);
-function fileTree(md, obsidian) {
+// The same as Gallery 0.5.4 and before read a file (`before`: parseMarkdown).
+const FORMULAS_BEFORE = formulasBefore();
+const asBefore = ({ options, transforms }) => ({ options: { ...options, extensions: options.extensions.map((extension) => (extension === INLINE_FORMULAS ? FORMULAS_BEFORE : extension)) }, transforms });
+const FILE_OPTIONS_BEFORE = asBefore(FILE_OPTIONS);
+const VAULT_FILE_OPTIONS_BEFORE = asBefore(VAULT_FILE_OPTIONS);
+function boundedTree(md, obsidian, before = false) {
   const lines = deepLines(md);
-  const { options, transforms } = obsidian ? VAULT_FILE_OPTIONS : FILE_OPTIONS;
+  const { options, transforms } = obsidian ? (before ? VAULT_FILE_OPTIONS_BEFORE : VAULT_FILE_OPTIONS) : before ? FILE_OPTIONS_BEFORE : FILE_OPTIONS;
   const source = maskLines(md, lines);
-  let tree = obsidian ? vaultRead(source, options, readMarkdown) : readMarkdown(source, options);
+  const read = (text, own) => (obsidian ? vaultRead(text, own, readMarkdown) : readMarkdown(text, own));
+  let tree = before ? read(source, options) : formulaRead(source, options, read);
   boundTree(tree, lines);
+  if (!before) formulasOf(tree, source);
   for (const transform of transforms) tree = transform(tree) || tree;
-  repairPositions(tree, md);
   return tree;
+}
+// The file's tree: its folds (`<details>`) read in every spelling (folds.mjs), the blank lines a compact one has not read in for the
+// parse alone and every range put back to the file's. Read once more only where a tag the scan took for one is none, or the other way
+// round (one in code it did not see); a text of no fold as it is. So too the containers between two lines of colons (`::: tip` … `:::`), each of
+// the two lines a paragraph of its own whatever stands right above and under it, and those whose blocks stand in under their opening (`!!! note`).
+const FOLD_ROUNDS = 5;
+const fileTree = (md, obsidian, before) => foldedTree(md, obsidian, !before && mayHoldBoxes(md), before).tree;
+/**
+ * The blank lines read into `md` around the tags of its folds, where a compact spelling has none: [{ at, remove, text }] in the file's
+ * order (folds.mjs's cuts): what put.mjs writes in where an edit cannot be written without. (None around the lines of a container of colons:
+ * those are read so with no blank line in every tool that has them, and so by Gallery.)
+ */
+export const foldBreaks = (md, { obsidian = false } = {}) => (mayHoldFolds(md) ? foldedTree(md, obsidian).cuts.filter((cut) => cut.text !== "" && !cut.box).map((cut) => (cut.file === undefined ? cut : { ...cut, text: cut.file })) : []);
+/**
+ * `md` as the parse reads it where it holds folds (the blank lines its tags need put in, a body indented as HTML's is at its own
+ * indentation): what a reader of the bare syntax tree (parseTree) gives it, so that it finds what the page shows in one. Its offsets are
+ * that text's, not the file's.
+ */
+export function foldedText(md, { obsidian = false } = {}) {
+  // (A body's end put in for the pairing alone: no comment of the file's. A title's quotes: as they are.)
+  return mayHoldFolds(md) || mayHoldBoxes(md) ? cutText(md, foldedTree(md, obsidian).cuts.map((cut) => (cut.end ? { ...cut, text: cut.text.slice(0, -BODY_END.length) } : cut.quote ? { ...cut, text: '"' } : cut))).text : md;
+}
+/**
+ * What `md` has of containers between two lines of colons, and of those written by their indentation, as the page reads it: { boxes, loose }
+ * (markdown-folds.mjs scanFolds: those it reads, and what of them it shows as words: not closed, closing none, of a name it does not know, of no body).
+ */
+export function colonBoxes(md, { obsidian = false } = {}) {
+  return md.includes(":::") || mayHoldMarks(md) ? foldedTree(md, obsidian, true) : { boxes: [], loose: [] };
+}
+function foldedTree(md, obsidian, boxes = mayHoldBoxes(md), before = false) {
+  if (boxes || mayHoldFolds(md)) {
+    const said = new Map();
+    const split = new Set();
+    const eol = lineEnding(md);
+    const from = frontMatterEnd(md);
+    for (let round = 0; round < FOLD_ROUNDS; round++) {
+      const scan = scanFolds(md, { eol, said, split, from, boxes, asides: !before });
+      const cut = cutText(md, scan.cuts);
+      const tree = boundedTree(cut.text, obsidian, before);
+      if (!settle(tree, scan, cut, said, split)) continue;
+      if (scan.cuts.length) placed(tree, cut);
+      repairPositions(tree, md);
+      return { tree, cuts: scan.cuts, boxes: scan.boxes, loose: scan.loose };
+    }
+  }
+  const tree = boundedTree(md, obsidian, before);
+  repairPositions(tree, md);
+  return { tree, cuts: [], boxes: [], loose: [] };
 }
 
 /**
  * A file's text read as Markdown: { md (the text without its BOM), bom, eol (the line ending most of its lines end
  * with, "\n" when it has none), finalNewline, tree, hash (of md), obsidian }. The tree within the bounds of deep.mjs: a block of
  * the top level nested past them a node { type: "deep", position } (the view's grey line). `obsidian`: read as a vault's
- * (above; syntaxOf of the folder's dialect).
+ * (above; syntaxOf of the folder's dialect). `before`: as Gallery 0.5.4 and before read it (render.mjs unitsBefore), its containers between two lines
+ * of colons the words they are, its <aside>s the HTML they are, and no formula but `$x$`, `$$x$$` amid words and `$$` alone on its lines.
  */
-export function parseMarkdown(file, { obsidian = false } = {}) {
+export function parseMarkdown(file, { obsidian = false, before = false } = {}) {
   const bom = file.startsWith(BOM);
   const md = bom ? file.slice(1) : file;
-  return { md, bom, eol: lineEnding(md), finalNewline: /(?:\r\n|\n|\r)$/.test(md), tree: fileTree(md, Boolean(obsidian)), hash: hashText(md), obsidian: Boolean(obsidian) };
+  return { md, bom, eol: lineEnding(md), finalNewline: /(?:\r\n|\n|\r)$/.test(md), tree: fileTree(md, Boolean(obsidian), before), hash: hashText(md), obsidian: Boolean(obsidian) };
 }
 
 /** The syntax a folder's dialect reads its Markdown with: parseMarkdown's options ({ obsidian }). */

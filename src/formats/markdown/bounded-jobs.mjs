@@ -10,7 +10,7 @@ import { createRawSearch, notePlaces, sourceAnchor } from "./note-places.mjs";
 import { parseMarkdown, syntaxOf } from "./parse.mjs";
 import { putParagraph } from "./paragraph-put.mjs";
 import { editProperties } from "./properties.mjs";
-import { put } from "./put.mjs";
+import { keepParted, put } from "./put.mjs";
 import { renderView } from "./render.mjs";
 import { readPictureCrops, readPictureSides } from "./table-looks.mjs";
 
@@ -257,8 +257,10 @@ export const JOBS = {
     // The caller's scan scope does not cross the worker boundary. Share scans of
     // identical HTML during this one synchronous write, including its verification.
     const removedHere = { get: (id) => store.get(id), has: (id) => store.has(id), set: (id, entry) => { store.set(id, entry); set.push([id, entry]); } };
-    const out = withScans(() => (current.length >= 32_768 ? putParagraph(current, view, result) : null)
-      ?? put(current, view, result, { removed: removedHere }));
+    const out = withScans(() => {
+      const typed = current.length >= 32_768 ? putParagraph(current, view, result) : null;
+      return typed ? keepParted(removedHere, view, typed) : put(current, view, result, { removed: removedHere });
+    });
     if (out.refused) return out;
     // A file written whose page would weigh more than the caller's thread makes (a block pasted that is a table of 60,000
     // rows): not written, the page's view the one it was.
@@ -305,14 +307,14 @@ export const JOBS = {
     return { items: result.items, changed: result.changed, places: [...read.places], waiting: [...result.waiting], states, units: read.units, lines };
   },
   rawPlaces: (args) => rawPlacesOf(args),
-  references: ({ text, dialect, html = false }) => {
+  references: ({ text, dialect, html = false, spaced = false }) => {
     const { parsed } = entryOf(text, false, null, syntaxOf(dialect));
     const head = parsed.tree.children[0];
     const front = head?.position && (head.type === "yaml" || head.type === "toml") ? { kind: head.type, start: head.position.start.offset, end: head.position.end.offset } : null;
     let note = null;
     // (A vault's note of its embeds' sides; since 052-md-image any file's note of its pictures' crops: their lines follow a move.)
     for (const node of parsed.tree.children) if (node.type === "html" && node.position && node.value.startsWith("<!--") && ((dialect?.obsidian && readPictureSides(node.value)) || readPictureCrops(node.value))) note = { start: node.position.start.offset, end: node.position.end.offset };
-    return { bom: parsed.bom, references: referencesOf(parsed, { dialect: dialect ?? {}, html }).map((reference) => ({ ...reference, source: parsed.md.slice(reference.start, reference.end) })), front, note };
+    return { bom: parsed.bom, references: referencesOf(parsed, { dialect: dialect ?? {}, html, spaced }).map((reference) => ({ ...reference, source: parsed.md.slice(reference.start, reference.end) })), front, note };
   },
 };
 

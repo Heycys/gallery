@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { t } from '../../../../shared/i18n/index.mjs';
+import { sizeSaid } from '../../../../shared/media.mjs';
 import { CopyBox } from './AboutCard';
 import { Icon } from '../../components/Icon';
 import { closePopover } from '../../components/Popover';
@@ -17,6 +18,12 @@ export function openUpdates() {
 
 /** 发布页（没有那一版自己的页时） */
 const RELEASES_PAGE = 'https://github.com/Heycys/gallery/releases';
+
+/** 句子里的链接，在系统的浏览器里打开 */
+const Outside = ({ href, children }: { href: string; children: string }) => (
+  <a className="about-notes" href={href} target="_blank" rel="noopener noreferrer"
+    onClick={event => { event.preventDefault(); openOutside(href); }}>{children}</a>
+);
 
 /** 平台的名字：没有安装包的那句话里说 */
 function platformName(platform: string, arch: string) {
@@ -61,7 +68,7 @@ export function UpdateResultView() {
     });
     return () => { current = false; };
   }, [check]);
-  const { phase, percent, reason } = install ?? {};
+  const { phase, percent, bytes, size, reason } = install ?? {};
   const active = phase === 'downloading' || phase === 'restarting' || phase === 'ready';
   const state = active ? phase : check !== reply.check ? 'checking' : reply.failed ? 'offline'
     : !result || (!check && !hasUpdate(result)) ? 'idle'
@@ -91,19 +98,23 @@ export function UpdateResultView() {
         {active && install && <>
           <p className="about-text">{phase === 'ready' ? t('{0} 已下载', install.latest)
             : phase === 'restarting' ? t('正在准备重启…')
+            : install.checking ? t('正在检查安装包…')
             : t('正在下载 {0}…', install.latest)}{phase === 'downloading' && percent != null ? ' ' + percent + '%' : ''}</p>
           <div className="dialog-actions">
             {phase === 'ready'
               ? <button type="button" className="dialog-btn primary about-install" onClick={() => request('install', install.latest)}>{t('重启并更新')}</button>
               : phase === 'downloading' && percent != null
-                ? <span className="about-progress" aria-hidden="true"><span style={{ width: percent + '%' }} /></span>
+                ? <div className="about-loading">
+                  <span className="about-progress" aria-hidden="true"><span style={{ width: percent + '%' }} /></span>
+                  {bytes != null && size != null && <p className="about-detail">{t('已下载 {0}，共 {1}', sizeSaid(bytes), sizeSaid(size))}</p>}
+                </div>
                 : <span className="about-spinner" aria-hidden="true" />}
           </div>
+          {install.slow && <p className="about-detail">{t('下载比较慢，')}<Outside href={result?.download ?? RELEASES_PAGE}>{t('用浏览器下载安装包')}</Outside></p>}
         </>}
         {state === 'newer' && result && (
           <>
-            <p className="about-text">{t('有新版本 {0}，', result.latest)}<a className="about-notes" href={notes} target="_blank" rel="noopener noreferrer"
-              onClick={event => { event.preventDefault(); openOutside(notes); }}>{t('查看更新说明')}</a></p>
+            <p className="about-text">{t('有新版本 {0}，', result.latest)}<Outside href={notes}>{t('查看更新说明')}</Outside></p>
             {result.source === 'npm' ? <>
               <p className="about-detail">{t('在终端运行以下命令更新。')}</p>
               <CopyBox text={result.command ?? ''} copied={copied} onCopied={() => setCopied(true)} said={t('已复制命令')} mono />

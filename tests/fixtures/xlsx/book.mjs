@@ -71,6 +71,8 @@ const coreXml = (creator) => `${XML}<cp:coreProperties xmlns:cp="http://schemas.
  * mainType, strict, workbookPr (more attributes), extraFiles, extraTypes (more <Override>s), extraRels (more workbook
  * relationships), bookExtra (more children of <workbook>), rootRels (the package's own relationships, replaced) }.
  */
+/** The parts of a workbook ([{ name, data }]) with a password to modify it: a program without it may only look (Gallery edits none of it). */
+export const modifyPassword = (parts) => parts.map((part) => (part.name === "xl/workbook.xml" ? { ...part, data: String(part.data).replace(/<workbookPr\b/, '<fileSharing userName="财务" reservationPassword="CF7A"/>$&') } : part));
 export function book({ sheets, strings = null, styles = STYLES, date1904 = false, calc = "", activeTab = 0, mainType = CT.workbook, strict = false, workbookPr = "", extraFiles = [], extraTypes = "", extraRels = "", bookExtra = "", rootRels = null, creator = "Gallery" }) {
   const main = strict ? MAIN_STRICT : MAIN;
   const rel = strict ? REL_STRICT : REL;

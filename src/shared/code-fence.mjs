@@ -5,15 +5,40 @@
 // no words, which the kit shows as 代码块), showtitle=false (the title row hidden, its words kept) and wrap=false (its long
 // lines scrolled, its author's). Every other word ({1,3}, showLineNumbers, a key of another tool's) is the file's own,
 // kept byte for byte: a change writes only the characters it changes (editFenceInfo), a title's inside its quotes.
+// What other tools write is read too (0.5.5): the lines to light right against the language (```js{1,3}: js), VitePress's
+// ```ts:line-numbers (ts), both the file's own; and a file's name in square brackets (```js [a.js], VitePress's and Nuxt's),
+// the title where no title= gives one, edited between its brackets.
 // The Markdown page's view (src/formats/markdown/render.mjs), its write-back (put.mjs, blocks.mjs), the copy and export
 // (src/editor/page/clipboard/own/writers.mjs) and the paste of Markdown text (clipboard/import/markdown.mjs) share it.
 
 const SPACE = /[ \t]/;
 const KEY = /^([A-Za-z][\w-]*)=/;
+// A group of lines to light: {1,3}, {2-4, 7}.
+const LINES = /^\{[ \t]*\d[\d\s,-]*\}/;
+// VitePress's word right against the language: :line-numbers, :no-line-numbers, :line-numbers=2.
+const NUMBERS = /^:(?:no-)?line-numbers(?:=\d+)?(?=[\s{]|$)/;
+// A language with what is written right against it (its first capture the language alone): `js{1,3}`, `ts:line-numbers`,
+// `ts:line-numbers{1}`, `js{.wide}`. No {…} of anything else (`json{"a":1}` is one word, shown whole).
+const AGAINST = /^([^\s{}=]+?)(?::(?:no-)?line-numbers(?:=\d+)?)?(?:\{[ \t]*(?:\d[\d\s,-]*|[.#]?[A-Za-z][^{}]*)\})?(?=\s|$)/;
+// Lines again, in square brackets (reveal.js's [1-2|3]): no title.
+const STEPS = /^[\d\s,|:*-]*$/;
+
+// The end of a [title] opening at `at` (past its bracket; the brackets in it in pairs: [pages/[id].vue]), a space, the end or a
+// {…} after it; -1 where there is none.
+function bracketEnd(info, at) {
+  let depth = 0;
+  for (let index = at; index < info.length; index++) {
+    if (info[index] === "[") depth++;
+    else if (info[index] === "]" && --depth === 0) return index + 1 === info.length || SPACE.test(info[index + 1]) || info[index + 1] === "{" ? index + 1 : -1;
+  }
+  return -1;
+}
+/** Whether a title can stand in square brackets and read back as it: its own brackets in pairs, no list of lines. */
+const bracketFits = (title) => bracketEnd(`[${title}]`, 0) === title.length + 2 && (title === "" || !STEPS.test(title));
 
 /**
  * The words of an info string, each { start, end } (its source), and for an attribute key (lowercase), value (as written,
- * its quotes off), valueStart, valueEnd and quote ('"', "'" or "" bare).
+ * its quotes off), valueStart, valueEnd and quote ('"', "'" or "" bare); a [title] the same with no key, its quote "[".
  */
 function wordsOf(info) {
   const words = [];
@@ -22,6 +47,18 @@ function wordsOf(info) {
     while (at < info.length && SPACE.test(info[at])) at++;
     if (at >= info.length) break;
     const start = at;
+    const lines = LINES.exec(info.slice(at));
+    if (lines) {
+      at += lines[0].length;
+      words.push({ start, end: at });
+      continue;
+    }
+    const bracket = info[at] === "[" ? bracketEnd(info, at) : -1;
+    if (bracket >= 0 && bracketFits(info.slice(at + 1, bracket - 1))) {
+      at = bracket;
+      words.push({ start, end: at, value: info.slice(start + 1, at - 1), valueStart: start + 1, valueEnd: at - 1, quote: "[" });
+      continue;
+    }
     const key = KEY.exec(info.slice(at));
     if (!key) {
       while (at < info.length && !SPACE.test(info[at])) at++;
@@ -50,27 +87,28 @@ function wordsOf(info) {
 }
 
 /**
- * An info string read: { language, title, showTitle, wrap, rest, ranges }. `language` its first word, "" when it has none or
- * that word is an attribute; `title` the value of title= (null: no title of its own); `showTitle` false for showtitle=false;
+ * An info string read: { language, title, showTitle, wrap, rest, ranges }. `language` its first word without what is written
+ * right against it (AGAINST), "" when it has none or that word is an attribute, a [title] or lines to light alone; `title` the
+ * value of title=, else of the first [title] (null: no title of its own); `showTitle` false for showtitle=false;
  * `wrap` false for wrap=false; `rest` its other words, as written, a space between; `ranges` where each is in `info`:
- * language [start, end] or null, title { word: [start, end], value: [start, end], quote } or null, showTitle and wrap the
- * word's [start, end] or null. Each attribute's first word is the one read.
+ * language [start, end] or null, title { word: [start, end], value: [start, end], quote ("[" in brackets) } or null, showTitle
+ * and wrap the word's [start, end] or null. Each attribute's first word is the one read.
  */
 export function readFenceInfo(info = "") {
   const text = String(info ?? "").replace(/[\r\n]+$/, "");
   const words = wordsOf(text);
-  const first = words[0] && words[0].key === undefined && !text.slice(words[0].start, words[0].end).includes("=") ? words[0] : null;
   const attribute = (key) => words.find((word) => word.key === key) ?? null;
-  const title = attribute("title");
+  const title = attribute("title") ?? words.find((word) => word.quote === "[") ?? null;
   const shown = attribute("showtitle");
   const wraps = attribute("wrap");
-  const ours = new Set([first, title, shown, wraps].filter(Boolean));
+  const first = languageOf(text, words[0]);
+  const ours = new Set([first && first.end === words[0].end ? words[0] : null, title, shown, wraps].filter(Boolean));
   return {
     language: first ? text.slice(first.start, first.end) : "",
     title: title ? title.value : null,
     showTitle: !(shown && shown.value.toLowerCase() === "false"),
     wrap: !(wraps && wraps.value.toLowerCase() === "false"),
-    rest: words.filter((word) => !ours.has(word)).map((word) => text.slice(word.start, word.end)).join(" "),
+    rest: words.filter((word) => !ours.has(word)).map((word) => text.slice(word === words[0] && first ? first.end : word.start, word.end)).join(" "),
     ranges: {
       language: first ? [first.start, first.end] : null,
       title: title ? { word: [title.start, title.end], value: [title.valueStart, title.valueEnd], quote: title.quote } : null,
@@ -78,6 +116,17 @@ export function readFenceInfo(info = "") {
       wrap: wraps ? [wraps.start, wraps.end] : null,
     },
   };
+}
+
+// Where the language of info string `text` stands, `word` its first word: { start, end }, or null.
+function languageOf(text, word) {
+  if (!word || word.key !== undefined || word.quote === "[") return null;
+  const source = text.slice(word.start, word.end);
+  const from = text.slice(word.start);
+  if (LINES.test(from) || NUMBERS.test(from)) return null;
+  const against = AGAINST.exec(from);
+  if (against) return { start: word.start, end: word.start + against[1].length };
+  return source.includes("=") ? null : { start: word.start, end: word.end };
 }
 
 /** Whether a title can stand in an info string (one line; never both kinds of quote: no escape reads back in every tool). */
@@ -104,18 +153,24 @@ function quoted(title) {
   return title.includes('"') ? `'${title}'` : `"${title}"`;
 }
 
+// A fence whose info string is `math` alone is a formula (GitHub's: src/formats/markdown/parse.mjs formulasOf): a code block of that language with
+// nothing else to say says one thing more, that its lines wrap, as they do anyway.
+const MATH_CODE = "math wrap=true";
+
 /**
  * Info string `info` with what `want` changes ({ language, title, showTitle, wrap }: a value left undefined keeps the file's;
  * language "" none; title null none; showTitle and wrap booleans), each change where it is: a language word replaced, put in
- * first or taken out (the attributes after it stay: ``` title="x" reads none); a title's value replaced inside its quotes
- * (its quotes changed only where the new words need it), the word put in last or taken out with the space before it;
+ * first or taken out (the attributes after it stay: ``` title="x" reads none; so does what is right against it, {1,3} and
+ * :line-numbers); a title's value replaced inside its quotes or brackets (its quotes changed only where the new words need it,
+ * [a.js] made title="…" where they do not fit between brackets), the word put in last or taken out with the space before it;
  * showtitle=false and wrap=false put in last or taken out. Where it is to have no language, a word of no "=" that the changes
- * leave first ({1,3} after a language taken out) goes too, up to the first attribute: it would be read as the language. Every
+ * leave first (showLineNumbers after a language taken out) goes too, up to the first attribute: it would be read as the language. Every
  * other byte as it was; an info string of spaces alone is "".
- * Null where the change cannot be written (a title of two lines, or of both kinds of quote).
+ * Null where the change cannot be written (a title of two lines, or of both kinds of quote). Never `math` alone, which is no code (MATH_CODE).
  */
 export function editFenceInfo(info = "", want = {}) {
-  const text = String(info ?? "").replace(/[\r\n]+$/, "");
+  const given = String(info ?? "").replace(/[\r\n]+$/, "");
+  const text = given === MATH_CODE ? "math" : given;
   const read = readFenceInfo(text);
   const edits = []; // { start, end, text, order }: applied from the back, those at one place in order
   let first = ""; // a language put in where there was none: before the rest once it is written
@@ -139,7 +194,9 @@ export function editFenceInfo(info = "", want = {}) {
     const range = read.ranges.title;
     if (want.title === null) {
       if (range) takeOut(range.word);
-    } else if (!titleFits(want.title)) return null;
+    } else if (range?.quote === "[" && !/[\r\n]/.test(want.title) && bracketFits(want.title)) edits.push({ start: range.value[0], end: range.value[1], text: want.title, order: 0 });
+    else if (!titleFits(want.title)) return null;
+    else if (range?.quote === "[") edits.push({ start: range.word[0], end: range.word[1], text: `title=${quoted(want.title)}${text[range.word[1]] === "{" ? " " : ""}`, order: 0 });
     else if (range) {
       const bare = range.quote === "" && want.title !== "" && !/[\s"'=`]/.test(want.title);
       if (bare || (range.quote && !want.title.includes(range.quote))) edits.push({ start: range.value[0], end: range.value[1], text: want.title, order: 0 });
@@ -174,8 +231,8 @@ export function editFenceInfo(info = "", want = {}) {
     out = out.slice(0, edit.start) + edit.text + out.slice(Math.max(edit.start, Math.min(edit.end, floor)));
     floor = Math.min(floor, edit.start);
   }
-  // To have no language: a word of no "=" left first ({1,3}, showLineNumbers after a language or a title taken out) would be read
-  // as one (the write's check refused ```js {1,3} turned 自动识别, which before 0.5.2 lost its whole info string): out with each,
+  // To have no language: a word of no "=" left first (showLineNumbers after a language or a title taken out) would be read as one
+  // (the write's check refused such a block turned 自动识别, which before 0.5.2 lost its whole info string): out with each,
   // and the spaces after it, up to the first attribute.
   if (!first && !(want.language ?? read.language)) {
     for (let now = readFenceInfo(out); now.language; now = readFenceInfo(out)) {
@@ -184,8 +241,8 @@ export function editFenceInfo(info = "", want = {}) {
       out = out.slice(0, now.ranges.language[0]) + out.slice(to);
     }
   }
-  if (first) out = !out.trim() ? first : SPACE.test(out[0]) ? first + out : `${first} ${out}`;
-  return out.trim() ? out : "";
+  if (first) out = !out.trim() ? first : SPACE.test(out[0]) || LINES.test(out) || NUMBERS.test(out) ? first + out : `${first} ${out}`;
+  return out.trim() === "math" ? MATH_CODE : out.trim() ? out : "";
 }
 
 /**

@@ -9,7 +9,7 @@ import { serveSite } from "./serve.mjs";
 
 const puppeteer = createRequire(import.meta.url)("puppeteer-core");
 // Puppeteer turns these off by default, and no visitor's Chrome does: a sandboxed frame (a chart's) in a process of its own, with what only
-// happens then (./browser/caret.mjs), and the scrollbars, which take room on Windows and Linux.
+// happens then (../shared/keep-focus.mjs), and the scrollbars, which take room on Windows and Linux.
 const AS_A_VISITOR = "--enable-features=IsolateSandboxedIframes";
 const NOT_A_VISITORS = ["--hide-scrollbars"];
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -49,7 +49,7 @@ export async function spot(element, at = [.5, .5]) {
 
 /** `run({ page, browser, url, said, asked, open, anew })` with a page not yet anywhere; `most`: seconds before all of it is ended. `anew()`: from then on the site is one that was published after
  * the pages now open: what lies under a build's own name (g/, p/) is not there any more, and its service worker is another. */
-export async function drive(folder, run, { port = Number(process.env.GALLERY_SITE_PORT) || 5200, base = "/gallery/", width = 1440, height = 1000, scale = 1, mobile = false, line = null, most = 120, args = [] } = {}) {
+export async function drive(folder, run, { port = Number(process.env.GALLERY_SITE_PORT) || 5200, base = "/", width = 1440, height = 1000, scale = 1, mobile = false, line = null, most = 120, args = [] } = {}) {
   const asked = [];
   let later = null;
   const anew = () => {

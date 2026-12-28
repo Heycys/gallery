@@ -1,8 +1,9 @@
 // A callout (提示块), a container of blocks set apart, of no type (the kit's fill and a line at its left: Gallery's own) or of
 // one of GitHub's five (data-callout: note, tip, important, warning, caution; drawn as GitHub draws its alert: a line of the
 // type's color, its icon and name first, no fill). One written the old way, words straight in it, holds them as one
-// paragraph (the editor's natural HTML). A local folder's Markdown writes the five `> [!WARNING]` (at the top level, as GitHub
-// reads them) and one of no type `> [!callout]` (Gallery's word, any depth: src/formats/markdown/render.mjs); the quote
+// paragraph (the editor's natural HTML). A local folder's Markdown writes the five `> [!WARNING]` and one of no type
+// `> [!callout]` (Gallery's word), at any depth (src/formats/markdown/render.mjs; GitHub reads its five at the top level
+// alone, and shows either as words in a list or a quote); the quote
 // GitHub's alert was on a Gallery document before 0.5.2 (blockquote[data-md-alert]) is read as the callout of its type
 // (src/editor/source/natural.mjs).
 /** The attribute that gives a callout its type. */
@@ -18,17 +19,6 @@ export const calloutKindOf = (element) => {
   const value = element?.getAttribute?.(CALLOUT_KIND) ?? null;
   return isCalloutKind(value) ? value : null;
 };
-/**
- * Where GitHub reads no alert: a callout in a list item (a flowchart's node too), a quote (an Obsidian callout is one), another
- * callout or a highlight block, a footnote's definition. Anywhere else (the page itself, a Gallery document's section, column,
- * tab or disclosure, which Markdown writes at the top level) it does. A Markdown file (src/formats/markdown/degrade.mjs, a
- * page's view: not straight in main), the export and 转换为 (clipboard/own/writers.mjs, src/transfer/convert/documents.mjs
- * `callout-nested`) write one of a type there as one of none, `[!callout]`; its block menu's 类型 offers 无类型 alone there.
- */
-export const CALLOUT_NESTED = "li, blockquote, .doc-callout, .doc-panel, .doc-md-footnote";
-/** Whether a callout (an element) stands where GitHub reads no alert (CALLOUT_NESTED). */
-export const calloutNested = (element) => Boolean(element?.parentElement?.closest?.(CALLOUT_NESTED));
-
 export default {
   id: "callout",
   category: "container",

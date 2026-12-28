@@ -8,17 +8,20 @@ import type { DataBar, DataTool } from '../../session/protocol';
 import { command, sessionStore } from '../../session/sessionStore';
 import { paneFrame } from '../../session/frames';
 import type { Report } from '../../workspace/types';
-import { workspaceStore } from '../../workspace/store';
+import { BarMark } from './BarMark';
+import { FindField } from './FindField';
 import { t } from '../../../../shared/i18n/index.mjs';
 
 /**
  * 本地文件夹里的 CSV、JSONL（docs/folders.md「CSV and JSONL」）：查看器把它的工具交给顶栏（用户 2026-12-06：「第一行的功能按钮放到顶栏里面」，
  * 表格直接顶到最上面）。页面在会话里说（protocol.ts DataBar）：JSONL 的两个视图「记录」「表格」是两个带字的小按钮，搜索、筛选、排序、文件格式是图标按钮
- * （和顶栏别的按钮一样扁平，悬停灰底；开着的筛选、排序、搜索是蓝色，查找条、搜索卡片开着时也是：用户 2026-12-16；它在页面里开的菜单、卡片开着时是灰底，
+ * （和顶栏别的按钮一样扁平，悬停灰底；开着的筛选、排序、搜索是蓝色，查找条、搜索框开着时也是：用户 2026-12-16；它在页面里开的菜单、卡片开着时是灰底，
  * 和「更多」开着时一样，这时不出提示）。点一个就发 data-tool，带上按钮在 iframe 里的位置：菜单和卡片在页面里、
  * 框顶它的下面开（和「添加自定义块」一样）；开着时再点一下，页面把它关上。按下不抢焦点：焦点在页面里时还在页面里，键盘照常。
  * 页面说点不了的（disabled：JSONL 的「记录」里，表格才有的筛选、排序、表格设置）照样在原处，淡下去、按不动，提示的第二行说为什么（why）：
- * 换视图时顶栏的按钮不左右挪（用户 2026-12-16）。JSON 的「树」「文本」（MF-7）页面照旧说，这里不画（DataTools）
+ * 换视图时顶栏的按钮不左右挪（用户 2026-12-16）。JSON 的「树」「文本」（MF-7）页面照旧说，这里不画（DataTools）。
+ * CSV、JSONL、Excel 的搜索开着时，按钮的位置就是搜索框（bar.find：FindField.tsx）；这一段的最左边是页面的小记号（bar.mark：BarMark.tsx，「3 处没读懂」）：
+ * 右边的按钮都不因为它挪（用户 2026-12-28）
  */
 
 /** 页面说的图标名 → 工作台的图标（shared/ui-icons.mjs 里同一套） */
@@ -85,9 +88,10 @@ function ToolButton({ tool, later }: { tool: DataTool; later?: () => Promise<boo
 export function DataTools({ bar, label, extra, later }: { bar: DataBar; label?: string; extra?: ReactNode; later?: () => Promise<boolean> }) {
   // JSON 的「树」「文本」不在这里（用户 2026-12-16：树是它的文档视图，文本是源码视图，从「更多 › 切换为源码视图」进去，顶栏的「源码 ×」出来：Topbar.tsx）
   const views = bar.views.some(view => view.id === 'tree') ? bar.views.filter(view => view.id !== 'tree' && view.id !== 'text') : bar.views;
-  if (!views.length && !bar.tools.length && !extra) return null;
+  if (!views.length && !bar.tools.length && !extra && !bar.mark) return null;
   return (
     <div className="tb-data" role="toolbar" aria-label={label ?? t('数据')}>
+      {bar.mark && <BarMark mark={bar.mark} later={later} />}
       {views.length > 0 && (
         <div className="tb-data-views" role="tablist">
           {views.map(view => (
@@ -113,7 +117,7 @@ export function DataTools({ bar, label, extra, later }: { bar: DataBar; label?: 
       )}
       {extra}
       {(views.length > 0 || (extra && bar.tools.length > 0)) && <span className="tb-data-split" />}
-      {bar.tools.map(tool => <ToolButton key={tool.id} tool={tool} later={later} />)}
+      {bar.tools.map(tool => tool.id === 'search' && bar.find ? <FindField key="find" tool={tool} find={bar.find} later={later} /> : <ToolButton key={tool.id} tool={tool} later={later} />)}
     </div>
   );
 }
@@ -124,7 +128,8 @@ export function DataTools({ bar, label, extra, later }: { bar: DataBar; label?: 
  */
 export function foldedToolEntries(bar: DataBar | null, anchor: HTMLElement, later?: () => Promise<boolean>): MenuEntry[] {
   if (!bar?.tools.length) return [];
-  return bar.tools.map((tool): MenuEntry => ({
+  // 搜索框开着时它自己在顶栏上，不在这里
+  return bar.tools.filter(tool => !(tool.id === 'search' && bar.find)).map((tool): MenuEntry => ({
     icon: ICON_OF[tool.icon] ?? 'search',
     label: tool.label,
     ...(tool.badge ? { kbd: tool.badge } : {}),
@@ -143,16 +148,5 @@ export function DataFacts() {
   return <div className="tb-data-facts">{facts.map((line, at) => <div key={at}>{line}</div>)}</div>;
 }
 
-/**
- * 顶栏左边文件名前面那一级（用户 2026-12-06：「编辑区顶部栏，应该是 数据 / 服务日志.jsonl」）：文件所在文件夹的名字，在根目录就是这一栏的名字；
- * 这次只用在 CSV、Excel 工作簿（xlsx）、JSONL、旧版 Gallery 文档和纯文本（MF-1：.txt、.log、JSON、YAML，标题也是文件名；代码文件、LaTeX 的源文件也是）；Markdown 和普通网页的顶栏照旧是标题
- */
-export function dataFolderOf(report: Report | undefined): { name: string; dir: string } | null {
-  if (report?.kind !== 'folder' || !['csv', 'xlsx', 'jsonl', 'gallery-legacy', 'text', 'json', 'yaml', 'latex', 'code'].includes(report.format ?? '') || !report.workspace) return null;
-  const rel = report.rel ?? '';
-  const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-  if (dir) return { name: dir.slice(dir.lastIndexOf('/') + 1), dir };
-  const ws = workspaceStore.get();
-  const column = ws.meta.groups.find(group => group.folder === report.workspace);
-  return { name: column?.title || ws.folders[report.workspace]?.name || '', dir: '' };
-}
+/** 文档视图的页面自己给顶栏工具的（表格、日志、旧版 Gallery 文档、纯文本和代码）；普通网页、Markdown 各有各的（Topbar.tsx） */
+export const givesTools = (report: Report) => ['csv', 'xlsx', 'jsonl', 'gallery-legacy', 'text', 'json', 'yaml', 'latex', 'code'].includes(report.format ?? '') && Boolean(report.workspace);

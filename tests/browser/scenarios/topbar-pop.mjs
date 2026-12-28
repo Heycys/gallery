@@ -307,20 +307,20 @@ export async function topbarFindLit(t, { openHome, waitFor, workbenchPost }) {
   const data = await pageFrame(t, waitFor, folder, "订单.jsonl", ".dv-row:not(.wait), .dv-rec");
   t.check(Boolean(data), "the JSONL's page shows");
   if (!data) return;
-  const searchCard = () => data.evaluate(() => Boolean(document.querySelector(".dv-search-card .dv-search input"))).catch(() => false);
+  const searchField = () => t.page.evaluate(() => Boolean(document.querySelector(".topbar .tb-find input")));
   t.check((await toolLook(t, "search"))?.color === grey, "搜索 at rest grey", JSON.stringify(await toolLook(t, "search")));
   await pressTool(t, "search");
-  t.check(await waitFor(t, searchCard, 4000), "搜索 opens its card");
-  t.check(await waitFor(t, async () => (await toolLook(t, "search"))?.color === blue, 4000), "搜索 blue while its card is open", JSON.stringify(await toolLook(t, "search")));
-  await shot(t, "jsonl-search-open", { ready: async () => { if (!(await searchCard())) await pressTool(t, "search"); } });
+  t.check(await waitFor(t, searchField, 4000), "搜索 opens its field in the bar");
+  t.check(await waitFor(t, async () => (await toolLook(t, "search"))?.color === blue, 4000), "搜索 blue while its field is open", JSON.stringify(await toolLook(t, "search")));
+  await shot(t, "jsonl-search-open", { ready: async () => { if (!(await searchField())) await pressTool(t, "search"); } });
   await pressTool(t, "search");
-  t.check(await waitFor(t, async () => !(await searchCard()), 4000), "a second press closes its card");
+  t.check(await waitFor(t, async () => !(await searchField()), 4000), "a second press with nothing typed closes it");
   t.check(await waitFor(t, async () => (await toolLook(t, "search"))?.color === grey, 4000), "nothing typed: grey again", JSON.stringify(await toolLook(t, "search")));
   await pressTool(t, "search");
-  await waitFor(t, searchCard, 4000);
+  await waitFor(t, searchField, 4000);
   await t.page.keyboard.type("上海");
   await t.page.keyboard.press("Enter");
-  t.check(await waitFor(t, async () => !(await searchCard()) && (await toolLook(t, "search"))?.color === blue, 6000), "words kept: blue with the card closed", JSON.stringify(await toolLook(t, "search")));
+  t.check(await waitFor(t, async () => (await searchField()) && (await toolLook(t, "search"))?.color === blue && (await data.evaluate(() => document.hasFocus())), 6000), "Enter goes to the table, the field and its words kept: blue", JSON.stringify(await toolLook(t, "search")));
 }
 
 // A second press of the button that opened something closes it, at six places of the workbench and its pages.

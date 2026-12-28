@@ -7,11 +7,11 @@ import { cls } from '../../lib/util';
 import { currentEntry, navStore } from '../../state/navigation';
 import { updatesStore } from '../../state/updates';
 import { FAV, TEMP, allFilesOf, sectionCollapsed, setAllFiles, toggleSection, treeStore, type SectionKey } from '../../state/tree';
-import { collapseFolderColumn, copyFolderPath, expandFolderColumn, folderColumnHasFolders, folderColumnOpen, removeFolderColumn, renameExtension, renameFolderColumn, revealFolderPath } from '../../workspace/commands';
+import { collapseFolderColumn, copyFolderPath, expandFolderColumn, folderColumnHasFolders, folderColumnOpen, openFolderPath, removeFolderColumn, renameExtension, renameFolderColumn } from '../../workspace/commands';
 import { openFolderSettings } from './FolderSettings';
 import { columnPath, columnShown, columnTitle, workspaceStore } from '../../workspace/store';
 import type { Column } from '../../workspace/types';
-import { localFolderEntry, openFolderForm, unifiedNoFolders } from './FolderForm';
+import { openFolderForm, unifiedNoFolders } from './FolderForm';
 import { FolderRows } from './SidebarFolder';
 import { LooseFiles, tempRows, tempSectionEntries } from './SidebarLoose';
 import { folderNewEntries, openNewMenu } from './newMenu';
@@ -130,7 +130,7 @@ export function SidebarTree({ onScrolled }: { onScrolled: (scrolled: boolean) =>
           {unifiedNoFolders(ws) && (
             <div className="sb-note sb-no-folders">
               <span>{t('还没有文件夹')}</span>
-              <button type="button" className="sb-add-folder" onClick={e => openFolderForm(e.currentTarget, null, 'sidebar-add-folder')}>{t('添加文件夹…')}</button>
+              <button type="button" className="sb-add-folder" onClick={e => openFolderForm(e.currentTarget, 'sidebar-add-folder')}>{t('添加文件夹…')}</button>
             </div>
           )}
           {/* 临时文件（0.5.2，排查记录 3.3；0.5.2 以前叫「单独打开的文件」）：用户打开过的、不在任何添加的文件夹里的文档（2b，SidebarFolder.tsx LooseRows）和
@@ -162,7 +162,11 @@ function folderItemOf(current: string | null) {
   return { column, doc: match[2] };
 }
 
-/** 栏标题的右键和「···」共用菜单。侧栏按文件夹的监听事件自动更新。 */
+/**
+ * 栏标题的右键和「···」共用菜单。四组照用户 2026-12-27 的顺序，别的一项也没有：重命名、全部展开（折叠）/ 复制本地路径、打开本地文件夹 / 文件夹设置…、
+ * 显示全部文件 / 移除文件夹。「添加文件夹…」在侧栏顶上的「新建文档」里、侧栏空白处的右键里（FolderForm.tsx），新建和导入在栏标题的 ＋ 里。
+ * 侧栏按文件夹的监听事件自动更新，没有「刷新」
+ */
 function folderColumnMenuEntries(column: Column, anchorFor: () => HTMLElement, ownerKey: string): MenuEntry[] {
   const ws = workspaceStore.get();
   const id = column.folder!;
@@ -176,27 +180,23 @@ function folderColumnMenuEntries(column: Column, anchorFor: () => HTMLElement, o
       on: { icon: 'collapseAll', label: t('全部折叠') }, off: { icon: 'expandAll', label: t('全部展开') },
       onChange: (open: boolean) => (open ? expandFolderColumn(id) : collapseFolderColumn(id)),
     } : null;
-  // 最后两组照用户 2026-12-21 的顺序：「添加文件夹…」「显示全部文件」，分隔线，「文件夹设置…」「移除文件夹」（和「移到回收区」一样的红色）。
-  // 前面几组的项和次序不动。一组空了（沙盒里没有添加文件夹、找不到文件夹时没有显示全部文件）不留多余的分隔线
   const groups: MenuEntry[][] = [
-    [{ icon: 'rename', label: t('重命名'), tip: t('只改侧栏里这一栏的名字，文件夹本身不改名'), onSelect: () => startRename(column.id, 'column') }],
+    [
+      { icon: 'rename', label: t('重命名'), tip: t('只改侧栏里这一栏的名字，文件夹本身不改名'), onSelect: () => startRename(column.id, 'column') },
+      ...(fold ? [fold] : []),
+    ],
     [
       { icon: 'folderClosed', label: t('复制本地路径'), tip: ws.folders[id]?.root, onSelect: () => copyFolderPath(id, '', t('已复制本地路径')) },
-      ...(there ? [{ icon: 'folder' as const, label: t('在文件夹中显示'), onSelect: () => void revealFolderPath(id, '') }] : []),
+      ...(there ? [{ icon: 'folder' as const, label: t('打开本地文件夹'), onSelect: () => void openFolderPath(id, '') }] : []),
     ],
-    fold ? [fold] : [],
     [
-      // 新建和导入不在这里：栏标题上的 ＋ 弹出的菜单里（newMenu.tsx folderNewEntries，MF-17）
-      ...localFolderEntry(anchorFor, column.id, ownerKey),
-      // 这一栏列什么（A4）：开着是「全部文件」，关着是「文档」（默认）
+      { icon: 'settings', label: t('文件夹设置…'), tip: t('排除的路径、远程图片、允许联网、显示的格式'), onSelect: () => openFolderSettings(anchorFor(), id, ownerKey) },
+      // 这一栏列什么（A4）：开着是「全部文件」，关着是「文档」
       ...(there ? [{ kind: 'switch' as const, key: 'all-files', icon: 'folderClosed' as const, label: t('显示全部文件'), tip: t('按磁盘上的样子列出全部文件夹和文件，带扩展名，包括 .github、.claude 这样的文件夹'), value: () => allFilesOf(treeStore.get(), id), onChange: (on: boolean) => setAllFiles(id, on) }] : []),
     ],
-    [
-      { icon: 'settings', label: t('文件夹设置…'), tip: t('附件位置、排除的路径、远程图片、允许联网'), onSelect: () => openFolderSettings(anchorFor(), id, ownerKey) },
-      { icon: 'minus', label: t('移除文件夹'), tip: t('只是不在侧栏里显示，文件夹里的文件都不动；再添加回来，历史版本和图标都还在'), danger: true, onSelect: () => void removeFolderColumn(id) },
-    ],
+    [{ icon: 'minus', label: t('移除文件夹'), tip: t('只是不在侧栏里显示，文件夹里的文件都不动；再添加回来，历史版本和图标都还在'), danger: true, onSelect: () => void removeFolderColumn(id) }],
   ];
-  return groups.filter(group => group.length).flatMap((group, at) => (at ? [{ kind: 'sep' as const }, ...group] : group));
+  return groups.flatMap((group, at) => (at ? [{ kind: 'sep' as const }, ...group] : group));
 }
 
 /** 旧版内容那一节的键（折叠状态记在 state/tree.ts，和栏的一样）：按它的路径 */

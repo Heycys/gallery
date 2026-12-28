@@ -17,6 +17,7 @@ import { ChoiceGroup, Row, Switch, WidthSlider, outline, useOption, useOutlineWi
 import { SkillInstall } from './SkillInstall';
 import { refreshStartup, setStartup, startupStore } from './startup';
 import { CopiesView } from './Copies';
+import { openOutside } from './update-check';
 import { UpdateResultView } from './Updates';
 import { hasUpdate, updateStore } from './update-check';
 import { openWritingPreferences, writingDialog } from './WritingPreferences';
@@ -340,6 +341,9 @@ export function Files({ hints }: PageProps) {
   </>;
 }
 
+/** 反馈的去处：公开仓库的 Issues（桌面版的「帮助 › 报告问题」也是它） */
+const ISSUES_PAGE = 'https://github.com/Heycys/gallery/issues';
+
 export function About({ hints }: PageProps) {
   const version = useStore(updateStore, state => state.version);
   return <div className="settings-about">
@@ -351,9 +355,14 @@ export function About({ hints }: PageProps) {
     <div className="settings-service" data-setting="connection" tabIndex={-1}>
       <span>{t('本地服务')}</span><span>{hints.connection}</span>
     </div>
-    {/* 入门引导（features/welcome/）：再看一遍，关上设置、从第一页出 */}
-    <button type="button" className="settings-welcome" data-setting="welcome" onClick={openWelcome}>
-      <Icon name="present" /><span>{t('再看一遍入门引导')}</span>
-    </button>
+    <div className="settings-more">
+      <button type="button" className="settings-feedback" data-setting="feedback" data-tip={t('在 GitHub 上提问题或建议')} onClick={() => openOutside(ISSUES_PAGE)}>
+        <Icon name="annotate" /><span>{t('问题反馈')}</span>
+      </button>
+      {/* 入门引导（features/welcome/）：再看一遍，关上设置、从第一页出 */}
+      <button type="button" className="settings-welcome" data-setting="welcome" onClick={openWelcome}>
+        <Icon name="present" /><span>{t('再看一遍入门引导')}</span>
+      </button>
+    </div>
   </div>;
 }

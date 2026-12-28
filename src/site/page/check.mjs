@@ -16,7 +16,7 @@
 //            levels of the page under it; another size of the window has another picture, and there is never more than one; the page's bar is glass while the window is behind it and closed
 //            after that; and nothing of all this for whoever has transparency turned off
 //   silent   without a script it is a page to read, pictures with it
-//   phone    nothing is pinned, nothing is wider than the screen, nothing of the light is made, and a tap starts the window at the end that the picture showed
+//   phone    nothing is pinned, nothing is wider than the screen, the bar keeps the repository beside the language and the download, nothing of the light is made, and a tap starts the window at the end that the picture showed
 // One line for each; 1 where something is not so, or anything complained.
 import fs from "node:fs";
 import path from "node:path";
@@ -339,7 +339,7 @@ const WAYS = {
     await page.goto(address(url, language), { waitUntil: "load" });
     const lit = () => page.evaluate(() => { const light = document.querySelector(".light"); return Boolean(light?.hasAttribute("data-lit") && getComputedStyle(light).opacity === "1"); });
     /** The grounds of the workbench's page in the window: how many have the picture in them. */
-    const glass = () => page.evaluate(() => [...document.querySelectorAll(".window > .box > iframe")].filter((each) => getComputedStyle(each).visibility === "visible").map((each) => [".sidebar", ".topbar"].map((of) => { const it = each.contentDocument.querySelector(of); return each.contentWindow.getComputedStyle(it).backgroundImage.includes("url(\"blob:"); })));
+    const glass = () => page.evaluate(() => [...document.querySelectorAll(".window > .box > iframe")].filter((each) => getComputedStyle(each).visibility === "visible").map((each) => [".sidebar", ".topbar"].map((of) => { const it = each.contentDocument.querySelector(of); return Boolean(it) && each.contentWindow.getComputedStyle(it).backgroundImage.includes("url(\"blob:"); })));
     const bar = () => page.evaluate(() => { const bar = document.querySelector(".bar"), sheet = getComputedStyle(bar, "::before"); return { open: getComputedStyle(bar).backgroundColor.endsWith(", 0)"), glass: sheet.content !== "none" && sheet.visibility === "visible" && /blur/.test(sheet.backdropFilter) }; });
     const half = () => page.evaluate(() => { const [scene, stage] = [".scene", ".stage"].map((each) => document.querySelector(each)); scrollTo({ top: Math.round((scene.offsetHeight - stage.offsetHeight + innerHeight / 2) / 4) * 4, behavior: "instant" }); });
     if (what) {
@@ -352,7 +352,7 @@ const WAYS = {
       return ["no light, no glass"];
     }
     await until(lit, "the light"); const first = await page.evaluate(() => document.documentElement.dataset.live ?? "a picture");
-    must((await glass()).every((each) => each.every(Boolean)), "the window is no glass as the light is there");
+    await until(async () => (await glass()).every((each) => each.every(Boolean)), "the window glass as the light is there");
     await live(page); await until(() => page.$("#start[data-told]"), "the first act shown"); await wait(400); await still(page);
     must((await glass()).every((each) => each.every(Boolean)), "the live window is no glass");
     must(/blur/.test(await page.$eval(".agent", (each) => getComputedStyle(each).backdropFilter)), "the Agent's window is no glass");
@@ -402,6 +402,14 @@ const WAYS = {
     must(!now.pinned && now.over <= 0, `pinned: ${now.pinned}, ${now.over} px too wide`);
     must(!now.small.length, `too small for a finger: ${now.small.join(", ")}`);
     await snap(page, `phone.${language}`);
+    for (const width of [320, 360, 390]) {
+      await resize(page, width, 844); await wait(150);
+      const bar = await page.evaluate(() => {
+        const all = [...document.querySelectorAll(".bar > a, .bar-links a")].filter((each) => each.getClientRects().length), at = all.map((each) => each.getBoundingClientRect());
+        return { github: all.some((each) => /^https:\/\/github\.com\/[^/]+\/[^/]+$/.test(each.href)), clear: at.every(({ left, right }, index) => left >= 0 && right <= innerWidth && (!index || left >= at[index - 1].right)), rows: all.every((each) => { const words = document.createRange(); words.selectNodeContents(each); return words.getClientRects().length === 1; }), said: all.map((each) => each.textContent.trim()).join(" · ") };
+      });
+      must(bar.github && bar.clear && bar.rows, `the bar of a phone ${width} wide: ${JSON.stringify(bar)}`);
+    }
     must(await page.evaluate(() => window.lights.made === 0 && ![...document.querySelectorAll(".light, .bar")].some((each) => each.matches(".light") ? each.getClientRects().length : getComputedStyle(each, "::before").content !== "none")), "something of the light is made on a phone");
     const button = await until(() => page.$(".tap"), "the window waiting for a tap");
     await button.tap();
@@ -417,7 +425,7 @@ for (const [way, runs] of Object.entries(WAYS)) for (const [name, { size, mobile
   if (only.length && !only.includes(way) && !only.includes(`${way}.${name}`)) continue;
   const [width, height] = size.split("x").map(Number);
   // 1536 px across are the 1920 points of a screen set to 125 %: there a line and a letter can lie between two rows of points.
-  await drive(folder, look, { width, height, mobile, line, ...(width === 1536 ? { scale: 0, args: ["--force-device-scale-factor=1.25"] } : { scale: mobile ? 2 : 1 }) })
+  await drive(folder, look, { base: option("--base", "/"), width, height, mobile, line, ...(width === 1536 ? { scale: 0, args: ["--force-device-scale-factor=1.25"] } : { scale: mobile ? 2 : 1 }) })
     .then((seen) => console.log(`ok     ${way.padEnd(7)} ${name.padEnd(13)} ${seen.join("; ")}`), (error) => { bad += 1; console.log(`FAILED ${way.padEnd(7)} ${name.padEnd(13)} ${String(error.message ?? error).split("\n")[0]}`); });
 }
 process.exit(bad ? 1 : 0);

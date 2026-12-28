@@ -7,8 +7,9 @@ import { WEB_ELEMENT_KINDS, WEB_ELEMENT_KINDS_EN, webPathWords } from "../shared
 import { findPreviewServer } from "../shared/preview-server.mjs";
 import { projectBase } from "../shared/workspace-address.mjs";
 import { commandArguments, RetiredError, slugRefusal, UsageError } from "./arguments.mjs";
+import { olderSaid } from "./older-server.mjs";
 
-// gallery notes <file> | done <file> <id>… | remove <file> <id>…|--done|--all (./usage.mjs): the reader's 批注 of a Gallery
+// gallery notes | <file> | done <file> <id>… | remove <file> <id>…|--done|--all (./usage.mjs): the reader's 批注 of a Gallery
 // document (a .html, by its path or its folder's address: its folder runtime's documents/<file id>/annotations.json;
 // src/editor/annotations.mjs, docs/editor.md "Annotations"), listed, marked as acted on and removed. Each through the running
 // server when there is one (the route the page writes them by: POST …/__gallery/edit/annotations, in the queue its saves go
@@ -46,7 +47,7 @@ export async function askFileNotes(doc, body, { wait = 30000 } = {}) {
     }
     if (response) {
       const answer = await response.json().catch(() => null);
-      if (answer === null || typeof answer.ok !== "boolean") return { answer: { ok: false, reason: "older", message: `端口 ${server.port} 上的 Gallery 服务是旧版本，做不了这件事：先运行 gallery stop，再运行这条命令` }, served: true };
+      if (answer === null || typeof answer.ok !== "boolean") return { answer: { ok: false, reason: "older", message: olderSaid(server.port) }, served: true };
       if (!NOT_OURS.includes(answer.reason) && answer.reason !== "folder") return { answer, served: true };
     }
   }
@@ -102,7 +103,7 @@ const WORDS = {
     several: (of, which) => `（源码里有 ${of} 处一样的字，这是第 ${which} 处）`,
     moved: "（这段字改过，按原文和前后文核对）",
     ambiguous: (count) => `源码里有 ${count} 处一样的字，分不清是哪一处（没有行号，按原文和前后文找）`,
-    next: (name) => `提示：改完一条就运行 gallery notes done ${name} <id>…，页面上它会变灰；用户要你删掉时才用 gallery notes remove。`,
+    next: (name) => `提示：改好的几条一起标：gallery notes done ${name} <id>…，页面上它们会变灰；用户要你删掉时才用 gallery notes remove。`,
     others: (count) => `提示：还有 ${count} 条 Gallery 文档的批注，这个文件现在读成普通网页（<head> 里没有 gallery:format）。把那一行放回去，它们就回来了。`,
     marked: (ids) => `已把 ${ids.length} 条批注标为已处理：${ids.join("、")}`,
     unmarked: (ids) => `已取消 ${ids.length} 条批注的已处理标记：${ids.join("、")}`,
@@ -113,12 +114,15 @@ const WORDS = {
     // Where each stands (W6: ../shared/note-status.mjs): open ones listed, the others counted (--all lists every one).
     openCount: (name, open, rest) => `${name}有 ${open} 条未处理的批注${rest ? `（另有 ${rest}，--all 全部列出）` : ""}：`,
     noneOpen: (name, rest) => `${name}没有未处理的批注（${rest}，--all 全部列出）。`,
+    openIn: (count) => `有未处理的批注的 ${count} 篇（gallery notes <文件> 列出一篇的）：`,
+    openHere: (file, open) => `${file}：${open} 条`,
+    noneAnywhere: "没有哪一篇文档有未处理的批注。",
     allCount: (name, all, rest) => `${name}有 ${all} 条批注${rest ? `，其中 ${rest}` : ""}：`,
     resolved: (count) => `${count} 条已完成`,
     and: "、",
     status: { open: "", resolved: "  已完成" },
     again: (text) => `用户补充（上次没改好）：${text}`,
-    nextReview: (name) => `提示：改完一条就运行 gallery notes done ${name} <id>…，它会进「已完成」；用户要你删掉时才用 gallery notes remove。`,
+    nextReview: (name) => `提示：改好的几条一起标：gallery notes done ${name} <id>…，它们会进「已完成」；用户要你删掉时才用 gallery notes remove。`,
     reviewed: (ids) => `已把 ${ids.length} 条批注标为已完成：${ids.join("、")}`,
     reviewHint: "提示：页面上它们在「已完成」里，用户在页面上看你改了什么；用户恢复为未处理的，gallery notes 会再列出它们。",
     reopened: (ids) => `已把 ${ids.length} 条批注放回未处理：${ids.join("、")}`,
@@ -176,7 +180,7 @@ const WORDS = {
     several: (of, which) => ` (the source has these words at ${of} places: this is place ${which})`,
     moved: " (these words were changed: check them against the quote and the words around it)",
     ambiguous: (count) => `the source has these words at ${count} places and it can't tell which (no line: find them by their words and the words around them)`,
-    next: (name) => `提示：once you have acted on one, run gallery notes done ${name} <id>…: it goes grey on the page. Use gallery notes remove only when the user asks you to delete.`,
+    next: (name) => `提示：mark the ones you have acted on together: gallery notes done ${name} <id>…: they go grey on the page. Use gallery notes remove only when the user asks you to delete.`,
     others: (count) => `提示：${count} more annotation${s(count)} of a Gallery document: this file reads as a plain page now (no gallery:format in its <head>). Put that line back and ${count === 1 ? "it comes" : "they come"} back.`,
     marked: (ids) => `Marked ${ids.length} annotation${s(ids.length)} done: ${ids.join(", ")}`,
     unmarked: (ids) => `Took the done mark off ${ids.length} annotation${s(ids.length)}: ${ids.join(", ")}`,
@@ -186,12 +190,15 @@ const WORDS = {
     noneToRemove: (name) => `${name} has no annotations: nothing deleted.`,
     openCount: (name, open, rest) => `${name} has ${open} open annotation${s(open)}${rest ? ` (and ${rest}: --all lists every one)` : ""}:`,
     noneOpen: (name, rest) => `${name} has no open annotations (${rest}: --all lists every one).`,
+    openIn: (count) => `${count} documents have open annotations (gallery notes <file> lists one's):`,
+    openHere: (file, open) => `${file}: ${open}`,
+    noneAnywhere: "No document has open annotations.",
     allCount: (name, all, rest) => `${name} has ${all} annotation${s(all)}${rest ? `, ${rest}` : ""}:`,
     resolved: (count) => `${count} completed`,
     and: ", ",
     status: { open: "", resolved: "  completed" },
     again: (text) => `the user added (not done right last time): ${text}`,
-    nextReview: (name) => `提示：once you have acted on one, run gallery notes done ${name} <id>…: it goes to Completed. Use gallery notes remove only when the user asks you to delete.`,
+    nextReview: (name) => `提示：mark the ones you have acted on together: gallery notes done ${name} <id>…: they go to Completed. Use gallery notes remove only when the user asks you to delete.`,
     reviewed: (ids) => `Marked ${ids.length} annotation${s(ids.length)} completed: ${ids.join(", ")}`,
     reviewHint: "提示：the page lists them under Completed, and the user sees on the page what you changed; one the user restores to open is listed by gallery notes again.",
     reopened: (ids) => `Put ${ids.length} annotation${s(ids.length)} back to open: ${ids.join(", ")}`,
@@ -371,6 +378,37 @@ function shownOf(items, all) {
   return { items: items.filter((item) => statusOf(item) === "open"), hidden: { resolved: count("resolved") } };
 }
 
+// gallery notes with no file: the documents that have open 批注, [{ file, open }], those with the newest first (which one the reader
+// spoke of is often not said). Each document's annotations.json is read as it is, its file found by its record: one gone, thrown away
+// or in a folder taken out of the sidebar is not listed.
+async function openAnywhere() {
+  const [{ sharedFileRegistry }, { DOCUMENTS_FOLDER }, { dataDirectory }, { folderRoot }, { readdir, readFile, stat }, path] = await Promise.all([import("../server/file-registry.mjs"), import("../core/documents/state.mjs"), import("../shared/gallery-paths.mjs"), import("../shared/folders.mjs"), import("node:fs/promises"), import("node:path")]);
+  const kept = path.join(dataDirectory(), DOCUMENTS_FOLDER);
+  const found = [];
+  for (const id of await readdir(kept).catch(() => [])) {
+    const items = await readFile(path.join(kept, id, "annotations.json"), "utf8").then((text) => JSON.parse(text)?.items, () => null);
+    const open = Array.isArray(items) ? items.filter((item) => statusOf(item) === "open") : [];
+    if (!open.length) continue;
+    const record = sharedFileRegistry().get(id);
+    const root = record?.folderId ? folderRoot(record.folderId) : "";
+    if (record?.state !== "present" || root === null) continue;
+    const file = path.resolve(root, record.relativePath);
+    if (await stat(file).then((each) => each.isFile(), () => false)) found.push({ file, open: open.length, newest: open.map((item) => String(item.updated ?? item.created ?? "")).sort().at(-1) });
+  }
+  return found.sort((a, b) => (a.newest < b.newest ? 1 : a.newest > b.newest ? -1 : a.file < b.file ? -1 : 1)).map(({ file, open }) => ({ file, open }));
+}
+
+// They are listed; the only one's 批注 at once (nothing else could be meant).
+async function listAnywhere(json) {
+  const documents = await openAnywhere();
+  if (json) return void console.log(JSON.stringify({ documents }, null, 2));
+  const words = wordsIn();
+  if (!documents.length) return void console.log(words.noneAnywhere);
+  if (documents.length === 1) return list(await namedOf(documents[0].file), false);
+  console.log(words.openIn(documents.length));
+  for (const { file, open } of documents) console.log(words.openHere(file, open));
+}
+
 async function list(slug, json, all = false) {
   const { answer } = await ask(slug);
   if (!answer.ok) {
@@ -488,9 +526,10 @@ export async function run(argv) {
   const [first, ...rest] = positional;
   const sub = (first === "done" || first === "remove") && positional.length > 1 ? first : null;
   if (sub === null) {
-    if (positional.length !== 1) throw new UsageError("Name a document: gallery notes <document>.");
+    if (positional.length > 1) throw new UsageError("Name one document: gallery notes <document>.");
     for (const option of ["--done", "--undo"]) if (options.has(option)) throw new UsageError(`${option} goes with gallery notes ${option === "--undo" ? "done" : "remove"}: gallery notes <document> only lists.`);
-    return list(await namedOf(first), json, options.has("--all"));
+    if (first === undefined && options.has("--all")) throw new UsageError("--all lists every 批注 of one document: gallery notes <document> --all.");
+    return first === undefined ? listAnywhere(json) : list(await namedOf(first), json, options.has("--all"));
   }
   const [name, ...ids] = rest;
   const slug = await namedOf(name);

@@ -18,6 +18,7 @@ import { said } from "../shared/i18n/index.mjs";
 import { diskSource, sourceVersionOf } from "./document-source.mjs";
 import { reachedPlainly, rewriteFile, spliceFile, writeWhole } from "./document-writes.mjs";
 import { contentEvidence, statEvidence } from "./file-registry.mjs";
+import { isSheetPlan } from "./sheet-plan.mjs";
 
 // The DocumentService (src/core/documents/service.mjs is its contract; docs/internals.md "Core contracts", docs/folders.md "The DocumentService"): one a process (sharedDocumentService), the
 // one door every write of a document's file goes through, every folder's alike (0.5.0: no workspace, 5a-G).
@@ -266,7 +267,7 @@ export function createDocumentService({ data = dataDirectory(), formats = galler
    * under the file's lock, never a read after it that another program's write could have come before) or { done: false }
    * (its fence does not hold: the file changed, nothing written); throws for a file the grant does not reach (code "FENCE"), a
    * plain text file (its record's format of planner "text": "FORMAT", MF-1) by a plan not made for its format (MF-3: below), a
-   * file of bytes (an Excel workbook, row.binary: "FORMAT" by any plan),
+   * file of bytes (an Excel workbook, row.binary: "FORMAT" by any plan but its own: ./sheet-plan.mjs),
    * a place gone ("MISSING"), and what the disk says (EBUSY, HELD, TORN, READONLY, LINKED). `file`: the path the caller
    * read it at (one the file is no longer at: followed by its id, said in the events). `progress({ done, total })`: a splice
    * copied told as it goes (document-writes.mjs spliceFile; a data file's page shows it, MF-14). `landed()`: called once, the
@@ -349,12 +350,14 @@ export function createDocumentService({ data = dataDirectory(), formats = galler
       // renamed meanwhile (page.html to page.txt, a.txt to a.json) write nothing into it (MF-1's review). Thrown, code FORMAT, as a
       // grant's refusal is.
       const textFormat = formats.byId(mount.formatOf?.(slug) ?? null);
-      // A file its record says is of bytes (an Excel workbook: the registry's row.binary): Gallery writes none of it, by no plan,
-      // whoever made it (a restore, a whole text, a splice). Asked under the lock as the record is now, as the plain text file's
-      // below: a .csv renamed to .xlsx meanwhile writes nothing either (docs/folders.md "Excel workbooks", the second of its layers).
-      if (textFormat?.row?.binary) {
+      // A file its record says is of bytes (an Excel workbook: the registry's row.binary): Gallery writes none of it but by the one
+      // plan made for it (./sheet-plan.mjs, of a cell's edit or its undo: isSheetPlan knows the plans that module made, no other's
+      // word is taken for one), whoever made any other (a restore, a whole text, a splice). Asked under the lock as the record is now,
+      // as the plain text file's below: a .csv renamed to .xlsx meanwhile writes nothing either, nor does a workbook's plan into a
+      // workbook renamed to .csv (docs/folders.md "Excel workbooks", the second of its layers).
+      if (textFormat?.row?.binary ? !isSheetPlan(plan, textFormat.id) : isSheetPlan(plan)) {
         note({ kind: "refused", key, reason: "format" });
-        throw Object.assign(new Error(`Gallery writes no Excel workbook (${target}): shown read only`), { code: "FORMAT" });
+        throw Object.assign(new Error(`Gallery writes an Excel workbook (${target}) by an edit of its cells alone`), { code: "FORMAT" });
       }
       const plainText = textFormat?.row?.planner === "text";
       if (plainText) {

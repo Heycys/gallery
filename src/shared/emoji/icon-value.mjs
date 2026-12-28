@@ -55,6 +55,11 @@ const GRAPHEMES = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segme
  * grapheme): a Markdown highlight block's icon (`> [!highlight] 💡`, md-highlight), the words after it its first block's.
  */
 export const oneEmoji = (value) => iconKind(value) === "emoji" && (!GRAPHEMES || [...GRAPHEMES.segment(value)].length === 1);
+/** The emoji the words `words` open with as a callout's icon does in Notion's `<aside>` (`💡 文字`, or `💡` alone on its line), or null. */
+export function emojiAhead(words) {
+  const icon = /^\S{1,32}(?=[ \r\n]|$)/.exec(words)?.[0];
+  return icon && oneEmoji(icon) ? icon : null;
+}
 
 /** The custom property a Sheet tab's emoji is drawn through (the kit's sheets.css), and its value for the image at `url`: the server's (render/emoji.mjs) and the editor's (components/sheets/pills.mjs). */
 export const TAB_ICON = "--doc-tab-icon";

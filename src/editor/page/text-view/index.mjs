@@ -19,6 +19,7 @@ import { createMarkdownOutline } from "./md-outline.mjs";
 import { recordLines } from "./raw-record.mjs";
 import { cutSaid, createReading, encodingName, loadText } from "./reading.mjs";
 import { createTextSaver, followChanges, keptOver, linewise, withChanges } from "./saving.mjs";
+import { createStrip, editorText } from "./strip.mjs";
 import { STYLE } from "./style.mjs";
 import { watchPlace } from "./place.mjs";
 import { watchUnwritten } from "./unwritten.mjs";
@@ -111,10 +112,12 @@ const root = el("div", "tv");
 const host = el("div", "tv-editor");
 root.append(host);
 document.body.append(root);
+// The whole text in tiny at the right edge (./strip.mjs): its room taken before the editor is made, drawn once the page is up.
+const strip = createStrip({ root });
 // What the page reads by (MF-9, ./reading.mjs): its font and its size (T3: 显示 › 字体大小, kept for the file by the server), the line
 // over the text for an encoding or lines cut.
 // Its 显示 card opened or closed: the top bar told at once (its button grey while it is open, a press of it then closing it).
-const reading = createReading({ config, root, name, slug, post, notice: (text, tone) => notice(text, tone), onFont: () => surface?.view.requestMeasure(), onEncoding: (id) => void readAs(id), onMenu: () => tell(), textShown: () => json?.mode !== "tree" });
+const reading = createReading({ config, root, name, slug, post, notice: (text, tone) => notice(text, tone), onFont: () => surface?.view.requestMeasure(), onEncoding: (id) => void readAs(id), onMenu: () => tell(), textShown: () => json?.mode !== "tree", strip });
 // A text past 1 MB, or one the reader chose an encoding for before, is not in the markup: fetched now (its version, its hash and
 // whether it edits of that one read: until it is whole nothing edits).
 await loadText(config, post);
@@ -298,7 +301,8 @@ const notes = config.notes && source && !config.problem ? createSourceNotes({
 if (!config.problem) {
   if (config.tree) host.hidden = true; // a .json opens in its tree (./json.mjs start: its text when it reads as no JSON)
   surfaceModule = await import(config.surface);
-  const { closeSearchPanel, createTextSurface, fromFile, openSearchPanel, searchPanelOpen } = surfaceModule;
+  const { closeSearchPanel, createTextSurface, fromFile, openSearchPanel, searchPanelOpen, stripChange } = surfaceModule;
+  strip.expect(layout.shown);
   surface = createTextSurface({
     parent: host,
     doc: layout.shown,
@@ -321,6 +325,8 @@ if (!config.problem) {
         parts?.update(update);
       } catch {} // never expected: the outline's places and the caret's row, nothing of the text
       notes?.update(update);
+      const drawn = stripChange(update);
+      if (drawn) strip.changed(drawn);
       // The find bar opened or closed (the top bar's 查找, Ctrl+F, its ×, Esc): the top bar told at once.
       if (findShown() !== findTold) {
         findTold = findShown();
@@ -1106,6 +1112,7 @@ function ready() {
     toldRoom = panelRoom();
     session?.noticeRoom(toldRoom);
     notes?.start();
+    if (surface) strip.start(editorText({ surface, module: surfaceModule, host }));
     if (surface && session) {
       place = watchPlace({ view: surface.view, tell: (where) => session?.focus(where), version: () => saver?.state.hash ?? config.sse ?? null });
       place.now();

@@ -203,6 +203,7 @@ try {
   assert.equal(named.status, 1, named.stdout + named.stderr);
   assert.ok(named.stderr.includes(`gallery new "${path.join(missing.folder, "新文档.html")}"`) && named.stderr.includes("gallery folder add"), named.stderr);
   assert.equal(named.stderr.trim().split("\n").length, 1, "one line");
+  assert.ok(named.stderr.startsWith('Took "weekly" for the file, '), `what it took for the file, said first: ${named.stderr}`);
   assert.ok(!existsSync(path.join(internalWorkspace(), "weekly")) && !existsSync(path.join(missing.folder, "weekly")), "nothing made");
   // No command makes a workspace in the data folder (the plan's G9) nor registers one on the machine (workspaces.json).
   assert.ok(!existsSync(internalWorkspace()), "no command made Gallery's own place (G9)");
@@ -341,7 +342,7 @@ try {
   }
   const contents = reads.filter((file) => path.basename(file) !== ".gitignore").map((file) => path.relative(library, file).split(path.sep).join("/")).sort();
   assert.ok(reads.some((file) => path.basename(file) === ".gitignore"), "the .gitignore read");
-  assert.deepEqual([...new Set(contents)], ["旧文档/doc.html", "看板/report.html"], `only the .gitignore files and, of a folder holding a pair, its .html (its first 64 KB): ${contents.join(", ")}`);
+  assert.deepEqual([...new Set(contents)], [".obsidian/app.json", "旧文档/doc.html", "看板/report.html"], `only the .gitignore files, the vault's app.json (where its attachments go: none of them counted) and, of a folder holding a pair, its .html (its first 64 KB): ${contents.join(", ")}`);
   assert.deepEqual({ ...preview, folders: undefined }, { documents: 9, html: 3, data: 2, text: 1, legacy: 1, folders: undefined, gitignored: 1, obsidian: true, cut: false, coverage: { state: "complete" }, workspaces: 1 }, "two Markdown, three pages (a Gallery one among them, unread; the plain page with its data one), two tables, one plain text file (that data: the old document's doc.json none apart), one old document; the old workspace passed over, counted apart");
 
   // ---------- 4. 选择文件夹's hook (the scenarios'): the dialog's answer without a dialog ----------

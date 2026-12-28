@@ -103,3 +103,10 @@ export function showNotes(view, value) {
   if (view.state.field(field, false) === undefined) view.dispatch({ effects: StateEffect.appendConfig.of(noteMarks) });
   view.dispatch({ effects: setNotes.of(value) });
 }
+
+/** The words and lines of `state` between `from` and `to` that hold a note not resolved, each put(from, to) (the preview strip's: ./strip.mjs). */
+export function notesWithin(state, from, to, put) {
+  state.field(field, false)?.marks.between(from, to, (start, end, { spec }) => {
+    if (!spec.class.endsWith("-done")) put(start, end > start ? end : state.doc.lineAt(start).to);
+  });
+}

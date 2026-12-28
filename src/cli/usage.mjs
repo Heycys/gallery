@@ -11,12 +11,11 @@
 import { BLOCK_SECTIONS, PAGE_SECTIONS, overviewUsage, subUsage, wholeUsage } from "./usage-sections.mjs";
 
 /** The commands help lists. */
-export const COMMANDS = ["new", "import", "open", "serve", "stop", "sandbox", "preview", "preferences", "startup", "check", "export", "qa", "list", "read", "set", "extension", "block", "page", "skill", "duplicate", "favorite", "notes", "status", "history", "revert", "update", "doctor", "emoji", "icon-theme", "folder", "migrate", "host"];
+export const COMMANDS = ["new", "import", "open", "serve", "stop", "sandbox", "preview", "preferences", "startup", "check", "export", "qa", "list", "search", "read", "set", "cells", "extension", "block", "page", "skill", "duplicate", "move", "favorite", "notes", "status", "history", "revert", "update", "doctor", "emoji", "icon-theme", "settings", "folder", "migrate", "host"];
 /** The commands of the old workspaces, gone in 0.5.0 (5a): what each says instead, one line (exit 1). */
 export const RETIRED = {
   init: "gallery init 在 0.5.0 去掉了：没有工作区了，文档就是文件。",
   workspaces: "gallery workspaces 在 0.5.0 去掉了：侧栏里是文件夹，gallery list（或 gallery folder list）列出它们。",
-  move: "gallery move 在 0.5.0 去掉了：文档是文件，在侧栏里拖动，或者用文件工具移动（再 gallery open <新路径>）。",
   link: "gallery link 在 0.5.0 去掉了：侧栏不再放网页链接，把链接写进文档里（迁移把旧工作区的网页链接写成那个文件夹里的 网页链接.md）。",
   copy: "gallery copy 在 0.5.0 去掉了：文档是文件，用文件工具复制到别的文件夹；同一个文件夹里复制一份：gallery duplicate <文件>。",
   column: "gallery column 在 0.5.0 去掉了：侧栏的一栏就是一个文件夹，gallery folder add <目录> 加一栏，gallery folder remove 移走。",
@@ -45,10 +44,12 @@ It executes trusted page code only in its isolated browser profile; it edits no 
 See references/previews.md for configuration and screenshots.`,
   preferences: `Usage: gallery preferences list [--json] [--all]
        gallery preferences on|off <name>
+       gallery preferences order <name>...
 With no arguments, list is the default. List enabled global writing preference files in their configured order. Read the files
 relevant to this writing task by title and scope. --all also shows disabled files (for managing preferences).
 Every file lives in ~/.gallery/preferences/ (GALLERY_ASSETS_DIR names another folder for ~/.gallery); Gallery's first start makes
 通用写作.md there, its generic default, when there is none.
+order puts the ones named first, in that order (the earlier wins where two conflict), the others after them as they stood.
 Names may be the displayed title or relative path. Only change files, order or enabled state when asked by the user. Files are
 never moved when disabled.`,
   sandbox: `Usage: gallery sandbox [start] [--name <name>] [--extension <dir>]... [--from <folder>] [--demo] [--open] [--keep]
@@ -76,10 +77,13 @@ Source checkouts, npx caches and GALLERY_NO_AUTOSTART=1 never register login ite
 Exits 1 if the system cannot apply the setting; 2 for an unknown action.`,
   new: `Usage: gallery new <file.html> ["<title>"] [--add-folder] [--no-preview] [--open]
        gallery new <file.md> ["<title>"] [--add-folder] [--no-preview] [--open]
+       gallery new <file.xlsx> [--add-folder] [--no-preview] [--open]
 A new Gallery document (one .html) at that path, its folder there already: the starter of one (its <head>'s gallery:format, a new
 gallery:id, the hint line at the start of <body>: keep both; its lang and its words follow the system's language, or
 GALLERY_LANGUAGE=zh|en), never over a file, made by the running Gallery server (found or started: it runs on after this command)
-so that the sidebar knows it at once. gallery new <file.md> makes a Markdown file the same way (# <title>, or empty).
+so that the sidebar knows it at once. gallery new <file.md> makes a Markdown file the same way (# <title>, or empty),
+gallery new <file.xlsx> a blank Excel workbook of one sheet, Sheet1 (no title goes into it; gallery cells <file> --set "A1=…" writes
+its cells; an .xlsm, with macros, is refused).
 In a folder of the sidebar (我的文档, the default folder: ~/Documents/Gallery or the folder GALLERY_DEFAULT_WORKSPACE names; or a
 folder gallery folder add added) it is that folder's document; in none, Gallery opens that one file by itself (the sidebar's 临时文件:
 itself and the assets/ beside it, nothing else of its folder) and says how to add the folder (gallery folder add <dir>), which
@@ -100,7 +104,7 @@ Never in a place the folder's sidebar column does not list (gallery open opens a
 none): a folder of a build's output or of packages on any level of the path (node_modules, dist, build, out, target, _site,
 coverage, vendor, __pycache__, venv, bower_components, any case), a dot name, what .gitignore or the folder's settings exclude. Refused in one line (exit 1) saying
 which folder, why, and a place to use instead.
-A file of another format Gallery shows (.csv, .jsonl, a plain page, a .txt, .log, .json, .yaml, a LaTeX source) is yours to write with your own
+A file of another format Gallery shows (a plain page, a .csv, .json, .jsonl, .yaml, .txt, .log, a LaTeX source) is yours to write with your own
 tools; then gallery open <file> (gallery new of one: exit 1).
 A name that is no path (Gallery 0.4's gallery new weekly "周报", a slug) is refused in one line naming a file to give instead.
 A title that starts with "-" and a letter would be read as an option: put "--" before the arguments (gallery new 回顾.html -- "-Q3 回顾").
@@ -146,7 +150,7 @@ node_modules or another folder of a build's output or of packages, one .gitignor
 a file of no format Gallery knows that reads as text (a LICENSE, an .env: shown as text, read only); a 提示 line says the column
 does not list it, and its page says why on a line on top. A file in .git (.hg, .svn) opens read only. A link to a file outside
 the folder (a symbolic link, a junction on its way) is refused; a file of no format that is not text is refused.
-An Excel workbook (.xlsx, .xlsm) opens in its sheets' view, read only; --cell 销售!B12 (a quoted name when it holds a space or a symbol:
+An Excel workbook (.xlsx, .xlsm) opens in its sheets' view (the reader may change its cells there, and so does gallery cells); --cell 销售!B12 (a quoted name when it holds a space or a symbol:
 --cell "'成本 & 费用'!C3"; B12 alone is the sheet shown) opens it at that sheet with that cell selected: the address printed is the one to give
 the user (its ?at= says the cell), a sheet that is not there, a hidden one, a chart sheet or a word that is no cell is refused (exit 1) before
 anything starts, and the page says a row or column the file hides. --line, --heading and --block are refused for it.
@@ -223,11 +227,12 @@ with two names (Gallery only shows it).
 A CSV or TSV and a JSONL are checked as their pages read them, each finding with its line: a JSONL line that reads as no JSON
 and a quote a CSV leaves open fail, a CSV record with another number of cells than its header is a fix, a file not UTF-8 or over
 2 MB a note.
-An Excel workbook (.xlsx, .xlsm; read only, never written) is checked as the page reads it: it must open (an open password, an old .xls or
+An Excel workbook (.xlsx, .xlsm; check writes nothing) is checked as the page reads it: it must open (an open password, an old .xls or
 .xlsb under the name, a damaged file, an empty one, a text or web page under the name each fail with one sentence, exit 1); a note for each
-shown sheet's formulas the file keeps no result of (Gallery calculates nothing: they show 未计算; the cells are named), for a workbook that
-asks to be calculated on opening (fullCalcOnLoad: openpyxl and XlsxWriter write it: every formula shows 未计算 then), for error cells and
-for a sheet read in part; a hidden sheet is not looked at. No version of it is kept.
+shown sheet's formulas the file keeps no result of (check and the page calculate none on opening: they show 未计算; the cells are named), for a workbook that
+asks to be calculated on opening (fullCalcOnLoad: openpyxl and XlsxWriter write it: every formula shows 未计算 then, one written with
+gallery cells too), for error cells and
+for a sheet read in part; a hidden sheet is not looked at. No version of it is kept. gallery cells changes it.
 A .json, .yaml or .yml (by its path, as any file) has its syntax checked, each error with its line and column
 (<path>:<line>:<column>): FAIL, stderr (a JSON is read up to its first error: run check again once it is fixed; a YAML lists its
 errors, the first 100). One larger than 2 MB (never read: only its size is asked), not UTF-8, or a YAML too big to read through is
@@ -267,7 +272,8 @@ the document's pictures and files out (the dialog's 文件和图片除外; their
 --format docx: the page as a Word file (.docx, one file whatever it holds; no Word needed): its title in Word's Title style, its headings
 Word's Heading 1–6, its lists, tables (merged cells too), links, footnotes and formulas Word's own, editable there; its pictures and
 its charts' pictures inside it (Chrome or Edge takes a chart's picture, and draws an SVG, a WebP or an AVIF as a PNG; without one a
-chart is its data's table and such a picture its name), a picture of the web a link to it. A4, its text in the theme's fonts. Under
+chart is its data's table and such a picture its name), a picture of the web a link to it. A4, its text in the theme's fonts, not
+the document's own font, size, spacing or width (said on a line "  look: …" where it has one; a PDF and the offline file keep them). Under
 its "Exported" line: "  pictures: N embedded", and what stands instead of the others. --no-files: no picture in it (as
 the Markdown export without its files): each picture of the document its name, a chart its data's table.
 A Markdown file (.md, in a folder of the sidebar or in none) is exported as a Word file alone (--format docx; any other format is refused,
@@ -356,6 +362,67 @@ Prints what changed (each field).
 Exits 1 when the file is not there, holds none of what was asked (a page with no h1.doc-title, a format without it), or the icon is
 a picture or a custom emoji; 2 for an icon that is none of these or a look value that is not one of the choices.`,
 
+  cells: `Usage: gallery cells <file.xlsx|.xlsm> [--set <sheet!cell=value>] [--look <area=look>] [--width <columns=width>] [--add-sheet <name>] [--from <file.json>] [--accept-warnings] [--json]
+       gallery cells <file.xlsx|.xlsm> --rename <name=new name> [--json]
+Change an Excel workbook (what its cells hold and how they look, its columns' widths, new sheets) by the patch Gallery's own edits use: the
+file is not read into a model and written out again, so its charts, pictures, pivot tables, macros, styles and the sheets not touched stay
+as they are. The formulas that read the cells are calculated again (one Gallery cannot calculate is left with no result, shown 未计算,
+never 0) and Excel is told to calculate everything as it opens. Use it instead of openpyxl and the like, which lose charts and leave
+formulas with no result. Each option as often as needed, together in one run.
+All the cells are written, or none. The same goes for the looks, widths and sheets of that run: where one is refused, those before it are taken
+back. Whatever order they are given in, sheets are added first, then the looks, the values, the widths: a value goes into a cell that has its look
+already (007 into a column made text stays 007, 12 into one made percent is 12%). Each kind is a write of its own: a run stopped by force (its
+process ended) leaves what it had written by then, whole, so gallery read the file before you run it again.
+--look 销售!A1:D1="bold center fill:blue", --look B:B=money: how an area looks; what is not named stays as it is, a later --look goes over an
+earlier one. An area is a cell, B2:D9, whole columns (B, B:D) or rows (3:3, 3:5: as far as the sheet has content, this run's included). A look
+is words with spaces between: bold italic; left center right; a number format: general, number (1234.50), thousands (1,234.50), money
+(¥1,234.50), percent (12.50%), date, time, text, or last in the look Excel's own code: format:0.0%, format:yyyy-mm-dd, format:#,##0"元"
+(words and signs of your own in quotes; a fourth part, after three ;, is for text alone);
+color:<c> (the words) and fill:<c> (the ground), <c> gray, orange, yellow, green, blue, purple, pink, red (as a fill each is a pale one) or #RRGGBB;
+no-bold, no-italic, no-align, no-color, no-fill take one off.
+--width 销售!A=20, --width B:D=12, --width A:D=auto: whole columns, in characters as Excel's 列宽 counts them (a Chinese one is two), or auto: as
+wide as what they show (worked out, not measured: a little off is possible). auto makes a column that was wider narrower too: name only the
+columns that need it.
+--add-sheet 汇总: a blank sheet after the last one; the same run may fill it (--set 汇总!A1=…).
+gallery read <file> --looks prints the looks and widths there are, in these same words.
+--set 销售!B12=120, --set "'Q1 report'!C3=苹果" (a sheet's name with a space or a symbol in quotes), --set B12=120 (a workbook of one sheet).
+The value is what a person types into the cell in Excel: 120, -3.5, 12%, ¥1,200, 2026-12-27, 14:30, TRUE, #N/A, words. 007 becomes the
+number 7 (write '007 to keep it as words); nothing after = empties the cell (its format stays).
+A formula begins with = (--set '销售!B12==SUM(C2:C11)': in single quotes, a shell reads $ and ( itself; many go into a --from file),
+with English function names and commas. It is checked before it is written: one Excel would not open (a bracket missing, a function, name,
+sheet or column that is not there, a wrong number of arguments) is refused with the reason, and so is one that Excel would spill over
+several cells. '=… keeps words that begin with =.
+--from <file.json>: a list of items, a sheet's together or each with its own "sheet":
+  [{ "sheet": "销售", "cells": [{ "cell": "A1", "value": "月份", "look": "bold" }, { "cell": "B12", "value": 120, "was": 100 },
+     { "cell": "B13", "value": "=SUM(B2:B12)" }, { "area": "B:B", "look": "money", "width": 12 }] },
+   { "sheet": "汇总", "cell": "A1", "value": "合计" }]
+A string value is typed as --set's, a number, true or false is the value itself (0.25 in a percent cell is 25%), null empties. "look" and "width"
+are --look's and --width's words (a width a number too), of an "area", a "look" of a "cell" with its value as well. "was" (a number, the words shown, a formula as "=SUM(A1:A3)", null for an empty cell) is checked first: where a cell
+holds something else nothing is written, and what it holds is printed. Give it where a person or another program may have changed the file since you read it.
+Nothing is written, with the reason and what to do, when Excel (or WPS) has the file open, a sheet is protected against looks or widths,
+or a cell is locked (named; the unlocked cells of a protected sheet are changed as ever), part of a pivot table, of a table's header or totals or of an array formula, or covered by a merged area (write its
+first cell), or the workbook is signed, password protected for changes, shared or too large.
+The rules the workbook sets for its cells (Excel's data validation: a list to choose from, numbers or dates within limits, a text's length)
+hold here as in Excel: a value one does not allow is refused, with what it allows, and nothing is written. A rule that only warns refuses
+too, until --accept-warnings says to write it anyway. A cell whose rule Gallery cannot judge (a formula of its own, a list worked out by one)
+is written and named as not checked.
+--rename "Sheet1=销售" calls a sheet another name, by itself (no --set with it): every place in the workbook that names the sheet (formulas,
+defined names, charts, pivot tables, rules, links) says the new one, as when Excel renames it. Words inside a string (INDIRECT("Sheet1!A1"))
+stay, in Excel too. A name Excel does not take, or one another sheet has, is refused.
+Before the first change of the day the file is kept as it was (its path printed; a workbook has no 历史版本).
+Through the running server when there is one (an open page follows), else in this process under the same locks.
+Prints each cell written as it shows, the sheets added, the looks and widths given, the formulas calculated again, those with no result, and
+whether the workbook calculates by hand.
+--json: { "ok": true, "file", "version", "same" (nothing to change), "addedSheets": ["汇总"], "looks": [{ "area", "look", "to" (what a whole
+column or row came to), "unchanged" }], "widths": [{ "columns", "width", "unchanged" }], "widthsNotWritten": [{ "columns", "hidden" (else: nothing
+in it to fit) }], "cells": [{ "cell", "shown", "type", "unchanged", "uncalculated", "note" }], "calculated": [{ "cell", "shown", "type", "uncalculated" }], "more",
+"replacedFormulas": [{ "cell", "formula" }], "uncheckedRules": { "count", "cells" }, "uncalculated": { "count", "first" }, "manualCalculation",
+"original"; "renamed": { "from", "to" } for --rename }; a refusal is { "ok": false, "reason", "message", "warning" (true: --accept-warnings writes it),
+"written" (only when a run stopped half way and could not be taken back: the parts that are in the file), "maybeWritten" (instead, where
+another program saved the file half way: they may be in it or not), "next", "cells": [{ "cell", "message",
+"result" (what a formula held back comes to), "workbookSays" (the workbook's own words for the mistake), "was", "now": { "shown", "value", "formula" } }] }.
+Exits 0 written (or nothing to change), 1 refused (nothing written), 2 a mistake in the command.`,
+
   extension: `Usage: gallery extension new <id> "<name>" [--ui] [--server]
        gallery extension list [--json]
        gallery extension check <id> [--shot <file>] [--press <button>]
@@ -385,7 +452,7 @@ list prints capabilities and AGENT.md paths; --json prints { folder, extensions:
 folder even when empty; each with backend and workbenchError status, and settings: its settings' values).
 settings prints the settings an extension.json declares ("settings": [{ key, type, label, default, help }],
 type boolean), each with its value, and the file its backend reads them from (GALLERY_EXTENSION_SETTINGS);
-<key>=<value> pairs (true or false, on or off) set them as the switches on its detail in 设置 › 拓展列表 do,
+<key>=<value> pairs (true or false, on or off) set them as the switches on its detail in 设置 › 扩展列表 do,
 through the running Gallery, which tells its open pages (api.settings); --json prints { id, enabled, file,
 settings: [{ key, type, label, help, default, value }] }. Setting is refused while the extension is
 disabled, for a key it does not declare and for a value of another type. remove deletes its settings too.
@@ -411,19 +478,50 @@ server runs (the Agent's own page, then the one to give the user).
 Exits 1 when the file is not there, is in no folder of the sidebar (gallery folder add <dir> first), is no Gallery document
 nor Markdown (a data file, a plain page, an old workspace's document: gallery migrate), or no name was free.`,
 
+  move: `Usage: gallery move <file|folder> <folder/ | new path> [--with-folder|--without-folder] [--json]
+Renames or moves a file or a folder of the sidebar, as its row's 重命名 and 移动到… do: the links to it in the other documents of that
+folder are written for where it went (Gallery documents' and Markdown's; a relative link of what moves too), and its address, 批注,
+history and icon stay its own. A page takes its subpages' folder along, renamed with it.
+<folder/> (a folder there, or one to be made, written with a / after it: made, with those above it) keeps the name; a new path moves and
+renames at once: gallery move 销售.csv 数据/2026-12-销售.csv. The extension stays (no conversion). Never over a file. All of it is done, or
+nothing is.
+A folder of the document's name beside it that also holds files that are neither subpages nor their pictures (server.md beside a server/ of
+code) is the user's to decide about: nothing is done, some of those files are named, and you ask the user, then run it again with
+--with-folder (the folder is renamed or moved too) or --without-folder (it stays, and the subpages in it).
+Then says what it did, how many documents had their links written and which (ten by path, then how many more), and, by name, the files whose links are yours to change: plain web pages
+(Gallery never writes their addresses), files that are not UTF-8, and some links in a vault's front matter. While the folder is still being
+read it waits some seconds, then goes ahead and says that not all of it was read: search the folder for the old name it gives, and change
+the links you find. --json: { "folder", "from", "to", "file", "updated", "relinked" (the paths of all those), "missed", "propsLeft", "subpages", "partial" (not all of the folder
+was read), "reading" (it still is), "unread" (some folders of what moved that did not read) }. Through the running Gallery server when there
+is one (the sidebar follows at once), else here.
+Within one folder of the sidebar only: into another one the user drags it there, and a picture or a file in no folder of the sidebar is
+moved with your own file tools (then gallery check the documents that link to it).
+Exits 1 when it is not there, something of that name is, it cannot go there or the user is to be asked; 2 for a command line that is wrong.`,
+
+  search: `Usage: gallery search <words> [--json]
+The documents of the sidebar's folders whose name, title or text has the words (one phrase, upper and lower case alike), as the sidebar's
+搜索文档 finds them: Gallery documents, Markdown, web pages, tables and text files, each with its path, how many times, and the first
+lines that have them. Those with the words in their name or title first, then the most hits; 50 at most. An HTML file is read as its text, no
+tags; a code file is found by its name alone (its words: your own search). Starts the Gallery server when none runs; the first search of a large folder reads it (a minute at most, then says how many documents
+were looked for by their names alone).
+--json: { "words", "documents": [{ "file", "title", "format", "inTitle", "count", "lines" }], "more", "whole", "byNameOnly" }.
+Exits 0 with nothing found, 1 when no server is to be had, 2 with no words.`,
+
   favorite: `Usage: gallery favorite <file> [--off]
 Puts a document of a folder in the sidebar (named by its path or its folder's address, ~fp-<id>/<link>) in the sidebar's 收藏,
 or takes it out with --off, as its row menu does; a file opened by itself (in no folder of the sidebar) has no 收藏. Through
 the running Gallery server when there is one, else here. Says what changed, or that nothing needed to.
 Exits 1 when the file is not there or is in no folder of the sidebar.`,
 
-  notes: `Usage: gallery notes <file.html|file.md> [--all] [--json]
+  notes: `Usage: gallery notes [<file.html|file.md>] [--all] [--json]
        gallery notes done <file.html|file.md> <id>... [--undo] [--json]
        gallery notes remove <file.html|file.md> <id>... | --done | --all [--json]
 The reader's 批注 (annotations) of a Gallery document (one .html), a plain page or a Markdown file (a data file and a plain text
 file have none: exit 1, saying so): suggestions for you, each about words of the document or blocks of it, kept in Gallery's
-data folder (documents/<file id>/annotations.json; never edit that file: these commands are the way).
-gallery notes <file> lists the open ones in page order: each one's id, the blocks it is about (their data-block-id; "whole" when
+data folder (documents/<file id>/annotations.json; never edit that file: these commands are the way). They are the reader's alone: no
+command adds one, and what you would note goes in your hand-off.
+gallery notes with no file finds them: the documents that have open ones, each with how many, the newest first (the only one's are listed
+at once); --json: { "documents": [{ "file", "open" }] }. gallery notes <file> lists the open ones in page order: each one's id, the blocks it is about (their data-block-id; "whole" when
 it is the blocks themselves), where it is (the headings above it), the words it is about (quote) and the suggestion (text). Act on
 the suggestion in the file by the block ids (a Markdown file's: by its lines, below), then mark it done: that is how the reader sees what you have dealt with.
 One whose words are gone from the document (rewritten or deleted) is kept, listed as no longer finding where it was, with the
@@ -476,7 +574,7 @@ line that is wrong (no ids, two ways to remove at once).`,
        gallery read <file.txt|file.log|file.json|file.yaml|file.yml> [--format text|json]
        gallery read <file.tex|file.bib|… | code file> [--format text|json]
        gallery read <code file | LaTeX source | file.txt | file.json | file.yaml | file.csv | file.jsonl | plain page.html> --lines <N | N-M> [--json]
-       gallery read <file.xlsx | file.xlsm> [--sheet <name>] [--rows <N | N-M>] [--format text|markdown|json]
+       gallery read <file.xlsx | file.xlsm> [--sheet <name>] [--rows <N | N-M>] [--looks] [--format text|markdown|json]
 A document as one reads it, to read instead of a script of your own: it writes nothing (no file, no block id, no export, no record),
 needs no server, and reads the file as it is now, also while the server runs and the reader edits. An address naming a block
 reads that block.
@@ -535,13 +633,16 @@ rows and columns: those read, or the <dimension> the file says) and the rows of 
 name, exactly, else in any case; a hidden sheet is refused, its cells never read), --rows 1-50 by default (the sheet's own row numbers from 1:
 the left column is Excel's, the hidden rows and columns of the sheet are left out), each cell as it shows (a date, a percent, a leading zero
 as the file formats them), a formula's result as the file keeps it: a formula the file keeps no result of (openpyxl writes none), or any in a
-workbook that asks to be calculated on opening, is 未计算 (never 0: Gallery calculates nothing). At most 2,000 rows or 200 KB of text are
-listed; where it stops, one sentence says the rows to ask for next. --format text: the cells between tabs and lines alone; markdown: a table
+workbook that asks to be calculated on opening, is 未计算 (never 0: read calculates nothing; gallery cells calculates what follows the cells it writes, but nothing in a workbook that asks so). At most 2,000 rows or 200 KB of text are
+listed; where it stops, one sentence says the rows to ask for next. --looks adds how the cells of those rows look (the empty ones too) and how
+wide the sheet's columns are, in the words gallery cells takes: 销售!A1:D1=bold fill:blue, 销售!A=20 (json: "looks": [{ "area", "look" }], "widths":
+[{ "columns", "width" }], "defaultWidth"); the default view and json only. --format text: the cells between tabs and lines alone; markdown: a table
 under the column letters; json (or --json): { "document": { "file", "folder", "path", "format": "xlsx", "size", "edited", "version",
 "macro", "fullCalcOnLoad", "date1904", "sheets": [{ "name", "state", "kind", "active", "dimension", "rows", "cols" }] }, "format", "mode",
-"sheet": { "name", "index", "kind", "range": { "from", "to" }, "rows", "cols", "read" }, "rows": [{ "row", "cells": [{ "ref", "col", "text"
-(as shown), "type", "state" ("uncalculated" | "missing" | "unread" | null), "value" (as Excel's bar writes it), "formula", "sharedFrom",
-"stored" }] }], "hiddenRows", "uncalculated", "more": null | { "reason", "next" } }. --lines, --outline, --map, --block, --section and
+"sheet": { "name", "index", "kind", "range": { "from", "to" }, "rows", "cols", "read", "protected" (true: a protected sheet, whose
+locked cells gallery cells refuses) }, "rows": [{ "row", "cells": [{ "ref", "col", "text"
+(as shown), "type", "state" ("uncalculated" | "missing" | "unread" | null), "value" (as Excel's bar writes it; a number, true or false as such), "formula", "sharedFrom",
+"arrayFrom" (another cell of an array formula's range: the cell that has the formula), "stored" }] }], "hiddenRows", "uncalculated", "more": null | { "reason", "next" } }. --lines, --outline, --map, --block, --section and
 --format html are refused for a workbook (exit 2).
 No blocks and no HTML: --outline, --map, --block, --section and --format html say so (exit 1); past 2 MB its size alone is read,
 never the file, and said (exit 1): read it with your own file tools.
@@ -561,9 +662,9 @@ said so). A text page (code, a .txt, a .json, a .yaml, a CSV's or JSONL's raw li
 lines and columns: 选中：「…」（src/a.ts:12:3 到 15:9：行:列，结尾的列在最后一个字后面）, 光标在 src/a.ts:40:7: no block of it is looked
 for in the file; a 版本： line tells which version of the file the lines are of (the first 8 characters of the hash of its bytes: gallery open and
 gallery read print the file's) and whether the file is that version still; when it is not, the lines may have moved. An Excel workbook's page
-(.xlsx, .xlsm; read only) says the cells selected: 选中：「华东 | 笔记本 …」（销售!A2:B4，共 6 格）, the sheet's name quoted as an address needs it
+(.xlsx, .xlsm) says the cells selected: 选中：「华东 | 笔记本 …」（销售!A2:B4，共 6 格）, the sheet's name quoted as an address needs it
 (gallery open --cell takes it back; gallery read <file> --sheet 销售 --rows 2-4 reads those rows), the first words of up to eight cells and how
-many cells are selected; it has no version, no block, no 保存： line. 问题： lines name an open document that is not saved (changes waiting, or a conflict): ask the reader to settle it on the
+many cells are selected; it has no version and no block. 问题： lines name an open document that is not saved (changes waiting, or a conflict): ask the reader to settle it on the
 page first, then change the file, or he gets a conflict card for your write.
 The tabs report to the server every 20 seconds and when something changes; a tab that closed is gone at once, one that stopped
 reporting after 90 seconds. Everything stays in the server's memory, on this computer (the selected words need the server's token
@@ -616,6 +717,8 @@ saved meanwhile kept in it; a Gallery document (one .html) or a Markdown file. T
 one (an open page shows it at once; a page with edits not saved yet keeps them), else here by the same code, on the same state. What
 the file was is kept as a version first: gallery history <file> --restore <version> brings it back (the 提示 line says which); the
 page's own 撤销 stays the page's, for the tab that reverted there.
+Gallery keeps a file from when a page opened it or a command (new, open, read, check, notes, set) named it, not before: gallery read a file
+before you change it (of a file the sidebar does not list read and check keep none: gallery open <file> --no-browser).
 ${FILE_NAMED}
 Prints what it took back (how many writes, how many blocks), a line each block (去掉了加的 what was added, 改回了 what was changed,
 放回了删的 what was deleted, with its kind, data-block-id and first words).
@@ -669,6 +772,7 @@ Exits 0 when nothing is a problem, 1 else.`,
   folder: `Usage: gallery folder add <path>
        gallery folder list [--json]
        gallery folder remove <path or id>
+       gallery folder settings <path or id> [<key>=<value>...] [--json]
        gallery folder pending [--json]
        gallery folder accept <file id> <candidate's file id>
        gallery folder fresh <file id>
@@ -686,6 +790,14 @@ remove takes one off the sidebar, named by its path or its id (fp- and 26 letter
 no file is touched, and what Gallery keeps of it stays for when it is added again.
 list prints each one's name, id, path and how many documents its column lists (or that it is not there now:
 moved, or its drive away). --json: { "enabled", "folders": [{ "id", "name", "path", "there", "documents" }] }.
+settings shows a folder's 文件夹设置… (named by its path, its id or its name in the sidebar), or sets what is given, several at once:
+formats, the formats its column lists (markdown, html, csv, jsonl, excel, text, json, yaml, latex, pdf, image, media, the folder's own,
+or all): "formats=markdown,pdf" lists those alone, "formats-=pdf,image" takes some off, formats+=pdf puts one back (no file changes,
+and Gallery documents are always listed; in quotes, as PowerShell splits a word at its commas); "format:<name>=.py,.ts" adds a format of the folder's own (empty: takes it away); web-pictures on|off
+(pictures of the web shown); gitignore on|off (what .gitignore names left out); subpages on|off; exclude, the paths left out, in
+.gitignore's syntax ("exclude=归档/,*.draft.md" the whole list, exclude+=归档/ and exclude-=归档/ one of them). Whether the folder's pages may go
+online (允许联网) is shown and never set: the user's own, in the sidebar's card. --json: { "folder", "settings": [{ "key", "value",
+"takes", "label" }], "ownFormats", "userOnly": { "allowNetwork" } }.
 pending lists the files Gallery could not tell (待确认: a file it knew went, one came that may be it, the evidence not enough
 to say), each with its candidates and why (the same inode, the same Gallery document id, the same content, its name);
 --json: { "pending": [{ "fileId", "folder", "path", "candidates": [{ "fileId", "folder", "path", "why" }] }] }. Only
@@ -816,6 +928,29 @@ sidebar, tabs and settings follow at once.
 Exits 1 when a theme is not there, a package holds no file icon theme Gallery can show, or the settings cannot be written; 2 for a
 mistake in the command line.`,
 
+  settings: `Usage: gallery settings [<key>=<value>...] [--json]
+The interface's settings that Gallery keeps on this computer, for when the user asks for one: with no arguments, each one's key, value, what
+it is and what it takes; with <key>=<value>, those set (several at once), the open pages following at once. The keys:
+  font, size, spacing, width, full, wide-tables, wide-databases   the look (字体与布局) of every document that has none of its own
+                     (one document's: gallery set <file>, which takes the same words)
+  text-size          the px of the text in a text file, a code file and a source view, or default
+  json-level         how many levels a JSON's tree opens to, or all
+  recent, recent-limit   the sidebar's 临时文件: shown or not, how many it lists
+  file-icons         the file icon theme (gallery icon-theme list says each; import one with gallery icon-theme import)
+  startup            whether Gallery starts at login (an installed Gallery on Windows or macOS)
+Kept by the browser or the desktop app's window, set in each one open now (none open: exit 1, nothing changed: run gallery open, which
+opens one in the browser, wait some seconds until it shows, then this again; the browser and the desktop app each keep their own, so a user of
+the desktop app is asked to open that; else ask the user only where no window can be opened):
+  theme system|light|dark, density compact|regular|roomy, sidebar-width, motion (减少动态效果)
+  outline-collapsed, outline-width, backdrop (图片背景) checker|white|black
+  language zh|en (the window loads again), quiet-notices, remember-blocks, trash-limit 0|10|100 (MB)
+  edit-frame, show-changes, show-added, show-removed, history-changes
+The list also names what has a command of its own (a folder's settings: gallery folder settings; writing preferences, blocks,
+extensions), and what is the user's alone, with its place in 设置. --json: { "settings": [{ "key", "value" (null: no window open to say
+it), "takes", "label", "group" }], "windows": ["desktop"|"browser"], "elsewhere": [{ "what", "command" }], "browserOnly": [{ "page", "names" }] }.
+Exits 1 when a setting cannot be changed here (no window open, startup of a Gallery that is not installed), 2 for a key or a value it
+does not know.`,
+
   skill: `Usage: gallery skill install [--agent claude|codex] [--project] [--dir <path>]
 Writes the Gallery skill that matches this gallery command (what an Agent reads to write documents
 with it: SKILL.md, references/, sdk/) where the Agent reads skills:
@@ -847,15 +982,18 @@ const SECTIONED = { block: BLOCK_SECTIONS, page: PAGE_SECTIONS };
  * `command` (its other names too): { text } or, for a command with subcommands and a subcommand it has
  * not, { unknown: its subcommands' names }. A command with subcommands says what it is and a line for each
  * subcommand, and one subcommand in full; every other command (and a subcommand of a command that is not
- * kept by subcommand: gallery help trash list) is printed whole.
+ * kept by subcommand: gallery help trash list) is printed whole. `brief` (--brief): the usage lines alone, with every line they
+ * go on in; an overview by subcommand is as short as that already.
  */
-export function helpText(command, sub = undefined) {
+export function helpText(command, sub = undefined, { brief = false } = {}) {
+  // The usage lines are the first and the indented ones after it.
+  const answer = (text) => ({ text: brief && text ? text.split(/\n(?=[^ \t])/, 1)[0] : text });
   const name = ALIASES[command] ?? command;
   const sections = SECTIONED[name];
-  if (!sections) return { text: USAGE[name] };
+  if (!sections) return answer(USAGE[name]);
   if (sub === undefined) return { text: overviewUsage(sections) };
   const found = sections.subs.find((one) => one.name === sub);
-  return found ? { text: subUsage(sections, found) } : { unknown: sections.subs.map((one) => one.name) };
+  return found ? answer(subUsage(sections, found)) : { unknown: sections.subs.map((one) => one.name) };
 }
 
 /** The usage lines of one subcommand of a command kept by subcommand (what a mistake in its command line is said with), or null. */
@@ -875,36 +1013,41 @@ export const PAGE_TRY_SYNOPSIS = USAGE.page.split("\n").filter((line) => /^(?:Us
 const FILES = `A document is a file: a Gallery document is one .html (its <head> says gallery:format; its pictures in the assets/
 beside it), and Gallery shows Markdown (.md), CSV and JSONL, plain pages and plain text files (.txt, .log, .json, .yaml, a LaTeX source, a code file) too.
 Every command names a document by its path (a plain text file's too), or by a local folder's address as the sidebar has it
-(~fp-<id>/<link>, alone or in a whole address); a command with nothing for a file's format (no notes of a .txt, no export of
+(~fp-<id>/<link>, alone or in a whole address); a command with nothing for a file's format (no notes of a .txt, no PDF export of
 a .md) says so in one line (exit 1).
 The sidebar's columns are folders: 我的文档 (the default folder: ~/Documents/Gallery, or the folder GALLERY_DEFAULT_WORKSPACE
 names), and each folder gallery folder add adds; a file in none is opened by itself (listed under 临时文件). Your own blocks, pages,
 extensions, writing preferences and emoji are in ~/.gallery (GALLERY_ASSETS_DIR names another), what Gallery keeps of each
 document (its history, its notes) in its data folder.
 The workspaces of Gallery 0.4 (gallery.json, a folder a document: <slug>/doc.html) are made single .html files by
-gallery migrate <path>; gallery init, workspaces, move, link, copy, column and trash went with them, and so did --workspace
+gallery migrate <path>; gallery init, workspaces, link, copy, column and trash went with them, and so did --workspace
 and the variable that named a workspace (each says what to do instead, exit 1; the variable is read by nobody).`;
 
 /** gallery help: the commands, one line each, and where the documents are. */
 export const OVERVIEW = `Usage: gallery <command> [options]
 Gallery: documents written as HTML, edited in the browser, exported as one offline file.
 
-  gallery new <file.html|file.md> ["<title>"]        a Gallery document (or a Markdown file) there; prints its address
+  gallery new <file.html|file.md|file.xlsx> ["<title>"]  a Gallery document (or a Markdown file, a blank workbook) there; prints its address
   gallery import <file> [--to <folder|file.html>]    a Gallery document made of a file (Markdown, HTML, Word, PDF…)
   gallery open [<file>] [--no-browser]               start or reuse the server and open the browser (at the file)
   gallery serve [--port <n>]                         run the server in the foreground
   gallery stop                                       stop the shared Gallery server
   gallery sandbox [start|list|env|stop] [--from <dir>]  test in an isolated Gallery instance
   gallery preview <page.html> [--open] [--shots <dir>] build an interactive UI preview
-  gallery preferences list|on|off                    discover or manage writing preferences
+  gallery preferences list|on|off|order              discover or manage writing preferences
   gallery check <file>...                            check files; pictures of a Gallery document's new or changed cards
-  gallery export <file.html>... [--format pdf|markdown|docx]  its offline file (.pdf, .md, .docx), in <data>/exports/ or --out
+  gallery export <file.html>... [--format pdf|markdown|docx]  its offline file, in <data>/exports/ or --out
+  gallery export <file.md> --format docx             a Word file directly from Markdown
   gallery list [<words>...] | <folder> [--json]      the sidebar's folders and their files, those the words name
+  gallery search <words> [--json]                    the documents of the sidebar whose name, title or text has the words
   gallery read <file> [--outline|--block <id>|--section <id>]  a document, every block with its line and id (writes nothing)
-  gallery set <file> --title|--icon|--description|--font…  a document's title, icon, description or 字体与布局
+  gallery set <file> --title|--icon|--font|--size|--width…  combine document settings (字体与布局)
+  gallery cells <file.xlsx> --set 销售!B12=120 …     an Excel workbook's cells, looks, widths, new sheets, keeping the rest of it
   gallery duplicate <file>                           a copy beside it in its folder (<name> 副本.html)
+  gallery move <file|folder> <folder/|new path>      rename or move it, the links to it in other documents rewritten
   gallery favorite <file> [--off]                    put a folder's document in the sidebar's 收藏, or take it out
-  gallery notes <file> [done|remove <id>...|--done|--all]  a document's annotations (批注): list, mark done, remove
+  gallery notes <file> [--all]                       list annotations (批注)
+  gallery notes done|remove <file> <id>...           mark done or remove by id
   gallery status [--json]                            what the browser has open and selected, and what is unsaved
   gallery history <file> [--json] [--restore <version>]  a document's earlier versions; restore one
   gallery revert <file>                              take back the Agent's changes since the user last confirmed
@@ -913,6 +1056,8 @@ Gallery: documents written as HTML, edited in the browser, exported as one offli
   gallery emoji add <name> <image> | list            your own emoji (自定义表情)
   gallery icon-theme list | import <vsix> | use <theme> | off  file icons of the sidebar and tabs (文件图标)
   gallery folder add <path> | list | remove          a folder of yours in the sidebar (本地文件夹)
+  gallery folder settings <folder> [<key>=<value>...]  its settings: the formats it lists, web pictures, paths left out
+  gallery settings [<key>=<value>...]                the interface's settings: list them, or set some
   gallery host add <name> | list | remove | grants   the programs that show your documents in windows of theirs (宿主)
   gallery host revoke <host> | supports <file>       withdraw a host's grants; what a panel can do with a file
   gallery migrate [<path>...] | --run <id> | --status  old workspaces and documents made single .html files (plan, then run)
@@ -925,7 +1070,7 @@ Gallery: documents written as HTML, edited in the browser, exported as one offli
   gallery page check <slug>                          what is wrong with a page, what changed, its pictures
   gallery page card|reset-cards <slug> [<card id>]   change, move, resize or remove a card; the home page's default cards
   gallery skill install [--agent claude|codex]       write the Agent's skill for this version
-  gallery help [<command> [<subcommand>]]            this, a command's usage, or one subcommand's
+  gallery help [<command> [<subcommand>]] [--brief]  add --brief for just the usage lines
   gallery startup status|enable|disable             background service at login (Windows/macOS)
   gallery --version                                  the version, then what is newer than it
 

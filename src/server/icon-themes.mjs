@@ -2,10 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { packsSkipped } from "../shared/block-packs.mjs";
 import { writeAtomic } from "../shared/files.mjs";
 import { globalPlaces } from "../shared/gallery-paths.mjs";
 import { refusal, said } from "../shared/i18n/index.mjs";
+import { processRuns } from "../shared/server-record.mjs";
 import { ASSOCIATIONS, ICON_PICTURES, NATIVE_THEME, SHIPPED_FILE, THEME_FILE, THEME_ID, chooseIconTheme, currentIconTheme, iconThemeList, iconThemesDirectory, listThemeRecords, pageTheme, readThemeRecord, removeIconTheme } from "../shared/icon-themes.mjs";
 import { shippedIconThemesDirectory } from "../shared/paths.mjs";
 import { openZip } from "../transfer/zip.mjs";
@@ -22,12 +24,20 @@ import { openZip } from "../transfer/zip.mjs";
 // used: `use` uses the first one too).
 // Its id: the id the extension gives the theme (lower case; letters, digits, ".", "_", "-"); another extension's theme of that id
 // there already, <publisher>.<id>. Gallery 原生's id ("gallery") is never one.
+// The theme Gallery ships is put there by a server of its own accord, once it listens (bringShippedIconThemes, below): a theme is
+// seen by none before it is whole, whatever ends the program half way, and one that another put there meanwhile stays.
 
 const MAX_PACKAGE = 64 * 1024 * 1024; // the .vsix, or the zip
 const MAX_JSON = 16 * 1024 * 1024; // package.json, a theme's JSON
 const MAX_ICON = 2 * 1024 * 1024; // a picture
 const MAX_ICONS = 20000;
 const MAX_TOTAL = 256 * 1024 * 1024; // the pictures together
+// The pictures written at once: as many as a folder's levels are read at once (./file-threads.mjs), so that a server's other four
+// threads stay free for what its pages ask meanwhile. One at a time, each waited for a turn on the processor (1,264 files: 0.8 s on
+// an idle computer, 4.5 on a busy one, more than a minute at worst).
+const WRITES_AT_ONCE = 8;
+// The pictures read of a package in one go: then what else waits for the thread has its turn.
+const READ_IN_A_GO = 64;
 
 const isTable = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
@@ -157,7 +167,7 @@ const idOf = (text) => String(text ?? "").toLowerCase().replace(/[^a-z0-9._-]+/g
  * One theme of the package read: { theme: its record (shared/icon-themes.mjs THEME_FILE), pictures: Map(<its folder's path> → bytes) },
  * or { skipped: why } (said()).
  */
-async function readTheme(pack, contribution, { extension, nls, script, source }) {
+async function readTheme(pack, contribution, { extension, nls, script, source, signal }) {
   const name = localized(contribution?.label, nls) || String(contribution?.id ?? "");
   const where = packagePath("", contribution?.path);
   if (!where) return { skipped: said("「{0}」的 path 不对", name) };
@@ -191,6 +201,8 @@ async function readTheme(pack, contribution, { extension, nls, script, source })
     const kept = `icons/${file}`;
     if (!pictures.has(kept)) {
       if (pictures.size >= MAX_ICONS) throw refusal(said("图标太多了（超过 {0} 个）", MAX_ICONS), { code: "size" });
+      if (pictures.size % READ_IN_A_GO === READ_IN_A_GO - 1) await new Promise((resolve) => setImmediate(resolve));
+      signal?.throwIfAborted();
       const data = await pack.read(file, MAX_ICON).catch((error) => (error.code === "size" ? null : Promise.reject(error)));
       if (!data) {
         uncovered.missing++;
@@ -217,38 +229,87 @@ async function readTheme(pack, contribution, { extension, nls, script, source })
   };
 }
 
-// Theme `theme`'s folder made whole beside the others, then put in place of `id`'s (one there already taken away after it).
-async function writeTheme(directory, id, theme, pictures) {
-  await fs.mkdir(directory, { recursive: true });
-  const stage = path.join(directory, `.import-${randomBytes(4).toString("hex")}`);
-  const target = path.join(directory, id);
-  try {
-    for (const [file, data] of pictures) {
-      const out = path.join(stage, ...file.split("/"));
-      await fs.mkdir(path.dirname(out), { recursive: true });
-      await fs.writeFile(out, data);
-    }
-    await fs.mkdir(stage, { recursive: true });
-    await fs.writeFile(path.join(stage, THEME_FILE), `${JSON.stringify({ ...theme, id }, null, 2)}\n`);
-    const old = path.join(directory, `.old-${randomBytes(4).toString("hex")}`);
-    const there = await fs.stat(target).then(() => true, () => false);
-    // A folder renamed on Windows may be refused a moment (an icon being read, an indexer): tried again briefly.
-    const rename = async (from, to) => {
-      for (let tries = 0; ; tries++) {
-        try {
-          return await fs.rename(from, to);
-        } catch (error) {
-          if (tries >= 20 || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
+// What an import keeps in the themes' folder while it runs (a theme's folder being written, a .vsix the workbench sent) is named by
+// its process, so that a later one knows what was left by a program that ended half way (sweepLeft). A dot name: no theme's folder.
+const working = new Set();
+const workingName = (kind, extension = "") => {
+  const name = `.${kind}-${process.pid}-${randomBytes(4).toString("hex")}${extension}`;
+  working.add(name);
+  return name;
+};
+
+// What imports that ended half way left in `directory` taken away: one whose process runs no more (or is this one, which knows its
+// own), and one from before 0.5.5, named by no process, once it is an hour old.
+async function sweepLeft(directory) {
+  for (const name of await fs.readdir(directory).catch(() => [])) {
+    const [, pid] = /^\.(?:import|upload)-(?:(\d+)-)?[0-9a-f]{8}(?:\.vsix)?$/.exec(name) ?? [null, null];
+    if (pid === null || working.has(name)) continue;
+    const file = path.join(directory, name);
+    const left = pid === undefined ? await fs.stat(file).then((stat) => Date.now() - stat.mtimeMs > 60 * 60 * 1000, () => false) : Number(pid) === process.pid || !processRuns(Number(pid));
+    if (left) await fs.rm(file, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+  }
+}
+
+// `pictures` (Map(<path in the theme's folder> → bytes)) written into `stage`, WRITES_AT_ONCE at a time. It ends once none is being
+// written any more, whether it failed or not: the folder may be taken away then.
+async function writePictures(stage, pictures, signal) {
+  await fs.mkdir(stage, { recursive: true });
+  for (const folder of new Set([...pictures.keys()].map((file) => path.posix.dirname(file)))) await fs.mkdir(path.join(stage, ...folder.split("/")), { recursive: true });
+  const left = [...pictures].values();
+  let failed = null;
+  await Promise.all(Array.from({ length: WRITES_AT_ONCE }, async () => {
+    for (const [file, data] of left) {
+      if (failed) return;
+      try {
+        signal?.throwIfAborted();
+        await fs.writeFile(path.join(stage, ...file.split("/")), data);
+      } catch (error) {
+        failed ??= { error };
       }
-    };
-    if (there) await rename(target, old);
-    await rename(stage, target);
-    if (there) await fs.rm(old, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
-    return there ? "updated" : "installed";
+    }
+  }));
+  if (failed) throw failed.error;
+}
+
+// Theme `theme`'s folder made whole beside the others, then renamed into place as `id`'s, so that a theme's folder is whole or not
+// there. One there already is taken away after it ("updated"); with `keep` it stays, whoever put it there and when ("there").
+async function writeTheme(directory, id, theme, pictures, { keep = false, signal = null, places }) {
+  await fs.mkdir(directory, { recursive: true });
+  const name = workingName("import");
+  const stage = path.join(directory, name);
+  const target = path.join(directory, id);
+  const there = () => fs.stat(target).then(() => true, () => false);
+  try {
+    await writePictures(stage, pictures, signal);
+    await fs.writeFile(path.join(stage, THEME_FILE), `${JSON.stringify({ ...theme, id }, null, 2)}\n`);
+    const moved = [];
+    // A folder renamed on Windows may be refused a moment (an icon being read, an indexer), and one put there since the look (another
+    // server's start, another import) refuses it everywhere: looked at and tried again briefly.
+    for (let tries = 0; ; tries++) {
+      if (keep && readThemeRecord(id, places)) return "there";
+      if (!moved.length) signal?.throwIfAborted();
+      try {
+        if (await there()) {
+          if (keep && readThemeRecord(id, places)) return "there"; // (another's, renamed into place since the look above)
+          const old = path.join(directory, `.old-${randomBytes(4).toString("hex")}`);
+          await fs.rename(target, old);
+          moved.push(old);
+        }
+        await fs.rename(stage, target);
+        break;
+      } catch (error) {
+        if (tries >= 20 || !["EPERM", "EACCES", "EBUSY", "ENOTEMPTY", "EEXIST"].includes(error.code)) {
+          if (moved.length && !(await there())) await fs.rename(moved.at(-1), target).catch(() => {}); // the one that was there, back
+          throw error;
+        }
+        await sleep(50);
+      }
+    }
+    for (const old of moved) await fs.rm(old, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+    return moved.length ? "updated" : "installed";
   } finally {
     await fs.rm(stage, { recursive: true, force: true }).catch(() => {});
+    working.delete(name);
   }
 }
 
@@ -256,9 +317,10 @@ async function writeTheme(directory, id, theme, pictures) {
  * Import the file icon themes of the package at `source` (a .vsix or a .zip, an extension's folder) or of `bytes` (a .vsix's, the
  * workbench's 选择 .vsix 文件…, `name` its file's name). Resolves to { themes: [{ id, label, did ("installed" | "updated"), icons,
  * uncovered }], skipped: [said()] } (each theme the package holds and was not imported, and why); throws a refusal (said(), `code`)
- * where nothing could be imported. `use`: the first theme imported used at once (the setting, shared/icon-themes.mjs).
+ * where nothing could be imported. `use`: the first theme imported used at once (the setting, shared/icon-themes.mjs). `keep`: a
+ * theme there already by the time its folder is whole stays as it is (`did` "there"). `signal`: ends it, nothing left behind.
  */
-export async function importIconTheme({ source = null, bytes = null, name = null, use = false } = {}, places = globalPlaces()) {
+export async function importIconTheme({ source = null, bytes = null, name = null, use = false, keep = false, signal = null } = {}, places = globalPlaces()) {
   const directory = iconThemesDirectory(places);
   let pack;
   let temporary = null;
@@ -266,7 +328,7 @@ export async function importIconTheme({ source = null, bytes = null, name = null
     if (bytes) {
       if (bytes.length > MAX_PACKAGE) throw refusal(said("文件太大了（超过 {0} MB）", MAX_PACKAGE / 1024 / 1024), { code: "size" });
       await fs.mkdir(directory, { recursive: true });
-      temporary = path.join(directory, `.upload-${randomBytes(4).toString("hex")}.vsix`);
+      temporary = path.join(directory, workingName("upload", ".vsix"));
       await fs.writeFile(temporary, bytes);
       pack = await zipPackage(temporary);
     } else {
@@ -305,7 +367,7 @@ export async function importIconTheme({ source = null, bytes = null, name = null
     const themes = [];
     const skipped = [];
     for (const contribution of contributions) {
-      const read = await readTheme(pack, contribution, { extension, nls, script, source: name });
+      const read = await readTheme(pack, contribution, { extension, nls, script, source: name, signal });
       if (read.skipped) {
         skipped.push(read.skipped);
         continue;
@@ -318,7 +380,7 @@ export async function importIconTheme({ source = null, bytes = null, name = null
       // Imported again: where it was in the list (the first imported first), its first import's time kept.
       const before = readThemeRecord(id, places);
       if (before?.imported) read.theme.imported = before.imported;
-      const did = await writeTheme(directory, id, read.theme, read.pictures);
+      const did = await writeTheme(directory, id, read.theme, read.pictures, { keep, signal, places });
       themes.push({ id, label: read.theme.label, did, icons: Object.keys(read.theme.icons).length, uncovered: read.theme.uncovered });
     }
     if (themes.length === 0) throw Object.assign(refusal(skipped[0] ?? said("没有导入任何主题")), { code: "none", skipped });
@@ -326,7 +388,10 @@ export async function importIconTheme({ source = null, bytes = null, name = null
     return { themes, skipped };
   } finally {
     await pack?.close?.();
-    if (temporary) await fs.rm(temporary, { force: true }).catch(() => {});
+    if (temporary) {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+      working.delete(path.basename(temporary));
+    }
   }
 }
 
@@ -342,18 +407,34 @@ export const SHIPPED_ICON_THEMES = Object.freeze([
 // Whether `record` (an imported theme's theme.json) is the theme `shipped` names, whatever its version and its id here.
 const isShipped = (record, shipped) => String(record?.extension?.id ?? "").toLowerCase() === shipped.extension.toLowerCase() && record?.theme === shipped.theme;
 
+// The shipped themes' import under way in this process, by the folder it puts them in: createIconThemes' list says it (`arriving`).
+const arriving = new Map();
+
 /**
  * Gallery's own file icon themes (SHIPPED_ICON_THEMES) put into the asset folder's icon-themes/ once each as a server starts
- * (src/server/index.mjs prepareHost, production.mjs, right after Gallery's block packs): one never put there is imported as an import
- * of its zip is (importIconTheme: the theme in use left as it was, Gallery 原生 for a new user), unless a theme of the same extension
- * and id is there already (the user's own import, whatever its version: kept, not imported again). Each one imported or found there
- * is recorded in the folder's SHIPPED_FILE ({ gallery: "shipped-icon-themes", version: 1, themes: { <theme>: { extension, version,
- * id, did: "imported" | "there", at } } }), and a theme recorded there is never imported again: one the user removed stays away.
+ * (bringShippedIconThemes, below): one never put there is imported as an import of its zip is (importIconTheme: the theme in use
+ * left as it was, Gallery 原生 for a new user), unless a theme of the same extension and id is there already (the user's own import,
+ * whatever its version: kept, not imported again), or is by the time this one is whole (`keep`: two servers of one asset folder
+ * starting at once, the user's own import meanwhile). Each one imported or found there is recorded in the folder's SHIPPED_FILE
+ * ({ gallery: "shipped-icon-themes", version: 1, themes: { <theme>: { extension, version, id, did: "imported" | "there", at } } }),
+ * and a theme recorded there is never imported again: one the user removed stays away.
  * NO_PACKS (the tests', shared/block-packs.mjs) imports none; a record there that does not read is left as it is, and nothing is
  * imported. Never rejects: { did: "off" | "unread" | "done", themes: [{ theme, did: "imported" | "there" | "recorded", id } |
- * { theme, failed }] } (one that failed is tried again at the next start); `log` is told what was done, a line each.
+ * { theme, failed }] } (one that failed is tried again at the next start); `log` is told what was done, a line each. `wait`: how
+ * many milliseconds an import holds off first (nothing waits where there is none to do). `signal` ends it (a server that closes): what
+ * it was writing is taken away, the next start imports it.
  */
-export async function installShippedIconThemes({ directory = shippedIconThemesDirectory, places = globalPlaces(), env = process.env, log = () => {}, shipped = SHIPPED_ICON_THEMES } = {}) {
+export async function installShippedIconThemes({ places = globalPlaces(), ...options } = {}) {
+  const folder = iconThemesDirectory(places);
+  const run = installOnce({ places, ...options });
+  arriving.set(folder, run);
+  try {
+    return await run;
+  } finally {
+    if (arriving.get(folder) === run) arriving.delete(folder);
+  }
+}
+async function installOnce({ directory = shippedIconThemesDirectory, places, env = process.env, log = () => {}, shipped = SHIPPED_ICON_THEMES, wait = 0, signal = null }) {
   if (packsSkipped(env)) return { did: "off", themes: [] };
   const folder = iconThemesDirectory(places);
   const file = path.join(folder, SHIPPED_FILE);
@@ -379,19 +460,22 @@ export async function installShippedIconThemes({ directory = shippedIconThemesDi
       continue;
     }
     try {
-      let made = listThemeRecords(places).find((each) => isShipped(each, one));
-      const did = made ? "there" : "imported";
+      const found = () => listThemeRecords(places).find((each) => isShipped(each, one));
+      if (wait && !found()) await sleep(wait, null, signal ? { signal } : {});
+      let made = found();
+      let did = "there";
       if (!made) {
-        const imported = await importIconTheme({ source: path.join(directory, one.file) }, places);
+        const imported = await importIconTheme({ source: path.join(directory, one.file), keep: true, signal }, places);
         made = imported.themes.map((each) => readThemeRecord(each.id, places)).find((each) => isShipped(each, one));
         if (!made) throw new Error(`${one.file} holds no theme ${one.theme} of ${one.extension}`);
-        log(`Gallery's file icon theme ${made.label} ${made.extension?.version ?? ""} imported into ${folder} (${made.id}), once: 设置 › 组件列表 › 文件图标 turns it on`);
+        if (imported.themes.some((each) => each.id === made.id && each.did !== "there")) did = "imported";
+        if (did === "imported") log(`Gallery's file icon theme ${made.label} ${made.extension?.version ?? ""} imported into ${folder} (${made.id}), once: 设置 › 组件列表 › 文件图标 turns it on`);
       }
       record.themes[one.theme] = { extension: one.extension, version: made.extension?.version ?? null, id: made.id, did, at: new Date().toISOString() };
       changed = true;
       themes.push({ theme: one.theme, did, id: made.id });
     } catch (error) {
-      log(`Gallery's file icon theme ${one.theme} could not be imported into ${folder}: ${error?.message ?? error}`);
+      if (!signal?.aborted) log(`Gallery's file icon theme ${one.theme} could not be imported into ${folder}: ${error?.message ?? error}`);
       themes.push({ theme: one.theme, failed: error?.message ?? String(error) });
     }
   }
@@ -407,14 +491,43 @@ export async function installShippedIconThemes({ directory = shippedIconThemesDi
   return { did: "done", themes };
 }
 
+// How long after a server listens its import begins: the workbench and the document the user opened are being loaded then, and an
+// import at once (a second of work, more than a thousand files) made the first document ever half a second later.
+const AFTER_LISTENING = 2000;
+
 /**
- * The workbench service's hook (src/workbench/service.mjs `iconThemes`; it imports no server module): list() (iconThemeList),
+ * A server's start of installShippedIconThemes, once it listens and with nothing waiting for it (production.mjs, index.mjs: awaited
+ * before the server listened, it was a second of the first start ever, for a theme nobody has turned on yet). `arrived(folder)` is
+ * told of a theme put there, its folder: the open workbench reads its settings' list and the sidebar's theme again by it (the asset
+ * folder's watch says so too, but on Linux). Then what programs that ended half way through an import left there is taken away
+ * (sweepLeft). Returns { done (what it resolves to), stop() (ended, resolved once it has) }.
+ */
+export function bringShippedIconThemes({ places = globalPlaces(), log, arrived = () => {}, wait = AFTER_LISTENING } = {}) {
+  const ending = new AbortController();
+  const done = (async () => {
+    const answer = await installShippedIconThemes({ places, log, wait, signal: ending.signal });
+    if (ending.signal.aborted) return answer;
+    for (const theme of answer.themes) if (theme.did === "imported") arrived(path.join(iconThemesDirectory(places), theme.id));
+    await sweepLeft(iconThemesDirectory(places));
+    return answer;
+  })();
+  return { done, stop: () => { ending.abort(); return done; } };
+}
+
+/**
+ * The workbench service's hook (src/workbench/service.mjs `iconThemes`; it imports no server module): list() (iconThemeList; while
+ * the theme Gallery ships is being put there, `arriving`, and it is not said to be missing where it is the one the settings name),
  * current() ({ id, stamp }: what the sidebar's outline carries), page(id) (pageTheme), use(id), remove(id), install({ path } |
  * { zip, name }) (importIconTheme; each change answering the list as it is after).
  */
 export function createIconThemes(places = () => globalPlaces()) {
   return {
-    list: () => iconThemeList(places()),
+    list() {
+      const listed = iconThemeList(places());
+      if (!arriving.has(iconThemesDirectory(places()))) return listed;
+      if (SHIPPED_ICON_THEMES.some((one) => one.theme === listed.missing)) delete listed.missing;
+      return { ...listed, arriving: true };
+    },
     current: () => currentIconTheme(places()),
     page: (id) => pageTheme(id, places()),
     async use(id) {

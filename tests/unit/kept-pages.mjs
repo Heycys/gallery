@@ -20,6 +20,7 @@ import { changesPage, createRestingPages } from "../../src/server/page-rest.mjs"
   assert.equal(changesPage("data documents", page), true, "a kind its blocks read");
   assert.equal(changesPage("data files", page), false, "one none of them read");
   for (const line of ["components s1 a,b", "assets", "asset x=1", "look {}", "settings", "something-new"]) assert.equal(changesPage(line, page), true, `${line}: whatever it does not know changes it`);
+  assert.equal(changesPage("pictures a.png,b.png", page), false, "its pictures drawn again: the page itself asks as it is shown again");
   // Files written beside the document, said as the news says them (asset-news.mjs newsName of the document's reference).
   const names = saysName('<img src="图/我的%20图.png"> <img src="a%2Cb.png">', { html: true });
   for (const [files, moved] of [["图/我的%20图.png", true], ["别的.png", false], ["a,b.png", true]]) {

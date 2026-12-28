@@ -6,13 +6,14 @@ import { newNativeId } from "../core/ids.mjs";
 import { UPLOAD_FOLDER, linkPlan } from "../core/resources.mjs";
 import { makePlace } from "../core/documents/place.mjs";
 import { keepVersionIn, listVersionsIn } from "../editor/history.mjs";
-import { EXTENSION_OF, converts, sameFormatByName, targetExtensions, typedName } from "../shared/conversions.mjs";
+import { csvReading, eolOf, wordsIn } from "../formats/csv/index.mjs";
+import { EXTENSION_OF, converts, keepsOriginal, sameFormatByName, targetExtensions, typedName } from "../shared/conversions.mjs";
 import { diskFiles } from "../shared/disk-files.mjs";
 import { GALLERY_EDIT_LIMIT } from "../shared/folders.mjs";
-import { TEXT_CONVERT_LIMIT, TEXT_LINE_LIMIT } from "../shared/text-tiers.mjs";
+import { SHEET_CONVERT_LIMIT, TEXT_CONVERT_LIMIT, TEXT_LINE_LIMIT } from "../shared/text-tiers.mjs";
 import { said } from "../shared/i18n/index.mjs";
-import { COPY_FILE, NEW_FOLDER, UNTITLED_FILE, fileLanguage, fileWords, htmlLang } from "../shared/file-language.mjs";
-import { newKindOf, plainStarter } from "../shared/new-kinds.mjs";
+import { COPY_FILE, NEW_FOLDER, UNTITLED_FILE, fileWords } from "../shared/file-language.mjs";
+import { newKindOf } from "../shared/new-kinds.mjs";
 import { statusOf } from "../shared/note-status.mjs";
 import { UNSAID, goneSync, lookAt, lookAtSync, lookIn, mayBeThereSync } from "../shared/there.mjs";
 import { referenceOf } from "../shared/resource-rules.mjs";
@@ -24,8 +25,9 @@ import { folderEntryKey, moveReferences, referencesTo } from "./file-references.
 import { freeName } from "./folder-attachments.mjs";
 import { inVersionStore } from "./folder-scan.mjs";
 import { beyondRoots, mentionsOf, movesOf, referencesTo as markdownReferences, relinkAcross, relinkHtml, relinkMarkdown } from "./folder-relink.mjs";
-import { galleryStarter } from "./gallery-starter.mjs";
+import { notMadeSaid, starterOf } from "./new-files.mjs";
 import { headSplices, verdict, withSplices } from "../formats/gallery-html/index.mjs";
+import { decodeText, detectTextEncoding } from "../formats/text/encoding.mjs";
 import { PUT_MANY_MOST, putEach, systemTrash } from "./system-trash.mjs";
 import { AGAIN_AFTER, eachAtOnce, eachText } from "./texts-read.mjs";
 import { fitsGallery } from "./trash-policy.mjs";
@@ -108,7 +110,7 @@ import { folderFactsRefusal, folderNameRefusal, isPageFormat, pageStem } from ".
 //                                                              MF-18b: a CSV and a JSONL, a JSON and a YAML into each other, 409
 //                                                              `unreadable` for a source that is none)
 //   unconvert(side, { undo })                               -> { ok, from, made, left, folder?, folderLeft? } | refusal (a conversion's 撤销)
-//   makeFolder(side, { dir, under? })                       -> { ok, dir, name, madeDir? } | refusal
+//   makeFolder(side, { dir, under? | name? })               -> { ok, dir, name, madeDir? } | refusal
 // A refusal is { ok: false, status, reason, message } (the UI's words, said()).
 
 /** How long a delete into the system's bin keeps its 撤销 (in memory: a server started again has none; the bin still has it). */
@@ -218,6 +220,20 @@ function storeRefusal(error, name) {
     : said("「{0}」没能移进 Gallery 的回收区（{1}）", name, code || "error");
   return refusal(409, "move", message, { [STORED]: true });
 }
+/**
+ * What the disk refused as item `name` was renamed or moved (`moving`), in the reader's words, nothing of it done: another program holds
+ * it, it is not Gallery's to change, a file of more than one name; what the store's fence refused (a folder on its way swapped for a
+ * link to one outside, before the watcher says so): the item not there (`missing`: how that is said), or the folder it was to go into.
+ * Null for another error (thrown on, as a fault of Gallery's own).
+ */
+function diskRefusal(error, name, { moving = false, missing = "找不到这份文档" } = {}) {
+  const code = error?.code ?? "";
+  if (code === "UNSAID") return unsaidRefusal(name);
+  if (code === "FENCE") return error.away === "from" ? refusal(404, "missing", missing) : refusal(404, "dir", NO_DIR);
+  if (code === "LINKED") return refusal(409, "hardlink", said("「{0}」还有别的名字（硬链接）：Gallery 不改它的名字，也不移动它", name));
+  if (!["EBUSY", "EPERM", "EACCES"].includes(code)) return null;
+  return refusal(409, "busy", moving ? said("「{0}」没能移动：可能正被别的程序打开着（例如 Excel），或者没有权限。什么都没动，关掉那个程序再试", name) : said("「{0}」没能改名：可能正被别的程序打开着（例如 Excel），或者没有权限。什么都没改，关掉那个程序再试", name));
+}
 const lstatOf = (target) => fs.lstat(target).catch(() => null);
 // Three answers (../shared/there.mjs): what the disk does not say of now is neither moved, renamed nor deleted, nor said to be gone.
 const unsaidRefusal = (name) => refusal(409, "unsaid", unsaidSaid(name));
@@ -235,16 +251,23 @@ export async function itemOf(target) {
   const top = await fs.lstat(target, { bigint: true }).catch(() => null);
   if (!top) return null;
   const paths = new Map();
-  const walk = async (relative) => {
-    for (const name of await fs.readdir(path.join(target, relative)).catch(() => [])) {
-      const child = relative ? `${relative}/${name}` : name;
-      const stat = await fs.lstat(path.join(target, child)).catch(() => null);
-      if (!stat) continue;
-      paths.set(child, kindOf(stat));
-      if (stat.isDirectory()) await walk(child);
-    }
-  };
-  if (top.isDirectory()) await walk("");
+  // A folder's names read with their kinds, several folders at once: each name looked at by itself, one after another, took a folder of
+  // 20,000 files two seconds and a project minutes, before anything was asked. (Only what is said to be a link is looked at: a file
+  // kept in the cloud says so of itself too, and is none.)
+  let level = top.isDirectory() ? [""] : [];
+  while (level.length) {
+    const below = [];
+    await eachAtOnce(level, async (relative) => {
+      for (const entry of await fs.readdir(path.join(target, relative), { withFileTypes: true }).catch(() => [])) {
+        const child = relative ? `${relative}/${entry.name}` : entry.name;
+        const seen = entry.isSymbolicLink() ? await fs.lstat(path.join(target, child)).catch(() => null) : entry;
+        if (!seen) continue;
+        paths.set(child, kindOf(seen));
+        if (seen.isDirectory()) below.push(child);
+      }
+    });
+    level = below;
+  }
   return { top: `${kindOf(top)}:${top.dev}:${top.ino}`, paths };
 }
 const sameItem = (asked, now) => Boolean(asked && now) && asked.top === now.top && [...asked.paths].every(([relative, kind]) => now.paths.get(relative) === kind);
@@ -298,7 +321,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
    * holds), with what each would write: [{ docId, from, to, change, own }] (`change(text)`: { file, splices } or null). A file
    * is parsed only when its text names one of the moving names, however it escapes them (mentionsOf). `own`: the ids of
    * documents that move themselves, each in the plan whatever its text names (its own relative links written from where it
-   * stands after the move). `skip`: one left out.
+   * stands after the move). `skip`: one left out, or a Set of them (a delete's own documents: never read for it).
    * `before`: the documents as they were before the moves (store.list()'s), for a plan made after the files moved (moveMany's,
    * of those that did move); else the store's now.
    * A plain page (web-html, trash-many: the review of loose-files) whose static references (relinkHtml's: an <img>'s src, an
@@ -308,7 +331,9 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
    * A Markdown file whose relink leaves links of its front matter as written (relinkMarkdown's `kept`: an anchor or a type tag of
    * the value, an escape, a rewrite the YAML would read otherwise) is in the plan too, `left` how many (`leftOnly`: nothing else of
    * it to write), so that a move's question counts it and its answer names it (`propsLeft`), never leaving them silently.
-   * `notes` (notesOf's): told each file that does not read now.
+   * `notes` (notesOf's): told each file that does not read now, and each of no UTF-8 whose links would be written were it one
+   * (Gallery writes none: a UTF-16 or GBK note's; by its words as the text view reads them), never in the plan; and each that has an
+   * address with a bare space to what moves (relinkMarkdown's `spaced`: no link, so never written), in the plan for its links alone.
    */
   async function relinkPlan(side, moves, { skip = null, own = null, before: given = null, notes = null } = {}) {
     // One that moves, an .html not opened yet (its record a plain page's): what it is said for sure first (its opening's
@@ -339,27 +364,45 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     const mineOf = (doc) => Boolean(own?.has(doc.id));
     const reads = await mayName(side, names, before.filter((doc) => {
       const page = doc.format === "web-html";
-      if ((doc.format !== "markdown" && doc.format !== "gallery-html" && !page) || doc.id === skip) return false;
+      if ((doc.format !== "markdown" && doc.format !== "gallery-html" && !page) || doc.id === skip || (skip instanceof Set && skip.has(doc.id))) return false;
       return !(page && (mineOf(doc) || moved(doc.path) !== null)); // a plain page that moves: nothing of it written, as before
     }), mineOf);
     await eachText(side, reads, (doc, got) => {
       const page = doc.format === "web-html";
       const mine = mineOf(doc);
-      if (!got || got.problem) return;
-      if (!mine && !mentioned(got.text, { html: doc.format !== "markdown" })) return;
+      const foreign = got?.problem === "encoding" && Boolean(notes?.foreign);
+      if (!got || (got.problem && !foreign)) return;
+      const says = (words) => mentioned(words, { html: doc.format !== "markdown" });
+      const text = foreign ? foreignText(got.bytes, says) : got.text;
+      if (!mine && !says(text)) return;
       const to = moved(doc.path) ?? doc.path;
       const relink = doc.format !== "markdown"
         ? (text) => relinkHtml(text, { from: doc.path, to, moved, beyond })
-        : (text) => relinkMarkdown(text, { from: doc.path, to, moved, dialect: linking, docsBefore: before, docsAfter: after, exists: there, beyond });
+        : (text) => relinkMarkdown(text, { from: doc.path, to, moved, dialect: linking, docsBefore: before, docsAfter: after, exists: there, beyond, html: true });
       const change = (text) => splicedOf(relink(text));
-      const out = relink(got.text);
+      const out = relink(text);
       const left = out.kept?.length ?? 0;
+      // (An address with a bare space makes no link: never written, its file named to who moves what it leads to.)
+      if (out.spaced?.length || (foreign && (out.changes.length || left))) notes?.foreign?.({ name: nameOf(to), own: mine });
+      if (foreign) return;
       if (out.changes.length || left) plan.push({ docId: doc.id, from: doc.path, to, change, own: mine, ...(page ? { page: true } : {}), ...(left ? { left, ...(out.changes.length ? {} : { leftOnly: true }) } : {}) });
     }, { silent: notes ? (doc, got) => notes.silent({ docId: doc.id, name: nameOf(moved(doc.path) ?? doc.path), known: got.known, own: mineOf(doc) }) : null });
+    // An .html that links to it and was never opened here has a plain page's record until it is (side.detect): said for sure now, so that
+    // a Gallery document's links are written like the others' (0.5.5: one come by git, or written by an Agent, kept its dead links).
+    await eachAtOnce(plan.filter((entry) => entry.page), async (entry) => {
+      await side.detect?.(entry.docId).catch(() => null);
+      if (side.store.recordOf(entry.docId)?.format === "gallery-html") delete entry.page;
+    });
     return plan;
   }
   // `labels`: the splices of them that are texts of links (relinkMarkdown's `label` changes, in a vault): those alone the other way
   // of the move (its 撤销 of a file written since, folder-batch.mjs linksBack) puts back, never a text of the reader's.
+  // The words of a file of no UTF-8, for who looks for links in them: as UTF-8 with what is none of it left out of account where that names
+  // what is looked for (one of a few broken bytes), else in the encoding the text view would read it in.
+  const foreignText = (bytes, names) => {
+    const loose = decodeText(bytes, "utf-8");
+    return names(loose) ? loose : decodeText(bytes, detectTextEncoding(bytes).encoding);
+  };
   const splicedOf = (out) => {
     if (!out.changes.length) return null;
     const labels = out.changes.filter((change) => change.label).map(({ start, end, after }) => ({ start, end, after }));
@@ -405,6 +448,8 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     }
     return { count, missed, written, propsLeft };
   }
+  // Where the documents it wrote are now (`relinked` of a rename's and a move's answer: gallery move names them).
+  const pathsOf = ({ written = [] }) => written.map(({ to }) => to);
   // `pages` (batch-ui): how many of them are plain pages (relinkPlan's `page`), never written: the workbench says so apart (only
   // pages: no 一并更新 to offer), never as one that could not be written.
   const pagesOf = (plan) => plan.filter((entry) => entry.page).length;
@@ -422,21 +467,24 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
    * What an act over all of the notes of `sides` did not see of them, from before its first plan to its answer: a read that ended in between
    * left what it read then out of the plan, and a note another program held as it was read is in none.
    * said(): notWhole's, of the whole time (one not read, or a plan given up (`broke`): `partial`). missed(links): the names for the
-   * answer's `missed`: of what moves itself always, of the others unless their links were to be left. One Gallery has no right to and never
+   * answer's `missed`: of what moves itself always, of the others unless their links were to be left; those of no UTF-8 too (relinkPlan's
+   * `foreign`: seen, so nothing `partial`). One Gallery has no right to and never
    * read is not named (every rename would name it again).
    */
   const notesOf = (...sides) => {
     const states = [notWhole(...sides)];
     const quiet = [];
+    const foreign = [];
     let broken = false;
     return {
       silent: (note) => { quiet.push(note); },
+      foreign: (note) => { foreign.push({ ...note, known: true }); },
       broke: () => { broken = true; return []; },
       said: () => {
         states.push(notWhole(...sides));
         return { ...(broken || quiet.length ? { partial: true } : {}), ...Object.assign({}, ...states) };
       },
-      missed: (links = null) => [...new Set(quiet.filter(({ known, own }) => own || (known && links !== "keep")).map(({ name }) => name))],
+      missed: (links = null) => [...new Set([...quiet, ...foreign].filter(({ known, own }) => own || (known && links !== "keep")).map(({ name }) => name))],
     };
   };
   // What is changed of `side` read first where no read reached it yet (docs/folders.md "A folder never read"; `side.readFirst`): folders `dirs`
@@ -475,7 +523,10 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
   };
   const saidBefore = (change) => async (side, options = {}) => (await waitingFor(side, ownOf(options))) ?? change(side, options);
   const readBefore = (change) => async (side, options = {}) => {
-    const missed = await readFirst(side, { ...ownOf(options), ...(typeof options.to === "string" && options.name === undefined ? { into: options.to } : {}) });
+    // (Into a folder a move makes: the nearest of its way that is there.)
+    let into = change === move && typeof options.to === "string" ? options.to : null;
+    while (into && !dirThere(side, into)) into = parentOf(into);
+    const missed = await readFirst(side, { ...ownOf(options), ...(into === null ? {} : { into }) });
     return withMissed(await saidBefore(change)(side, options), missed);
   };
   const asked = (notes, plan) => {
@@ -549,12 +600,28 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
   const pairsOn = (side) => Boolean(side.subpages?.());
   // The column's own rule for a folder's path (`passedOver`): what folderNameRefusal's `passed` asks.
   const passedFolder = (side) => (relative) => Boolean(side.passedOver?.(relative, true));
+  // The documents of `side` in folder `dir` whose names without their extension are `stem` as the disk compares names: by a table made once
+  // for as long as no record of the folder changes (its `structure`): a batch asks this of each of its pages, in a folder of thousands.
+  const beside = new WeakMap(); // a store -> { version, table: Map(key -> [documents]) }
+  function besideAt(side, dir, stem) {
+    const keyOf = (folder, name) => `${side.nameKey(folder)}/${side.nameKey(name)}`;
+    const version = side.store.structure?.() ?? null;
+    let kept = beside.get(side.store);
+    if (!kept || version === null || kept.version !== version) {
+      kept = { version, table: new Map() };
+      for (const doc of side.store.list()) {
+        const key = keyOf(parentOf(doc.path), nameOf(doc.path).replace(/\.[^.]*$/, ""));
+        kept.table.set(key, [...(kept.table.get(key) ?? []), doc]);
+      }
+      beside.set(side.store, kept);
+    }
+    return kept.table.get(keyOf(dir, stem)) ?? [];
+  }
   /** The present pages (Gallery documents, Markdown files the column shows) of folder `dir` of `side` whose stem is `stem` as the disk compares names, but `except`'s. */
   function pagesNamed(side, dir, stem, except = null) {
     const key = side.nameKey(stem);
-    const dirKey = side.nameKey(dir);
-    return side.store.list().filter((doc) => {
-      if (doc.id === except || side.nameKey(parentOf(doc.path)) !== dirKey) return false;
+    return besideAt(side, dir, stem).filter((doc) => {
+      if (doc.id === except) return false;
       const format = pageFormatOf(side, doc.id);
       if (!format || side.shows?.(format) === false) return false;
       const own = pageStem(nameOf(doc.path), format);
@@ -679,11 +746,13 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     if (!found.ok) return subpagesRefusal(found);
     if (found.there) return { ok: true, dir: found.dir, made: false };
     if (tooLong(side, found.dir, 1 + fileWords(UNTITLED_FILE).length + 5)) return refusal(400, "long", TOO_LONG);
+    if (!(await reachedPlainly(side.root, absolute(side, found.dir)))) return refusal(404, "dir", NO_DIR); // (its page's folder a link to one outside now)
     let made;
     try {
       made = await side.store.makeDir(found.dir);
     } catch (error) {
       if (error?.code === "ENOENT") return refusal(404, "dir", NO_DIR);
+      if (error?.code === "FENCE" || error?.code === "UNSAID") return diskRefusal(error, nameOf(found.dir));
       throw error;
     }
     if (!made) return subpagesRefusal(await pageFolder(side, under).then((again) => (again.ok ? { reason: "occupied", stem: found.stem } : again)));
@@ -700,6 +769,13 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
   };
   // The documents of folder `pair.from` at their paths once it is `pair.to`.
   const movedInside = (side, pair) => docsIn(side, pair.from).map((doc) => ({ docId: doc.id, from: doc.path, to: `${pair.to}${doc.path.slice(pair.from.length)}` }));
+  // Why page `fileId`'s subpages' folder cannot be named `stem` in folder `dir`: another page of that stem there (neither would have the
+  // folder), or the place its pictures go; or null.
+  const stemRefusal = (side, dir, stem, fileId) => {
+    const twin = pagesNamed(side, dir, stem, fileId)[0];
+    if (twin) return refusal(409, "ambiguous", said("这里已经有「{0}」了：两个同名的页面认不出子页面是谁的，换个名字", nameOf(twin.path)));
+    return (side.attachmentsAt?.(dir) ?? []).some((each) => side.nameKey(each) === side.nameKey(joinPath(dir, stem))) ? refusal(409, "name", folderNameSaid("assets", stem)) : null;
+  };
   /**
    * Whether page `fileId`'s subpages' folder goes along with it renamed to `name` (its new file name, in the same folder), and to
    * where: { ok: true, pair: { from, to } | null } (null: no folder of its there, or the new name's stem that folder's very name),
@@ -722,9 +798,8 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       const there = await entryNamed(side, dir, stem);
       if (there?.kind === "dir") return refusal(409, "taken", said("这里已经有「{0}」文件夹了：换个名字（子页面的文件夹要跟着改成同名）", there.name));
       if (there) return refusal(409, "taken", said("这里已经有叫「{0}」的文件了：换个名字（子页面的文件夹要跟着改成同名）", there.name));
-      const twin = pagesNamed(side, dir, stem, fileId)[0];
-      if (twin) return refusal(409, "ambiguous", said("这里已经有「{0}」了：两个同名的页面认不出子页面是谁的，换个名字", nameOf(twin.path)));
-      if ((side.attachmentsAt?.(dir) ?? []).some((each) => side.nameKey(each) === side.nameKey(joinPath(dir, stem)))) return refusal(409, "name", folderNameSaid("assets", stem));
+      const unfit = stemRefusal(side, dir, stem, fileId);
+      if (unfit) return unfit;
     }
     const holds = await folderHolds(side, found.dir);
     if ((holds.others || holds.cut) && choice !== "with") return mixedAsk(found.dir, holds);
@@ -734,7 +809,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
   }
   /**
    * Whether page `fileId`'s subpages' folder goes along with it moved or deleted (docs/folders.md "Subpages"; S2b, 4.6 of the plan): {
-   * ok: true, pair: { dir, name, holds } | null } (null: no folder of its there, no page, its column pairing none, or `choice`
+   * ok: true, pair: { dir, name, format, holds } | null } (null: no folder of its there, no page, its column pairing none, or `choice`
    * "without": the page alone, the pair parted), or the reader asked first ({ ok: true, ask: "mixed", folder, others, names, cut? }:
    * it holds files of others', 4.7 of the plan) unless `choice` says ("with": along whatever it holds).
    */
@@ -743,7 +818,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     if (!found.ok || !found.there || choice === "without") return { ok: true, pair: null };
     const holds = await folderHolds(side, found.dir);
     if ((holds.others || holds.cut) && choice !== "with") return mixedAsk(found.dir, holds);
-    return { ok: true, pair: { dir: found.dir, name: found.name, holds } };
+    return { ok: true, pair: { dir: found.dir, name: found.name, format: found.format, holds } };
   }
   // Folder `pair.from` of `side` renamed to `pair.to` (a page's subpages' folder, before its page): { ok: true } or a refusal, nothing done.
   // `moving`: a move's (S2b: its words say so), else a rename's.
@@ -752,7 +827,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       if (await side.store.renameDir(pair.from, pair.to)) return { ok: true };
     } catch (error) {
       logger.warn?.(`[gallery] ${pair.from}: not ${moving ? "moved" : "renamed"} (${error.message})`);
-      if (error.code === "UNSAID") return unsaidRefusal(nameOf(pair.from));
+      if (error.code === "UNSAID" || error.code === "FENCE") return diskRefusal(error, nameOf(pair.from), { missing: NO_DIR });
       return refusal(409, "busy", moving ? said("「{0}」文件夹没能移动（可能有文件正被别的程序打开）：什么都没动", nameOf(pair.from)) : said("「{0}」文件夹没能改名（可能有文件正被别的程序打开）：什么都没改", nameOf(pair.from)));
     }
     if (goneSync(absolute(side, pair.from))) return refusal(409, "gone", moving ? said("「{0}」文件夹刚被移走或删掉了：什么都没动", nameOf(pair.from)) : said("「{0}」文件夹刚被移走或删掉了：什么都没改", nameOf(pair.from)));
@@ -914,13 +989,16 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       if (under && tooLong(side, relative)) return refusal(400, "long", TOO_LONG);
       const done = side.store.creating(relative);
       try {
-        const text = format === "gallery-html" ? await galleryStarter({ title: words, lang: htmlLang(fileLanguage()) }) : format === "markdown" ? (words ? `# ${words}\n` : "") : plainStarter(format);
-        if (await side.store.create(relative, text)) {
+        // Its folder swapped for a link to one outside (before the watcher says so): nothing made there, as putConverted has it.
+        if (!(await reachedPlainly(side.root, absolute(side, relative)))) return refusal(404, "dir", NO_DIR);
+        if (await side.store.create(relative, await starterOf(format, { title: words }))) {
           const fileId = await side.store.add(relative, format, { placeholder: !given && !named && kind.titled });
           return { ok: true, fileId, relativePath: relative, name, format };
         }
       } catch (error) {
         if (error?.code === "ENOENT" && !dirThere(side, dir)) return refusal(404, "dir", NO_DIR); // removed since the check
+        const why = notMadeSaid(error);
+        if (why) return refusal(403, "access", why);
         throw error;
       } finally {
         done();
@@ -953,7 +1031,8 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     return held([side], [fileId], async () => {
       const file = side.store.fileOf(fileId);
       const from = side.store.recordOf(fileId)?.path ?? null;
-      if (!file || from === null) return refusal(404, "missing", "找不到这份文档");
+      // (behind a link, a folder on its way swapped for one: none, nothing out there read)
+      if (!file || from === null || !(await reachedPlainly(side.root, file))) return refusal(404, "missing", "找不到这份文档");
       let bytes;
       try {
         bytes = await fs.readFile(file);
@@ -985,6 +1064,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
         const relative = joinPath(dir, name);
         const done = side.store.creating(relative);
         try {
+          if (!(await reachedPlainly(side.root, absolute(side, relative)))) return refusal(404, "dir", NO_DIR); // (swapped since it was read)
           if (await side.store.create(relative, bytes)) {
             const copy = await side.store.add(relative, format);
             return { ok: true, fileId: copy, relativePath: relative, name, format, from };
@@ -1010,11 +1090,14 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     // it is the conversion that reads the whole file as UTF-8 text (MF-18b), up to 2 MB (src/shared/text-tiers.mjs TEXT_CONVERT_LIMIT).
     dataLarge: "这个文件超过 2 MB，转换要把整个文件读进来，所以不能转换",
     dataEncoding: "这个文件不是 UTF-8 编码，转换只读 UTF-8 的文字，所以不能转换",
+    sheetLarge: "这个文件超过 20 MB，转换要把整个文件读进来，所以不能转换",
   };
   const DATA_LOCKED = { csv: { large: "dataLarge", encoding: "dataEncoding" }, jsonl: { large: "dataLarge", encoding: "dataEncoding" }, text: { large: "dataLarge" }, json: { large: "dataLarge" }, yaml: { large: "dataLarge" } };
   // The longest line of `text` in UTF-8 bytes (a plain text file's 1 MB a line: src/shared/text-tiers.mjs TEXT_LINE_LIMIT).
   const longestLine = (text) => text.split(/\r\n|\r|\n/).reduce((most, line) => Math.max(most, line.length * 3 > TEXT_LINE_LIMIT ? Buffer.byteLength(line) : line.length), 0);
-  function lockedWhy(from, read) {
+  // (A CSV into a workbook: up to SHEET_CONVERT_LIMIT, in any encoding the table reads.)
+  function lockedWhy(from, read, to = null) {
+    if (to === "xlsx") return read.problem === "large" ? "sheetLarge" : read.stat.nlink > 1 ? "other" : null;
     if (read.problem) return read.problem === "encoding" ? "encoding" : "large";
     if (read.bytes.length > (from === "gallery-html" ? GALLERY_EDIT_LIMIT : TEXT_CONVERT_LIMIT)) return "large";
     if (read.stat.nlink > 1) return "other";
@@ -1147,7 +1230,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
   }
   // Why the system's bin takes no file (./system-trash.mjs REASONS): it has none there, or it said no (another program holds the file).
   const NO_BIN = new Set(["network", "drive", "policy", "nuke", "size", "cloud", "long", "refused", "off"]);
-  const unconverts = new Map(); // a conversion's 撤销: id -> { at, side id, handle, original, made }
+  const unconverts = new Map(); // a conversion's 撤销: id -> { at, side id, handle, original, made } (a workbook's: { at, side, book, files })
 
   /**
    * 转换为 › (MF-18a; docs/folders.md "Converting"): document `fileId` of `side` converted into format `to` (src/shared/conversions.mjs:
@@ -1163,6 +1246,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
    * new file (taken away, its record forgotten): never two files and a success, never the original gone with no file for it.
    * `hooks.converted({ from, to })`. Resolves to { ok, from: { id, relative, format }, made: { id, relative, name, format }, undo,
    * lost, lossless, losses } or a refusal.
+   * A workbook (src/shared/conversions.mjs keepsOriginal) is another story: convertBook, its CSV files beside it, `sheets` which of its sheets.
    * `name` (a rename that converts, the user's 2026-12-16: 重命名的时候……如果修改后是支持转换的格式，那就一起转换了; src/shared/conversions.mjs
    * renamePlan): the converted file's name, its extension one of `to`'s (".htm" a Gallery document's too; else 400 name), the stem the
    * converters name it by (a text's Gallery document titled by it, a Gallery document's title line kept in a text when it differs);
@@ -1177,7 +1261,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
    * header's is its own): one of a Markdown file or a text converted into a Gallery document is among `losses` (页面图标); into any other
    * format the runtime's `converted` hook gives the new file the original's icon and look.
    */
-  async function convert(side, { fileId = null, to = null, confirm = null, name = null, links = null, folder: choice = null } = {}) {
+  async function convert(side, { fileId = null, to = null, confirm = null, name = null, links = null, folder: choice = null, sheets = null } = {}) {
     const record = typeof fileId === "string" ? side.store.recordOf(fileId) : null;
     if (!record || record.gone) return refusal(404, "missing", "找不到这份文档");
     const readonly = versionStoreRefusal(record.path);
@@ -1194,15 +1278,16 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       if (refused) return refusal(409, "name", refused);
       if (!targetExtensions(to).includes(path.extname(given).toLowerCase())) return refusal(400, "name", "名字的扩展名和要转换成的格式对不上");
     }
+    if (keepsOriginal(from)) return convertBook(side, { fileId, from, to, given, sheets });
     // A rename's: the documents whose links it may write held with it (as rename holds them: no commit writes one meanwhile), and
     // those in its subpages' folder (docs/folders.md "Subpages": the folder goes along with its new name).
     const inFolder = given !== null && pairsOn(side) ? docsInStem(side, record.path) : [];
     return held([side], given !== null ? [fileId, ...inFolder, ...linkers(side)] : [fileId], async () => {
       const relative = side.store.recordOf(fileId)?.path ?? null;
       const file = side.store.fileOf(fileId);
-      const read = file && relative !== null ? await side.textOf(fileId) : null;
+      const read = file && relative !== null ? await side.textOf(fileId, to === "xlsx" ? { limit: SHEET_CONVERT_LIMIT } : undefined) : null;
       if (!read) return refusal(404, "missing", "找不到这份文档");
-      const why = lockedWhy(from, read);
+      const why = lockedWhy(from, read, to);
       if (why) return refusal(409, "locked", LOCKED[DATA_LOCKED[from]?.[why] ?? why]);
       const version = sha(read.bytes);
       const dir = parentOf(relative);
@@ -1226,10 +1311,14 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       const { convertDocument } = await import("../transfer/convert/index.mjs");
       const { iconLost, lossWords } = await import("../transfer/convert/losses.mjs");
       let converted;
+      let broken = 0; // the characters of a CSV its table shows as U+FFFD: bytes that are none of its encoding's
       try {
         const place = makePlace({ fileId, folderId: side.folderId, sourcePath: file, baseDir: path.dirname(file), resourceRoot: side.root, locationRevision: "convert", relativePath: relative });
-        // A CSV's dialect the reader chose (meta.json's `csv`, detected false): what the table reads it by; else detected from its text.
-        const chosen = from === "csv" ? await side.tableDialect?.(fileId).catch(() => null) : null;
+        // A CSV's read as its table shows it: the dialect and the encoding its open table has or the reader chose (side.tableDialect), else
+        // those worked out as the table works them out (src/formats/csv/ csvReading), whatever else its bytes might be read as.
+        const reading = from === "csv" ? csvReading(read.bytes, { name: original, held: (await side.tableDialect?.(fileId, read.stat).catch(() => null)) ?? null }) : null;
+        const csv = reading ? wordsIn(read.bytes, reading.dialect.encoding) : null;
+        broken = csv?.broken ?? 0;
         // A Markdown file's: its folder's dialect (a vault's Obsidian syntax, wikilinks, line breaks) and the pictures its embeds name,
         // found here as the folder finds them (the worker has no index of the folder: ./wiki-pictures.mjs). A Gallery document into
         // Markdown: its folder's dialect too (a vault's ==highlight==, its line breaks, ![[embed]]: src/transfer/markdown.mjs).
@@ -1237,8 +1326,11 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
         const markdownOut = from === "gallery-html" && to === "markdown";
         const linking = markdown || markdownOut ? side.linking?.() ?? {} : null;
         const wikiTargets = markdown && linking?.wikilinks ? await (await import("../transfer/convert/wiki-pictures.mjs")).wikiTargetsOf(read.text, file, (name) => side.wikiPicture?.(fileId, name)) : {};
-        const dialect = markdown || markdownOut ? linking : chosen?.detected === false ? chosen : null;
-        converted = await convertDocument({ from, to, text: read.text.replace(/^﻿/, ""), file, stem, place, root: side.root, dialect, wikiTargets, ...(convertRun ? { run: convertRun } : {}) });
+        const dialect = reading ? { ...reading.dialect, eol: eolOf(reading.sample, reading.dialect.quote) } : linking;
+        const source = csv ? csv.text : read.text;
+        // (into a workbook: what Gallery keeps of its columns with it)
+        const kept = to === "xlsx" ? await side.columnsOf?.(fileId).catch(() => null) ?? null : null;
+        converted = await convertDocument({ from, to, text: source.replace(/^﻿/, ""), file, stem, place, root: side.root, dialect, wikiTargets, ...(kept ? { kept } : {}), ...(convertRun ? { run: convertRun } : {}) });
       } catch (error) {
         logger.warn?.(`[gallery] ${file} not converted to ${to}: ${error.stack ?? error.message}`);
         // Past its time (or its worker's heap) both ways: said so, the original where it was.
@@ -1250,38 +1342,17 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       const notes = await notesOn(fileId);
       // Its own icon (meta.json's) into a Gallery document, whose icon is its header's: not kept (the converter writes none).
       const icon = to === "gallery-html" && from !== "gallery-html" && (await ownIconOf(fileId)) ? 1 : 0;
-      const lossless = converted.lossless && notes === 0 && icon === 0;
-      const losses = [...converted.losses, ...(notes ? lossWords([["annotations", notes]]) : []), ...(icon ? [iconLost()] : [])];
+      const lossless = converted.lossless && notes === 0 && icon === 0 && broken === 0;
+      const losses = [...converted.losses, ...lossWords([["csv-bytes", broken]]), ...(notes ? lossWords([["annotations", notes]]) : []), ...(icon ? [iconLost()] : [])];
       if (!lossless && confirm !== version) return { ok: true, ask: "lossy", losses, version };
       // The conversion itself (the new file made, checked, the original into the bin): its answer.
       const convertOn = async () => {
-        const bytes = converted.same ? read.bytes : Buffer.from(converted.text, "utf8");
+        const bytes = converted.same ? read.bytes : converted.bytes ?? Buffer.from(converted.text, "utf8");
         const extension = given !== null ? path.extname(given) : EXTENSION_OF[to];
-        let made = null;
-        for (let attempt = 0; attempt < 5 && !made; attempt++) {
-          const names = await side.namesIn(dir);
-          const taken = (each) => names.has(side.nameKey(each)) || Boolean(side.store.idOf(absolute(side, joinPath(dir, each))));
-          if (given !== null && taken(given)) return refusal(409, "taken", said("这个文件夹里已经有「{0}」了", given));
-          const name = given ?? freeName(stem, extension, taken);
-          const refused = nameRefusal(name);
-          if (refused) return refusal(409, "name", refused);
-          const target = joinPath(dir, name);
-          const passed = passedAt(side, target, false);
-          if (passed) return refusal(400, "passed", said("「{0}」不在侧栏列出的范围里（构建输出、依赖一类的文件夹，以点开头，写在 .gitignore 里，或者文件夹设置排除了它），Gallery 不在这里建文档", passed));
-          const done = side.store.creating(target);
-          try {
-            if (await side.store.create(target, bytes)) made = { id: await side.store.add(target, to), relative: target, name };
-          } catch (error) {
-            if (error?.code === "ENOENT" && !dirThere(side, dir)) return refusal(404, "dir", NO_DIR); // removed meanwhile
-            throw error;
-          } finally {
-            done();
-          }
-        }
-        if (!made) return refusal(409, "taken", "没能转换：这个文件夹里的名字一直被占用");
-        // The file as it was made: what its rollback and its 撤销 hold it to besides its bytes (High 1).
+        const placed = await putConverted(side, { dir, given, stem, extension, to, bytes });
+        if (!placed.ok) return placed;
+        const { made } = placed;
         const madeFile = absolute(side, made.relative);
-        made.identity = await identityOf(madeFile);
         const hash = sha(bytes);
         // The pictures it puts into assets/ and those it finds there ({ name, target, hash, made }), and assets/ when it made it:
         // what the last check holds it to, and, undone, what it takes away again (its own alone, while they hold what it wrote;
@@ -1349,7 +1420,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
           else if (placed === "other") return undoMade(said("没有转换：assets 文件夹里已经有一个叫「{0}」的文件，和转换出的文档要用的图片不一样", name));
           else return undoMade(said("没有转换：转换出的文档要用的图片「{0}」没能写进 assets 文件夹", name));
         }
-        if (states) await keepVersionIn(states.for(made.id).history, bytes.toString("utf8"), { by: "reader", kind: "convert" }, { extension }).catch(() => null);
+        if (states && !converted.bytes) await keepVersionIn(states.for(made.id).history, bytes.toString("utf8"), { by: "reader", kind: "convert" }, { extension }).catch(() => null);
         // Right before the bin (S3-11): the original still what was converted, the new file still the conversion's (its bytes,
         // its identity), its pictures still as they were written or found; else nothing converted, the original gone keeping the
         // new file. What another program writes into the original between this and the bin taking it goes to the bin with it (its
@@ -1440,6 +1511,118 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     return kept && typeof kept.icon === "string" && kept.icon ? kept.icon : null;
   }
 
+  // A converted file written in folder `dir` under the name `given` (taken: 409), or `stem` and `extension` (" 2" when taken): { ok,
+  // made: { id, relative, name, identity } } (`identity`: the file as it was made, what its rollback and its 撤销 hold it to besides
+  // its bytes: High 1), or a refusal.
+  async function putConverted(side, { dir, given = null, stem, extension, to, bytes }) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const names = await side.namesIn(dir);
+      const taken = (each) => names.has(side.nameKey(each)) || Boolean(side.store.idOf(absolute(side, joinPath(dir, each))));
+      if (given !== null && taken(given)) return refusal(409, "taken", said("这个文件夹里已经有「{0}」了", given));
+      const name = given ?? freeName(stem, extension, taken);
+      const refused = nameRefusal(name);
+      if (refused) return refusal(409, "name", refused);
+      const target = joinPath(dir, name);
+      const passed = passedAt(side, target, false);
+      if (passed) return refusal(400, "passed", said("「{0}」不在侧栏列出的范围里（构建输出、依赖一类的文件夹，以点开头，写在 .gitignore 里，或者文件夹设置排除了它），Gallery 不在这里建文档", passed));
+      const done = side.store.creating(target);
+      try {
+        // Its folder swapped for a link to one outside since the original was read: nothing written there (as moveAcross has it).
+        if (!(await reachedPlainly(side.root, absolute(side, target)))) return refusal(404, "dir", NO_DIR);
+        if (await side.store.create(target, bytes)) return { ok: true, made: { id: await side.store.add(target, to), relative: target, name, identity: await identityOf(absolute(side, target)) } };
+      } catch (error) {
+        if (error?.code === "ENOENT" && !dirThere(side, dir)) return refusal(404, "dir", NO_DIR); // removed meanwhile
+        const why = notMadeSaid(error);
+        if (why) return refusal(403, "access", why);
+        throw error;
+      } finally {
+        done();
+      }
+    }
+    return refusal(409, "taken", "没能转换：这个文件夹里的名字一直被占用");
+  }
+
+  /**
+   * A workbook's sheets as CSV files beside it (docs/folders.md "Converting"): the workbook stays where it is, untouched (a CSV has no
+   * other sheet, no formula and no look), so nothing is asked of what is lost, of links to it, nor put in the bin. Read by the
+   * workbooks' own workers (./sheet-worker.mjs csv), a sheet a file: `<workbook>.csv` of its one sheet, `<workbook>-<sheet>.csv` where it
+   * has more, `given` (a rename that converts) the workbook's part of those names, or the whole name of the one file made. `sheets`
+   * the places of those asked for; none said and more than one there: { ok, ask: "sheets", sheets: [{ index, name, hidden }], active },
+   * nothing done. All of them made, or none (one that could not be: those before it taken away again).
+   * `hooks.made({ from, made })`. Resolves to { ok, kept: true, from, made: [{ id, relative, name, format }], uncalculated (the cells
+   * whose formula has no result in the file, left empty), undo } or a refusal.
+   */
+  async function convertBook(side, { fileId, from, to, given = null, sheets = null }) {
+    return held([side], [fileId], async () => {
+      const relative = side.store.recordOf(fileId)?.path ?? null;
+      const read = relative !== null ? await side.textOf(fileId) : null; // (its stat alone: a file of bytes; none for one behind a link)
+      if (!read) return refusal(404, "missing", "找不到这份文档");
+      const dir = parentOf(relative);
+      const ending = given !== null ? path.extname(given) : EXTENSION_OF[to];
+      const whole = given ?? nameOf(relative);
+      const stem = whole.slice(0, whole.length - path.extname(whole).length) || whole;
+      const [{ runSheet }, { limitsOf }, { notConvertedSaid }] = await Promise.all([import("./sheet-pool.mjs"), import("../formats/xlsx/index.mjs"), import("./sheet-said.mjs")]);
+      const asked = Array.isArray(sheets) && sheets.length ? sheets.filter(Number.isInteger) : null;
+      const { result } = await runSheet("csv", { file: side.store.fileOf(fileId), sheets: asked }, { key: `csv ${fileId}`, limits: limitsOf(process.env) }).done;
+      if (!result?.ok) return refusal(409, result?.problem ?? "complex", notConvertedSaid(result?.problem ?? "complex", { sheet: result?.sheet }));
+      if (!result.csvs) return { ok: true, ask: "sheets", sheets: result.sheets, active: result.active };
+      const alone = result.sheets.length === 1 || (given !== null && result.csvs.length === 1);
+      const made = [];
+      const undone = async (answer) => {
+        for (const each of made) await discardMade(side, each, each).catch((error) => logger.warn?.(`[gallery] ${each.relative}, converted, not taken away again: ${error.message}`));
+        return answer;
+      };
+      try {
+        for (const csv of result.csvs) {
+          const bytes = Buffer.from(csv.bytes.buffer, csv.bytes.byteOffset, csv.bytes.byteLength);
+          // (what a sheet's name may hold and a file's may not)
+          const placed = await putConverted(side, { dir, given: alone ? given : null, stem: alone ? stem : `${stem}-${csv.name.replace(/[<>|"]/g, "_").trim()}`, extension: ending, to, bytes });
+          if (!placed.ok) return await undone(placed);
+          made.push({ ...placed.made, format: to, hash: sha(bytes) });
+          if (states && bytes.length <= TEXT_CONVERT_LIMIT) await keepVersionIn(states.for(placed.made.id).history, bytes.toString("utf8"), { by: "reader", kind: "convert" }, { extension: ending }).catch(() => null);
+        }
+      } catch (error) {
+        await undone(null);
+        throw error;
+      }
+      prune();
+      const undo = randomBytes(9).toString("base64url");
+      const answer = { from: { id: fileId, relative, format: from }, made: made.map(({ id, relative: at, name, format }) => ({ id, relative: at, name, format })) };
+      unconverts.set(undo, { at: Date.now(), side: side.id, book: answer.from, files: made });
+      await Promise.resolve(side.hooks?.made?.(answer)).catch((error) => logger.warn?.(`[gallery] ${relative}, converted, not listed: ${error.message}`));
+      return { ok: true, kept: true, ...answer, uncalculated: result.csvs.reduce((sum, each) => sum + each.uncalculated, 0), undo };
+    });
+  }
+  // Its 撤销: the CSV files it made taken away, each while it holds what the conversion wrote (one written to since stays, `left` their
+  // names; all of them so: refused); the workbook was never touched. `hooks.unmade({ from, made })` (those gone).
+  async function unconvertBook(side, undo, kept) {
+    return held([side], kept.files.map(({ id }) => id), async () => {
+      const gone = [];
+      const left = [];
+      for (const each of kept.files) {
+        const record = side.store.recordOf(each.id);
+        const relative = record && !record.gone ? record.path : null;
+        const bytes = relative !== null ? await fs.readFile(absolute(side, relative)).catch(() => null) : null;
+        if (relative !== null && bytes && sha(bytes) !== each.hash) {
+          left.push(nameOf(relative));
+          continue;
+        }
+        if (relative === null) continue; // taken away by the reader already
+        const out = await discardMade(side, { ...each, relative }, each).catch((error) => {
+          logger.warn?.(`[gallery] ${relative}, converted, not taken away by its undo: ${error.message}`);
+          return { kept: relative };
+        });
+        if (out.kept) left.push(nameOf(out.kept));
+        else gone.push({ id: each.id, relative });
+      }
+      if (!gone.length && left.length) return refusal(409, "changed", "转换之后这个文件又改过了，没有撤销，免得丢掉这些修改（工作簿一直没动）");
+      unconverts.delete(undo);
+      const answer = { from: kept.book, made: gone };
+      await Promise.resolve(side.hooks?.unmade?.(answer)).catch((error) => logger.warn?.(`[gallery] ${kept.book.relative}: its CSV files taken away, not listed: ${error.message}`));
+      return { ok: true, kept: true, ...answer, left };
+    });
+  }
+
   /**
    * A conversion undone (its toast's 撤销, for UNDO_FOR, `undo` convert's): the original back from the system's bin where it was
    * (its records present again, expectArrival first: its id, history and notes with it), then the converted file taken away,
@@ -1454,6 +1637,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     for (const [key, kept] of unconverts) if (Date.now() - kept.at > UNDO_FOR) unconverts.delete(key);
     const kept = typeof undo === "string" ? unconverts.get(undo) : null;
     if (!kept || kept.side !== side.id) return refusal(404, "undo", "这次转换已经没法撤销了（原文件在系统回收站里，可以从那里还原）");
+    if (kept.files) return unconvertBook(side, undo, kept);
     // A rename that converts took its page's subpages' folder along (`folder`): what it holds held too, its links written back.
     const inFolder = kept.folder ? docsIn(side, kept.folder.to).map((doc) => doc.id) : [];
     return held([side], [kept.made.id, kept.from.id, ...inFolder, ...(kept.relinked || kept.folder ? linkers(side) : [])], async () => {
@@ -1533,6 +1717,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
             made = await side.store.makeDir(relative);
           } catch (error) {
             if (error?.code === "ENOENT" && !dirThere(side, dir)) { out = refusal(404, "dir", NO_DIR); break; } // removed since the check
+            if (error?.code === "FENCE" || error?.code === "UNSAID") { out = diskRefusal(error, nameOf(dir)); break; } // a link to one outside since
             throw error;
           }
           if (!made) continue;
@@ -1593,6 +1778,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
           made = await side.store.makeDir(relative);
         } catch (error) {
           if (error?.code === "ENOENT" && !dirThere(side, dir)) return refusal(404, "dir", NO_DIR); // removed since the check
+          if (error?.code === "FENCE" || error?.code === "UNSAID") return diskRefusal(error, nameOf(dir)); // a link to one outside since
           throw error;
         }
         if (!made) continue;
@@ -1652,6 +1838,23 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
   }
 
   // ---------- renamed ----------
+  /** The whole file name a document called `current` takes from `typed` (trimmed): { wanted, refused: why no file may have it, or null }. */
+  function nameTaken(typed, current) {
+    // The box selects the stem alone (RenameInput.tsx, the whole name's own `selection`), so a name typed with the file's own
+    // extension leaves the old one still after it (未命名.txt typed over as 笔记.txt, MF-17 found, made 笔记.txt.txt in the
+    // box): one trailing copy of the own extension is dropped first when a second one is still under it, so the box's literal
+    // value never doubles it (src/shared/conversions.mjs typedName). What is left is the whole name when it ends in the file's own
+    // extension, or in another of its format's (a Markdown note's either spelling, an .html's either, a YAML's .yml and .yaml:
+    // sameFormatByName); else the file's extension is put after it, so that a rename never changes what a file is. Until
+    // 2026-12-16 any name ending in .md was taken as it was, so that a Gallery document, a plain page or a text renamed so
+    // became a Markdown file of the same bytes; a name of a format the file converts into is the workbench's to convert
+    // (renamePlan, convert's `name`: docs/folders.md "A rename that converts"), never this rename's.
+    const own = path.extname(current).toLowerCase();
+    const deduped = typedName(typed, own);
+    const wanted = sameFormatByName(deduped, current) || (own !== "" && deduped.length > own.length && deduped.toLowerCase().endsWith(own)) ? deduped : `${deduped}${path.extname(current) || ".md"}`;
+    return { wanted, refused: nameRefusal(typed) ?? nameRefusal(wanted) };
+  }
+  const folderUnlisted = (name) => refusal(409, "name", said("叫「{0}」的文件夹不在侧栏列出的范围里（构建输出、依赖一类的文件夹，写在 .gitignore 里，或者文件夹设置排除了它），里面的文档就不再列出：换个名字", name));
   /**
    * A document's file (`fileId`) or a folder (`dir`) of `side` renamed to `name` in the folder it is in (a name in another case
    * too; a document's extension kept when `name` has none). Other documents whose links lead to it are asked about first
@@ -1660,7 +1863,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
    * before any link is written. Resolves to { ok, renamed, from, to, moved: [{ docId, from, to }], updated, missed }.
    * A page with its subpages' folder (docs/folders.md "Subpages": folderAlong) is renamed with it, one thing: the folder first, then
    * the file (the file not renamed: the folder back, nothing done; folderBack), the documents in the folder moved with it, the page's
-   * own links and theirs written from where they stand (relinkPlan's `own`: no question), the others' asked about once for both;
+   * own links and theirs written from where they stand (no question; one with no such folder too: `[节](目标.md#节)`), the others' asked about once for both;
    * `hooks.moved(list, { kind: "page", from, to, dir: { from, to } })`, the answer's `folder: { from, to }`. A folder holding files of
    * others' asks first ({ ask: "mixed", folder, others, names, cut? }, nothing done): `folder` "with" or "without" its answer.
    */
@@ -1675,19 +1878,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       const readonly = versionStoreRefusal(from);
       if (readonly) return readonly;
       const current = nameOf(from);
-      // The box selects the stem alone (RenameInput.tsx, the whole name's own `selection`), so a name typed with the file's own
-      // extension leaves the old one still after it (未命名.txt typed over as 笔记.txt, MF-17 found, made 笔记.txt.txt in the
-      // box): one trailing copy of the own extension is dropped first when a second one is still under it, so the box's literal
-      // value never doubles it (src/shared/conversions.mjs typedName). What is left is the whole name when it ends in the file's own
-      // extension, or in another of its format's (a Markdown note's either spelling, an .html's either, a YAML's .yml and .yaml:
-      // sameFormatByName); else the file's extension is put after it, so that a rename never changes what a file is. Until
-      // 2026-12-16 any name ending in .md was taken as it was, so that a Gallery document, a plain page or a text renamed so
-      // became a Markdown file of the same bytes; a name of a format the file converts into is the workbench's to convert
-      // (renamePlan, convert's `name`: docs/folders.md "A rename that converts"), never this rename's.
-      const own = path.extname(current).toLowerCase();
-      const deduped = typedName(typed, own);
-      const wanted = sameFormatByName(deduped, current) || (own !== "" && deduped.length > own.length && deduped.toLowerCase().endsWith(own)) ? deduped : `${deduped}${path.extname(current) || ".md"}`;
-      const refused = nameRefusal(typed) ?? nameRefusal(wanted);
+      const { wanted, refused } = nameTaken(typed, current);
       if (refused) return refusal(409, "name", refused);
       const to = joinPath(parentOf(from), wanted);
       if (to === from) return { ok: true, renamed: false, from, to, moved: [] };
@@ -1707,8 +1898,10 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
         // a subpage's ../方案.html is its own link), the others' asked about first (rename's question).
         const moves = [{ from, to }, ...(pair ? [pair] : [])];
         const notes = notesOf(side);
-        const plan = await relinkPlan(side, moves, { notes, ...(pair ? { own: new Set([fileId, ...inside.map(({ docId }) => docId)]) } : { skip: fileId }) });
-        const others = plan.filter((entry) => !entry.own);
+        // (Renamed alone it stays where it is: its own links are read only where its text names it, a link to a heading of its own by its name.)
+        const mine = new Set([fileId, ...inside.map(({ docId }) => docId)]);
+        const plan = await relinkPlan(side, moves, { notes, ...(pair ? { own: mine } : {}) });
+        const others = plan.filter((entry) => !mine.has(entry.docId));
         if (others.length && links !== "update" && links !== "keep") return asked(notes, others);
         const dones = [side.store.expectMove(from, to), ...inside.map(({ from: was, to: next }) => side.store.expectMove(was, next))];
         try {
@@ -1730,9 +1923,9 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
               const back = await folderBack(side, pair, inside);
               if (!back.ok) return back;
             }
-            if (failed?.code === "UNSAID") return unsaidRefusal(nameOf(from));
-            if (failed) throw failed;
-            return refusal(409, "taken", said("这个文件夹里已经有「{0}」了", wanted));
+            const refused = failed ? diskRefusal(failed, nameOf(from)) : refusal(409, "taken", said("这个文件夹里已经有「{0}」了", wanted));
+            if (!refused) throw failed;
+            return refused;
           }
           await side.store.moveDoc(fileId, to);
           for (const { docId, to: next } of inside) await side.store.moveDoc(docId, next, { carried: true });
@@ -1742,9 +1935,9 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
         }
         const moved = [{ docId: fileId, from, to }, ...inside];
         await side.hooks?.moved?.(moved, pair ? { kind: "page", from, to, dir: { from: pair.from, to: pair.to } } : { kind: "doc", from, to });
-        const own = pair ? await relinkAll(side, plan.filter((entry) => entry.own)) : { count: 0, missed: [], propsLeft: [] };
+        const own = await relinkAll(side, plan.filter((entry) => mine.has(entry.docId)));
         const updated = links === "update" ? await relinkAll(side, others) : { count: 0, missed: [], propsLeft: [] };
-        return { ok: true, renamed: true, from, to, moved, updated: updated.count, missed: [...own.missed, ...updated.missed, ...notes.missed(links)], propsLeft: [...own.propsLeft, ...updated.propsLeft], ...(pair ? { folder: { from: pair.from, to: pair.to } } : {}), ...notes.said() };
+        return { ok: true, renamed: true, from, to, moved, updated: updated.count, relinked: pathsOf(updated), missed: [...own.missed, ...updated.missed, ...notes.missed(links)], propsLeft: [...own.propsLeft, ...updated.propsLeft], ...(pair ? { folder: { from: pair.from, to: pair.to } } : {}), ...notes.said() };
       });
     }
     const readonly = versionStoreRefusal(dir);
@@ -1755,7 +1948,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     if (to === dir) return { ok: true, renamed: false, from: dir, to, moved: [] };
     // Never to a name its column passes over (5a-S: node_modules, build, target… any case; .gitignore, the settings): what it holds
     // would be listed no more, its writes heard by no watcher.
-    if (passedAt(side, to, true)) return refusal(409, "name", said("叫「{0}」的文件夹不在侧栏列出的范围里（构建输出、依赖一类的文件夹，写在 .gitignore 里，或者文件夹设置排除了它），里面的文档就不再列出：换个名字", typed));
+    if (passedAt(side, to, true)) return folderUnlisted(typed);
     const under = (relative) => side.nameKey(relative) === side.nameKey(dir) || side.nameKey(relative).startsWith(`${side.nameKey(dir)}/`);
     const insideIds = side.store.list().filter((doc) => under(doc.path)).map((doc) => doc.id);
     return held([side], [...insideIds, ...linkers(side)], async () => {
@@ -1768,7 +1961,13 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       if (plan.length && links !== "update" && links !== "keep") return asked(notes, plan);
       const dones = inside.map(({ from, to: next }) => side.store.expectMove(from, next));
       try {
-        if (!(await side.store.renameDir(dir, to))) return refusal(409, "taken", said("这个文件夹里已经有「{0}」了", typed));
+        let failed = null;
+        const renamed = await side.store.renameDir(dir, to).catch((error) => { failed = error; return false; });
+        if (!renamed) {
+          const refused = failed ? diskRefusal(failed, nameOf(dir), { missing: NO_DIR }) : refusal(409, "taken", said("这个文件夹里已经有「{0}」了", typed));
+          if (!refused) throw failed;
+          return refused;
+        }
         for (const { docId, to: next } of inside) await side.store.moveDoc(docId, next, { carried: true });
         side.store.moveDirs(dir, to);
       } finally {
@@ -1776,7 +1975,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       }
       await side.hooks?.moved?.(inside, { kind: "dir", from: dir, to });
       const updated = links === "update" ? await relinkAll(side, plan) : { count: 0, missed: [], propsLeft: [] };
-      return { ok: true, renamed: true, from: dir, to, moved: inside, updated: updated.count, missed: [...updated.missed, ...notes.missed(links)], propsLeft: updated.propsLeft, ...notes.said() };
+      return { ok: true, renamed: true, from: dir, to, moved: inside, updated: updated.count, relinked: pathsOf(updated), missed: [...updated.missed, ...notes.missed(links)], propsLeft: updated.propsLeft, ...notes.said() };
     });
   }
 
@@ -1843,6 +2042,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
               renamed = await side.store.rename(fileId, to);
             } catch (error) {
               if (pair) await folderBack(side, pair, inside);
+              if (error.code === "FENCE") return unchanged; // (its folder a link to one outside now: nothing out there renamed)
               throw error;
             }
             if (!renamed) {
@@ -1868,6 +2068,24 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
 
   // ---------- moved in its folder ----------
   /**
+   * Folder `to` of `side` for a move that makes what of it is not there (`make`), nothing made yet: { ok, to (as the disk spells what is
+   * there), missing (the folders to be made, the outermost first) }, or a refusal (`named`: the part a name's refusal is of).
+   */
+  async function wayTo(side, to) {
+    let at = "";
+    const missing = [];
+    for (const part of to.split("/").filter(Boolean)) {
+      const there = missing.length ? null : await entryNamed(side, at, part);
+      if (there && there.kind !== "dir") return refusal(409, "taken", said("这个文件夹里已经有「{0}」了", there.name));
+      const refused = there ? null : nameRefusal(part);
+      if (refused) return refusal(409, "name", refused, { named: part });
+      at = joinPath(at, there?.name ?? part);
+      if (passedAt(side, at, true)) return folderUnlisted(part);
+      if (!there) missing.push(at);
+    }
+    return { ok: true, to: at, missing };
+  }
+  /**
    * A document's file (`fileId`) or a folder (`dir`) with all it holds moved into folder `to` ("" the root) of the same `side`,
    * its name kept (409 taken where that folder has it; a folder never into itself: 409 inside). The moving documents' own
    * relative links are written again from where they stand (no question: their pictures never break); other documents whose
@@ -1883,8 +2101,11 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
    * page's own are (relinkPlan's `own`), the others' asked about once for both; a folder holding files of others' asks first ({ ask:
    * "mixed", … }, `folder` "with" | "without" the answer). `hooks.moved(inside, { kind: "page", from, dest, dir: { from, to } })`,
    * the answer's `folder: { from, to }`. A path past PATH_MOST on Windows of a page made a subpage, or of its folder: 400 long.
+   * gallery move's, one thing with the move (0.5.5: in steps of its own, one refused left the others done): `name`, the name it has there
+   * (a rename's rules; its subpages' folder named after it), and `make`, the folders of `to` that are not there made (wayTo's; taken
+   * away again, empty, where nothing moves into them). Every name is looked at before anything is made.
    */
-  async function move(side, { fileId = null, dir = null, to = "", under: page = null, links = null, folder: choice = null } = {}) {
+  async function move(side, { fileId = null, dir = null, to = "", under: page = null, links = null, folder: choice = null, name = null, make = false } = {}) {
     const within = (relative, folder) => side.nameKey(relative) === side.nameKey(folder) || side.nameKey(relative).startsWith(`${side.nameKey(folder)}/`);
     let from;
     let ids;
@@ -1902,6 +2123,20 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
     }
     const readonly = versionStoreRefusal(from);
     if (readonly) return readonly;
+    let called = nameOf(from);
+    if (name !== null) {
+      const typed = String(name).trim();
+      const { wanted, refused } = fileId !== null ? nameTaken(typed, called) : { wanted: typed, refused: nameRefusal(typed) };
+      if (refused) return refusal(409, "name", refused, { named: typed });
+      called = wanted;
+    }
+    const newName = called !== nameOf(from);
+    let missing = [];
+    if (make && page === null) {
+      const way = await wayTo(side, to);
+      if (!way.ok) return way;
+      ({ to, missing } = way);
+    }
     if (page !== null) {
       const parent = typeof page === "string" ? side.store.recordOf(page) : null;
       if (!parent || parent.gone) return refusal(404, "missing", "找不到这份文档");
@@ -1932,26 +2167,45 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
         await unmakeFolder(side, sub);
         return refusal(409, "inside", "页面不能移进它自己的子页面文件夹里");
       }
+      const ours = []; // the folders of the way made for it
       const left = async (answer) => {
         await unmakeFolder(side, sub);
+        for (const relative of ours.splice(0).reverse()) await unmakeFolder(side, { made: true, dir: relative });
         return answer;
       };
-      const dest = joinPath(to, nameOf(from));
+      // Its subpages' folder is named after it there, by the rules a rename goes by.
+      if (pair && newName) {
+        const stem = pageStem(called, pair.format) ?? pair.name;
+        const why = folderNameRefusal(stem, { dir: to, passed: passedFolder(side) });
+        const unfit = why ? refusal(409, "name", folderNameSaid(why, stem)) : stemRefusal(side, to, stem, fileId);
+        if (unfit) return left(unfit);
+        pair.name = stem;
+      }
+      const dest = joinPath(to, called);
       if (side.nameKey(parentOf(from)) === side.nameKey(to)) return left({ ok: true, moved: false, kind, from, dest: from, inside: [] });
       const where = to ? nameOf(to) : path.basename(side.root);
       const names = await side.namesIn(to);
-      if (names.has(side.nameKey(nameOf(from)))) return left(refusal(409, "taken", said("「{0}」里已经有「{1}」了", where, nameOf(from))));
+      if (names.has(side.nameKey(called))) return left(refusal(409, "taken", said("「{0}」里已经有「{1}」了", where, called)));
       if (pair && names.has(side.nameKey(pair.name))) return left(refusal(409, "taken", said("「{0}」里已经有「{1}」了，「{2}」的子页面文件夹放不进去", where, pair.name, nameOf(from))));
       const folderPair = pair ? { from: pair.dir, to: joinPath(to, pair.name) } : null;
       const carried = folderPair ? movedInside(side, folderPair) : [];
       const inside = kind === "doc" ? [{ docId: fileId, from, to: dest }, ...carried] : side.store.list().filter((doc) => within(doc.path, dir)).map((doc) => ({ docId: doc.id, from: doc.path, to: `${dest}${doc.path.slice(dir.length)}` }));
-      if (movedOut(side, dest, kind, inside) || (folderPair && passedAt(side, folderPair.to, true))) return left(refusal(409, "passed", said("移到「{0}」以后，侧栏不再列出「{1}」（那里的 .gitignore 写了它，或者文件夹设置排除了它）：换个地方", where, nameOf(from))));
+      if (movedOut(side, dest, kind, inside) || (folderPair && passedAt(side, folderPair.to, true))) return left(refusal(409, "passed", said("移到「{0}」以后，侧栏不再列出「{1}」（那里的 .gitignore 写了它，或者文件夹设置排除了它）：换个地方", where, called)));
       if ((sub || folderPair) && (tooLong(side, dest) || (folderPair && tooLong(side, folderPair.to, pair.holds.longest)))) return left(refusal(400, "long", TOO_LONG));
       const moves = [{ from, to: dest }, ...(folderPair ? [folderPair] : [])];
       const notes = notesOf(side);
       const plan = await relinkPlan(side, moves, { own: new Set(inside.map(({ docId }) => docId)), notes });
       const others = plan.filter((entry) => !entry.own);
       if (others.length && links !== "update" && links !== "keep") return left(asked(notes, others));
+      // The folders of the way, now that nothing is asked any more (one that came there meanwhile is as good).
+      for (const relative of missing) {
+        let failed = null;
+        if (await side.store.makeDir(relative).catch((error) => { failed = error; return false; })) ours.push(relative);
+        if (!failed) continue;
+        const refused = await left(diskRefusal(failed, nameOf(relative), { moving: true }));
+        if (!refused) throw failed;
+        return refused;
+      }
       const dones = inside.map(({ from: was, to: next }) => side.store.expectMove(was, next));
       try {
         // Its folder first (the one more likely to fail: on Windows a file another program holds open in it), then the file; the
@@ -1972,14 +2226,14 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
             const back = await folderBack(side, folderPair, carried, { moving: true });
             if (!back.ok) return back; // left beside its old name or where it went: said, the folder made for it kept (it may hold it)
           }
-          await unmakeFolder(side, sub);
-          if (failed?.code === "UNSAID") return unsaidRefusal(nameOf(from));
-          if (failed) throw failed;
-          return refusal(409, "taken", said("「{0}」里已经有「{1}」了", where, nameOf(from)));
+          const refused = await left(failed ? diskRefusal(failed, nameOf(from), { moving: true, ...(kind === "dir" ? { missing: NO_DIR } : {}) }) : refusal(409, "taken", said("「{0}」里已经有「{1}」了", where, called)));
+          if (!refused) throw failed;
+          return refused;
         }
         for (const { docId, to: next } of inside) await side.store.moveDoc(docId, next, { carried: docId !== fileId });
         if (kind === "dir") side.store.moveDirs(from, dest);
         if (folderPair) side.store.moveDirs(folderPair.from, folderPair.to);
+        for (const relative of ours) side.store.addDir(relative); // listed as 新建文件夹's is, should it be empty one day
       } finally {
         for (const done of dones) done();
       }
@@ -1987,7 +2241,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       const own = await relinkAll(side, plan.filter((entry) => entry.own));
       const updated = links === "update" ? await relinkAll(side, others) : { count: 0, missed: [], written: [], propsLeft: [] };
       return {
-        ok: true, moved: true, ...notes.said(), kind, from, dest, inside, files: [...own.written, ...updated.written], updated: updated.count, missed: [...own.missed, ...updated.missed, ...notes.missed(links)], propsLeft: [...own.propsLeft, ...updated.propsLeft],
+        ok: true, moved: true, ...notes.said(), kind, from, dest, inside, files: [...own.written, ...updated.written], updated: updated.count, relinked: pathsOf(updated), missed: [...own.missed, ...updated.missed, ...notes.missed(links)], propsLeft: [...own.propsLeft, ...updated.propsLeft],
         ...(folderPair ? { folder: { ...folderPair } } : {}), ...(sub?.made ? { madeDir: sub.dir } : {}),
       };
     });
@@ -2149,6 +2403,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
             // A file no document is, another or written since its look above (the store's own look, right before it moves it): skipped.
             if (each.kind === LOOSE && error.code === "CHANGED") note(each, "skipped", refusal(409, "changed", said("「{0}」在选中以后被改过或者被换掉了，没有动它，可以重试", nameOf(each.from))));
             else if (each.kind === LOOSE && error.code === "ENOENT") note(each, "skipped", refusal(404, "missing", "找不到这个文件"));
+            else if (each.kind !== LOOSE && error.code === "FENCE") note(each, error.away === "from" ? "skipped" : "failed", diskRefusal(error, nameOf(each.from), each.kind === "dir" ? { missing: NO_DIR } : {}));
             else note(each, "failed", error.code === "UNSAID" ? unsaidRefusal(nameOf(each.from)) : refusal(409, "move", said("没能移动「{0}」：{1}", nameOf(each.from), error.message)));
             continue;
           }
@@ -2182,7 +2437,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       const stayed = ownOf(going);
       for (const docId of ownOf(done)) stayed.delete(docId);
       if (done.length !== going.length) seen = notesOf(side);
-      const final = done.length === going.length ? plan : await relinkPlan(side, moves(done), { own: ownOf(done), before: then, notes: { silent: (each) => seen.silent({ ...each, own: each.own || stayed.has(each.docId) }) } });
+      const final = done.length === going.length ? plan : await relinkPlan(side, moves(done), { own: ownOf(done), before: then, notes: { foreign: seen?.foreign, silent: (each) => seen.silent({ ...each, own: each.own || stayed.has(each.docId) }) } });
       const ours = (entry) => entry.own || stayed.has(entry.docId);
       const own = await relinkAll(side, final.filter(ours));
       const updated = links === "update" ? await relinkAll(side, final.filter((entry) => !ours(entry))) : { count: 0, missed: [], written: [], propsLeft: [] };
@@ -2868,14 +3123,22 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
    * one that links to it.
    */
   async function referencesOfMany(side, ids, relatives) {
-    const named = ids.flatMap((id) => referencesTo(id, { data }));
+    return { ...(await linksToMany(side, ids, relatives)), ...namedIn(ids) };
+  }
+  // Its two halves, asked apart by a batch's question (./folder-batch.mjs, `later`): the favorites and the collections known at once, the
+  // links once the folder's notes were asked. Those stay right while what is asked about goes: the documents are the store's as they
+  // were when it was asked, and a path that goes counts as there (`there` of relinkPlan: `to` is no path the disk could say no of).
+  function namedIn(ids) {
+    const named = referencesTo(ids, { data });
     const favorites = named.filter((each) => each.kind === "favorite").length;
     const collections = new Map();
     for (const each of named) if (each.kind === "collection") collections.set(each.id, { id: each.id, title: each.title, count: (collections.get(each.id)?.count ?? 0) + 1 });
+    return { favorites, collections: [...collections.values()] };
+  }
+  async function linksToMany(side, ids, relatives) {
     const notes = notesOf(side);
-    const plan = await relinkPlan(side, relatives.map((relative) => ({ from: relative, to: `${relative}\u0000gone` })), { own: null, notes }).catch(notes.broke);
-    const linking = plan.filter((entry) => !ids.includes(entry.docId));
-    return { links: linking.length, names: linking.slice(0, 5).map(({ from }) => nameOf(from)), favorites, collections: [...collections.values()], ...notes.said() };
+    const linking = await relinkPlan(side, relatives.map((relative) => ({ from: relative, to: `${relative}\u0000gone` })), { skip: new Set(ids), before: side.store.list({ light: true }), notes }).catch(notes.broke);
+    return { links: linking.length, names: linking.slice(0, 5).map(({ from }) => nameOf(from)), ...notes.said() };
   }
 
   /**
@@ -3582,7 +3845,7 @@ export function createDocumentLifecycle({ files, states = null, trash = systemTr
       if (typeof options.to === "string") await readFirst(target, { into: options.to });
       return (await waitingFor(source, ownOf(options))) ?? withMissed(await moveAcross(source, target, options), missed);
     },
-    remove: readBefore(remove), removeMany, removeFile, restore, convert: saidBefore(convert), unconvert, relinkPlan, relinkAll, referencesOf, referencesOfMany,
+    remove: readBefore(remove), removeMany, removeFile, restore, convert: saidBefore(convert), unconvert, relinkPlan, relinkAll, referencesOf, referencesOfMany, linksToMany, namedIn,
     /** A batch across (./folder-batch-across.mjs): its question before anything moves (acrossQuestion), its links written once all are across (relinkMovedAcross). */
     acrossQuestion, relinkMovedAcross,
     /** What a count over all of the sides' notes says of itself: { partial, reading? } where one is not read whole, else {} (a batch's plan). */

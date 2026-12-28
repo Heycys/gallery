@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { ICNS_CHUNKS, ICO_SIZES, smallCut, writeIcns, writeIco } from "../../desktop/scripts/make-icons.mjs";
+import { ICO_SIZES, smallCut, writeIcns, writeIco } from "../../desktop/scripts/make-icons.mjs";
 import { checkRelease, markDesktop, nodeTarget, parseShasums, sha256Of, stage, stageBin, stageLauncher, stageNode, verifyArchive } from "../../desktop/scripts/stage.mjs";
 
 // The desktop app's staging (desktop/scripts/stage.mjs, docs/desktop.md): what the installer carries is release/npm of the very version
@@ -313,20 +313,7 @@ try {
       else assert.deepEqual([data.readUInt32LE(0), data.readInt32LE(4), data.readInt32LE(8), data.readUInt16LE(14)], [40, size, size * 2, 32], `icon.ico ${size} is a 32-bit bitmap`);
     }
     assert.deepEqual(sizes, [16, 20, 24, 32, 40, 48, 64, 128, 256], "icon.ico has 16, 20, 24, 32, 40, 48, 64, 128 and 256");
-    const icns = fs.readFileSync(path.join(root, "desktop", "build", "icon.icns"));
-    assert.equal(icns.subarray(0, 4).toString(), "icns");
-    assert.equal(icns.readUInt32BE(4), icns.length, "icon.icns: its length is its own");
-    const chunks = [];
-    for (let at = 8; at < icns.length;) {
-      const type = icns.subarray(at, at + 4).toString("ascii");
-      const length = icns.readUInt32BE(at + 4);
-      const data = icns.subarray(at + 8, at + length);
-      assert.ok(data.subarray(0, 8).equals(png), `icon.icns ${type} is a PNG`);
-      chunks.push([type, dimensions(data)[0]]);
-      assert.equal(dimensions(data)[0], dimensions(data)[1]);
-      at += length;
-    }
-    assert.deepEqual(chunks, ICNS_CHUNKS, "icon.icns holds the chunks from 16 to 1024 (retina ones included) at the sizes their names say");
+    // (the .icns files: desktop-icons.mjs)
     const big = fs.readFileSync(path.join(root, "desktop", "build", "icon.png"));
     assert.ok(big.subarray(0, 8).equals(png) && dimensions(big).join() === "512,512", "icon.png is 512 x 512");
     const svg = fs.readFileSync(path.join(root, "desktop", "build", "icon.svg"), "utf8");
@@ -342,7 +329,7 @@ try {
     const made = writeIco(fake);
     assert.deepEqual([made.readUInt16LE(4), made[6], made[22]], [2, 16, 0], "writeIco: two images, 16 then 256 (0 is 256)");
     assert.equal(made.length, 6 + 32 + (40 + 16 * 16 * 4 + 4 * 16) + (png.length + 40), "writeIco: a bitmap of 16 is its header, its pixels and its mask");
-    const madeIcns = writeIcns([["ic07", Buffer.alloc(10)], ["ic08", Buffer.alloc(20)]]);
+    const madeIcns = writeIcns([["ic07", { png: Buffer.alloc(10) }], ["ic08", { png: Buffer.alloc(20) }]]);
     assert.deepEqual([madeIcns.subarray(0, 4).toString(), madeIcns.readUInt32BE(4), madeIcns.subarray(8, 12).toString(), madeIcns.readUInt32BE(12)], ["icns", 8 + 18 + 28, "ic07", 18], "writeIcns: the file and each chunk say their length with their header");
   }
 

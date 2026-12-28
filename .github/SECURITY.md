@@ -14,7 +14,7 @@ Gallery is maintained by one person, so a reply can take a while. Please leave t
 
 ## Supported versions
 
-Fixes are made on the latest version and go out in a new release; only the latest release of `@heycys/gallery` on npm is supported. To update: `npm i -g @heycys/gallery`, then `gallery skill install`.
+Fixes are made on the latest version and go out in a new release; only the latest release is supported, of the desktop app and of `@heycys/gallery` on npm. To update: Settings › About Gallery › Check for Updates in the desktop app, or `gallery update`.
 
 ## What is in scope
 

@@ -5,6 +5,7 @@ import { referenceHref } from "../core/documents/references.mjs";
 import { referencesIn } from "../formats/markdown/bounded.mjs";
 import { cropLineMoved, pictureLineMoved } from "../formats/markdown/table-looks.mjs";
 import { escapeAttribute } from "../shared/escape.mjs";
+import { srcsetCandidates } from "../shared/srcset.mjs";
 import { wikiLabel, wikiParts } from "../shared/wikilinks.mjs";
 import { inVault, linkTarget, wikiTarget } from "./folder-links.mjs";
 import { decodeEntities, escapesRead, unescaped } from "./mentions.mjs";
@@ -43,8 +44,9 @@ export { mentionsOf, saysName } from "./mentions.mjs";
 //
 // What a reference is (check.mjs referencesOf, on the format's own parse): a Markdown link or picture written inline
 // (`[a](b.md)`, `![](assets/a.png)`), a reference's definition (`[x]: b.md`), and in a folder with Obsidian's dialect a
-// wikilink or embed (`[[b]]`, `[[b#标题|别名]]`, `![[图.png]]`). Code, inline code and HTML are no references (a link in an
-// HTML block is left as it is). Each is read as the folder's runtime reads it (folder-links.mjs): a Markdown link's
+// wikilink or embed (`[[b]]`, `[[b#标题|别名]]`, `![[图.png]]`). Code and inline code are no references. An address in a piece of
+// HTML (the figure a captioned picture is written as, an <img> of a width, an <a href>) is one where a move asks (`html`: read as a
+// link's is, htmlWithin; a comment's never). Each is read as the folder's runtime reads it (folder-links.mjs): a Markdown link's
 // address from the document's folder (`/…` from the root; in an Obsidian vault, from the root too when that is where the
 // file is: `exists`), its %-escapes undone, its `?query` and `#anchor` kept as written; a wikilink as Obsidian finds it
 // (the exact path from the document's folder, then from the root, then the one document of that name).
@@ -85,15 +87,20 @@ const plainOf = (relative) => String(relative).split(/[\\/]+/).filter(Boolean).j
  * system compares them (`platform`: no case on Windows and macOS).
  */
 export function movesOf(list, { platform = process.platform } = {}) {
-  const entries = list.map(({ from, to }) => ({ key: keyOf(from, platform), to: plainOf(to) })).filter((entry) => entry.key);
+  // By their keys, a path's own first and then each folder's above it: hundreds may move at once, and every link of every document
+  // asked about is asked here. Of several it is at or below, the first of the list, as ever.
+  const entries = new Map();
+  list.forEach(({ from, to }, at) => {
+    const key = keyOf(from, platform);
+    if (key && !entries.has(key)) entries.set(key, { at, to: plainOf(to), depth: key.split("/").length });
+  });
   return (relative) => {
-    const key = keyOf(relative, platform);
-    const plain = plainOf(relative);
-    for (const entry of entries) {
-      if (key === entry.key) return entry.to;
-      if (key.startsWith(`${entry.key}/`)) return `${entry.to}/${plain.split("/").slice(entry.key.split("/").length).join("/")}`;
+    let found = null;
+    for (let key = keyOf(relative, platform); key; key = parentOf(key)) {
+      const entry = entries.get(key);
+      if (entry && (!found || entry.at < found.at)) found = entry;
     }
-    return null;
+    return found && [found.to, ...plainOf(relative).split("/").slice(found.depth)].join("/");
   };
 }
 
@@ -232,10 +239,11 @@ export function referencesTo(file, options = {}) {
 // referencesTo's, and the place of the file's note of a vault's embeds' sides (`note`: { start, end } of `file`, or null).
 // `whole` (relinkAcross's): each wikilink and embed of the body with `whole` ({ start, end, source }: the whole of it, [[ to ]], as a
 // move across folders may write it as a Markdown link), and a wikilink to a heading of the file itself (`[[#标题]]`: no target) as
-// { kind, wiki, self: true, whole }.
-function referencesRead(file, { from, dialect = {}, docs = [], exists = () => false, beyond = null, named = null, html = false, whole = false } = {}) {
+// { kind, wiki, self: true, whole }. `spaced`: what was meant for a link and is none, its address having a bare space, as a reference of
+// that kind (check.mjs referencesOf's), read as a link's.
+function referencesRead(file, { from, dialect = {}, docs = [], exists = () => false, beyond = null, named = null, html = false, spaced = false, whole = false } = {}) {
   const text = String(file ?? "");
-  const got = referencesIn(text, dialect, { html });
+  const got = referencesIn(text, dialect, { html, spaced });
   if (!got) return { found: [], note: null };
   const inner = typeof dialect.inner === "string" ? dialect.inner : "";
   const shift = got.bom ? 1 : 0;
@@ -259,7 +267,7 @@ function referencesRead(file, { from, dialect = {}, docs = [], exists = () => fa
       else if (all && reference.kind === "wikilink" && selfHeading(source)) found.push({ kind: "wikilink", wiki: true, self: true, start: all.start, end: all.end, written: "", whole: all });
       continue;
     }
-    const place = reference.kind === "definition" ? definitionDestination(source) : inlineDestination(source);
+    const place = reference.kind === "spaced" ? { start: 0, end: source.length, angle: false } : reference.kind === "definition" ? definitionDestination(source) : inlineDestination(source);
     if (!place || place.empty) continue;
     const written = source.slice(place.start, place.end);
     const address = unescaped(written);
@@ -383,7 +391,10 @@ const sameKey = (found, candidate) => {
  * a path of the folder is there now (before the move). Returns { text, changes: [{ start, end, before, after, target, to }] }:
  * `changes` empty, `text` the file, when nothing needs writing again (a reference that still leads where it should is left
  * as written). `named`: referencesTo's (an embed of a bare name). `html`: the attributes of its pieces of HTML too, as relinkHtml
- * writes a Gallery document's (a move across columns: an <img>'s picture copied along). In a vault (`dialect.obsidian`) a link's
+ * writes a Gallery document's, each address read as a link's of the file is (htmlWithin: only one that leads to something there,
+ * which every one does where `exists` is not given). `spaced`: [{ start, end, before, target }] what was meant for a link and is
+ * none, its address having a bare space (`[周会](会议/12-18 周会.md)`), and would be written again were it one: never written, for the
+ * caller to say. In a vault (`dialect.obsidian`) a link's
  * or picture's text that was the old file's name or the old address's path follows (a change of its own, `label: true`), and the
  * links of the front matter are written in place (`front: true`) where reading the YAML again gives the same data but for them;
  * `kept`: [{ start, end, before, after, target, to, why }] those of the front matter that lead elsewhere now but are left as
@@ -396,23 +407,28 @@ const sameKey = (found, candidate) => {
  * own; { whole, after } the whole wikilink written anew; null left), its `html` the attributes' (relinkHtml's `across`), its
  * `dialect` the one the file is written by after the move (a link's text that follows, in a vault).
  */
-export function relinkMarkdown(file, { from, to = from, moved = () => null, dialect = {}, docsBefore = [], docsAfter = null, exists = () => false, beyond = null, named = null, html = false, labels = null, platform = process.platform, across = null } = {}) {
+export function relinkMarkdown(file, { from, to = from, moved = () => null, dialect = {}, docsBefore = [], docsAfter = null, exists: given = null, beyond = null, named = null, html = false, labels = null, platform = process.platform, across = null } = {}) {
   const text = String(file ?? "");
   const after = docsAfter ?? docsBefore.map((doc) => ({ ...doc, path: moved(doc.path) ?? doc.path }));
+  const exists = given ?? (() => false);
+  const there = given ?? (() => true);
   const changes = [];
   const kept = [];
+  const spaced = [];
   const fronts = new Map(); // a front matter's context -> its links' changes, checked together below
   const embeds = new Map(); // an embed's target as written -> its change, of those written again (the note's lines follow them)
   const pictures = new Map(); // a Markdown picture's address as written -> its change, of those written again (a crop's line follows)
-  const read = referencesRead(text, { from, dialect, docs: docsBefore, exists, beyond: across ? across.beyond : to === from ? null : beyond, named, html, whole: Boolean(across) });
+  const read = referencesRead(text, { from, dialect, docs: docsBefore, exists, beyond: across ? across.beyond : to === from ? null : beyond, named, html, spaced: html && !across, whole: Boolean(across) });
+  const pieces = across ? { across: across.html ?? null } : { across: htmlWithin({ from, to, moved, dialect, exists: there, beyond, platform }), asLinks: true };
   for (const reference of read.found) {
     if (reference.kind === "html") {
-      for (const change of relinkHtml(reference.source, { from, to, moved, across: across?.html ?? null }).changes) {
+      if (!/=|<style/i.test(reference.source)) continue; // (a closing tag, a <br>: no address)
+      for (const change of relinkHtml(reference.source, { from, to, moved, ...pieces }).changes) {
         const placed = { ...change, start: change.start + reference.start, end: change.end + reference.start };
         changes.push(placed);
         // (A picture written as HTML, a figure of its caption or an <img> of its width: a crop's line follows its src as read.)
         const read = decodeEntities(change.before).trim();
-        if (!pictures.has(read)) pictures.set(read, { ...placed, after: decodeEntities(change.after).trim() });
+        if (!pictures.has(read)) pictures.set(read, { ...placed, after: decodeEntities(change.address ?? change.after).trim() });
       }
       continue;
     }
@@ -439,6 +455,10 @@ export function relinkMarkdown(file, { from, to = from, moved = () => null, dial
       written = reference.wiki ? wikiWritten(reference, { to, target, docs: after, platform }) : linkWritten(reference, { to, target, platform });
     }
     if (written === null || written === reference.written) continue;
+    if (reference.kind === "spaced") {
+      if (there(reference.target)) spaced.push({ start: reference.start, end: reference.end, before: reference.written, target: reference.target });
+      continue;
+    }
     const change = { start: reference.start, end: reference.end, before: reference.written, after: written, target: reference.target, to: target };
     if (reference.front) {
       if (reference.front.held) kept.push({ ...change, why: reference.front.held });
@@ -505,8 +525,43 @@ export function relinkMarkdown(file, { from, to = from, moved = () => null, dial
   }
   changes.sort((a, b) => a.start - b.start);
   kept.sort((a, b) => a.start - b.start);
-  if (!changes.length) return { text, changes, kept };
-  return { text: splicedText(text, changes), changes, kept };
+  if (!changes.length) return { text, changes, kept, spaced };
+  return { text: splicedText(text, changes), changes, kept, spaced };
+}
+
+/**
+ * What an address in a piece of HTML of the Markdown file at `from` going to `to` becomes, within its folder (relinkHtml's `across`,
+ * with `asLinks`): read as referencesTo reads a link's and as the page finds a picture's (./markdown-picture.mjs), from the file's
+ * folder, "/…" from the root, in a vault from its root too; its `./`, its `/` at the end and a path from the root stay so. null, left
+ * as written: one that leads where it should, one to nothing (`exists`; so one out of the folder comes back as it was, for from the
+ * file's new place it reads as a path of the folder nothing is at), one out of the folder into none that is registered (`beyond`).
+ */
+function htmlWithin({ from, to, moved, dialect, exists, beyond, platform }) {
+  const inner = typeof dialect.inner === "string" ? dialect.inner : "";
+  return (decoded) => {
+    const rooted = /^[\\/]/.test(decoded);
+    const readFrom = (dir) => plainPath(`${dir}/${decoded}`);
+    let target = rooted ? inVault(readFrom(""), inner) : readFrom(parentOf(from));
+    let fromRoot = rooted;
+    if (target === null) {
+      if (rooted || to === from || !beyond) return null;
+      const loose = looseTarget(from, encodeURIComponent(decoded));
+      if (loose === null || !beyond(loose) || looseTarget(to, encodeURIComponent(decoded)) === loose) return null;
+      return { next: relativeOut(parentOf(to), loose).split("/"), target: loose, to: loose };
+    }
+    if (!rooted && dialect.obsidian && !/^\.[\\/]/.test(decoded) && (!exists(target) || dialect.absolute)) {
+      const vaults = inVault(readFrom(""), inner);
+      if (vaults && exists(vaults)) [target, fromRoot] = [vaults, true];
+    }
+    if (!target) return null;
+    const goes = moved(target) ?? target;
+    const again = fromRoot ? target : readFrom(parentOf(to));
+    if ((again !== null && keyOf(again, platform) === keyOf(goes, platform)) || !exists(target)) return null;
+    let written = fromRoot ? `${rooted ? "/" : ""}${fromVaultRoot(goes, inner)}` : relativePath(to, goes) || ".";
+    if (!fromRoot && /^\.[\\/]/.test(decoded) && !/^\.\.?(?:\/|$)/.test(written)) written = `./${written}`;
+    if (/[\\/]$/.test(decoded)) written += "/";
+    return { next: written.split("/"), target, to: goes };
+  };
 }
 
 // `text` with each of `list` ({ start, end, after }: offsets of `text` plus `base`, none overlapping another) put in, in one pass
@@ -833,38 +888,87 @@ const fromVaultRoot = (target, inner) => (inner ? `${inner}/${target}` : target)
 // The attributes of a Gallery HTML document that hold a static reference (2a, 6.4): what a move writes again. A reference a
 // script or a stylesheet makes at run time is no attribute here: it is never analysed (docs/folders.md "Gallery HTML").
 const HTML_REFERENCES = { a: ["href"], img: ["src"], source: ["src"], video: ["src", "poster"], audio: ["src"], iframe: ["src"], embed: ["src"], object: ["data"], link: ["href"], track: ["src"], script: ["src"] };
+// A url(…) of CSS, its address in quotes (whatever stands between them: a data: URL's own quotes, brackets and url(…)) or in none.
+const CSS_ADDRESSES = /url\(\s*(?:"([^"\\\n\r\f]*(?:\\[\s\S][^"\\\n\r\f]*)*)"|'([^'\\\n\r\f]*(?:\\[\s\S][^'\\\n\r\f]*)*)'|([^"')\\]*(?:\\[\s\S][^"')\\]*)*))\s*\)/dgi;
+// What an address that is no path from the document starts with: a scheme (data:, blob:, https:…), "/" (and "//"), "#" or "?".
+const NO_PATH = /^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i;
+/** An attribute's value `raw` (as the file has it) as a browser reads it, its character references undone: { text, at(place) }, where a place of the text stands in `raw`. */
+function readValue(raw) {
+  if (!raw.includes("&")) return { text: raw, at: (place) => place };
+  const joints = []; // after each reference: where it ends in the text, and in `raw`
+  let text = "";
+  let end = 0;
+  for (const { 0: written, index } of raw.matchAll(/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi)) {
+    text += raw.slice(end, index) + decodeEntities(written);
+    end = index + written.length;
+    joints.push([text.length, end]);
+  }
+  text += raw.slice(end);
+  const at = (place) => {
+    const [read, stands] = joints.findLast(([joint]) => joint <= place) ?? [0, 0];
+    return stands + place - read;
+  };
+  return { text, at };
+}
 
 /**
  * Gallery HTML file `file` of the document at `from` moving to `to` (the same when it stays: another file moves), each static
  * relative reference of it (HTML_REFERENCES: a link, a picture, an embed's file…; no web address, data:, an anchor alone, a
  * path from the site's root) written for where it leads after the move (`moved(relative)`: movesOf's). Returns { text, changes:
  * [{ start, end, before, after, target, to }] } as relinkMarkdown does: `changes` empty when nothing needs writing again. Each
- * change is one attribute's value, quoted as it was: nothing else of the file changes (6.7). `beyond(loose)`: whether a path out
- * of the folder (from its root, its leading ".."s kept: beyondRoots) leads into another registered folder, a reference to which
- * is written for the document's new place too; none (the default) leaves every reference out of the folder as written.
+ * change is one attribute's value, quoted as it was: nothing else of the file changes (6.7). A value written without quotes that now
+ * holds what none without may (a space) gets them (`after` with them, `address` without); in a srcset, where a space ends an address
+ * and a comma a candidate, those are %-escaped (0.5.5: both were written broken before). A srcset is read as the HTML standard reads
+ * one, and a style's url(…) in the quotes the attribute writes (&quot;): what a data: URL holds (its commas, quotes, url(…)) is no
+ * address (0.5.5: a "../" was written into it before, the picture broken). `beyond(loose)`: whether a path out of the folder (from
+ * its root, its leading ".."s kept: beyondRoots) leads into another registered folder, a reference to which is written for the document's new place too; none (the default) leaves every reference out of the folder as written.
  * `across(path, { css })` (relinkAcross's, a move across registered folders): what a reference becomes, by its path as read
  * (%-escapes and entities undone): { next (its new path's parts), target, to }, { href, target, to } (an address written whole:
- * a file: URL of another drive), or null (left as written); `moved` and `beyond` not asked then.
+ * a file: URL of another drive), or null (left as written); `moved` and `beyond` not asked then. `asLinks`: the addresses of a
+ * Markdown file's piece of HTML within its folder (htmlWithin): one that starts with "/" asked about too, and what is new of one
+ * %-escaped as a link's of the file is (a space, all that is not ASCII where the old one escaped that; an address that has a bare
+ * space keeps to it), so that a file moved back has its bytes again.
  */
-export function relinkHtml(file, { from, to = from, moved = () => null, beyond = null, across = null } = {}) {
+export function relinkHtml(file, { from, to = from, moved = () => null, beyond = null, across = null, asLinks = false } = {}) {
   const changes = [];
   const fromDir = from.includes("/") ? from.slice(0, from.lastIndexOf("/")) : "";
   const toDir = to.includes("/") ? to.slice(0, to.lastIndexOf("/")) : "";
   // One reference written `raw` (as the file has it, its entities and %-escapes) at [start, end) of the text: its path's part
   // written anew from where the document goes, the parts that stay as they were written, its query and fragment as they were
   // (the first review's low 6: never decoded and encoded again, so 100%25.png, a&amp;b.png, a bare space or 图片 stay so).
-  const reference = (raw, start, { css = false } = {}) => {
-    const cut = raw.search(/[?#]/);
-    const [bare, rest] = cut < 0 ? [raw, ""] : [raw.slice(0, cut), raw.slice(cut)];
-    if (!bare.trim() || /^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i.test(bare.trim())) return;
+  // `css`: in a url(…); `sheet`: a <style>'s own text, which knows no character references (the recheck's low 10).
+  const reference = (raw, start, { css = false, sheet = false, set = false, bare: unquoted = false, quote = "" } = {}) => {
+    const plain = (part) => (sheet ? part : decodeEntities(part));
+    const begins = plain(raw.trimStart().slice(0, 400)).trimStart();
+    if (NO_PATH.test(begins) && !(asLinks && /^\/(?!\/)/.test(begins))) return;
+    const put = (address, target, goes) => {
+      if (address === raw) return;
+      const quoted = unquoted && !css && /[\s"'=<>`]/.test(address);
+      changes.push({ start, end: start + raw.length, before: raw, after: quoted ? `"${address.replace(/"/g, "&quot;")}"` : address, target, to: goes, ...(quoted ? { address } : {}) });
+    };
+    // (An address ends at ASCII white space alone, in a srcset and in a value without quotes: a U+3000 or a U+00A0 stays the letter it is.)
+    const percent = (character) => (character > "\x7f" ? encodeURIComponent(character) : `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+    // What is new of an address, as its place in the file takes it. In a url(…) what may not stand there bare (white space of any kind too:
+    // cssReferences ends an address at it) %-escaped, never behind a CSS backslash: the next move, the look for who names a file (mentionsOf)
+    // and an export read a %-escape, and none of them the backslash (until 0.5.5 a second rename left the address behind).
+    const written = (address) => {
+      const escaped = css ? address.replace(/["'()<>\s\\]/g, percent) : set ? address.replace(/[ \t\n\f\r,<>]/g, percent) : address;
+      return sheet ? escaped : escaped.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    };
+    // Its query or fragment begins at the first "?" or "#" of the address as read: the "#" of a character reference is none (Tom&#39;s/图.png, as
+    // a "'" is written here: until 0.5.5 such an address was left behind by the next move).
+    const { text: asRead, at: standsAt } = sheet ? { text: raw, at: (place) => place } : readValue(raw);
+    const cut = asRead.search(/[?#]/);
+    const [bare, rest] = cut < 0 ? [raw, ""] : [raw.slice(0, standsAt(cut)), raw.slice(standsAt(cut))];
+    if (!bare.trim()) return;
     const lead = /^\s*/.exec(bare)[0];
     const rawParts = bare.slice(lead.length).replace(/\s+$/, "").split("/");
     const read = (part) => {
-      const text = css ? part : decodeEntities(part); // CSS's text knows no character references (the recheck's low 10)
+      const words = plain(part);
       try {
-        return decodeURIComponent(text);
+        return decodeURIComponent(words);
       } catch {
-        return text;
+        return words;
       }
     };
     const decoded = rawParts.map(read).join("/");
@@ -876,8 +980,7 @@ export function relinkHtml(file, { from, to = from, moved = () => null, beyond =
       if (!decided) return;
       if (decided.href !== undefined) {
         // Written whole (another drive's file: URL), its query and fragment as they were; what an attribute's text may not hold an entity.
-        const after = `${lead}${css ? decided.href.replace(/["'()\s\\]/g, (c) => `\\${c}`) : decided.href.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")}${rest}`;
-        if (after !== raw) changes.push({ start, end: start + raw.length, before: raw, after, target: decided.target, to: decided.to });
+        put(`${lead}${written(decided.href)}${rest}`, decided.target, decided.to);
         return;
       }
       ({ target, to: goes, next } = decided);
@@ -897,10 +1000,17 @@ export function relinkHtml(file, { from, to = from, moved = () => null, beyond =
     // plainly, a "%", "?" or "#" in it escaped and what an attribute's text may not hold as an entity.
     const kept = [];
     for (let i = rawParts.length - 1, j = next.length - 1; i >= 0 && j >= 0 && read(rawParts[i]) === next[j]; i--, j--) kept.unshift(rawParts[i]);
-    const escaped = (part) => part.replace(/%/g, "%25").replace(/\?/g, "%3F").replace(/#/g, "%23");
-    const fresh = next.slice(0, next.length - kept.length).map((part) => (css ? escaped(part).replace(/["'()\s\\]/g, (c) => `\\${c}`) : escaped(part).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")));
-    const after = `${lead}${[...fresh, ...kept].join("/")}${rest}`;
-    if (after !== raw) changes.push({ start, end: start + raw.length, before: raw, after, target, to: goes });
+    const wide = asLinks && ESCAPED_WIDE.test(bare);
+    const spaces = asLinks && !/[ \t]/.test(bare.trim());
+    const escaped = (part) => {
+      if (wide) return encodeURIComponent(part);
+      const whole = part.replace(/%/g, "%25").replace(/\?/g, "%3F").replace(/#/g, "%23");
+      return spaces ? whole.replace(/[ \t]/g, percent) : whole;
+    };
+    // (A "'" stands as it is between a Markdown file's double quotes, as its writer has it there: moved back, the file has its bytes.)
+    const own = (address) => (asLinks && !css && quote === '"' ? address.replace(/&#39;/g, "'") : address);
+    const fresh = next.slice(0, next.length - kept.length).map((part) => own(written(escaped(part))));
+    put(`${lead}${[...fresh, ...kept].join("/")}${rest}`, target, goes);
   };
   // An attribute's value as written: its text between its quotes (or unquoted), at its offset.
   const valueOf = (at) => {
@@ -912,16 +1022,19 @@ export function relinkHtml(file, { from, to = from, moved = () => null, beyond =
     const quote = source[from] === '"' || source[from] === "'" ? source[from] : "";
     const valueStart = from + (quote ? 1 : 0);
     const valueEnd = quote ? source.lastIndexOf(quote) : source.length;
-    return { raw: source.slice(valueStart, valueEnd), start: at.startOffset + valueStart };
+    return { raw: source.slice(valueStart, valueEnd), start: at.startOffset + valueStart, bare: !quote, quote };
   };
   // A srcset's candidates (each its address, then its descriptors, a comma between), and CSS's url(…) in a style.
-  const srcset = (raw, start) => {
-    const found = /(^|,)(\s*)([^\s,]+)/g;
-    for (let match = found.exec(raw); match; match = found.exec(raw)) reference(match[3], start + match.index + match[1].length + match[2].length);
+  const srcset = (raw, start, quote) => {
+    const { text, at } = readValue(raw);
+    for (const { url, start: place } of srcsetCandidates(text)) reference(raw.slice(at(place), at(place + url.length)), start + at(place), { set: true, quote });
   };
-  const urls = (raw, start) => {
-    const found = /url\(\s*(["']?)([^"')]*)\1\s*\)/gi;
-    for (let match = found.exec(raw); match; match = found.exec(raw)) reference(match[2], start + match.index + match[0].indexOf(match[2], 4), { css: true });
+  const urls = (raw, start, { sheet = false, bare = false } = {}) => {
+    const { text, at } = sheet ? { text: raw, at: (place) => place } : readValue(raw);
+    for (const { indices } of text.matchAll(CSS_ADDRESSES)) {
+      const [first, end] = indices[1] ?? indices[2] ?? indices[3];
+      reference(raw.slice(at(first), at(end)), start + at(first), { css: true, sheet, bare });
+    }
   };
   const walk = (node) => {
     for (const child of node.childNodes ?? []) {
@@ -929,19 +1042,19 @@ export function relinkHtml(file, { from, to = from, moved = () => null, beyond =
       if (child.tagName && loc?.attrs) {
         for (const name of HTML_REFERENCES[child.tagName] ?? []) {
           const value = loc.attrs[name] ? valueOf(loc.attrs[name]) : null;
-          if (value) reference(value.raw, value.start);
+          if (value) reference(value.raw, value.start, { bare: value.bare, quote: value.quote });
         }
         if (loc.attrs.srcset && (child.tagName === "img" || child.tagName === "source")) {
           const value = valueOf(loc.attrs.srcset);
-          if (value) srcset(value.raw, value.start);
+          if (value) srcset(value.raw, value.start, value.quote);
         }
         if (loc.attrs.style) {
           const value = valueOf(loc.attrs.style);
-          if (value) urls(value.raw, value.start);
+          if (value) urls(value.raw, value.start, { bare: value.bare });
         }
       }
       // A <style>'s own text: its url(…).
-      if (child.tagName === "style") for (const text of child.childNodes ?? []) if (text.nodeName === "#text" && text.sourceCodeLocation) urls(file.slice(text.sourceCodeLocation.startOffset, text.sourceCodeLocation.endOffset), text.sourceCodeLocation.startOffset);
+      if (child.tagName === "style") for (const text of child.childNodes ?? []) if (text.nodeName === "#text" && text.sourceCodeLocation) urls(file.slice(text.sourceCodeLocation.startOffset, text.sourceCodeLocation.endOffset), text.sourceCodeLocation.startOffset, { sheet: true });
       walk(child.tagName === "template" ? child.content : child);
     }
   };

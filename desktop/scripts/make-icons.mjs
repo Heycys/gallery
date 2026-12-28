@@ -4,7 +4,7 @@
 // Makes the app's icons from one SVG (the drawing is the "overlap" mark, the dark tile: a white mark on a near-black rounded square):
 //   icon.ico   Windows: 16, 20, 24, 32, 40, 48, 64, 128 as 32-bit bitmaps and 256 as PNG, the tile edge to edge (what
 //              electron-builder puts in Gallery.exe, the installer and the uninstaller)
-//   icon.icns  macOS: 16 to 1024 (PNG chunks: icp4 icp5 icp6 ic07 ic08 ic09 ic10 ic11 ic12 ic13 ic14), the tile at 824/1024 of the
+//   icon.icns  macOS: the ten images Apple's iconutil makes of an .iconset, 16 to 1024 (ICNS_CHUNKS), the tile at 824/1024 of the
 //              canvas with a soft shadow, as Apple's template has it
 //   icon.png   512 x 512, the tile edge to edge (a window's icon in a development run, and Linux's)
 // Each size is drawn from the vector at its own size (not scaled down from a big picture), and the sizes up to 32 use the
@@ -20,8 +20,17 @@ const desktop = path.resolve(here, "..");
 
 /** Sizes of the .ico: PNG at 256, bitmaps below. */
 export const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256];
-/** The .icns chunks: [type, pixel size]. */
-export const ICNS_CHUNKS = [["icp4", 16], ["icp5", 32], ["icp6", 64], ["ic07", 128], ["ic08", 256], ["ic09", 512], ["ic10", 1024], ["ic11", 32], ["ic12", 64], ["ic13", 256], ["ic14", 512]];
+/**
+ * The .icns chunks: [type, pixel size, the file of an .iconset it is], what iconutil writes and nothing else. The plain 16 and 32 are
+ * ARGB run-length data, never PNG: macOS (10.15 to 26) shows the PNG of an older type (icp4, icp5, icp6) as coloured stripes once the
+ * file is an app's (Finder may take the Retina one instead, Chrome's downloads take the plain one). There is no plain 64 (icp6).
+ */
+export const ICNS_CHUNKS = [
+  ["ic04", 16, "icon_16x16"], ["ic05", 32, "icon_32x32"], ["ic07", 128, "icon_128x128"], ["ic08", 256, "icon_256x256"], ["ic09", 512, "icon_512x512"], ["ic10", 1024, "icon_512x512@2x"],
+  ["ic11", 32, "icon_16x16@2x"], ["ic12", 64, "icon_32x32@2x"], ["ic13", 256, "icon_128x128@2x"], ["ic14", 512, "icon_256x256@2x"],
+];
+/** The chunks that hold ARGB data; the others hold a PNG. */
+export const ARGB_CHUNKS = ["ic04", "ic05"];
 /** At or under this many pixels the mark is drawn in the small cut. */
 export const SMALL_UNTIL = 32;
 export const SMALL_SCALE = 1.18;
@@ -40,11 +49,73 @@ export function smallCut(svg, scale = SMALL_SCALE) {
 
 const u32 = (value) => { const b = Buffer.alloc(4); b.writeUInt32BE(value); return b; };
 
-/** An .icns file from [[type, png]…]. */
-export function writeIcns(chunks) {
-  const parts = chunks.map(([type, png]) => Buffer.concat([Buffer.from(type, "ascii"), u32(png.length + 8), png]));
+/** One channel's bytes run-length packed as iconutil does: n < 128 is the n + 1 bytes after it, else the one byte after it n - 125 times (a run is 3 to 130 long). */
+export function packRuns(bytes) {
+  const out = [];
+  let from = 0; // the first byte not written yet
+  const plain = (to) => { for (; from < to; from = Math.min(to, from + 128)) out.push(Math.min(to - from, 128) - 1, ...bytes.subarray(from, Math.min(to, from + 128))); };
+  for (let at = 0; at < bytes.length;) {
+    let run = 1;
+    while (run < 130 && bytes[at + run] === bytes[at]) run += 1;
+    if (run < 3) { at += 1; continue; }
+    plain(at);
+    out.push(run + 125, bytes[at]);
+    at += run;
+    from = at;
+  }
+  plain(bytes.length);
+  return Buffer.from(out);
+}
+
+/** The data of an ARGB chunk from RGBA pixels (alpha not multiplied in): "ARGB", then the alphas, the reds, the greens and the blues, each packed on its own. */
+export function argbOf(rgba) {
+  const channel = (offset) => packRuns(Uint8Array.from({ length: rgba.length / 4 }, (_, pixel) => rgba[pixel * 4 + offset]));
+  return Buffer.concat([Buffer.from("ARGB", "ascii"), channel(3), channel(0), channel(1), channel(2)]);
+}
+
+/** The RGBA pixels of an ARGB chunk's data; throws when it does not hold exactly `size` x `size` of them. */
+export function rgbaOf(data, size) {
+  if (data.toString("latin1", 0, 4) !== "ARGB") throw new Error("no ARGB data");
+  const rgba = Buffer.alloc(size * size * 4);
+  let at = 4;
+  for (const offset of [3, 0, 1, 2]) {
+    let pixel = 0;
+    const put = (value) => {
+      if (value === undefined || pixel === size * size) throw new Error(`ARGB data that is not ${size} x ${size}`);
+      rgba[pixel * 4 + offset] = value;
+      pixel += 1;
+    };
+    while (pixel < size * size) {
+      const lead = data[at++];
+      if (lead < 128) for (let count = 0; count <= lead; count += 1) put(data[at++]);
+      else { for (let count = 0; count < lead - 125; count += 1) put(data[at]); at += 1; }
+    }
+  }
+  if (at !== data.length) throw new Error(`ARGB data that is not ${size} x ${size}`);
+  return rgba;
+}
+
+/** An .icns file from [[type, { png, rgba }]…] (draw's): ARGB data in the types that hold it, the PNG in the others. */
+export function writeIcns(images) {
+  const parts = images.map(([type, { png, rgba }]) => {
+    const data = ARGB_CHUNKS.includes(type) ? argbOf(rgba) : png;
+    return Buffer.concat([Buffer.from(type, "ascii"), u32(data.length + 8), data]);
+  });
   const body = Buffer.concat(parts);
   return Buffer.concat([Buffer.from("icns", "ascii"), u32(body.length + 8), body]);
+}
+
+/** The chunks of an .icns file, [[type, data]…]; throws when a length is not its own. */
+export function readIcns(file) {
+  if (file.toString("latin1", 0, 4) !== "icns" || file.readUInt32BE(4) !== file.length) throw new Error("not a whole .icns file");
+  const chunks = [];
+  for (let at = 8; at < file.length;) {
+    const length = file.readUInt32BE(at + 4);
+    if (length < 8 || at + length > file.length) throw new Error("not a whole .icns file");
+    chunks.push([file.toString("latin1", at, at + 4), file.subarray(at + 8, at + length)]);
+    at += length;
+  }
+  return chunks;
 }
 
 /** One 32-bit bitmap image of an .ico: a BITMAPINFOHEADER of double height (the picture and its mask), bottom-up BGRA, an empty AND mask. */
@@ -142,7 +213,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const size of ICO_SIZES) ico.push(await drawing.draw(svgFor(svg, size), size));
     fs.writeFileSync(path.join(out, "icon.ico"), writeIco(ico));
     const chunks = [];
-    for (const [type, size] of ICNS_CHUNKS) chunks.push([type, (await drawing.draw(svgFor(svg, size), size, { tile: MAC_TILE, shadow: true })).png]);
+    for (const [type, size] of ICNS_CHUNKS) chunks.push([type, await drawing.draw(svgFor(svg, size), size, { tile: MAC_TILE, shadow: true })]);
     fs.writeFileSync(path.join(out, "icon.icns"), writeIcns(chunks));
     fs.writeFileSync(path.join(out, "icon.png"), (await drawing.draw(svgFor(svg, 512), 512)).png);
   } finally {

@@ -16,9 +16,10 @@
 // 快速打开… (A8; Ctrl/⌘+P, docs/folders.md "Quick open"): the workbench's search panel opened to list files alone, by their names and
 // paths; what is picked opens in the tab (Ctrl/⌘+Enter in a new one). Only here: a browser keeps Ctrl+P for printing.
 // The window's document tabs (TB4; docs/desktop.md "The menu", workbench.md "Document tabs"): 在新标签页中打开… (Ctrl/⌘+T: the
-// same panel, what is picked opens in a new tab), 关闭标签页 (Ctrl/⌘+W), 下一个标签页 and 上一个标签页 (Ctrl+Tab and
+// same panel, what is picked opens in a new tab), 重新打开关闭的标签页 (0.5.5; Ctrl/⌘+Shift+T, as browsers have it; on while the
+// window has closed a tab that is not open again), 关闭标签页 (Ctrl/⌘+W), 下一个标签页 and 上一个标签页 (Ctrl+Tab and
 // Ctrl+Shift+Tab; Ctrl+PageDown and Ctrl+PageUp too; on macOS ⌘⇧] and ⌘⇧[ besides: hidden items of the same command, as Safari and
-// Chrome have them). The three are on only while the window has two tabs or more (the workbench listens for them then); with one,
+// Chrome have them). The last three are on only while the window has two tabs or more (the workbench listens for them then); with one,
 // Ctrl/⌘+W is 关闭窗口 as before and the others' keys are the page's (Ctrl+PageDown pages a table). While 关闭标签页 holds Ctrl/⌘+W,
 // 关闭窗口 is Ctrl/⌘+Shift+W, as in Chrome and Safari: no two items that are on ever hold one key (tests/unit/desktop-menu.mjs).
 // The split view (SV5; docs/desktop.md "The menu", workbench.md "Split view, the entries"), in 视图 after the tabs: 向右分屏… (Ctrl/⌘+Shift+\: the
@@ -27,7 +28,7 @@
 // menuTemplate needs no Electron (that test reads it); buildMenu makes it Electron's Menu.
 
 /** The commands a menu item sends to the page. */
-const PAGE_COMMANDS = ["new-document", "add-folder", "check-updates", "go-back", "go-forward", "new-tab", "close-tab", "next-tab", "prev-tab", "quick-open", "split-right", "swap-split", "close-split", "focus-left", "focus-right"];
+const PAGE_COMMANDS = ["new-document", "add-folder", "check-updates", "go-back", "go-forward", "new-tab", "close-tab", "next-tab", "prev-tab", "quick-open", "split-right", "swap-split", "close-split", "focus-left", "focus-right", "reopen-tab"];
 /** The keys of 下一个标签页 and 上一个标签页: the first shown, the rest hidden items of the same command (macOS's ⌘⇧] and ⌘⇧[ only there). */
 const TAB_KEYS = {
   next: ["Ctrl+Tab", "Ctrl+PageDown"],
@@ -77,6 +78,7 @@ function menuTemplate({ platform = process.platform, packaged, words, listens, a
     submenu: [
       page("new-document", words.newDocument, "CmdOrCtrl+N"),
       page("new-tab", words.newTab, "CmdOrCtrl+T"),
+      page("reopen-tab", words.reopenTab, "CmdOrCtrl+Shift+T"),
       page("quick-open", words.quickOpen, "CmdOrCtrl+P"),
       { id: "open-file", label: words.openFile, accelerator: "CmdOrCtrl+O", enabled: Boolean(actions.openFile), click: () => actions.openFile?.() },
       page("add-folder", words.addFolder),

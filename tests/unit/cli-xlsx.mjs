@@ -63,7 +63,7 @@ try {
 
   // ---------- the pure parts ----------
   assert.ok(namesFile("a.xlsx") && namesFile("销售 2026.XLSM") && namesFile('"a b.xlsx"') && namesFile("~fp-aaaaaaaaaaaaaaaaaaaaaaaaaa/doc-xyz"), "a workbook's name: a file the commands take");
-  assert.ok(!namesFile("a.xlsx", { creating: true }) && !namesFile("a.xlsb") && !namesFile("a.xls"), "never a file gallery new makes; an .xls and an .xlsb are no format");
+  assert.ok(!namesFile("a.xlsx", { creating: true }) && !namesFile("a.xlsb") && !namesFile("a.xls"), "gallery new asks for its name by another rule (src/cli/new.mjs); an .xls and an .xlsb are no format");
   for (const [name, sheet] of [["销售", "销售"], ["Q1 report", "'Q1 report'"], ["成本 & 费用", "'成本 & 费用'"], ["it's", "'it''s'"], ["2026", "'2026'"], ["Sheet_1", "Sheet_1"]]) {
     assert.equal(quoteSheet(name), sheet, `${name}: the sheet as an address writes it`);
     assert.equal(parseAt(`${quoteSheet(name)}!B12`)?.sheet, name, `${name}: and as parseAt reads it back`);
@@ -74,7 +74,7 @@ try {
   assert.equal(named?.format, "xlsx", "fileNamed with { bytes: true }: the workbook, its format xlsx");
   assert.equal(await keepFile({ docId: "x".repeat(26), project: "fp-aaaaaaaaaaaaaaaaaaaaaaaaaa", file: sheetOf("zh-basic.xlsx") }), false, "keepFile: no version of a file of bytes (and no request made: nothing ran)");
   // The read's command line.
-  assert.deepEqual({ ...readArguments(["a.xlsx", "--sheet", "销售", "--rows", "2-4"]), name: undefined }, { name: undefined, format: "full", mode: "read", blockAsked: null, sectionAsked: null, linesAsked: null, sheetAsked: "销售", rowsAsked: { line: 2, endLine: 4 } });
+  assert.deepEqual({ ...readArguments(["a.xlsx", "--sheet", "销售", "--rows", "2-4"]), name: undefined }, { name: undefined, format: "full", mode: "read", blockAsked: null, sectionAsked: null, linesAsked: null, sheetAsked: "销售", rowsAsked: { line: 2, endLine: 4 }, looksAsked: false });
   for (const bad of [["a.xlsx", "--rows", "0"], ["a.xlsx", "--rows", "6-4"], ["a.xlsx", "--rows", "a"], ["a.xlsx", "--rows", "1-9999999"], ["a.xlsx", "--outline", "--sheet", "x"]]) assert.throws(() => readArguments(bad), /--rows|--sheet/, bad.join(" "));
   // What the page tells (the report's cleaning) and what the command says of it.
   const report = (selection) => cleanReport({ tab: "abcd1234", entry: "~fp-aaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbb", kind: "document", title: "销售.xlsx", selection });
@@ -82,8 +82,8 @@ try {
   for (const cells of [{ sheet: "x", range: "B0" }, { sheet: "x", range: "b2" }, { sheet: "x", range: "B2:" }, { sheet: "", range: "B2" }, { sheet: "x".repeat(70), range: "B2" }, { sheet: 3, range: "B2" }, { sheet: "x", range: "AAAA1" }, "B2"]) assert.equal(report({ kind: "text", blocks: [], text: "a", cells }).selection.cells, undefined, `${JSON.stringify(cells)}: not kept`);
   const entry = { tab: "abcd1234", kind: "document", slug: "~fp-aaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbb", title: "销售.xlsx", file: path.join(work, "销售.xlsx"), visible: true, focused: true, idle: 1, save: "saved", conflicts: 0, notes: 0, caret: null, selection: { kind: "text", blocks: [], text: "华东 | 笔记本", truncated: false, length: 6, cells: { sheet: "成本 & 费用", range: "B2:C5" } } };
   const said = statusLines({ open: [entry], last: entry }, 8080).join("\n");
-  assert.ok(said.includes("选中：「华东 | 笔记本」（'成本 & 费用'!B2:C5，共 6 格）") && !said.includes("保存：") && !said.includes("版本："), said);
-  assert.ok(said.includes('--sheet "成本 & 费用" --rows 2-5') && said.includes("Gallery 只读它"), `the hint reads those rows: ${said}`);
+  assert.ok(said.includes("选中：「华东 | 笔记本」（'成本 & 费用'!B2:C5，共 6 格）") && said.includes("保存：已保存") && !said.includes("版本："), said);
+  assert.ok(said.includes('--sheet "成本 & 费用" --rows 2-5') && said.includes("改这几格用 gallery cells"), `the hint reads those rows: ${said}`);
   const one = statusLines({ open: [{ ...entry, selection: { ...entry.selection, text: "", length: 1, cells: { sheet: "销售", range: "B12" } } }], last: null }, 8080).join("\n");
   assert.ok(one.includes("选中：（空格）（销售!B12）") && one.includes("--sheet 销售 --rows 12 "), one);
 
@@ -138,7 +138,24 @@ try {
   assert.equal(result.stderr, "", "and nothing said");
   result = await gallery(["read", longTable]);
   assert.ok(result.stdout.includes("明细 *  可见  2,500 行 × 2 列"), result.stdout);
-  assert.ok(/这是第 1–50 行，这张表约 2,500 行：读别的行用 gallery read .*--sheet 明细 --rows 51-100/.test(result.stdout), `the default view says how to go on: ${result.stdout.slice(-400)}`);
+  assert.ok(/这是第 1–50 行，这张表约 2,500 行：读别的行用 gallery read .*--sheet 明细 --rows 51-100；别的表/.test(result.stdout), `the default view says how to go on: ${result.stdout.slice(-400)}`);
+  // One of a few more rows is offered whole, and no row past its last.
+  const shorter = path.join(work, "短表.xlsx");
+  await fs.writeFile(shorter, zipBuffer(book({ sheets: [{ name: "明细", xml: ws(rows(63, (n) => [num(`A${n}`, n)])) }] })));
+  result = await gallery(["read", shorter]);
+  assert.ok(/--sheet 明细 --rows 51-63，一次读完整张用 --rows 1-63；别的表/.test(result.stdout), result.stdout.slice(-400));
+  // A protected sheet is said before anything is written to it, by read of it and by check with its name; the others are not.
+  const guarded = await copy(path.join(EXCEL_DIR, "..", "edit", "base.xlsx"), "受保护.xlsx");
+  const guard = [(await gallery(["read", guarded, "--sheet", "填报"])).stdout, (await gallery(["read", guarded, "--sheet", "销售"])).stdout, (await gallery(["check", guarded])).stdout];
+  assert.deepEqual(guard.map((text) => text.includes("「填报」是受保护的工作表")), [true, false, false], guard[0]);
+  assert.ok(guard[0].includes("没锁的格子照样用 gallery cells 改内容；给到锁着的格子时，它说是哪一格，什么也不写。要改锁着的，让用户在 Excel 里撤销保护。"), guard[0]);
+  assert.match(guard[2], /^OK .*受保护的 1 个：「填报」/m);
+  assert.deepEqual([JSON.parse((await gallery(["read", guarded, "--sheet", "填报", "--json"])).stdout).sheet.protected, JSON.parse((await gallery(["read", guarded, "--sheet", "销售", "--json"])).stdout).sheet.protected], [true, undefined]);
+  // Its values in json: a number and true as such, a date and a text of digits in words.
+  const kinds = path.join(work, "种类.xlsx");
+  await fs.writeFile(kinds, zipBuffer(book({ sheets: [{ name: "S", xml: ws(row(1, [num("A1", 1234.5), inl("B1", "007"), num("C1", 46001, 1), '<c r="D1" t="b"><v>1</v></c>', num("E1", 0.1 + 0.2)])) }] })));
+  const values = JSON.parse((await gallery(["read", kinds, "--json"])).stdout).rows[0].cells.map(({ value }) => value);
+  assert.deepEqual([values[0], values[1], typeof values[2], values[3], values[4]], [1234.5, "007", "string", true, 0.3], JSON.stringify(values));
   const wide = path.join(work, "宽表.xlsx");
   await fs.writeFile(wide, zipBuffer(book({ sheets: [{ name: "文", xml: ws(rows(400, (n) => [inl(`A${n}`, `行${n}`.padEnd(600, "字"))])) }] })));
   result = await gallery(["read", wide, "--rows", "1-400", "--format", "text"]);
@@ -148,7 +165,7 @@ try {
   const nocache = await copy(path.join(SAMPLES_DIR, "formulas-no-cache.xlsx"), "没算.xlsx");
   result = await gallery(["read", nocache]);
   assert.ok(result.code === 0 && result.stdout.includes("（未计算）"), result.stdout);
-  assert.ok(result.stdout.includes("个公式格显示「（未计算）」") && result.stdout.includes("Gallery 不计算公式"), `says why: ${result.stdout}`);
+  assert.ok(result.stdout.includes("个公式格显示「（未计算）」") && result.stdout.includes("Gallery 打开文件时不算公式"), `says why: ${result.stdout}`);
   const calc = await copy(path.join(SAMPLES_DIR, "formulas-openpyxl.xlsx"), "要算.xlsx");
   result = await gallery(["read", calc, "--json"]);
   const calcJson = JSON.parse(result.stdout);
@@ -156,15 +173,22 @@ try {
   assert.ok(calcJson.uncalculated >= 1 && calcJson.rows.flatMap((each) => each.cells).some((each) => each.state === "uncalculated" && each.value === null && each.formula?.startsWith("=")), "json: a formula with no result: state uncalculated, no value, its formula");
   result = await gallery(["read", calc]);
   assert.ok(result.stdout.includes("提示：工作簿要求打开时重新计算公式（fullCalcOnLoad"), "the default view says the workbook asks to be calculated");
+  assert.ok(result.stdout.includes("这样的工作簿 Gallery 一个公式也不算（用 gallery cells 写进去的也不算）"), result.stdout);
+  assert.deepEqual([result.stdout.includes("公式跟着算"), guard[0].includes("公式跟着算")], [false, true], "that the formulas follow is said only where they do");
 
   // ---------- gallery check ----------
   result = await gallery(["check", sales]);
   assert.ok(result.code === 0 && /^OK {3}销售\.xlsx（3 个显示的工作表，2 个隐藏的没有查，\d+ 个公式）\n/.test(result.stdout) && result.stdout.includes("Checked 1 Excel workbook: 1 passed, 0 failed.") && /下一步：nothing failed/.test(result.stdout), result.stdout + result.stderr);
   result = await gallery(["check", nocache]);
-  assert.ok(result.code === 0 && /note 没算\.xlsx Sheet1: 1 个公式文件里没有保存结果（C1）：Gallery 不计算公式/.test(result.stdout) && result.stdout.includes("下一步：nothing failed (the note line above"), `the formulas with no result, the sheet and the cell: ${result.stdout}`);
+  assert.ok(result.code === 0 && /note 没算\.xlsx Sheet1: 1 个公式文件里没有保存结果（C1）：Gallery 打开文件时不算公式/.test(result.stdout) && result.stdout.includes("下一步：nothing failed (the note line above"), `the formulas with no result, the sheet and the cell: ${result.stdout}`);
   result = await gallery(["check", calc]);
   assert.ok(result.code === 0 && /note 要算\.xlsx: 工作簿要求打开时重新计算公式（fullCalcOnLoad/.test(result.stdout) && result.stdout.includes("个公式，") && result.stdout.includes("工作簿要求打开时重新计算"), result.stdout);
   const formulas = await copy(sheetOf("formulas.xlsx"), "公式.xlsx");
+  // An array's further cells say where their formula is, a shared formula's as before.
+  const arrays = await copy(path.join(SAMPLES_DIR, "shared-and-array-formulas.xlsx"), "数组.xlsx");
+  result = await gallery(["read", arrays, "--json"]);
+  const ofCells = new Map(JSON.parse(result.stdout).rows.flatMap((each) => each.cells).map((each) => [each.ref, each]));
+  assert.deepEqual([ofCells.get("E2").arrayFrom, ofCells.get("E3").arrayFrom, ofCells.get("E3").formula, ofCells.get("E3").text, ofCells.get("C3").sharedFrom], [undefined, "E2", undefined, "20", "C2"], result.stdout);
   result = await gallery(["check", formulas]);
   assert.ok(result.code === 0 && /note 公式\.xlsx 错误值: \d+ 个格是错误值（D1 #DIV\/0!/.test(result.stdout), result.stdout);
   const macro = await copy(sheetOf("macro.xlsm"), "宏.xlsm");

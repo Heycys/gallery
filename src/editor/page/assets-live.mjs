@@ -27,13 +27,13 @@
 // addresses of the folder's files (a picture it shows anew, a bookmark's cover, a cell's picture) name the
 // stamp the page heard last (stampedUrl). In an editing page (editor.mjs) and in 演示视图 (present-links.mjs); a
 // page loaded anew is served the new stamps.
-// A Markdown document's pictures (0.5.4: one cropped in the picture view beside it) are at its folder's picture route with the
-// reference as its file writes it (shared/media.mjs folderPictureUrl: ./x.png, /pics/x.png, an Obsidian embed's name alone), and no
-// stamp until a file is heard of. Which file each finds is the server's to say (src/server/markdown-picture.mjs), so one is matched by its
-// path to those heard of as written (pictured): its own reference's file; else, one read from the folder's root (or a vault's), the file
-// whose way from the document ends it, and an embed one of its name. One that may show any of several names the stamps of all of them, so
-// that it is asked for anew when either is written. A pass and the watcher match by the same files, every one heard of, never by those of
-// that pass alone: matched differently, two pictures of one name in two folders swapped each other's stamps without end.
+// A Markdown document's pictures are at its folder's picture route with the reference as its file writes it (shared/media.mjs
+// folderPictureUrl: ./x.png, /pics/x.png, an Obsidian embed's name alone), those of a note it shows opened under that note's id, and no
+// stamp until one changed. Which file each finds is the server's to say (src/server/markdown-picture.mjs), so each is known by its own
+// address, all that stands after the route but its stamp ("<doc id>?src=…[&wiki=1]"), and its stamp comes of the page's question
+// (./pictures-live.mjs), which puts it with the others here. (0.5.4 matched the file written to the references by their names on the page.)
+// One that does not show is a stand-in of the page's (./folder-pictures.mjs: its src a drawing) that keeps the address it stands for in
+// STANDS_FOR: read as that address here, and taken away only once the picture itself is loaded and decoded, in the one step that shows it.
 
 import { FOLDER_FILE_ROUTE, withStamp } from "../../shared/media.mjs";
 import { PROJECT_ID } from "../../shared/project-id.mjs";
@@ -55,8 +55,15 @@ export function stampedUrl(url, file, win = globalThis.window) {
 const ATTRIBUTES = ["src", "srcset", "href", "xlink:href", "poster", "data", "background", "style"];
 const SELECTOR = "[src], [srcset], [href], [*|href], [poster], [data], [background], [style], style";
 const XLINK = "http://www.w3.org/1999/xlink";
-const read = (node, name) => (name === "#text" ? node.textContent : name === "xlink:href" ? node.getAttributeNS(XLINK, "href") : node.getAttribute(name));
+/** Where a stand-in of a local picture that does not show keeps the address it stands for (no stamp in it), and what marks it one. */
+export const STANDS_FOR = "data-ge-stands-for";
+export const BROKEN = "data-ge-broken";
+const read = (node, name) => (name === "src" && node.hasAttribute(STANDS_FOR) ? node.getAttribute(STANDS_FOR) : name === "#text" ? node.textContent : name === "xlink:href" ? node.getAttributeNS(XLINK, "href") : node.getAttribute(name));
 const write = (node, name, value) => {
+  if (name === "src" && node.hasAttribute(STANDS_FOR)) {
+    node.removeAttribute(STANDS_FOR);
+    node.removeAttribute(BROKEN);
+  }
   if (name === "#text") node.textContent = value;
   else if (name === "xlink:href") node.setAttributeNS(XLINK, "xlink:href", value);
   else node.setAttribute(name, value);
@@ -80,8 +87,13 @@ const addressesOf = (slug) => new RegExp(`((?:[a-z][a-z0-9+.-]*://[^/\\s"'(),]+)
 // The relative rule's addresses (a folder's document, 2a: shared/media.mjs mediaUrl's query shape, ?src=<the reference>, its
 // stamp &v=): the same groups, the file the reference as the query holds it (read by fileOfQuery).
 const queriesOf = (slug) => new RegExp(`((?:[a-z][a-z0-9+.-]*://[^/\\s"'(),]+)?(?:/~${PROJECT_ID})?${MARK}(${ROUTES})/${escape(slug)}\\?src=([^&#\\s"'()]+))(?:&v=([0-9a-f]*))?(?![\\w.\\-/?=&%])`, "g");
-// A Markdown document's pictures: the same groups again, the route the folder's picture route (always a picture's).
-const picturesOf = (slug) => new RegExp(`((?:[a-z][a-z0-9+.-]*://[^/\\s"'(),]+)?(?:/~${PROJECT_ID})?(${FOLDER_FILE_ROUTE})${escape(slug)}\\?src=([^&#\\s"]+)(?:&wiki=1)?)(?:&v=([0-9a-f]*))?(?![\\w.\\-/?=&%])`, "g");
+// A Markdown document's pictures, and those of the notes it shows opened: the same groups again, the route the folder's picture route
+// (always a picture's), the file all that stands after it but the stamp.
+const FOLDER_PICTURE = new RegExp(`((?:[a-z][a-z0-9+.-]*://[^/\\s"'(),]+)?(?:/~${PROJECT_ID})?(${FOLDER_FILE_ROUTE})([\\w-]+\\?src=[^&#\\s"]+(?:&wiki=1)?))(?:&v=([0-9a-f]*))?(?![\\w.\\-/?=&%])`, "g");
+/** What names a Markdown picture's address `url` here ("<doc id>?src=…[&wiki=1]"), or null for none. */
+export const pictureKey = (url) => [...String(url ?? "").matchAll(FOLDER_PICTURE)][0]?.[3] ?? null;
+/** `url` with no stamp, a Markdown picture's; null for any other address. */
+export const pictureAddress = (url) => [...String(url ?? "").matchAll(FOLDER_PICTURE)][0]?.[1] ?? null;
 const fileOfQuery = (written) => {
   try {
     return decodeURIComponent(written);
@@ -89,57 +101,38 @@ const fileOfQuery = (written) => {
     return null;
   }
 };
-// A reference's parts, its query and fragment, its escapes, its case, "." and "x/.." taken out ("../pics/a%20b.png": "..", "pics", "a b.png").
-const partsOf = (reference) => {
-  let text = String(reference).replace(/[?#].*$/s, "");
-  try {
-    text = decodeURIComponent(text);
-  } catch {}
-  const parts = [];
-  for (const part of text.toLowerCase().split(/[\\/]+/)) {
-    if (!part || part === ".") continue;
-    if (part === ".." && parts.length && parts.at(-1) !== "..") parts.pop();
-    else parts.push(part);
-  }
-  return parts;
-};
-const endsWith = (parts, tail) => tail.length <= parts.length && tail.every((part, at) => part === parts[parts.length - tail.length + at]);
-// The files of `stamps` (named by their references from the document) by their last name, as pictured looks for them.
-function pictureIndex(stamps) {
-  const index = new Map();
-  for (const file of Object.keys(stamps).sort()) {
-    const parts = partsOf(file);
-    const name = parts.at(-1);
-    if (!name || name === "..") continue;
-    if (!index.has(name)) index.set(name, []);
-    index.get(name).push({ file, path: parts.join("/"), tail: parts.slice(parts.lastIndexOf("..") + 1) });
-  }
-  return index;
-}
-// The files of `index` a picture's address written `written` (`wiki`: an embed of Obsidian's) may show: the one it writes from the document's
-// folder; else those its path, read from the folder's root, ends with, and an embed's those that end with it (the attachments folder, the one of its name).
-function pictured(written, wiki, index) {
-  const reference = fileOfQuery(written) ?? "";
-  const wanted = partsOf(reference);
-  const named = index.get(wanted.at(-1)) ?? [];
-  if (!/^[\\/]/.test(reference)) {
-    const own = named.filter((each) => each.path === wanted.join("/"));
-    if (own.length || wanted[0] === "..") return own.map((each) => each.file);
-  }
-  return named.filter(({ tail }) => endsWith(wanted, tail) || (wiki && endsWith(tail, wanted))).map((each) => each.file);
-}
-// Each shape of an address of document `slug`'s files, with the files of `stamps` one of it may show (one but for a Markdown document's
-// picture), and the stamp those have now: what a pass and the watcher both go by.
-function readerOf(slug, stamps) {
-  const index = pictureIndex(stamps);
+// Each shape of an address of document `slug`'s files, with the file one of it shows, and the stamp `stamps` has of a file: what a pass, the
+// watcher and the page's question (picturesShown) all go by.
+function readerOf(slug, stamps = {}) {
   return {
-    shapes: [
-      [addressesOf(slug), (written) => [written]],
-      [queriesOf(slug), (written) => [fileOfQuery(written)]],
-      [picturesOf(slug), (written, address) => pictured(written, address.endsWith("&wiki=1"), index)],
-    ],
-    stampOf: (files) => files.map((file) => (file && Object.hasOwn(stamps, file) && typeof stamps[file] === "string" ? stamps[file] : "")).join(""),
+    shapes: [[addressesOf(slug), (written) => written], [queriesOf(slug), fileOfQuery], [FOLDER_PICTURE, (written) => written]],
+    stampOf: (file) => (file && Object.hasOwn(stamps, file) && typeof stamps[file] === "string" ? stamps[file] : ""),
   };
+}
+const isPicture = (route) => route === "asset" || route === FOLDER_FILE_ROUTE;
+
+/**
+ * The pictures of document `slug`'s folder the page of `doc` shows now, wherever they stand: Map(file -> { folder (a Markdown document's, or one of
+ * a note it shows), stamps (the stamps its addresses name, "" for one that names none), broken (whether one is a stand-in) }). `scope`: an element, for those in it alone.
+ */
+export function picturesShown(doc, slug, scope = doc) {
+  const shown = new Map();
+  const { shapes } = readerOf(slug);
+  eachPlace(scope, (node, name) => {
+    const value = read(node, name);
+    if (!mayHold(value)) return;
+    for (const [pattern, fileOf] of shapes) {
+      for (const [, , route, written, stamp = ""] of value.matchAll(pattern)) {
+        const file = isPicture(route) ? fileOf(written) : null;
+        if (!file) continue;
+        const known = shown.get(file) ?? { folder: route === FOLDER_FILE_ROUTE, stamps: new Set(), broken: false };
+        known.stamps.add(stamp);
+        known.broken ||= node.hasAttribute(STANDS_FOR);
+        shown.set(file, known);
+      }
+    }
+  });
+  return shown;
 }
 
 // A picture's address loaded and decoded where the page will show it: true once it is, false when it does not load.
@@ -153,13 +146,12 @@ const loadPicture = (win) => (url) => new Promise((resolve) => {
 /**
  * Swap, in document `doc`, every address of the files `files` names ({ "assets/<name>": stamp }) of the document
  * `slug`'s folder that names another stamp, or none, for the one given. A picture's (the asset route's) once
- * `load(url)` resolves true for it, every other at once. `heard`: the stamps of every file heard of, `files` among them
- * (which file a Markdown document's picture shows is told by all of them). Resolves with how many addresses it swapped.
+ * `load(url)` resolves true for it, every other at once. Resolves with how many addresses it swapped.
  */
-export async function swapFiles(doc, files, { slug, heard = files, load = loadPicture(doc.defaultView) } = {}) {
+export async function swapFiles(doc, files, { slug, load = loadPicture(doc.defaultView) } = {}) {
   const named = (file) => Boolean(file) && Object.hasOwn(files, file) && typeof files[file] === "string" && files[file] !== "";
   if (!slug || !Object.keys(files).some(named)) return 0;
-  const { shapes, stampOf } = readerOf(slug, heard);
+  const { shapes, stampOf } = readerOf(slug, files);
   const base = doc.baseURI;
   const swaps = [];
   eachPlace(doc, (node, name) => {
@@ -167,11 +159,11 @@ export async function swapFiles(doc, files, { slug, heard = files, load = loadPi
     if (!mayHold(value)) return;
     let picture = false;
     const urls = [];
-    const next = shapes.reduce((text, [pattern, filesOf]) => text.replace(pattern, (whole, address, route, written, stamp) => {
-      const shows = filesOf(written, address);
-      if (!shows.some(named) || stamp === stampOf(shows)) return whole; // another file, or the bytes it names are the file's now
-      const shown = withStamp(address, stampOf(shows));
-      if (route === "asset" || route === FOLDER_FILE_ROUTE) {
+    const next = shapes.reduce((text, [pattern, fileOf]) => text.replace(pattern, (whole, address, route, written, stamp) => {
+      const file = fileOf(written);
+      if (!named(file) || stamp === stampOf(file)) return whole; // another file, or the bytes it names are the file's now
+      const shown = withStamp(address, stampOf(file));
+      if (isPicture(route)) {
         picture = true;
         urls.push(new URL(shown, base).href);
       }
@@ -222,7 +214,7 @@ export function followFiles({ slug, win = globalThis.window } = {}) {
         const stamps = heard();
         const files = Object.fromEntries([...waiting].filter((file) => Object.hasOwn(stamps, file)).map((file) => [file, stamps[file]]));
         waiting.clear();
-        count(await swapFiles(doc, files, { slug, heard: stamps }).catch(() => 0));
+        count(await swapFiles(doc, files, { slug }).catch(() => 0));
       }
     } finally {
       running = false;
@@ -245,10 +237,10 @@ export function followFiles({ slug, win = globalThis.window } = {}) {
         const value = read(node, name);
         if (!mayHold(value)) return;
         const { shapes, stampOf } = (reader ??= readerOf(slug, stamps));
-        for (const [pattern, filesOf] of shapes) {
-          for (const [, address, , written, stamp] of value.matchAll(pattern)) {
-            const shows = filesOf(written, address).filter((file) => file && Object.hasOwn(stamps, file));
-            if (shows.length && stamp !== stampOf(shows)) for (const file of shows) stale.add(file);
+        for (const [pattern, fileOf] of shapes) {
+          for (const [, , , written, stamp] of value.matchAll(pattern)) {
+            const file = fileOf(written);
+            if (stampOf(file) && stamp !== stampOf(file)) stale.add(file);
           }
         }
       };

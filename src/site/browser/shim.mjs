@@ -4,11 +4,11 @@
 // the browser (localStorage, channels, locks) is this one Gallery's, held by the site's page (./gallery.mjs), never the browser's: nothing of
 // a visitor's is left behind, and two tabs of the site are two Gallerys.
 /* global BASE, CHARTS, HIDDEN, HIDDEN_SETTINGS, NARROW */
-import { keepCaret } from "./caret.mjs";
 import { PROTOCOL, VERSION } from "../../shared/session.mjs";
 import { softly } from "./change.mjs";
 import { followRows } from "./rows.mjs";
 import { keepWithin } from "./within.mjs";
+import { sitePath } from "./site-path.mjs";
 
 (() => {
   const HERE = `${BASE}live/__SID__`;
@@ -16,7 +16,7 @@ import { keepWithin } from "./within.mjs";
   if (own !== null) history.replaceState(history.state, "", own + location.search + location.hash);
   const site = (() => { for (let at = window; ; at = at.parent) { try { const live = at.galleryLive?.get("__SID__"); if (live) return live; } catch { return null; } if (at === at.parent) return null; } })();
   const work = own === "/" || Boolean(own?.startsWith("/?")); // the workbench's own page, not a document's
-  const ofGallery = (url) => url.origin === location.origin && !url.pathname.startsWith(BASE);
+  const ofGallery = (url) => url.origin === location.origin && !sitePath(url.pathname, BASE);
   /** Where a frame or a navigation to `address` goes. */
   const real = (address) => {
     let url;
@@ -163,14 +163,6 @@ import { keepWithin } from "./within.mjs";
   }
   keepWithin(window);
   if (!site) return;
-
-  // ---------- the caret while a chart comes up (./caret.mjs) ----------
-
-  new MutationObserver((records) => {
-    for (const { addedNodes } of records) for (const node of addedNodes) if (node.nodeType === 1) {
-      for (const each of node.localName === "iframe" ? [node] : node.querySelectorAll("iframe")) if (each.hasAttribute("sandbox") && !each.sandbox.contains("allow-same-origin")) keepCaret(each);
-    }
-  }).observe(document, { childList: true, subtree: true });
 
   // ---------- what a page keeps in the browser ----------
 

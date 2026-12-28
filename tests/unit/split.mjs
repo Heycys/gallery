@@ -46,7 +46,7 @@ const bundled = await build({
 const kernel = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString("base64")}`);
 const {
   DEFAULT_RATIO, DIVIDER, MIN_RATIO, PANE_MIN, SINGLE, TABS_VERSION,
-  canShowBoth, clampRatio, collapsed, createTabs, foldsAt, groupOf, groupOfTab, isSplit, linkBudget, normalizeTabs, otherSlot, paneOfTab, paneWidths, panesOfTab,
+  canShowBoth, clampRatio, collapsed, createTabs, foldsAt, groupOf, groupOfTab, isSplit, linkBudget, nearestIn, normalizeTabs, otherSlot, paneOfTab, paneWidths, panesOfTab,
   readSplit, reconcile, savedSplit, savedOf, sideFaces, splitOf, splitStore, swapped, warmBudget, MOST_TABS,
 } = kernel;
 
@@ -509,6 +509,8 @@ const normalOf = (active, ...targets) => ({ active, tabs: targets.map((target) =
   const tabs = windowOf(doc(fileX), page("p1"), doc(fileY), doc(fileZ));
   tabs.open(doc(fileX)); // t1 active
   const now = () => tabs.store.get();
+  assert.deepEqual(["t1", "t3", "t9"].map((id) => nearestIn(["t1", "t2", "t3"], id)), ["t2", "t2", null], "the nearest: the left one, else the right one");
+  assert.equal(nearestIn(["t1"], "t1"), null, "alone");
   assert.deepEqual(groupOf(SINGLE, now(), "a"), ["t1", "t2", "t3", "t4"], "one pane: all of them its");
   assert.deepEqual(groupOf(SINGLE, now(), "b"), [], "…and the slot not shown none");
   const lone = split({ tab: "t3", target: doc(fileY) });

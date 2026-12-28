@@ -1,5 +1,5 @@
 import { escapeAttribute, escapeText } from "./escape.mjs";
-import { hasFeature, keptAside, offersBlock } from "./profiles.mjs";
+import { hasFeature, holdsBlock, keptAside, offersBlock } from "./profiles.mjs";
 import { tileSlots } from "./table-slots.mjs";
 import { validCrop, writtenShare } from "./markdown-picture.mjs";
 import { oneEmoji } from "./emoji/icon-value.mjs";
@@ -18,8 +18,9 @@ import { fitTitle } from "./code-fence.mjs";
 //     before its blocks);
 //   - a quote keeps its blocks (a box of any since stage P2e); a callout (提示块) is itself on a Markdown page (0.5.2's notes
 //     6.2: `> [!WARNING]`, one of no type `> [!callout]`), its type kept and its fill's color gone; in an Obsidian vault
-//     Obsidian's callout of its type's name (one of none of type `callout`), of what it held; an Obsidian callout on a page
-//     of no vault the callout of the nearest type (`callout` one of none; an Obsidian title a bold paragraph first); a quote
+//     Obsidian's callout of its type's name (one of none of type `callout`), of what it held; an Obsidian callout pasted into
+//     a page of no vault the callout of the nearest type (`callout` one of none; an Obsidian title a bold paragraph first), but
+//     one that such a page's own file has (`own`: `> [!info]- 标题`, md-forms, 0.5.5) itself; a quote
 //     of GitHub's type (a page of before 0.5.2's) the callout of that type; a highlight block itself (md-highlight:
 //     `> [!highlight] 💡`), its icon where it is an emoji and its background color alone, or in an Obsidian vault
 //     Obsidian's callout of type highlight (its emoji the title, its color the metadata), else a quote of what it held;
@@ -61,11 +62,13 @@ const ALIGN = /^doc-align-(left|center|right)$/;
 
 /**
  * Described blocks degraded to what `profile` (src/shared/profiles.mjs) has: { blocks, dropped } (`dropped`: how many
- * blocks were left out, none of them having a way to be written). With no profile, `blocks` as they are.
+ * blocks were left out, none of them having a way to be written). With no profile, `blocks` as they are. `own`: they are blocks
+ * of a page as this one (the writer's; a paste of what this page or another Markdown file of no vault was copied from), what
+ * its files may have and it offers nowhere kept (profiles.mjs holdsBlock: a callout with a title).
  */
-export function degradeBlocks(blocks, profile) {
+export function degradeBlocks(blocks, profile, { own = false } = {}) {
   if (!profile) return { blocks, dropped: 0 };
-  const state = { profile, dropped: 0 };
+  const state = { profile, own, dropped: 0 };
   const out = flow(blocks, state).filter((block) => keeps(block, state));
   return { blocks: out, dropped: state.dropped };
 }
@@ -79,10 +82,11 @@ function keeps(block, state) {
   // (A GitHub alert is a callout of its type; an Obsidian callout is one of its own, obsidianCallout. One a page of before
   // 2026-12-17 copied as a disclosure marked with its type is a callout too: one() makes it one.)
   const type = block.type === "copy" ? block.kind : block.type;
-  if (offersBlock(state.profile, type)) return true;
+  if (has(state, type)) return true;
   state.dropped++;
   return false;
 }
+const has = ({ profile, own }, type) => (own ? holdsBlock : offersBlock)(profile, type);
 
 const flow = (blocks, state) => (blocks ?? []).flatMap((block) => one(block, state));
 const idOf = (block) => (block.id ? { id: block.id } : {});
@@ -212,13 +216,14 @@ const ALERT_OF = {
   failure: "caution", fail: "caution", missing: "caution", danger: "caution", error: "caution", bug: "caution",
 };
 
-// An Obsidian callout (a quote of its type, obsidianCallout): itself on a page that has them, words and blocks degraded;
+// An Obsidian callout (a quote of its type, obsidianCallout): itself on a page that has them (a Markdown page of no vault its own:
+// `own`), words and blocks degraded;
 // the callout (提示块) of the nearest type where the page has those (`callout`, the type a vault gives one of none, one of no
 // type), its title (when it has one) a bold paragraph first; a quote of its blocks on any other.
 function obsidianCallout(block, state) {
   const { profile } = state;
   const held = flow(block.blocks, state);
-  if (offersBlock(profile, "obsidianCallout")) return [{ ...block, html: words(block.html, state), blocks: held }];
+  if (has(state, "obsidianCallout")) return [{ ...block, html: words(block.html, state), blocks: held }];
   const title = words(block.html, state);
   const blocks = [...(hasWords(title) ? [{ type: "paragraph", html: `<strong>${title}</strong>` }] : []), ...held];
   const type = String(block.callout).toLowerCase();

@@ -9,14 +9,14 @@
 
 Gallery es un espacio de trabajo para documentos que se ejecuta en tu equipo. Abre una carpeta que ya tengas y podrás leer y editar sus documentos como lo harías en Notion. Los cambios se guardan en los propios archivos, así que tú y tu agente trabajan sobre los mismos.
 
-**[Pruébalo en el navegador](https://heycys.github.io/gallery/)** (página en inglés). No hay que instalar nada, y puedes editar ahí mismo los archivos de ejemplo.
+**[Pruébalo en el navegador](https://gallerydocs.com/)** (página en inglés). No hay que instalar nada, y puedes editar ahí mismo los archivos de ejemplo.
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Español**
 
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.github/readme/hero-dark.webp">
-  <img src="../../.github/readme/hero-light.webp" width="100%" alt="Una animación en bucle con una sola ventana de Gallery, que tiene la carpeta de un proyecto en la barra lateral. Primero, «Ask your agent, and keep writing» (pídeselo a tu agente y sigue escribiendo): se envía una petición y, mientras una persona escribe en el informe de avance, los cambios del agente van apareciendo alrededor, lo añadido en verde y lo eliminado en rojo, con una barra que dice «Agent made changes +14 −13»; la persona hace clic en Accept. Después, «Change a number, the chart follows» (cambia un número y el gráfico cambia con él): se edita una celda de una tabla y el gráfico de barras de debajo se vuelve a dibujar. Por último, «The whole folder opens here» (toda la carpeta se abre aquí): un archivo CSV se abre como tabla, se cambia una de sus etiquetas y luego se abre un libro de Excel para consultarlo.">
+  <img src="../../.github/readme/hero-light.webp" width="100%" alt="Una animación en bucle con una sola ventana de Gallery, que tiene la carpeta de un proyecto en la barra lateral. Primero, «Ask your agent, and keep writing» (pídeselo a tu agente y sigue escribiendo): se envía una petición y, mientras una persona escribe en el informe de avance, los cambios del agente van apareciendo alrededor, lo añadido en verde y lo eliminado en rojo, con una barra que dice «Agent made changes +14 −13»; la persona hace clic en Accept. Después, «Change a number, the chart follows» (cambia un número y el gráfico cambia con él): se edita una celda de una tabla y el gráfico de barras de debajo se vuelve a dibujar. Por último, «The whole folder opens here» (toda la carpeta se abre aquí): un archivo CSV se abre como tabla, se cambia una de sus etiquetas y luego se abre un libro de Excel.">
 </picture>
 </p>
 
@@ -44,7 +44,7 @@ El segundo comando instala la skill complementaria en Claude Code y en Codex, en
 
 ### Las carpetas que ya tienes
 
-Elige **Add folder…** (añadir carpeta) en el botón de crear, arriba a la derecha de la barra lateral, para poner ahí una carpeta tal como está en tu disco: un proyecto, tus notas o una bóveda de Obsidian. No se copia ni se convierte nada. Los archivos Markdown se editan por bloques, los CSV y JSONL se abren como tablas, los de Excel y los PDF se abren para consultarlos, y puedes poner dos archivos cualesquiera uno al lado del otro.
+Elige **Add folder…** (añadir carpeta) en el botón de crear, arriba a la derecha de la barra lateral, para poner ahí una carpeta tal como está en tu disco: un proyecto, tus notas o una bóveda de Obsidian. No se copia ni se convierte nada. Los archivos Markdown se editan por bloques, los CSV, los JSONL y los de Excel se abren como tablas, los PDF se abren para consultarlos, y puedes poner dos archivos cualesquiera uno al lado del otro.
 
 <p>
 <picture>
@@ -64,7 +64,7 @@ Elige **Add folder…** (añadir carpeta) en el botón de crear, arriba a la der
 | Otras páginas web | Editar textos, imágenes y enlaces | | ✓ | ✓ |
 | CSV, TSV, JSONL | Editar como tabla | | | ✓ |
 | Texto, JSON, YAML, LaTeX, código | Editar como texto | | | ✓ |
-| Excel | Solo lectura | | | |
+| Excel | Editar celdas, fórmulas y formatos | | | |
 | Imágenes | Ver, recortar y girar | | | |
 | PDF, audio, video | Ver o reproducir | | | |
 
@@ -118,7 +118,7 @@ Si cambias una frase en la página, Gallery reescribe solo las líneas que la co
 +Si la tasa de aprobación sigue por debajo del 70 % durante tres días, desactivar los PR automáticos.
 ```
 
-Para volver atrás no necesitas Git. Una vez que has abierto un archivo en Gallery, se guarda una versión cada vez que tú u otro programa escriben en él, y puedes restaurarla desde **Version history** (historial de versiones), incluso después de renombrar o mover el archivo. Se conservan las 30 últimas versiones y, de las anteriores, una por hora, hasta 50 más. Las versiones y las notas se guardan en la carpeta de datos de Gallery, no en las tuyas.
+Para volver atrás no necesitas Git. Una vez que has abierto un archivo en Gallery, se guarda una versión cada vez que tú u otro programa escriben en él (salvo los libros de Excel y las imágenes), y puedes restaurarla desde **Version history** (historial de versiones), incluso después de renombrar o mover el archivo. Se conservan las 30 últimas versiones y, de las anteriores, una por hora, hasta 50 más. Las versiones y las notas se guardan en la carpeta de datos de Gallery, no en las tuyas.
 
 ### Y además
 

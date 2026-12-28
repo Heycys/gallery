@@ -1,6 +1,6 @@
-// Usage: node --max-old-space-size=2048 --expose-gc tests/probes/xlsx-scale.mjs [--cases grid,wide,strings,merges,sparse,switch] [--mode reader|page|both]
+// Usage: node --max-old-space-size=2048 --expose-gc tests/probes/xlsx-scale.mjs [--cases grid,wide,strings,merges,sparse,switch,grounds,checks] [--mode reader|page|both|edit]
 //        [--rows 1000000] [--cols 12] [--strings 5000000] [--merges 100000] [--sheets 10] [--sheet-rows 80000] [--idle 4] [--tail 30]
-//        [--dir <folder of the workbooks: made if a file is not there, kept when it was there>] [--keep] [--release] [--out <file.json>]
+//        [--times 3] [--dir <folder of the workbooks: made if a file is not there, kept when it was there>] [--keep] [--release] [--out <file.json>]
 //
 // The scale of the Excel viewer (X6 of the Excel work; docs/folders.md "Excel workbooks", its Performance): how long a reader waits for
 // a workbook of the largest kinds and what the server holds while it has it, measured once so that the limits in
@@ -15,6 +15,8 @@
 //   merges   100,000 merged areas
 //   sparse   two cells, A1 and XFD1048576 (D2)
 //   switch   10 sheets of --sheet-rows rows each (D5: the reader switches between them faster than they read)
+//   grounds  1,000,000 cells with nothing in them on one ground, 10 across, beside 100,000 rows of words (one area)
+//   checks   the same cells, each on another ground than the ones beside it (GROUNDS_MOST reached: the worst there is)
 //
 // Two ways of looking, each its own mode:
 //   reader  (default) this process is the server's side: createFolderSheets over a file (src/server/folder-sheets.mjs, the pool of
@@ -34,6 +36,13 @@
 //           every 15 ms); the pool's jobs ran, cancelled, workers started (D5: only the last sheet is read, the others cancelled); a
 //           second view of the same workbook (a second tab) shares the store the first holds. In the page mode: Ctrl+PageDown nine times.
 //
+//   edit    a workbook edited (docs/folders.md "Editing a workbook", "How long"): this process is the server's side as in the reader mode,
+//           writing too. The cases are those of tests/fixtures/xlsx/edit/heavy.mjs (without --cases all of them: sheets of 1 to 100 MB of
+//           XML, 10,000 to 200,000 formulas, and the most the limits let through), each run --times times, every run in a process of its
+//           own: the first edit after the workbook is opened (its formulas looked up), that one undone, a second edit. Of each the time,
+//           the longest the main thread stood still and the most memory the process had. `ofReading` is the first edit's time over
+//           that of opening and reading the same workbook in the same process a moment before: what a busy machine moves least.
+//
 // Every time is in milliseconds, every memory in MB. The machine's busy share (CPU) and free memory are read before and after each
 // case and said in the output, because other work on the machine moves every time here (not the sizes, and not what the cancel
 // leaves running). A time the plan holds to "when the machine is quiet" (D1: first window 1.5 s, read 10 s) is only to be read
@@ -52,6 +61,7 @@ import { limitsOf } from "../../src/formats/xlsx/index.mjs";
 import { projectRoot, viteConfigFile } from "../../src/shared/paths.mjs";
 import { ZipFileWriter } from "../fixtures/xlsx/zipwrite.mjs";
 import { MAIN, REL, XML, book, esc } from "../fixtures/xlsx/book.mjs";
+import { stylesOf } from "../fixtures/xlsx/colors.mjs";
 import { KINDS, columnName } from "../fixtures/xlsx/generate.mjs";
 
 const flag = (name, fallback) => {
@@ -71,6 +81,7 @@ const IDLE = Number(flag("--idle", 4));
 const TAIL = Number(flag("--tail", 30));
 const OUT = flag("--out", null);
 const KEEP = process.argv.includes("--keep");
+const TIMES = Number(flag("--times", 3));
 const RELEASE = process.argv.includes("--release");
 const GIVEN_DIR = flag("--dir", null);
 
@@ -137,6 +148,36 @@ async function writeSwitch(file) {
   return (await fs.stat(file)).size;
 }
 
+// 100,000 rows of a word and ten blank cells with a ground: cell format 1, or 1 and 2 in turns.
+async function writeGrounds(file, checked) {
+  const files = book({ sheets: [{ name: "底色", xml: "" }], styles: stylesOf([{ ground: 'rgb="FFFFF2CC"' }, { ground: 'rgb="FFE2EFDA"' }]) });
+  const writer = new ZipFileWriter(file);
+  try {
+    for (const each of files) {
+      if (!each.name.startsWith("xl/worksheets/")) {
+        await writer.add(each.name, [Buffer.from(each.data, "utf8")]);
+        continue;
+      }
+      await writer.add(each.name, (async function* () {
+        yield `${XML}<worksheet xmlns="${MAIN}"><sheetData>`;
+        for (let from = 1; from <= 100_000; from += 500) {
+          let piece = "";
+          for (let r = from; r < from + 500; r += 1) {
+            let cells = `<c r="A${r}" t="inlineStr"><is><t>行 ${r}</t></is></c>`;
+            for (let col = 2; col <= 11; col += 1) cells += `<c r="${columnName(col)}${r}" s="${checked ? 1 + ((r + col) % 2) : 1}"/>`;
+            piece += `<row r="${r}">${cells}</row>`;
+          }
+          yield piece;
+        }
+        yield "</sheetData></worksheet>";
+      })());
+    }
+  } finally {
+    writer.finish();
+  }
+  return (await fs.stat(file)).size;
+}
+
 const KIND_FILE = {
   grid: { name: `grid-${ROWS}x${COLS}.xlsx`, make: (file) => KINDS.grid.make(file, { rows: ROWS, cols: COLS }) },
   wide: { name: "wide-20x16384.xlsx", make: (file) => KINDS.wide.make(file, {}) },
@@ -144,6 +185,8 @@ const KIND_FILE = {
   merges: { name: `merges-${MERGES}.xlsx`, make: (file) => KINDS.merges.make(file, { merges: MERGES }) },
   sparse: { name: "sparse-corners.xlsx", make: (file) => KINDS.sparse.make(file) },
   switch: { name: `switch-${SHEETS}x${SHEET_ROWS}.xlsx`, make: writeSwitch },
+  grounds: { name: "grounds-100000x10.xlsx", make: (file) => writeGrounds(file, false) },
+  checks: { name: "checks-100000x10.xlsx", make: (file) => writeGrounds(file, true) },
 };
 const made = new Set();
 async function workbookOf(kind) {
@@ -197,7 +240,7 @@ const collect = () => {
 
 // ---------- the reader mode ----------
 const limitsFor = () => limitsOf({ GALLERY_SHEET_IDLE: String(IDLE * 1000) });
-const TEXT_FOR = { grid: "行 7", wide: "", strings: "#4999999", merges: "merged 99999", sparse: "", switch: "行 79999" };
+const TEXT_FOR = { grid: "行 7", wide: "", strings: "#4999999", merges: "merged 99999", sparse: "", switch: "行 79999", grounds: "行 99999", checks: "行 99999" };
 
 async function readerCase(kind) {
   const { file, size, makeMs } = await workbookOf(kind);
@@ -542,15 +585,91 @@ async function pageCase(server, browser, kind) {
   return out;
 }
 
+// ---------- the edit mode ----------
+async function heavyOf(name) {
+  const file = path.join(dir, `edit-${name}.xlsx`);
+  if (!(await fs.stat(`${file}.json`).catch(() => null))) {
+    const { heavy } = await import("../fixtures/xlsx/edit/heavy.mjs");
+    const { bytes, ...said } = heavy(name);
+    await fs.writeFile(file, bytes);
+    await fs.writeFile(`${file}.json`, JSON.stringify(said));
+    made.add(file);
+    made.add(`${file}.json`);
+  }
+  return { file, ...JSON.parse(await fs.readFile(`${file}.json`, "utf8")) };
+}
+// One run, in a process of its own (the edit mode starts it): its line of numbers.
+async function editRun(name) {
+  const { openDesk } = await import("../fixtures/xlsx/edit/desk.mjs");
+  const { file, sheet, words } = await heavyOf(name);
+  const bytes = await fs.readFile(file);
+  const area = await fs.mkdtemp(path.join(os.tmpdir(), "gallery-xlsx-edit-"));
+  const memory = sampler();
+  const watched = async (work) => {
+    memory.reset();
+    const lag = lagWatch();
+    const began = performance.now();
+    const answer = await work();
+    const ms = round(performance.now() - began);
+    await sleep(30);
+    return { ms, longest: lag.stop().max, peakMB: mb(memory.peak()), ...(answer?.ok === false ? { refused: answer.reason } : {}), answer };
+  };
+  const out = { name, fileMB: mb(bytes.length), machine: await machine() };
+  try {
+    let desk;
+    out.reading = await watched(async () => {
+      desk = await openDesk(path.join(area, "one"), bytes);
+      for (const { index } of (await desk.sheets.page("doc", { view: "one" })).book.sheets) await desk.window(index);
+    });
+    out.first = await watched(() => desk.type(sheet, words));
+    const { back, uncalculated } = out.first.answer;
+    out.ofReading = round(out.first.ms / out.reading.ms, 1);
+    out.left = uncalculated?.count ?? null;
+    out.undo = back ? await watched(() => desk.step(back)) : null;
+    out.second = out.first.answer.ok ? await watched(() => desk.type(sheet, { [Object.keys(words)[0]]: "11" })) : null;
+    for (const each of [out.reading, out.first, out.undo, out.second]) if (each) delete each.answer;
+    desk.sheets.close();
+  } finally {
+    memory.stop();
+    stopSheetPool();
+    await fs.rm(area, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+  return out;
+}
+async function editCase(name) {
+  await heavyOf(name);
+  const runs = [];
+  for (let at = 0; at < TIMES; at += 1) {
+    const said = await new Promise((resolve) => execFile(process.execPath, ["--max-old-space-size=2048", process.argv[1], "--mode", "edit-one", "--cases", name, "--dir", dir], { encoding: "utf8", windowsHide: true, maxBuffer: 16 * MiB }, (error, stdout, stderr) => resolve({ error, stdout, stderr })));
+    if (said.error) throw new Error(`${name}: ${said.stderr}`);
+    runs.push(JSON.parse(said.stdout));
+  }
+  const over = (step, what, how) => (runs.some((run) => run[step]) ? how(runs.map((run) => run[step]?.[what]).filter(Number.isFinite)) : null);
+  const middle = (step) => ({ ms: over(step, "ms", median), longest: over(step, "longest", (list) => Math.max(...list)), peakMB: over(step, "peakMB", (list) => Math.max(...list)) });
+  return { name, fileMB: runs[0].fileMB, refused: runs[0].first.refused ?? null, left: runs[0].left, reading: middle("reading"), first: middle("first"), ofReading: median(runs.map((run) => run.ofReading)), undo: middle("undo"), second: middle("second"), machine: { cpuBusy: runs.map((run) => run.machine.cpuBusy), freeGB: runs.map((run) => run.machine.freeGB) } };
+}
+
 // ---------- the report ----------
-const results = { when: new Date().toISOString(), node: process.version, mode: MODE, cases: CASES, machine: { cpus: os.cpus().length, totalGB: round(os.totalmem() / 2 ** 30, 1) }, reader: [], page: [] };
+const results = { when: new Date().toISOString(), node: process.version, mode: MODE, cases: CASES, machine: { cpus: os.cpus().length, totalGB: round(os.totalmem() / 2 ** 30, 1) }, reader: [], page: [], edit: [] };
 const cleanup = async () => {
   stopSheetPool();
   if (KEEP) return log(`kept: ${temporary ?? dir}`);
   if (temporary) await fs.rm(temporary, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
   else for (const file of made) await fs.rm(file, { force: true }).catch(() => {});
 };
+if (MODE === "edit-one") {
+  console.log(JSON.stringify(await editRun(CASES[0])));
+  process.exit(0);
+}
 try {
+  if (MODE === "edit") {
+    const { HEAVY } = await import("../fixtures/xlsx/edit/heavy.mjs");
+    for (const name of process.argv.includes("--cases") ? CASES : Object.keys(HEAVY)) {
+      const result = await editCase(name);
+      results.edit.push(result);
+      log(JSON.stringify(result));
+    }
+  }
   if (MODE === "reader" || MODE === "both") {
     for (const kind of CASES) {
       log(`reader: ${kind}`);

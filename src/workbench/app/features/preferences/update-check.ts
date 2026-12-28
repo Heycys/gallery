@@ -48,6 +48,12 @@ export interface UpdateInstall {
   phase: 'idle' | 'manual' | 'downloading' | 'ready' | 'restarting' | 'error';
   latest?: string;
   percent?: number;
+  /** 0.5.5 起的外壳：下载了多少、一共多大（字节），照现在的速度要等很久 */
+  bytes?: number;
+  size?: number;
+  slow?: boolean;
+  /** 下载完了，macOS 正在检查（0.5.5 起） */
+  checking?: boolean;
   reason?: string;
 }
 interface DesktopApi {

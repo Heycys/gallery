@@ -86,7 +86,7 @@ export async function folderExternalEditor(t, { openHome, waitFor, workbenchPost
   await t.page.evaluate((selector) => document.querySelector(`${selector} .row-act[aria-label="更多操作"]`).click(), dirRow(folder, "子"));
   await t.page.waitForSelector(".menu .menu-item", { timeout: 5000 });
   const dirMenu = await menuLabels(t);
-  t.check(!dirMenu.includes("在外部编辑器中打开") && dirMenu.includes("在文件夹中显示"), "a folder's row: none (it is a file's)", JSON.stringify(dirMenu));
+  t.check(!dirMenu.includes("在外部编辑器中打开") && dirMenu.includes("打开本地文件夹"), "a folder's row: none (it is a file's)", JSON.stringify(dirMenu));
   await t.press("Escape");
   await t.sleep(200);
 

@@ -249,6 +249,28 @@ try {
   assert.deepEqual([idOf("c.md"), idOf("丁/d.md"), idOf("甲/a.md")], [C, D, A], "back with their ids");
   assert.deepEqual(await snapshot(), before, "everything back");
 
+  // ---- 0.5.5: a delete's plan asked `later`: answered with its items while the bin is still being asked, the links and the bin each in
+  // an answer of its own; the batch run meanwhile is not held by it, and the links are the same said after it ----
+  let answerBin = () => {};
+  const asking7 = new Promise((resolve) => { answerBin = resolve; });
+  const { available } = bin;
+  bin.available = async function (target) { await asking7; return available.call(this, target); };
+  const soon = await post("/__gallery/folder/batch-plan", { op: "trash", items: [{ doc: C }, { dir: "丁" }, { doc: A }], later: true });
+  bin.available = available;
+  assert.deepEqual([soon.body.items, soon.body.impact.links, soon.body.impact.bin], [deleting.body.items, undefined, undefined], "its items at once, neither the links nor the bin");
+  assert.deepEqual({ ...soon.body.impact, links: impact.links, bin: impact.bin }, impact, "the rest of its impact as a plan that waits says it");
+  const impactOf = (of, batch = soon.body.batch) => post("/__gallery/folder/batch-impact", { batch, of });
+  const binSaid = impactOf("bin");
+  assert.deepEqual((await impactOf("links")).body.links, impact.links, "the links, once known");
+  assert.deepEqual((await runOf({ batch: soon.body.batch })).body.results.map((each) => each.state), ["done", "done", "done"], "run while the bin is still being asked");
+  assert.deepEqual((await impactOf("links")).body.links, impact.links, "the same once they are gone");
+  answerBin();
+  assert.deepEqual((await binSaid).body.bin, { ok: true });
+  const missedPart = [await impactOf("docs"), await impactOf("links", deleting.body.batch), await impactOf("links", "none")];
+  assert.ok(missedPart.every((each) => each.status === 409 || each.status === 404), `nothing else of a plan, and of no other: ${JSON.stringify(missedPart)}`);
+  assert.deepEqual((await undoOf({ batch: soon.body.batch })).body.results.map((each) => each.state), ["undone", "undone", "undone"]);
+  assert.deepEqual(await snapshot(), before, "everything back");
+
   // ---- V10: no bin: each asked, each item's own question; into Gallery's trash; put back ----
   bin.mode = "off";
   const offPlan = await planOf("trash", [{ doc: A2 }, { doc: idOf("戊/old.md") }]);
@@ -345,6 +367,79 @@ try {
   const oneBack = await post("/__gallery/folder/unmove", { undo: one.body.undo });
   assert.deepEqual([oneBack.status, oneBack.body.undone, oneBack.body.kept], [200, true, []], JSON.stringify(oneBack.body));
   assert.deepEqual(await snapshot(), before);
+  // …and neither way through a folder just swapped for a link to one outside (before the watcher says so): refused, the 撤销 kept.
+  {
+    const outside = path.join(temporary, "outside");
+    await write(path.join(outside, "c.md"), "外面\n");
+    await write(path.join(outside, "a.md"), "外面\n");
+    const swapped = async (dir, act) => {
+      await fs.rename(path.join(root, dir), path.join(temporary, "was"));
+      await fs.symlink(outside, path.join(root, dir), "junction");
+      try {
+        return await act();
+      } finally {
+        await fs.rmdir(path.join(root, dir)).catch(() => fs.unlink(path.join(root, dir)));
+        await fs.rename(path.join(temporary, "was"), path.join(root, dir));
+      }
+    };
+    const away = await post("/__gallery/folder/move", { slug: C, to: "归档", links: "update" });
+    const back = () => post("/__gallery/folder/unmove", { undo: away.body.undo });
+    const refused = await swapped("归档", back);
+    assert.deepEqual([refused.status, refused.body.reason, refused.body.retry], [409, "moved", true], JSON.stringify(refused.body));
+    assert.equal((await back()).body.undone, true, "its folder back: undone after all");
+    const [a] = runtime.store().list().filter((doc) => doc.path === "甲/a.md");
+    const out = await post("/__gallery/folder/move", { slug: a.id, to: "乙", links: "update" });
+    const home = await swapped("甲", async () => {
+      await fs.rm(path.join(outside, "a.md")); // (its name free out there)
+      return post("/__gallery/folder/unmove", { undo: out.body.undo });
+    });
+    assert.deepEqual([home.status, home.body.reason, home.body.retry], [404, "dir", true], JSON.stringify(home.body));
+    assert.equal((await post("/__gallery/folder/unmove", { undo: out.body.undo })).body.undone, true);
+    assert.deepEqual([await fs.readdir(outside), await fs.readFile(path.join(outside, "c.md"), "utf8")], [["c.md"], "外面\n"], "nothing out there moved or put");
+    assert.deepEqual(await snapshot(), before);
+  }
+  // ---- a note's pictures and links written as HTML (a figure, an <img> of a width, an <a>: 0.5.5): moved, renamed, put back ----
+  {
+    const figure = "# 图\n\n<figure>\n  <img src=\"../assets/p.png\">\n  <figcaption>说明</figcaption>\n</figure>\n\n看 <a href=\"../庚/y.md\">Y</a>。\n";
+    const linking = "<img src=\"辛/图/q.png\" width=\"200\">\n\n见 <a href=\"辛/f.md\">图</a>。\n";
+    await write(path.join(root, "辛", "f.md"), figure);
+    await write(path.join(root, "辛", "图", "q.png"), PNG);
+    await write(path.join(root, "z.md"), linking);
+    await write(path.join(root, "空格.md"), "见 [图](辛/图 一.md)。\n");
+    await write(path.join(root, "辛", "图 一.md"), "# 图一\n");
+    await runtime.refresh?.();
+    for (let turn = 0; turn < 100 && !(idOf("辛/f.md") && idOf("z.md") && idOf("辛/图 一.md") && idOf("空格.md")); turn++) {
+      await get("/__gallery/folder/list?dir=" + encodeURIComponent("辛")).catch(() => null);
+      await sleep(50);
+    }
+    const start = await snapshot();
+    const F = idOf("辛/f.md");
+    const out = await post("/__gallery/folder/move", { slug: F, to: "壬/深", make: true, links: "update" });
+    assert.deepEqual([out.status, out.body.updated], [200, 1], JSON.stringify(out.body));
+    assert.equal(await read("壬/深/f.md"), figure.replace("../assets/p.png", "../../assets/p.png").replace("../庚/", "../../庚/"));
+    assert.equal(await read("z.md"), linking.replace("辛/f.md", "壬/深/f.md"));
+    // Something else written in it meanwhile: 撤销 puts the addresses alone back.
+    await write(path.join(root, "z.md"), `${linking.replace("辛/f.md", "壬/深/f.md")}\n又一段。\n`);
+    const back = await post("/__gallery/folder/unmove", { undo: out.body.undo });
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.deepEqual([await read("辛/f.md"), await read("z.md")], [figure, `${linking}\n又一段。\n`]);
+    await write(path.join(root, "z.md"), linking);
+    // The folder renamed: asked first, the note that shows a picture of it alone counted; the one of a bare space named, not asked about.
+    const asked = await post("/__gallery/folder/rename", { dir: "辛", name: "辛 新" });
+    assert.deepEqual([asked.body.ask, asked.body.count, asked.body.names], [true, 1, ["z.md"]], JSON.stringify(asked.body));
+    const named = await post("/__gallery/folder/rename", { dir: "辛", name: "辛 新", links: "update" });
+    assert.deepEqual([named.body.updated, named.body.missed], [1, ["空格.md"]], JSON.stringify(named.body));
+    assert.equal(await read("z.md"), "<img src=\"辛%20新/图/q.png\" width=\"200\">\n\n见 <a href=\"辛%20新/f.md\">图</a>。\n");
+    assert.equal((await post("/__gallery/folder/rename", { dir: "辛 新", name: "辛", links: "update" })).status, 200);
+    assert.deepEqual(await snapshot(), start, "renamed back: every file byte for byte");
+    // Several at once, and the whole put back.
+    const plan = await planOf("move", [{ doc: F }, { doc: idOf("庚/y.md") }], "归档");
+    const ran = await runOf({ batch: plan.body.batch, links: "update" });
+    assert.equal(ran.status, 200, JSON.stringify(ran.body));
+    assert.equal(await read("归档/f.md"), figure.replace("../庚/y.md", "y.md"));
+    assert.equal((await undoOf({ batch: plan.body.batch })).status, 200);
+    assert.deepEqual(await snapshot(), start);
+  }
   const entries = await fs.readdir(root);
   assert.ok(!entries.some((name) => name.endsWith(".json")), `nothing of Gallery's in the folder: ${entries}`);
 } finally {
@@ -352,4 +447,4 @@ try {
   await runtime.close();
 }
 
-console.log("Checked a column's batch (batch-core): planned read-only (a folder's own items with it, dim folders and a version store refused, a file no document is planned as one, the impact counted once), moved by one link plan (each file written once, links between what moves right, others asked), names taken or clashing and a folder into itself refused alone, put back whole byte for byte or in part and retried, deleted into a test bin and back, the bin's refusals asked and answered item by item into Gallery's trash, items changed since the plan skipped, and a batch stopped or failed half way (a move's ones that stayed linking to where the others went).");
+console.log("Checked a column's batch (batch-core): planned read-only (a folder's own items with it, dim folders and a version store refused, a file no document is planned as one, the impact counted once; a delete's items answered before its links and the bin are known), moved by one link plan (each file written once, links between what moves right, others asked), names taken or clashing and a folder into itself refused alone, put back whole byte for byte or in part and retried, deleted into a test bin and back, the bin's refusals asked and answered item by item into Gallery's trash, items changed since the plan skipped, and a batch stopped or failed half way (a move's ones that stayed linking to where the others went).");

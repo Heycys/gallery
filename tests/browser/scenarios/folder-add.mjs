@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { projectRoot } from "../../../src/shared/paths.mjs";
 import { writeOldWorkspace } from "../../fixtures/migration/old-workspace.mjs";
-import { addByCommand } from "./folder-sidebar.mjs";
+import { addByCommand, openAddFolder } from "./folder-sidebar.mjs";
 
 // Stage A of the large folders plan (docs/folders.md "Adding a folder" and "What a read did not reach"), in the real browser.
 // folderAddQuick: the studio's server started again with a slow disk under folders named zz-slow-* (tests/fixtures/slow-opendir.mjs:
@@ -38,7 +38,7 @@ const card = (t) => t.page.evaluate(() => {
   };
 });
 
-export async function folderAddQuick(t, { openHome, waitFor, workbenchPost, sideColumnMenu }) {
+export async function folderAddQuick(t, { openHome, waitFor, workbenchPost }) {
   const seed = { root: path.join(t.root, "add-seed"), id: null };
   const small = path.join(t.root, "add-small");
   const slowOne = path.join(t.root, "add-slow-pressed");
@@ -66,7 +66,7 @@ export async function folderAddQuick(t, { openHome, waitFor, workbenchPost, side
     t.page.on("requestfailed", failed);
 
     const open = async () => {
-      await sideColumnMenu(t, seed.id, "添加文件夹…");
+      await openAddFolder(t);
       await t.page.waitForSelector(BOX, { timeout: 5000 });
     };
     const type = async (value) => {

@@ -15,6 +15,11 @@ import { askedOf, doc, openToSide, opened, origin, paneFrame, pressAtEnd, shots 
 // batchPartial: a batch held at its start (the page's fetch held, no server change): the bar 正在移动 0/4… with 停止 after 600 ms, 停止 saying
 // 正在停下…; a name taken in the place meanwhile, the result a card 移好了 3 项，有 1 项没有移动 naming it and why; 重试失败的 moving it once the
 // name is free; a delete held the same with one of its files gone meanwhile: 已把 1 项移到回收站，有 1 项没有删除, 撤销已完成的 putting the one back.
+// batchAskAtOnce (0.5.5, the user's 「点击删除，会一直显示“正在读取...”然后停留很久，才弹出删除确认窗口」): the server's answers held (the page's fetch
+// wrapped), the card there from what the sidebar knows, its line saying 正在查找链接到它们的文档…, 移到回收站 usable; the plan and the links
+// answered, the lines filled in, the buttons and the focus where they were; cancelled, a late answer opens nothing; pressed before anything
+// is answered, the rows gone at once and the delete sent once the plan is, its toast there with 撤销 while the links are looked for and
+// saying which break once they are known; nothing linking to them said so in the same line.
 // batchLooseFiles: in 全部文件 a file no document is: 移动到… (other columns grey: 没登记的文件只能在同一栏里移动) and 移到回收站 with no question, each
 // with 撤销; every row chosen with .git among them: the confirm card says .git cannot be deleted; with no system bin (GALLERY_SYSTEM_TRASH=off)
 // two asked once 放进 Gallery 回收区, then in Gallery's own trash.
@@ -134,12 +139,28 @@ function helpers(t, { waitFor }) {
       return real(input, init);
     };
   });
+  // The answers of a delete's plan held each until let go by its name ("plan", "links", "bin"), and how often each was asked.
+  const holdAnswers = () => t.page.evaluate(() => {
+    const real = window.__batchAnswers?.real ?? window.fetch.bind(window);
+    const waiting = { plan: [], links: [], bin: [] };
+    window.__batchAnswers = { real, asked: { plan: 0, links: 0, bin: 0, run: 0 }, let: (name) => { for (const go of waiting[name].splice(0)) go(); waiting[name].push = (go) => { go(); return 0; }; } };
+    window.fetch = async (input, init) => {
+      const url = String(typeof input === "string" ? input : input?.url ?? "");
+      const name = url.includes("batch-plan") ? "plan" : url.includes("batch-impact") ? JSON.parse(init.body).of : url.includes("batch-run") ? "run" : null;
+      if (name) window.__batchAnswers.asked[name] += 1;
+      const answer = await real(input, init);
+      if (name && waiting[name]) await new Promise((resolve) => { waiting[name].push(resolve); });
+      return answer;
+    };
+  });
+  const letAnswer = (name) => t.page.evaluate((name) => window.__batchAnswers.let(name), name);
+  const answersAsked = () => t.page.evaluate(() => window.__batchAnswers.asked);
   const heldRuns = () => t.page.evaluate(() => window.__batchHold?.held ?? 0);
   const release = ({ keep = true } = {}) => t.page.evaluate((keep) => { window.__batchHold.on = keep; const go = window.__batchHold.release; window.__batchHold.release = null; go?.(); }, keep);
   // What the focused pane shows (state/navigation.ts: a document's slug, ~<folder id>/<file id>).
   const current = () => t.page.evaluate(async () => (await import("/src/workbench/app/state/navigation.ts")).navStore.get().current?.slug ?? "");
   const idOf = (selector) => t.page.evaluate((selector) => document.querySelector(selector)?.dataset.id ?? null, selector);
-  return { has, section, row, click, away, menuOf, menuNow, choose, selection, pick, dialogNow, answer, toastNow, clickToast, pickerRows, bar, holdRuns, heldRuns, release, current, idOf, waitFor };
+  return { has, section, row, click, away, menuOf, menuNow, choose, selection, pick, dialogNow, answer, toastNow, clickToast, pickerRows, bar, holdRuns, heldRuns, release, holdAnswers, letAnswer, answersAsked, current, idOf, waitFor };
 }
 
 export async function batchMoveTrash(t, { openHome, waitFor, workbenchPost }) {
@@ -246,7 +267,7 @@ export async function batchMoveTrash(t, { openHome, waitFor, workbenchPost }) {
   await h.pick(folder, ["a.md", "c.md"]);
   await h.menuOf(row(folder, "a.md"));
   await h.choose("移到回收站");
-  t.check(await waitFor(t, async () => Boolean(await h.dialogNow()), 8000), "移到回收站 with two: asked once");
+  t.check(await waitFor(t, async () => (await h.dialogNow())?.items.some((item) => item.startsWith("2 篇别的文档")), 8000), "移到回收站 with two: asked once");
   const confirm = await h.dialogNow();
   t.check(confirm?.title === "把 2 项移到回收站？" && confirm.message.startsWith("2 篇文档。单项超过"), "the card: how many, what kinds, the bin", JSON.stringify(confirm));
   t.check(confirm?.items.some((item) => item.startsWith("2 篇别的文档链接到它们：")) && confirm.items.includes("1 项开着，会先存好"), "the links, the one open", JSON.stringify(confirm));
@@ -275,6 +296,98 @@ export async function batchMoveTrash(t, { openHome, waitFor, workbenchPost }) {
   await h.answer("移到回收站");
   t.check(await waitFor(t, async () => !(await exists(path.join(folder.root, "c.md"))), 10000), "Delete: c.md out of the folder");
   t.check(await waitFor(t, async () => (await h.toastNow())?.text === "「c.md」已移至回收区", 5000), "its toast", JSON.stringify(await h.toastNow()));
+}
+
+export async function batchAskAtOnce(t, { openHome, waitFor, workbenchPost }) {
+  const folder = await makeFolder(t, { openHome, workbenchPost }, "马上问", {
+    "a.md": "# A\n",
+    "b.md": "# B\n\n见 [A](a.md)。\n",
+    "c.md": "# C\n",
+    "d.md": "# D\n",
+    "资料/e.md": "# E\n",
+  });
+  if (SHOTS) await t.page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 2 });
+  await t.page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }, { name: "prefers-reduced-motion", value: "reduce" }]);
+  await openHome(t);
+  const h = helpers(t, { waitFor });
+  const { row } = h;
+  await t.page.waitForSelector(row(folder, "d.md"), { timeout: 25000 });
+  // a.md in Favorites, so that the plan has a line of its own to add to the card.
+  const aId = await h.idOf(row(folder, "a.md"));
+  const favorite = (change) => t.page.evaluate(async (change) => { await (await import("/src/workbench/app/workspace/api.ts")).setFavorites(change); }, change);
+  await favorite({ add: [aId] });
+  const card = () => t.page.evaluate(() => {
+    const node = document.querySelector(".dialog");
+    const button = [...node.querySelectorAll(".dialog-btn")].at(-1);
+    const rect = button.getBoundingClientRect();
+    return { top: Math.round(rect.top * 2) / 2, left: Math.round(rect.left * 2) / 2, off: button.disabled, focus: node.contains(document.activeElement) ? document.activeElement.textContent : null, waiting: node.querySelector(".dialog-line.waiting") !== null };
+  });
+  const LOOKING = "正在查找链接到它们的文档…";
+
+  // Nothing answered yet: the card there, from what the sidebar knows.
+  await h.holdAnswers();
+  await h.pick(folder, ["a.md", "资料"]);
+  await t.page.click(".sb-picks-trash");
+  t.check(await waitFor(t, async () => Boolean(await h.dialogNow()), 8000), "asked while the server has answered nothing");
+  const first = await h.dialogNow();
+  t.check(first?.title === "把 2 项移到回收站？" && first.message.startsWith("1 篇文档、1 个文件夹") && JSON.stringify(first.items) === JSON.stringify([LOOKING]), "how many, what kinds, the links still looked for", JSON.stringify(first));
+  const still = await card();
+  t.check(!still.off && still.waiting, "移到回收站 usable", JSON.stringify(still));
+  await shot(t, "14-at-once", { whole: true });
+  // The plan: a line more (Favorites); then the links in the line that waited. The buttons and the focus stay.
+  await h.letAnswer("plan");
+  t.check(await waitFor(t, async () => (await h.dialogNow())?.items.length === 2, 5000), "the plan: its line there", JSON.stringify(await h.dialogNow()));
+  t.check((await h.dialogNow()).items[0] === LOOKING, "the links still looked for");
+  await h.letAnswer("links");
+  t.check(await waitFor(t, async () => (await h.dialogNow())?.items[0] === "1 篇别的文档链接到它们：b.md", 5000), "the links, in the line that waited", JSON.stringify(await h.dialogNow()));
+  await h.letAnswer("bin");
+  await t.sleep(150);
+  const filled = await card();
+  t.check(Math.abs(filled.top - still.top) <= 1 && filled.left === still.left && filled.focus === still.focus && !filled.waiting, "the buttons and the focus where they were", JSON.stringify({ still, filled }));
+  t.check((await h.dialogNow()).message.startsWith("1 篇文档、1 个文件夹（含 1 个文件）"), "what the folder holds, from the plan", JSON.stringify(await h.dialogNow()));
+  await shot(t, "15-filled", { whole: true });
+  await h.answer("取消");
+  t.check(await waitFor(t, async () => !(await h.dialogNow()), 5000) && (await h.selection()).keys.length === 2, "取消: the choice kept");
+
+  // Cancelled before anything is answered: a late answer opens nothing, deletes nothing.
+  await h.holdAnswers();
+  await t.page.click(".sb-picks-trash");
+  t.check(await waitFor(t, async () => Boolean(await h.dialogNow()), 8000), "asked again");
+  await h.answer("取消");
+  for (const name of ["plan", "links", "bin"]) await h.letAnswer(name);
+  await t.sleep(500);
+  t.check(!(await h.dialogNow()) && (await h.answersAsked()).run === 0 && (await exists(path.join(folder.root, "a.md"))), "late answers: nothing opened, nothing deleted");
+
+  // Pressed before anything is answered: the rows gone at once, the delete sent once the plan is there, the toast not waiting for the links.
+  await h.holdAnswers();
+  await t.page.click(".sb-picks-trash");
+  t.check(await waitFor(t, async () => Boolean(await h.dialogNow()), 8000), "asked a third time");
+  await h.answer("移到回收站");
+  t.check(await waitFor(t, async () => !(await h.has(row(folder, "a.md"))) && !(await h.has(row(folder, "资料"))) && !(await h.has(".sb-picks")), 3000), "decided early: the rows and the choice gone at once");
+  t.check((await h.answersAsked()).run === 0 && (await exists(path.join(folder.root, "a.md"))), "nothing sent before the plan is there");
+  t.check(await waitFor(t, async () => (await h.toastNow())?.text === "正在移到回收站…", 5000), "a plan that takes long: 正在移到回收站…", JSON.stringify(await h.toastNow()));
+  await h.letAnswer("plan");
+  t.check(await waitFor(t, async () => !(await exists(path.join(folder.root, "a.md"))) && !(await exists(path.join(folder.root, "资料"))), 10000), "both out of the folder");
+  t.check(await waitFor(t, async () => (await h.toastNow())?.text === "已把 2 项移至回收区", 5000), "its toast before the links are known", JSON.stringify(await h.toastNow()));
+  t.check((await h.toastNow())?.button === "撤销" && (await h.toastNow()).detail === "1 项在收藏里", "with 撤销 and what the plan said", JSON.stringify(await h.toastNow()));
+  await h.letAnswer("links");
+  t.check(await waitFor(t, async () => ((await h.toastNow())?.detail ?? "").includes("有 1 篇文档链接到它们（b.md），这些链接会失效"), 5000), "the links that break, once known", JSON.stringify(await h.toastNow()));
+  await h.clickToast("撤销");
+  t.check(await waitFor(t, async () => (await exists(path.join(folder.root, "a.md"))) && (await exists(path.join(folder.root, "资料", "e.md"))), 10000), "撤销: both back");
+
+  // Nothing links to them: said in the same line, the card no smaller.
+  await h.holdAnswers();
+  await t.page.waitForSelector(row(folder, "d.md"), { timeout: 8000 });
+  await h.pick(folder, ["c.md", "d.md"]);
+  await t.page.click(".sb-picks-trash");
+  t.check(await waitFor(t, async () => (await h.dialogNow())?.items[0] === LOOKING, 8000), "two that nothing links to: looked for");
+  const before = await card();
+  for (const name of ["plan", "links", "bin"]) await h.letAnswer(name);
+  t.check(await waitFor(t, async () => (await h.dialogNow())?.items[0] === "没有找到链接到它们的文档", 5000), "said in the same line", JSON.stringify(await h.dialogNow()));
+  const after = await card();
+  t.check(after.top === before.top && after.left === before.left, "the card as it was", JSON.stringify({ before, after }));
+  await h.answer("取消");
+  await favorite({ remove: [aId] });
 }
 
 export async function batchPartial(t, { openHome, waitFor, workbenchPost }) {

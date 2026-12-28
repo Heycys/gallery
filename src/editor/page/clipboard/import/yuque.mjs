@@ -572,8 +572,9 @@ export const yuqueSpecs = (tree) => finish(blocksOf(kids(tree), 0));
 
 // ---------- its Markdown ----------
 
-// What only Yuque's Markdown has: a ::: 提示, its pictures' and 折叠块's classes, a <font style>.
-const YUQUE_MARKS = [/^:::(?:info|tips|success|warning|danger|color\d)[ \t]*$/m, /<[a-z]+\s[^<>]{0,1000}\bclass="(?:ne|lake)-[a-z-]+"/, /<font\s+style="/];
+// What only Yuque's Markdown has: a ::: 提示 of a kind no other tool names so (`:::warning` and the like are Docusaurus's too, a paste's
+// container: markdown.mjs), its pictures' and 折叠块's classes, a <font style>.
+const YUQUE_MARKS = [/^:::(?:tips|color\d)[ \t]*$/m, /<[a-z]+\s[^<>]{0,1000}\bclass="(?:ne|lake)-[a-z-]+"/, /<font\s+style="/];
 
 /**
  * Whether the clipboard's text is Yuque's Markdown (its toolbar's 复制为 Markdown): several lines with

@@ -290,7 +290,7 @@ const anchorOf = (id) => ({ kind: "text", blocks: [{ note0001: "paraaaaa", note0
   const staged = noteLines("demo", { title: "demo", items: [{ id: "note0001", where: [], blocks: ["paraaaaa"], whole: false, quote: "读者可以", text: "补一句", status: "open", again: "还要再短" }], hidden: { resolved: 2 } });
   assert.equal(staged[0], "demo有 1 条未处理的批注（另有 2 条已完成，--all 全部列出）：");
   assert.ok(staged.includes("1. note0001") && staged.includes("   用户补充（上次没改好）：还要再短"), staged.join("\n"));
-  assert.ok(staged.at(-1).startsWith("提示：改完一条就运行 gallery notes done demo") && staged.at(-1).includes("「已完成」") && !staged.at(-1).includes("确认"), staged.at(-1));
+  assert.ok(staged.at(-1).startsWith("提示：改好的几条一起标：gallery notes done demo") && staged.at(-1).includes("「已完成」") && !staged.at(-1).includes("确认"), staged.at(-1));
   assert.deepEqual(noteLines("demo", { title: "demo", items: [], hidden: { resolved: 1 } }), ["demo没有未处理的批注（1 条已完成，--all 全部列出）。"]);
   assert.equal(noteLines("demo", { title: "demo", items: [{ id: "note0002", where: [], blocks: [], whole: true, quote: "", text: "整块", status: "review" }] })[1], "1. note0002  已完成", "one of before in review: 已完成");
   // Those not placed (W7): a lost one says so in place of its blocks, an ambiguous one after them; both kept.
@@ -405,7 +405,7 @@ const json = (result) => JSON.parse(result.stdout);
     result = await gallery(["notes", label]);
     assert.match(result.stdout, /^周报\.html（周报）有 3 条未处理的批注：\n1\. note0001\n/);
     assert.match(result.stdout, /建议：建议 note0002/);
-    assert.ok(result.stdout.trimEnd().split("\n").at(-1).startsWith(`提示：改完一条就运行 gallery notes done ${label}`));
+    assert.ok(result.stdout.trimEnd().split("\n").at(-1).startsWith(`提示：改好的几条一起标：gallery notes done ${label}`));
 
     // By itself (the light mount of the one file): done (W7; 已完成 at once since 2026-12-16, the document kept among its
     // versions), undone, removal, each refused whole for an id that is not there.
@@ -447,7 +447,7 @@ const json = (result) => JSON.parse(result.stdout);
     result = await gallery(["notes", label]);
     assert.deepEqual([result.code, result.stdout.trim()], [0, `${label}（周报）没有批注。`]);
     // The mistakes of a command line: exit 2.
-    for (const args of [["notes"], ["notes", label, "note0001"], ["notes", "done", label], ["notes", "remove", label], ["notes", "remove", label, "note0001", "--all"], ["notes", "remove", label, "--done", "--all"], ["notes", "done", label, "note0001", "--all"], ["notes", "remove", label, "--undo"], ["notes", label, "--bogus"]]) {
+    for (const args of [["notes", "--all"], ["notes", label, "note0001"], ["notes", "done", label], ["notes", "remove", label], ["notes", "remove", label, "note0001", "--all"], ["notes", "remove", label, "--done", "--all"], ["notes", "done", label, "note0001", "--all"], ["notes", "remove", label, "--undo"], ["notes", label, "--bogus"]]) {
       result = await gallery(args);
       assert.equal(result.code, 2, `${args.join(" ")}: ${result.stdout}${result.stderr}`);
     }

@@ -10,7 +10,7 @@ import { hasFeature, profileOf } from "../../src/shared/profiles.mjs";
 // highlights"): src/formats/markdown/obsidian-marks.mjs reads ==…== (and ==🔴…==, a colour's) in a vault's Markdown alone, GFM's
 // single ~ no strikethrough there; the view draws a highlight as the kit's highlight span, its == hidden; a write keeps the file's
 // own as written, writes one the reader adds as ==…== (<mark> where == cannot stand), takes both pairs off one taken off. A folder
-// of no vault reads and writes as before. And its #tags (S6, ob-tags; docs/folders.md "Obsidian's tags"): obsidian-marks.mjs tagsOf finds them
+// of no vault reads == by a stricter rule and writes a new one <mark> (tests/unit/markdown-spellings.mjs). And its #tags (S6, ob-tags; docs/folders.md "Obsidian's tags"): obsidian-marks.mjs tagsOf finds them
 // among a text node's words, the view draws each a read-only atom of its source (kind tag), a write keeps it byte for byte and
 // writes #新标签 typed as typed (verify.mjs compares a tag's atom as its characters).
 
@@ -125,14 +125,14 @@ section("tilde", () => {
 // ---------- a folder of no vault ----------
 section("plain", () => {
   for (const [md, body] of [
-    ["==x== ~one~\n", "<p>==x== <s>one</s></p>"],
-    ["===triple=== ==🔴红==\n", "<p>===triple=== ==🔴红==</p>"],
+    ["===triple=== a==b==c ~one~\n", "<p>===triple=== a==b==c <s>one</s></p>"],
+    ["==x== ==🔴红==\n", '<p><span class="doc-highlight-yellow">x</span> <span class="doc-highlight-yellow">🔴红</span></p>'],
     ["<mark>m</mark>\n", '<p><span class="doc-highlight-yellow">m</span></p>'],
   ]) assert.equal(bodyOf(md, {}), body, `${JSON.stringify(md)} in a folder of no vault`);
   assert.equal(parseMarkdown("==x==\n").obsidian, false);
   assert.equal(parseMarkdown("==x==\n", { obsidian: true }).obsidian, true);
-  // A wikilink folder that is no vault (wikilinks alone) reads == as words.
-  assert.deepEqual(highlights("==x==\n", { wikilinks: true }), []);
+  // A wikilink folder that is no vault (wikilinks alone) reads == as any plain folder.
+  assert.deepEqual(highlights("==x== a==b==c\n", { wikilinks: true }), ["yellow"]);
 });
 
 // ---------- the profile ----------

@@ -7,6 +7,8 @@ import { openQuickOpen, openQuickOpenInNewTab, openQuickOpenToSide } from './fea
 import { closeTab, cycleTab } from './state/navigation';
 import { splitStore } from './state/split';
 import { closeSide, focusSide, swapSides, unsplit } from './state/splitNav';
+import { closedTabs } from './state/closedTabs';
+import { canReopen, reopenClosedTab } from './state/reopenTab';
 import { tabsStore } from './state/tabs';
 import { miniWindow } from './windowKind';
 
@@ -29,6 +31,7 @@ import { miniWindow } from './windowKind';
  *   （openQuickOpenInNewTab），选中的开在新标签里（已经开着的换过去）；「关闭标签页」（Ctrl/⌘+W）、「下一个标签页」「上一个标签页」（Ctrl+Tab、Ctrl+Shift+Tab，
  *   Ctrl+PageDown、Ctrl+PageUp，macOS 另有 ⌘⇧]、⌘⇧[）只在开着两个以上标签时听：只有一个时三项灰着，Ctrl/⌘+W 照旧是外壳的「关闭窗口」，
  *   别的键照旧归页面（表格里 Ctrl+PageDown 翻页）。按位置换（state/navigation.ts cycleTab），关的是活动的那个（closeTab，和标签上的 × 一样）；
+ *   「重新打开关闭的标签页」（Ctrl/⌘+Shift+T，reopen-tab：state/reopenTab.ts）在这个窗口关过标签、它还没又打开着时听。
  *   接连按的 Ctrl/⌘+W 等上一个关完再关下一个（关的时候活动的已经换到旁边，不然第二下会关错、来回换）。
  *   分屏（分屏 SV5，docs/workbench.md「Split view, the entries」，docs/desktop.md「The menu」）：「视图」里的「向右分屏…」（Ctrl/⌘+Shift+\，split-right）一直听，
  *   打开快速打开、选中的开在右侧（SearchModal.tsx openQuickOpenToSide）；「交换两侧」「取消分屏」「聚焦左侧」「聚焦右侧」（swap-split、close-split、focus-left、focus-right，
@@ -82,7 +85,7 @@ export function followDesktop(): () => void {
   const followFolders = () => {
     const ws = workspaceStore.get();
     const on = ws.foldersOn && !ws.sandbox && !miniWindow();
-    if (on && !stopFolder) stopFolder = listen('add-folder', () => openFolderForm(anchor(), null));
+    if (on && !stopFolder) stopFolder = listen('add-folder', () => openFolderForm(anchor()));
     else if (!on && stopFolder) { stopFolder(); stopFolder = null; }
   };
   followFolders();
@@ -127,12 +130,22 @@ export function followDesktop(): () => void {
     else if (!many && stopTabs) { for (const stop of stopTabs) stop(); stopTabs = null; }
   };
   followTabs();
-  const stopTabsWatch = tabsStore.subscribe(followTabs);
+  let stopReopen: (() => void) | null = null;
+  const followClosed = () => {
+    const can = canReopen();
+    if (can && !stopReopen) stopReopen = listen('reopen-tab', () => void reopenClosedTab());
+    else if (!can && stopReopen) { stopReopen(); stopReopen = null; }
+  };
+  followClosed();
+  const stopTabsWatch = tabsStore.subscribe(() => { followTabs(); followClosed(); });
+  const stopClosedWatch = closedTabs.store.subscribe(followClosed);
   const stopSplitWatch = splitStore.subscribe(() => { followTabs(); followSplit(); });
   return () => {
     unsubscribe();
     stopNav();
     stopTabsWatch();
+    stopClosedWatch();
+    stopReopen?.();
     stopSplitWatch();
     for (const stop of stopTabs ?? []) stop();
     for (const stop of stopSplit ?? []) stop();

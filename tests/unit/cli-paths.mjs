@@ -319,7 +319,7 @@ try {
   assert.match(result.stderr, /gallery qa 不收文件.*gallery check .*分析\.html/);
   result = await gallery(["new", path.join(folder, "新表.csv")]);
   assert.equal(result.code, 1);
-  assert.match(result.stderr, /只新建 Gallery 文档（\.html）和 Markdown（\.md）/);
+  assert.match(result.stderr, /只新建 Gallery 文档（\.html）、Markdown（\.md）和 Excel 工作簿（\.xlsx）/);
 
   // ---------- a data folder this user may not write (an Agent's sandbox), no server (the 3d review's low) ----------
   // set of a registered file and of one never registered, notes: one line each, the file as it was, never a stack (the

@@ -128,7 +128,9 @@ export function elementOf(doc, top) {
 
 /**
  * `win` back at `place` (placeIn's): the tabs it names shown again (a jump to a block in another tab of
- * an area showed that one), then its top element where it stood in the window, else its scroll position.
+ * an area showed that one), then its top element where it stood in the window, else its scroll position. A reader
+ * at the very top of the page (y 0, its first element some way down) is put at the top: the room above the first
+ * element is not the same in a column of another width (a split), and a page a few pixels down has the top bar's line.
  */
 export function goBackTo(win, place) {
   const tabs = place?.tabs && typeof place.tabs === "object" ? place.tabs : {};
@@ -139,7 +141,8 @@ export function goBackTo(win, place) {
   const element = elementOf(win.document, place?.top);
   const box = element && !element.closest("dialog") ? element.getBoundingClientRect() : null;
   const x = Number(place?.x) || 0;
-  if (box && box.height > 0 && Number.isFinite(place.top.at)) win.scrollTo(x, win.scrollY + box.top - place.top.at);
+  if (place?.y === 0 && place.top?.at > 0) win.scrollTo(x, 0);
+  else if (box && box.height > 0 && Number.isFinite(place.top.at)) win.scrollTo(x, win.scrollY + box.top - place.top.at);
   else win.scrollTo(x, Number(place?.y) || 0);
 }
 

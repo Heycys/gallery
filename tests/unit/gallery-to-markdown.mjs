@@ -88,11 +88,11 @@ try {
   assert.equal(await blocks('<blockquote data-md-alert="warning"><p>小心</p><ul><li>甲</li></ul></blockquote>'), "> [!WARNING]\n> 小心\n>\n> - 甲");
   // An Obsidian callout: [!type]± title, its blocks under the quote's mark, one in it under two.
   assert.equal(await blocks(callout("外", `<p>一</p>${callout("", "<p>二</p>", ' data-md-callout="note"')}`, ' data-md-callout="warning" data-md-fold="+"')),
-    "> [!warning]+ 外\n> 一\n>\n> > [!note]\n> > 二");
+    "> [!warning]+ 外\n> 一\n>\n> > [!note] \n> > 二");
   assert.equal(await blocks(callout("折起", "<p>里</p>", ' data-md-callout="tip" data-md-fold="-" data-md-folded')), "> [!tip]- 折起\n> 里");
   // One in the disclosure's shell Gallery wrote before 2026-12-17 (src/shared/old-callouts.mjs: what its pages see is the callout): the same.
   assert.equal(await blocks(details("折起", "<p>里</p>", ' data-md-callout="tip" data-md-fold="-"')), "> [!tip]- 折起\n> 里");
-  assert.equal(await blocks(details("外", `<p>一</p>${details("", "<p>二</p>", ' data-md-callout="note" open')}`, ' data-md-callout="warning" data-md-meta="wide" data-md-fold="+" open')), "> [!warning|wide]+ 外\n> 一\n>\n> > [!note]\n> > 二");
+  assert.equal(await blocks(details("外", `<p>一</p>${details("", "<p>二</p>", ' data-md-callout="note" open')}`, ' data-md-callout="warning" data-md-meta="wide" data-md-fold="+" open')), "> [!warning|wide]+ 外\n> 一\n>\n> > [!note] \n> > 二");
   // Its metadata (ob-callout): after a | in the brackets, as it was.
   assert.equal(await blocks(callout("", "<p>里</p>", ' data-md-callout="note" data-md-meta="wide"')), "> [!note|wide]\n> 里");
   // The empty type (a vault's `> [! ]` converted): a space in its brackets, `[!]` being no callout.
@@ -385,6 +385,20 @@ H<sub>2</sub>O x<sup>2</sup> <kbd>Ctrl</kbd> <mark>高亮</mark> <u>下划</u> <
     // its language, the words.
     const plain = micromark(md, { allowDangerousHtml: true, extensions: [gfm()], htmlExtensions: [gfmHtml()] });
     assert.ok(plain.includes("<table>") && plain.includes('<code class="language-python">') && plain.includes("结论：A 更好。") && plain.includes("<details><summary>评测明细</summary>"), plain);
+  }
+
+  // ---------- words in brackets and parentheses: never the marks of a formula (0.5.5) ----------
+  // `\[x^2\]` alone on a line, and `\[` and `\]` on lines of their own, are formulas to the Markdown page (math-block.mjs): the ] that ends a line is
+  // written as it is, but in a link's words.
+  for (const [body, expected] of [
+    ["<p>[x^2]</p>", "\\[x^2]\n"],
+    ["<p>[<br>x^2<br>]</p>", "\\[\\\nx^2\\\n]\n"],
+    ["<p>见 [1] 和 (x^2)</p>", "见 \\[1\\] 和 (x^2)\n"],
+    ['<p><a href="a.md">[x^2]</a></p>', "[\\[x^2\\]](a.md)\n"],
+  ]) {
+    const { text: md } = await converted(page(body));
+    assert.ok(md.endsWith(`\n${expected}`), `${md} ends ${expected}`);
+    assert.equal(new JSDOM(view(md, { doc: "abcd1234", name: "导出.md" }).text).window.document.querySelector("main .doc-math-block, main .doc-math-inline"), null, `${md}: no formula`);
   }
 
   // ---------- visual blocks (0.5.2): the one code block of language gallery, in both documents ----------

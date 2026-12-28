@@ -8,7 +8,7 @@ import { listVersionsIn } from "../../src/editor/history.mjs";
 
 // A blind test of the skill found (docs/folders.md "History"): a document only an Agent's commands ever
 // touched, no page of it opened (a cloud sandbox opens none), keeps its versions all the same, so that the skill's word holds
-// (Gallery keeps the version before your change by itself: what gallery revert takes back). Every command naming one file (gallery
+// (gallery read the file first: what gallery revert takes back). Every command naming one file (gallery
 // new, open, read, check, notes, set, revert) takes it as its page's first serving does (src/cli/markdown-edits.mjs keepFile, the
 // folder runtime's POST /__gallery/folder/keep); listing does not. Each with its own data folder, 我的文档, ~/.gallery and system
 // trash in a temporary folder:
@@ -21,6 +21,8 @@ import { listVersionsIn } from "../../src/editor/history.mjs";
 //   - gallery revert of a document Gallery kept no other version of: says it cannot, why, and names no gallery history (which lists
 //     only what the file is now); the next change after it is taken back;
 //   - a file in the folder no command named keeps none (gallery list reads it, keeps nothing);
+//   - a file the sidebar does not list (in none of its folders, or left out of one) is not kept by gallery read, which says so and
+//     names gallery open --no-browser: after that the Agent's change is taken back;
 //   - the review of G10's mid 1: a Gallery document half written as gallery check names it (no server) is not waited for (it
 //     waited 10 s, settle.mjs WAIT) and the half file is kept as no version; a Markdown file of the user's of one heading alone,
 //     filled by the Agent, is under review and taken back (a heading alone was taken for a new document's starter); gallery new's
@@ -171,6 +173,33 @@ try {
   result = gallery(["revert", "docs/c.html"]);
   assert.equal(result.status, 1, said(result));
   assert.match(result.stderr, /^下一步：要回到更早的样子，运行 gallery history /m, said(result));
+
+  // ---------- a file the sidebar does not list: gallery read keeps none and says so, gallery open --no-browser keeps it ----------
+  const away = path.join(base, "别处");
+  await fs.mkdir(path.join(project, ".hidden"), { recursive: true });
+  await fs.mkdir(away, { recursive: true });
+  for (const [file, was, now] of [
+    [path.join(away, "文档.html"), first, first.replace("第一版。", "改过的。")],
+    [path.join(away, "设置.json"), '{ "a": 1 }\n', '{ "a": 2 }\n'],
+    [path.join(project, ".hidden", "e.md"), "# 戊\n\n第一版。\n", "# 戊\n\n改过的。\n"],
+  ]) {
+    await fs.writeFile(file, was);
+    result = gallery(["read", file]);
+    assert.equal(result.status, 0, said(result));
+    assert.match(result.stdout + result.stderr, /也没有存它的版本：改了以后要能退回去，就在改之前运行 gallery open \S+ --no-browser/, said(result));
+    if (file.endsWith(".json")) assert.equal(result.stdout, was, "a text file's words alone on stdout");
+    result = gallery(["open", file, "--no-browser"]);
+    assert.equal(result.status, 0, said(result));
+    result = gallery(["read", file]);
+    assert.ok(!(result.stdout + result.stderr).includes("没有存它的版本"), `kept from then on: ${said(result)}`);
+    await fs.writeFile(file, now);
+    if (file.endsWith(".json")) {
+      const oldest = JSON.parse(gallery(["history", file, "--json"]).stdout).versions.at(-1);
+      result = gallery(["history", file, "--restore", oldest.short]);
+    } else result = gallery(["revert", file]);
+    assert.equal(result.status, 0, said(result));
+    assert.equal(await fs.readFile(file, "utf8"), was, `${path.basename(file)} as it was, to the byte`);
+  }
 } finally {
   gallery(["stop"]);
   await fs.rm(base, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});

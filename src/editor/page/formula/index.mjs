@@ -6,6 +6,7 @@ import { spaceAround } from "../../../shared/inline-spacing.mjs";
 import { addStyle, element, loadScript } from "../ui.mjs";
 import { markEmpty } from "../../components/placeholder.mjs";
 import { takesFormula } from "../../components/registry.mjs";
+import { pageProfile } from "../profile.mjs";
 import { renderTex } from "../tex.mjs";
 import { formulaSays, openFormulaPanel } from "./panel.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
@@ -22,7 +23,7 @@ import { t } from "../../../shared/i18n/index.mjs";
 // which a click opens with its words, the same chip while its box is open and to a reader (the kit's styles/math.css). A formula left empty stays, as an
 // empty block does: the "/" menu's 公式 given nothing, or a formula emptied, is \(\) in the file, a gray
 // "√x 新公式" on the page (core.mjs data-ge-empty, components/placeholder.mjs), a whole as a character
-// is, shown to no reader; a click on it edits it. The formula is a chip like the report's own (core.mjs
+// is, shown to no reader; a click on it edits it. (On a Markdown page, whose file has no way to write one, it goes.) The formula is a chip like the report's own (core.mjs
 // newFormula), written as the kit's .doc-math-inline, a formula of the file keeping its own tags. Nothing
 // is committed while the box is open (the editor's autosave waits: formulaBoxNode). The page's KaTeX
 // (the kit's) renders it; a report without formulas is served without KaTeX, so the box loads it the
@@ -167,6 +168,20 @@ function submit(value) {
     setOwnHTML(host, before);
     const same = [...host.querySelectorAll("[data-ge-atom]")].find((each) => each.getAttribute("data-ge-atom") === chip.getAttribute("data-ge-atom"));
     if (same) caretAfter(host, same);
+    return;
+  }
+  // Markdown has no way to write a formula of nothing: one emptied goes, as one deleted does, and one given nothing.
+  if (!tex && pageProfile()?.name === "markdown") {
+    const [left, right] = [chip.previousSibling, chip.nextSibling];
+    if (left?.nodeType === 3 && right?.nodeType === 3 && /\s$/.test(left.data) && /^\s/.test(right.data)) right.deleteData(0, 1); // (a space on either side of it: one)
+    const at = document.createRange();
+    at.setStartBefore(chip);
+    at.collapse(true);
+    chip.remove();
+    dropEmpty(host);
+    host.focus({ preventScroll: true });
+    select(at);
+    if (ownHTML(host) !== before) use.recordStep(host, before, rangeOffsets(host, at));
     return;
   }
   // A formula stands a space apart from the words beside it (shared/inline-spacing.mjs spaceAround), the caret going

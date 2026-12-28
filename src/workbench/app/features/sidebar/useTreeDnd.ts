@@ -212,11 +212,12 @@ function inFrame(frame: HTMLIFrameElement, x: number, y: number) {
 }
 
 /**
- * 模型给的落点那一行（spot：一行的 key，栏的标题 HEAD，最后一行下面 END）在这一栏的页面上的元素：画插入线、铺淡蓝用（src/shared/tree-rows.mjs resolveDrop）
+ * 模型给的落点那一行（spot：一行的 key，栏的标题 HEAD，最后一行下面 END）在这一栏的页面上的元素：画插入线、铺淡蓝用（src/shared/tree-rows.mjs resolveDrop）。
+ * END 是画着的最后一行（线和从那一行的下半来时在同一处，不在栏底的「其他文件」下面）；一行也没有时是整个 .tree
  */
 function spotElement(section: HTMLElement, spot: string) {
   if (spot === HEAD) return section.querySelector<HTMLElement>(':scope > .sec-head');
-  if (spot === END) return section.querySelector<HTMLElement>(':scope > .tree');
+  if (spot === END) return [...section.querySelectorAll<HTMLElement>('.row[data-pick]')].at(-1) ?? section.querySelector<HTMLElement>(':scope > .tree');
   return section.querySelector<HTMLElement>(`.row[data-pick="${CSS.escape(spot)}"]`);
 }
 /**
@@ -434,20 +435,15 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
     // 画出来的一栏在目录的栏里排第几：目录里还有不画的栏（移除了的、工作区不在了的），落点按目录的位置算，不按画出来的第几栏
     const groupIndex = (section: HTMLElement) => workspaceStore.get().meta.groups.findIndex(group => group.id === section.dataset.column);
 
-    // 拖一栏的标题：落在哪一栏的上半 / 下半（收藏里 = 第一栏之前）；index 是目录里的位置（moveColumn）
-    function columnTarget(el: Element, y: number): Target | null {
+    // 拖一栏的标题：放在中线在指针下面的第一栏之前，没有这样的就是最后一栏之后（收藏、合集在各栏上面 = 第一个，临时文件在下面 = 最后）。两栏之间只有这一个落点，
+    // 线只画在一个地方：从上面那一栏的下半来、从下面那一栏的上半来、在两栏的缝里都一样（用户 2026-12-27）。index 是目录里的位置（moveColumn）
+    function columnTarget(y: number): Target | null {
       const sections = columnSections();
-      if (!sections.length) return null;
-      const over = el.closest<HTMLElement>('.section[data-column]');
-      if (!over) {
-        if (el.closest('.section[data-section="fav"]')) return { type: 'column', index: groupIndex(sections[0]), el: sections[0], level: 0, linePos: 'before' };
-        const last = sections[sections.length - 1];
-        return y >= last.getBoundingClientRect().bottom ? { type: 'column', index: groupIndex(last) + 1, el: last, level: 0, linePos: 'after' } : null;
-      }
-      const at = groupIndex(over);
-      if (at < 0) return null;
-      const r = over.getBoundingClientRect();
-      return y < r.top + r.height / 2 ? { type: 'column', index: at, el: over, level: 0, linePos: 'before' } : { type: 'column', index: at + 1, el: over, level: 0, linePos: 'after' };
+      const next = sections.find(section => { const r = section.getBoundingClientRect(); return y < r.top + r.height / 2; });
+      const el = next ?? sections.at(-1);
+      const at = el ? groupIndex(el) : -1;
+      if (!el || at < 0) return null;
+      return next ? { type: 'column', index: at, el, level: 0, linePos: 'before' } : { type: 'column', index: at + 1, el, level: 0, linePos: 'after' };
     }
 
     // 本地文件夹的条目落在哪（只在它自己那一栏里；规则见文件开头）：指针下的是哪一行（页面上的行元素和它的 key）、在那一行的什么高度，
@@ -623,7 +619,7 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
     function resolveTarget(el: Element, y: number): Target | null {
       const d = drag!;
       if (d.many) return manyTarget(el, y);
-      if (d.kind === 'column') return columnTarget(el, y);
+      if (d.kind === 'column') return columnTarget(y);
       if (d.kind === 'fav') return favTarget(el, y);
       // 文件夹里的文档拖进收藏（3f）：收藏它；文件夹不能收藏
       if (d.kind === 'folder' && el.closest('.section[data-section="fav"]')) return d.folder?.dir ? null : favTarget(el, y);
@@ -689,7 +685,9 @@ export function useTreeDnd(scrollRef: RefObject<HTMLDivElement | null>, lineRef:
       }
       const lp = t.linePos ?? ('pos' in t ? (t.pos === 'before' ? 'before' : 'after') : 'after');
       const sr = scroller.getBoundingClientRect(), r = t.el.getBoundingClientRect();
-      const top = (lp === 'before' ? r.top : r.bottom) - sr.top + scroller.scrollTop;
+      // 线的中心在两行（两栏）之间那道缝的正中（sidebar.css：.row 隔 1px，.section 隔 4px）：同一个空当从上面来、从下面来画在同一处
+      const gap = t.type === 'column' ? 4 : 1;
+      const top = (lp === 'before' ? r.top - gap / 2 : r.bottom + gap / 2) - sr.top + scroller.scrollTop;
       const left = r.left - sr.left + 16 + t.level * 8; // 行的左内边距 16px（父级的展开箭头就在这段里：sidebar.css .row-chevron），每深一级 8px
       const l = line();
       l.style.top = `${top - 1.5}px`;

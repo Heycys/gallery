@@ -1,4 +1,4 @@
-import { RAIL, TEXT_MOST, newAnnotationId, tidy } from "../../shared/annotations.mjs";
+import { CARD, RAIL, TEXT_MOST, newAnnotationId, tidy } from "../../shared/annotations.mjs";
 import { t } from "../../shared/i18n/index.mjs";
 import { statusOf } from "../../shared/note-status.mjs";
 import { WEB_NOTE_LIMITS, cleanAreaMessage, cleanBubble, cleanCandidates, cleanHit, cleanPick, cleanPlaces, cleanSelect, cleanWebAnchor, createRate, sourceState, webNoteId } from "../../shared/web-notes.mjs";
@@ -585,9 +585,9 @@ export function createWebNotes({ slug, base, token, shown = "", frame, tell, own
     let x;
     let y;
     if (card.by) {
-      // By its bubble (opened from it): left of it, its top at the bubble's.
+      // By its bubble (opened from it): left of it, its first line level with the bubble.
       x = box.left + card.by.x - width - 8;
-      y = box.top + card.by.y - 4;
+      y = box.top + card.by.y + card.by.h / 2 - CARD.line;
     } else if (rects?.length) {
       const first = rects[0];
       const last = rects[rects.length - 1];

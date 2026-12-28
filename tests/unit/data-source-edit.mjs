@@ -96,6 +96,7 @@ await fs.mkdir(root, { recursive: true });
 const write = (name, bytes) => fs.writeFile(path.join(root, name), bytes);
 await write("people.csv", "名字,年龄\r\n甲,30\r\n乙,40\r\n");
 await write("log.jsonl", '{"a":1}\n{"a":2}\n{"a":3}\n');
+await write("many-bad.jsonl", `${Array.from({ length: 14 }, (_, at) => (at % 2 ? `{"at": ${at + 1},` : `{"at": ${at + 1}}`)).join("\n")}\n`);
 await write("big.csv", `id,words\n${Array.from({ length: 80_000 }, (_, at) => `${at},some words of row number ${at}`).join("\n")}\n`);
 await write("notes.txt", "plain\n");
 assert.ok((await fs.stat(path.join(root, "big.csv"))).size > RAW_EDIT_MOST, "big.csv past 2 MB");
@@ -257,6 +258,7 @@ try {
     assert.equal(quoted.body.ok, true);
     const big = (await post("/__gallery/folder/data-raw", { slug: idOf("quote-big.csv"), want: "bad" })).body;
     assert.deepEqual([big.checked, big.bad?.n, big.bad?.h ?? null, big.bad?.line, big.bad?.count], [true, 4, null, 5, 1], "its quote never closed: record 4 from line 5");
+    assert.deepEqual([big.bad.rows.length, big.bad.rows[0].line, big.bad.rows[0].text.startsWith('3,"'), big.bad.rows[0].text.length], [1, 5, true, 121], "its words' start alone (120 characters and …)");
     const pair = (await post("/__gallery/folder/data-raw", { slug: idOf("quote-pair.csv"), want: "bad" })).body;
     assert.deepEqual([pair.bad?.n, pair.bad?.line, pair.bad?.count], [3, 4, 1], "its quote closed by 9's a MB on, 11 a record of its own: record 3 from line 4");
     assert.deepEqual((await post("/__gallery/folder/data-raw", { slug: idOf("quote-fine.csv"), want: "bad" })).body, { ok: true, checked: true, bad: null }, "a cell of 1.2 MB in its quotes reads");
@@ -278,6 +280,11 @@ try {
     assert.equal(csvBad.body.ok, true);
     const csv = (await post("/__gallery/folder/data-raw", { slug: people, want: "bad" })).body.bad;
     assert.deepEqual([csv.n, csv.line], [2, 3], "a CSV's quote never closed: its record from line 3");
+    // More of them than are told one by one: the first five, each its line and what it holds.
+    const many = idOf("many-bad.jsonl");
+    const told = (await post("/__gallery/folder/data-raw", { slug: many, want: "bad" })).body.bad;
+    assert.equal(told.count, 7);
+    assert.deepEqual(told.rows.map(({ n, line, text }) => [n, line, text]), [2, 4, 6, 8, 10].map((n) => [n, n, `{"at": ${n},`]));
   }
   // Appended to a moment ago (the file live: "Half written"): the batch refused `held`, as a conflict of that reason the page waits out
   // (text-view/saving.mjs WAITED: no card), nothing written.

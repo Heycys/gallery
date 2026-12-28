@@ -1,7 +1,8 @@
-import { folderPictureUrl } from "../../shared/media.mjs";
+import { FOLDER_FILE_ROUTE, folderPictureUrl } from "../../shared/media.mjs";
 import { REMOTE_OFF, remotePicture } from "../../shared/remote-picture.mjs";
 import { workspaceAddress } from "../../shared/workspace-address.mjs";
 import { t } from "../../shared/i18n/index.mjs";
+import { BROKEN, STANDS_FOR, pictureAddress, pictureKey, stampedUrl } from "./assets-live.mjs";
 import { tooltip } from "./tooltip.mjs";
 
 // The pictures of a local folder's Markdown page the editor runs on (stage P2a-1; docs/folders.md "Editing"): the
@@ -18,14 +19,19 @@ import { tooltip } from "./tooltip.mjs";
 // (an image block's, an HTML block's) a grey box with a picture's mark crossed out and a line saying what happened; why and
 // its address under the pointer. Its src is the stand-in's, the address as written kept in data-ge-src as for the server's
 // stand-in (what a commit writes of the picture is that), marked data-ge-broken ("off", "unreachable", "missing"); nothing of it is
-// the file's, and nothing opens it large (shared/zoom.mjs ZOOM_SKIP).
+// the file's, and nothing opens it large (shared/zoom.mjs ZOOM_SKIP). One of a file that is not there keeps the address it stands for
+// (STANDS_FOR), by which the picture itself takes its place once the file is (./pictures-live.mjs, ./assets-live.mjs); one of the web never does.
 
 const WEB = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
-const BROKEN = "data-ge-broken";
 const OWN = /^data:image\/svg\+xml,/; // a stand-in's address (the server's, the page's)
 
 /** The media route's address of a picture of document `slug` written `src` (`wiki`: an embed of Obsidian's: shared/media.mjs folderPictureUrl). */
 const mediaAddress = (slug, src, wiki) => workspaceAddress(folderPictureUrl(slug, src, wiki));
+// The same with the stamp the page heard last of it, for one whose file changed since the page loaded (never the picture kept of before).
+const addressNow = (slug, src, wiki) => {
+  const address = mediaAddress(slug, src, wiki);
+  return stampedUrl(address, pictureKey(address));
+};
 
 const escapeXml = (text) => String(text).replace(/[<>&"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 const svgUrl = (svg) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
@@ -59,6 +65,9 @@ export function showFolderPictures(root, slug) {
   // The folder's settings show no picture of the web (stage P4b: data-ge-remote-off on the page's main, servedView): an atom's
   // such picture is the grey stand-in, its address under the pointer, as the server serves it.
   const remoteOff = root.hasAttribute?.("data-ge-remote-off");
+  // The addresses (with no stamp) found to be of no file: such an atom's picture built again (its block opened for editing) is its stand-in
+  // at once, not asked for again and blank until it is refused. Once its file is told of, its address has a stamp and it is loaded.
+  const gone = new Set();
   const point = (scope) => {
     for (const image of scope.querySelectorAll?.("[data-ge-atom] img[src]") ?? []) {
       const src = image.getAttribute("src").trim();
@@ -70,7 +79,9 @@ export function showFolderPictures(root, slug) {
       }
       if (image.getAttribute("data-ge-src") || !src || WEB.test(src) || src.startsWith("/")) continue;
       image.setAttribute("data-ge-src", src);
-      image.setAttribute("src", mediaAddress(slug, src, image.hasAttribute("data-md-wiki")));
+      const address = addressNow(slug, src, image.hasAttribute("data-md-wiki"));
+      if (gone.has(address)) broken(image, "missing");
+      else image.setAttribute("src", address);
     }
     // The server's stand-ins (an image block's, an HTML block's picture of the web, the settings showing none) say so too.
     for (const image of scope.querySelectorAll?.("[data-md-remote]") ?? []) broken(image, "off");
@@ -84,6 +95,13 @@ export function showFolderPictures(root, slug) {
     if (!image.getAttribute("data-ge-src")) image.setAttribute("data-ge-src", kept);
     const [line] = SAID[why]();
     const inline = Boolean(image.closest("[data-ge-atom]"));
+    if (why === "missing") {
+      const address = pictureAddress(image.getAttribute("src")) ?? (WEB.test(kept) || kept.includes(FOLDER_FILE_ROUTE) ? null : mediaAddress(slug, kept, image.hasAttribute("data-md-wiki")));
+      if (address) {
+        image.setAttribute(STANDS_FOR, address);
+        gone.add(address);
+      }
+    }
     image.setAttribute(BROKEN, why);
     image.setAttribute("src", inline ? pill(image.getAttribute("alt") ?? "") : box(line));
     // Why, and its address, under the pointer (the server's stand-in says its address by its title: left so).

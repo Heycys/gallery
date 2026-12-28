@@ -19,6 +19,9 @@ import { JSDOM } from "jsdom";
 // - keysTo: the keyboard out of the pane that lost the focus, into the other's page, never out of an input or a dialog;
 // - toSide, focusSide (the entries, SV5): the side "open to the side" opens on (the right alone, while split the pane without the focus: it can
 //   be the left one); 聚焦左侧、右侧 by what is on the left now (swapped too), the keyboard with the focus, already there: only the keyboard, one pane: nothing;
+// - to the right (the owner's 2026-12-28): what 向右分屏… picks opens in the right column whichever has the focus; splitTabRight, a tab to the
+//   right and its nearest neighbour (left, else right) on the left; moveTabAcross, a tab dragged to the other strip: the shown one goes with its
+//   page (the slots change sides, its page never asked), the page it takes the place of asked once; the last tab of its side: one pane, its own;
 // - a tab of the other pane whose key changes (its file in another folder): its target follows, its page asked; the tab closed: one pane;
 // - one file twice (SV6): openToSide of another view of what is shown opens it beside; the focus pane leaving the tab both panes show
 //   (another file opened in it): the other pane keeps its view, nobody asked to leave, the tab's view the other pane's.
@@ -80,7 +83,7 @@ const bundled = await build({
   bundle: true, platform: "browser", format: "esm", write: false, logLevel: "silent", plugins: [stubs], define: { "import.meta.env.DEV": "false" },
 });
 const wb = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString("base64")}`);
-const { IDLE, SINGLE, splitStore, docTabs, navStore, sessionStore, attachSession, detachSession, focusSession, focusPane, openToSide, swapSides, closeSide, unsplit, leaveBeside, paneBeside, savedIn, keysTo, toSide, focusSide, editHere, splitRoleFor, watchSplitRoles, docSessionsStore } = wb;
+const { IDLE, SINGLE, splitStore, docTabs, navStore, sessionStore, attachSession, detachSession, focusSession, focusPane, openToSide, swapSides, closeSide, unsplit, leaveBeside, paneBeside, savedIn, keysTo, toSide, focusSide, openToRight, canSplitRight, splitTabRight, moveTabAcross, editHere, splitRoleFor, watchSplitRoles, docSessionsStore } = wb;
 
 const folder = `fp-${"a".repeat(26)}`;
 const other = `fp-${"b".repeat(26)}`;
@@ -188,6 +191,68 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(swapSides(), true);
   assert.equal(splitStore.get().left, "b");
   assert.equal(splitStore.get().ratio, 0.6);
+}
+
+// ---------- to the right, across ----------
+{
+  // 向右分屏…: always the right column.
+  twoPanes();
+  assert.equal(await openToRight(doc(entry("w"))), true);
+  assert.deepEqual(globalThis.__opened.at(-1), { target: doc(entry("w")), pane: "b", intent: "new", fresh: false });
+  focusPane("b");
+  await openToRight(doc(entry("w")));
+  assert.equal(globalThis.__opened.at(-1).pane, "b", "the focus on the right: still the right");
+  swapSides();
+  await openToRight(doc(entry("w")));
+  assert.equal(globalThis.__opened.at(-1).pane, "a", "the sides swapped: the slot that is on the right now");
+}
+{
+  // One column: the tab pressed on the right, its left neighbour on the left; the shown one's page not asked, its slot the right one.
+  const { a } = twoPanes();
+  splitStore.set(SINGLE);
+  const x = idOf(X);
+  const order = docTabs.store.get().tabs.map((tab) => tab.id);
+  assert.ok(order.every((id) => canSplitRight(id)), "each can go");
+  assert.equal(await splitTabRight(x), true);
+  const next = order[order.indexOf(x) - 1] ?? order[order.indexOf(x) + 1];
+  let now = splitStore.get();
+  assert.deepEqual([now.focus, now.other.pane, now.left, now.other.tab, now.ratio], ["a", "b", "b", next, 0.5], "it on the right in its own slot, its nearest on the left");
+  assert.equal(a.asked, 0, "its page not asked to leave");
+  assert.deepEqual(navStore.get().current, doc(X));
+  for (const id of order.filter((each) => each !== x)) docTabs.close(id);
+  splitStore.set(SINGLE);
+  assert.equal(canSplitRight(x), false, "one tab: nothing to stand on the left");
+  assert.equal(await splitTabRight(x), false);
+}
+{
+  // Split, the shown tab of a side with another: it goes with its page.
+  const { a, b } = twoPanes();
+  assert.equal(canSplitRight(idOf(Y)), false, "on the right already");
+  assert.equal(await moveTabAcross(idOf(X), { before: idOf(Y) }), true);
+  const now = splitStore.get();
+  assert.deepEqual([now.focus, now.left, now.other.pane, now.other.tab, now.other.tabs, now.ratio], ["a", "b", "b", idOf(Z), undefined, 0.4], "the slots changed sides, the widths kept: X on the right in its own, Z on the left");
+  assert.equal(a.asked, 0, "X's page never asked to leave");
+  assert.equal(b.asked, 1, "Y's, whose place it took, asked once");
+  const order = docTabs.store.get().tabs.map((tab) => tab.id);
+  assert.equal(order.indexOf(idOf(X)) + 1, order.indexOf(idOf(Y)), "dropped before Y");
+}
+{
+  // The last tab of its side: the split ends, the one column its own, every tab in one strip.
+  const { a, b } = twoPanes();
+  assert.equal(await moveTabAcross(idOf(Y), { before: idOf(X) }), true);
+  assert.equal(splitStore.get().other, null);
+  assert.deepEqual([splitStore.get().focus, navStore.get().current], ["b", doc(Y)], "Y shown, in the slot it was");
+  assert.deepEqual([a.asked, b.asked], [1, 0], "X's page asked, Y's never");
+  assert.equal(docTabs.store.get().tabs[0].target.slug, Y, "first in the strip");
+  assert.equal(docTabs.store.get().tabs.length, 3);
+  assert.equal(await moveTabAcross(idOf(X)), false, "one column: nowhere to go");
+}
+{
+  // One behind its side: opened in the other column (openInPane), what its own side shows stays.
+  twoPanes();
+  assert.equal(await moveTabAcross(idOf(Z), { before: null }), true);
+  assert.deepEqual(globalThis.__opened.at(-1), { target: doc(Z), pane: "b", intent: "new" });
+  assert.equal(docTabs.store.get().tabs.at(-1).target.slug, Z, "last in the strip");
 }
 
 // ---------- closing a side ----------

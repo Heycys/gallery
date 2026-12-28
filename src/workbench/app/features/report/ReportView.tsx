@@ -668,8 +668,9 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
    */
   const sayUnsaved = (frame: HTMLIFrameElement, slug: string, notice: Notice & { unsaved: Unsaved }) => {
     const away = isLeft(frame);
-    const { count, clash, words } = notice.unsaved;
-    const detail = words ? (clash ? t('文件里的同一处刚好也被改了。你写的字还留着，回到这一篇会列在右下方。') : t('你写的字还留着，回到这一篇会列在右下方。'))
+    const { count, clash, words, side } = notice.unsaved;
+    const detail = words && side === 'left' ? (clash ? t('文件里的同一处刚好也被改了。你写的字还留着，回到这个工作簿会列在左下方。') : t('你写的字还留着，回到这个工作簿会列在左下方。'))
+      : words ? (clash ? t('文件里的同一处刚好也被改了。你写的字还留着，回到这一篇会列在右下方。') : t('你写的字还留着，回到这一篇会列在右下方。'))
       : clash ? t('文件里的同一处刚好也被改了。') : undefined;
     pageNotice = away
       ? toast(t('「{0}」里有 {1} 处修改没有保存', titleOf(slug), count), { tone: 'error', detail, duration: LEFT_NOTICE_FOR, pane: disposed ? undefined : pane, ...(isPageKey(slug) ? {} : { action: t('打开'), onAction: () => void openReport(slug) }) })
@@ -680,6 +681,8 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
   const resayUnsaved = () => {
     if (!unsavedNotice || !toastShown(pageNotice)) { unsavedNotice = null; return; }
     const { frame, slug, notice, away } = unsavedNotice;
+    // 又打开了那一篇（重新载入的一页）：它自己列出来，这一条收起，不盖着卡片
+    if (away && next?.slug === slug && next.frame !== frame) { hideToast(pageNotice); unsavedNotice = null; return; }
     if (isLeft(frame) !== away) sayUnsaved(frame, slug, notice);
   };
   /** 丢掉一个热页：断开会话，移除它的框 */
@@ -862,7 +865,7 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
       if (text) pageNotice = toast(text, { tone, duration: hold, pane, ...keep }); else hideToast(pageNotice);
     },
     onNoticeRoom: room => roomOf(frame, room),
-    onReload: live => reload(frame, live),
+    onReload: (live, keys) => reload(frame, live, keys),
     // 文件夹里的文档的页面里的链接说的是它自己文件夹里的文档（或写明了另一个文件夹）；tab 的（Ctrl、⌘、中键）在新标签里开，side 的（Alt）开到右侧
     onOpen: (place, tab) => {
       focusHere(); // 在这一栏里点的链接：在这一栏（焦点栏）里打开
@@ -994,7 +997,17 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     if (next !== pending) return;
     const place = shown?.slug === pending.slug ? scrolledSince(shown) : null;
     if (place) await pending.conn.command('place', { place }, 500).catch(() => null);
+    // 读者在旧页面接着打的字里，输入法正拼着一个词：等它拼完再换（最多 5 秒），不然只剩下拼音
+    for (const until = Date.now() + 5000; next === pending && shown?.slug === pending.slug && composingIn(shown) && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 50));
     if (next === pending) swap();
+  }
+  /** 旧页面请重新显示以后，读者打的字进它自己的框（split-follow.mjs going）：输入法是不是正在里面拼着 */
+  function composingIn(page: Page) {
+    try {
+      return (page.frame.contentWindow as (Window & { __galleryComposing?: () => boolean }) | null)?.__galleryComposing?.() === true;
+    } catch {
+      return false;
+    }
   }
 
   /** 旧页面请重新显示以后又滚过的话，它现在的位置（reading-place.mjs placeIn）；没滚过：null */
@@ -1027,8 +1040,10 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     line.remove();
     next = null;
     const old = shown;
-    // 键盘这时在旧页面里（分屏里跟着的那一栏重新显示，读者在它还能操作的时候点进去打字：again 的 live）：换上的页面接着拿键盘
-    const holding = Boolean(old) && document.activeElement === old!.frame;
+    // 键盘这时在旧页面里（它还能操作：again 的 live、keys）：换上的页面接着拿键盘。读者这期间去了别处（对话框、输入框）：键盘留在那里
+    const active = document.activeElement;
+    const holding = Boolean(old) && active === old!.frame;
+    const elsewhere = asked && Boolean(old) && !old!.frame.inert && active !== null && active !== document.body && !holding;
     // 旧页面留着（keepsPage，在 asked 清掉之前看）：会话只摘下、不断开
     const keep = old ? keepsPage(old, slug, asked) : false;
     if (kept) unfreeze(frame, back);
@@ -1047,40 +1062,47 @@ function createFrames(view: HTMLDivElement, { pane }: { pane: PaneId }) {
     if (old && keep) warmUp(old);
     else old?.frame.remove();
     if (!hadFocus && !holding) focusBack(frame, left ?? back);
-    else if (isFocus() && document.activeElement !== frame) frame.focus();
+    else if (!elsewhere && isFocus() && document.activeElement !== frame) frame.focus();
   }
 
   // 显示着的页面请重新显示：后台再载入同一份。live：旧页面这期间照样能操作（分屏里跟着的那一栏：读者按下、打的字进它自己的框，换上时交给新页面，
-  // src/editor/page/split-follow.mjs），不设 inert；不然 inert（它已经不再保存）
-  function again(live = false) {
+  // src/editor/page/split-follow.mjs），不设 inert；不然 inert（它已经不再保存）。keys：编辑页都这样（读者停一下它就请重新显示，读者可能正好接着打：
+  // 以前 inert 的这 0.3 到 2 秒里打的字没有了，也不说），只是下一页一开始就写
+  function again(live = false, keys = false) {
     const page = shown!;
     const hadFocus = next ? next.hadFocus : document.activeElement === page.frame;
     if (next) drop(next);
-    page.frame.inert = !live;
+    page.frame.inert = !live && !keys;
     try {
       const win = page.frame.contentWindow;
       if (win && !page.asked) page.asked = { x: Math.round(win.scrollX), y: Math.round(win.scrollY) };
     } catch { /* 不同源：不转滚轮 */ }
     next = load(page.slug, hadFocus, page.frame.title);
+    if (!page.frame.inert) leaveKeys(next.frame);
     // 读者在旧页面里按下、打的字要交给这一页：它一开始就跟着（不先写），等工作台叫它写（state/splitHand.ts：照那一次交接，先等另一栏刚写的
     // 消息、取进，再放这些字），不然它连上时文件可能还没有另一栏在途的那一次写，字放进旧的那一段，成了和那一次写的冲突
     if (live) next.frame.setAttribute('data-split-role', 'follow');
   }
 
-  // 某个页面请工作台重新显示它（live：见 again）
-  function reload(frame: HTMLIFrameElement, live = false) {
+  // 旧页面还在接读者打的字（live、keys）：后台的那一页恢复光标时不把键盘拿过去（拿过去的话，接着打的字先进了它，旧页面收下的字后到，次序就倒了，
+  // 输入法拼着的词也断了）；换上时才给它（swap），旧页面的字随着交给它，光标、那些字、接着打的字依次排好（editor.mjs startFollow）
+  const leaveKeys = (frame: HTMLIFrameElement) => frame.setAttribute('data-no-focus', '');
+
+  // 某个页面请工作台重新显示它（live、keys：见 again）
+  function reload(frame: HTMLIFrameElement, live = false, keys = false) {
     if (disposed) return;
     // 热页的文件变了、它要重新显示（还没歇下时）：丢掉，回到它时重新载入
     const kept = warm.find(page => page.frame === frame);
     if (kept) { dropWarm(kept); return; }
     if (shown?.frame === frame) {
       asked = true;
-      if (!next || next.slug === shown.slug) again(live); // 正在换到另一份时不理它：它就要移除了
+      if (!next || next.slug === shown.slug) again(live, keys); // 正在换到另一份时不理它：它就要移除了
     } else if (next?.frame === frame) {
       // 还在后台载入的那个：再载入一次
       const { slug, hadFocus } = next;
       drop(next);
       next = load(slug, hadFocus, frame.title);
+      if (asked && shown?.slug === slug && !shown.frame.inert) leaveKeys(next.frame);
     }
   }
 

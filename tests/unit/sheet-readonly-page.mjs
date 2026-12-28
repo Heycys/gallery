@@ -84,6 +84,7 @@ const grid = createSheetGrid({
   model: {
     geometry: () => geo,
     cellOf: cellAt,
+    groundOf: () => null,
     rowNumber: (d) => d,
     places: () => merges,
     hits: () => ({ has: () => false, now: null }),
@@ -125,6 +126,7 @@ control = createSheetControl({
     readArea: async () => true,
     wordsOf,
     switchSheet: (step) => switched.push(step),
+    toStart() {},
     openCard: () => { bar = true; },
     closeCard: () => { const was = bar; bar = false; return was; },
     said: (words) => said.push(words),

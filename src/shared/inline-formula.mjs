@@ -127,3 +127,61 @@ export function inlineFormulaAt(text, at, { plain = false } = {}) {
     return { end, tex: text.slice(at + 1, end - 1) };
   }
 }
+
+// ---------- whether words between \( and \), or \[ and \], are TeX (0.5.5) ----------
+//
+// `\(x^2\)` is LaTeX's inline formula, which Agents write in Markdown files though Markdown has none such, and it is as well how a
+// parenthesis is escaped: `\(foo\)` is the words `(foo)` in every Markdown, `find . \( -name '*.md' \)` a shell's, `\(\d{4}\)` an
+// expression's. The words between tell the two apart (texLike; measured on the 81,000 Markdown files of one machine), and what is in
+// doubt stays the words it is. A paste of Markdown text asks the same.
+
+const TEX_MOST = 4000;
+// A command that takes words: they are no letters of the formula's.
+const WORDS_IN = /\\(?:text[a-z]*|mbox|hbox|math[a-z]+|operatorname\*?|boldsymbol|tag\*?|begin|end|color)\s*\{[^{}]*\}/g;
+// What stands in no formula and in many an expression, a path, a command line or Markdown's own words: an escape of one letter (`\d`), `.*`,
+// `[^)]`, `(?:`, `[0-9]`, a quote, a backtick, a `$`, `--`, `**`, a tag, a link, a drive (`C:\`), a word cut by a path's backslash.
+const NO_TEX = [/\\[A-Za-z](?![A-Za-z])/, /\.[*+?]/, /\[\^/, /\(\?/, /\[(?:\d-\d|[a-zA-Z]-[a-zA-Z])/, /\\[./~'"`@?<>=+-]/, /["`$@]/, /--|\+\+|\*\*|~~|::|&&|\|\|/, /(?<![\^_{])[*+?]$/, /^[*?]/, /<\/?[a-z]+[\s/>]/i, /\]\(/, /(?:^|[^A-Za-z\\])[A-Za-z]:\\/, /https?:|www\./, /(?<![\\A-Za-z])[A-Za-z]{3,}\\[A-Za-z]/];
+// The characters TeX is written in: ASCII, a few of Latin 1, Greek, and Unicode's own mathematical signs and letters.
+const TEX_ONLY = /^[\t\n\r\x20-\x7e¬°±²³·¹×÷\u0370-\u03ff\u2016\u2020-\u2026\u2032-\u2037\u2044\u2070-\u209f\u2100-\u22ff\u2308-\u230b\u27c0-\u2aff\u{1d400}-\u{1d7ff}]*$/u;
+const FUNCTIONS = new Set("arccos arcsin arctan arg argmax argmin cos cosh cot csc det dim exp gcd inf ker lcm lg lim ln log max min mod Pr sec sgn sin sinh sup tan tanh Var Cov".split(" "));
+const ENGLISH = new Set("an and any are as at be but by can do etc for from get has if in is it its let no not of off on one or our out per set so the to two up use via vs was we yes you".split(" "));
+// Of single letters, but no formula: `I/O`, `N/A`, `y/n`, `a-z`, a date, a number alone.
+const SAID = /^(?:i\/o|n\/a|w\/o|c\/o|b\/w|y\/n|yes\/no|a-z|a-f)$|^\d+(?:-\d+)+$|^[\d.,\s]+%?$/i;
+
+/**
+ * Whether the words `text` between \( and \) are TeX rather than words in escaped parentheses. `before`: the character before the \(
+ * (`f\(x\)`, `item\(s\)` are words where no command says otherwise). `strict`: between \[ and \] on their own line, where `[1]`, `[x]` and
+ * `[n]` are words: a command, `^`, `_` or `=` is asked for besides, and one that starts with its `^` is a footnote's mark in escaped brackets (`\[^1\]`).
+ */
+export function texLike(text, { before = "", strict = false } = {}) {
+  let tex = text.trim();
+  if (!tex || tex.length > TEX_MOST) return false;
+  for (let round = 0; round < 4 && WORDS_IN.test(tex); round++) tex = tex.replace(WORDS_IN, " \\words ");
+  if (!TEX_ONLY.test(tex) || NO_TEX.some((each) => each.test(tex)) || SAID.test(tex)) return false;
+  const command = /\\[A-Za-z]{2}/.test(tex);
+  if (strict && !command && tex[0] === "^") return false;
+  // What is left once its commands, and what stands above and below, are taken off: its letters, its numbers and its signs.
+  const above = /[\^_]/.test(tex);
+  let rest = tex.replace(/\\[A-Za-z]+\*?|\\[^A-Za-z]/g, " ");
+  if (/[A-Za-z]{3,}_|_[A-Za-z]{3,}/.test(rest)) return false; // (`YOUR_NAME`, `file_name`)
+  for (let was = null; was !== rest;) {
+    was = rest;
+    rest = rest.replace(/[\^_]\s*(?:\{[^{}]*\}|[^\s{}])/g, " ");
+  }
+  const runs = rest.match(/[A-Za-z]+/g) ?? [];
+  if (command) return !/[A-Za-z]{2,}[ \t]+[A-Za-z]{2,}[ \t]+[A-Za-z]{2,}/.test(rest);
+  if (/[A-Za-z0-9)\]`]/.test(before) || /[#%~]|[A-Za-z]\d|[A-Za-z]\.(?:[A-Za-z]|$)/.test(rest)) return false;
+  const equal = /[=<>≈≠≤≥∈]/.test(rest);
+  const sign = above || /[+\-*/|!±×÷·−]/.test(rest);
+  if (strict && !above && !rest.includes("=")) return false;
+  let letters = /[\u0370-\u03ff\u2100-\u214f\u{1d400}-\u{1d7ff}]/u.test(tex);
+  for (const run of runs) {
+    if (run.length === 1) letters = true;
+    else if (FUNCTIONS.has(run)) continue;
+    else if (run.length > 3 || ENGLISH.has(run.toLowerCase())) return false;
+    else if (/^[a-z]{3}$/.test(run) ? !above : !sign && !(equal && (/[A-Z]/.test(run) || /(?:^|[=<>])\s*[A-Za-z]\s*(?:[=<>]|$)/.test(rest)))) return false;
+    else letters = true;
+  }
+  if (!letters && !above) return runs.length === 0 && (sign || /^[[(]\s*[\d.]+\s*,\s*[\d.]+\s*[\])]$|^[\d.]+\s*\\%$/.test(tex));
+  return !/^[A-Za-z](?:\s+[A-Za-z])+$/.test(tex);
+}

@@ -160,6 +160,17 @@ export async function skillInstallCard(t) {
   t.check(rows.includes("agent") && rows.at(-2) === "skill" && rows.at(-1) === "about", "writing tools and About in the settings rail", JSON.stringify(rows));
   t.check(await page.$eval('.settings-brand small', el => el.textContent) === "v" + facts.version, "About shows the installed version");
   await shoot(t, "settings-menu-light");
+  // 问题反馈: the Issues page of the public repository, in a tab of its own; a quiet button beside the welcome tour's.
+  const feedback = await page.evaluate(() => {
+    const button = document.querySelector('.settings-about [data-setting="feedback"]'), tour = document.querySelector(".settings-about .settings-welcome");
+    if (!button) return null;
+    const real = window.open, asked = [], style = getComputedStyle(button), one = button.getBoundingClientRect(), two = tour.getBoundingClientRect();
+    window.open = (...said) => { asked.push(said); return null; };
+    try { button.click(); } finally { window.open = real; }
+    return { words: button.textContent.trim(), asked, quiet: style.borderTopWidth === "0px" && style.boxShadow === "none", row: one.top === two.top && one.right <= two.left };
+  });
+  t.check(feedback?.words === "问题反馈" && feedback.quiet && feedback.row && JSON.stringify(feedback.asked) === JSON.stringify([["https://github.com/Heycys/gallery/issues", "_blank", "noopener,noreferrer"]]),
+    "问题反馈 opens the Issues page of the repository in a tab of its own", JSON.stringify(feedback));
   await choose(t, "安装 Skill…");
   t.check(await waitUntil(t, async () => (await cardNow(t))?.state === "ready", 5000), "安装 Skill… opens its card", JSON.stringify(await cardNow(t)));
   let card = await cardNow(t);
@@ -446,7 +457,7 @@ export async function fileAssociations(t, { openHome, waitFor, workbenchPost }) 
   t.check(!await page.$('.settings-page [data-setting="association"]') && !!await page.$('.settings-page [data-setting="startup"]'), "and no longer a row of 常规");
   let now = await open("registered");
   t.check(now.intro.startsWith("双击文件时用哪个应用打开，由系统按文件类型决定。") && now.intro.includes("从不自己改默认应用"), "Windows, registered: what decides, and that Gallery changes no default", now.intro);
-  t.check(JSON.stringify(now.rows.map((one) => one.exts)) === JSON.stringify([".md .markdown", ".html .htm", ".csv", ".tsv", ".jsonl .ndjson", ".txt", ".log", ".json", ".yaml .yml"]), "one row a format, the extensions of one name together, in the list's order", JSON.stringify(now.rows.map((one) => one.exts)));
+  t.check(JSON.stringify(now.rows.map((one) => one.exts)) === JSON.stringify([".md .markdown", ".html .htm", ".csv", ".tsv", ".json", ".jsonl .ndjson", ".yaml .yml", ".txt", ".log"]), "one row a format, the extensions of one name together, in the list's order", JSON.stringify(now.rows.map((one) => one.exts)));
   let md = rowOf(now, ".md .markdown");
   t.check(md.name === "Markdown 文档" && md.scope === "每个扩展名分别设置" && JSON.stringify(md.lines) === JSON.stringify([".md记事本", ".markdown没有默认应用"]) && md.gallery === "offered" && md.galleryText === "可以打开", "Markdown: Windows keeps .md and .markdown apart, each its own default app (Notepad; none), Gallery available", JSON.stringify(md));
   t.check(rowOf(now, ".html .htm").app === "Microsoft Edge" && rowOf(now, ".html .htm").scope === "每个扩展名分别设置" && rowOf(now, ".csv").app === "Excel" && rowOf(now, ".csv").scope === "" && rowOf(now, ".json").app === "Cursor", "one app for both extensions written once; a single extension has no scope line", JSON.stringify(now.rows.slice(1, 3)));
@@ -456,7 +467,7 @@ export async function fileAssociations(t, { openHome, waitFor, workbenchPost }) 
   t.check(JSON.stringify(now.steps) === JSON.stringify(["仅这一次", "所有同类文件"]) && now.stepsText.includes("Windows 按扩展名记默认应用，不能只给一份文件指定") && now.stepsText.includes("「始终」"), "the two ways, as Windows has them: just once, or Always", now.stepsText);
   t.check(JSON.stringify(now.buttons) === JSON.stringify(["重新检测", "打开系统的默认应用设置"]) && JSON.stringify(now.primary) === JSON.stringify(["打开系统的默认应用设置"]) && now.flat && now.selects === 0, "重新检测 and the pale-blue settings button, flat, no native select", JSON.stringify(now));
   const ps = calls.powershell.at(-1);
-  t.check(/[\\/]System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe$/i.test(ps.file) && ps.args.includes("-NonInteractive") && ps.script === desktopAssoc.WINDOWS_QUERY && JSON.stringify(ps.asked.exts) === JSON.stringify([".md", ".markdown", ".html", ".htm", ".csv", ".tsv", ".jsonl", ".ndjson", ".txt", ".log", ".json", ".yaml", ".yml"]) && ps.asked.root === "Software", "Windows is asked by its own PowerShell, the constant script, the thirteen extensions", JSON.stringify({ file: ps.file, asked: ps.asked }));
+  t.check(/[\\/]System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe$/i.test(ps.file) && ps.args.includes("-NonInteractive") && ps.script === desktopAssoc.WINDOWS_QUERY && JSON.stringify(ps.asked.exts) === JSON.stringify([".md", ".markdown", ".html", ".htm", ".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".txt", ".log"]) && ps.asked.root === "Software", "Windows is asked by its own PowerShell, the constant script, the thirteen extensions", JSON.stringify({ file: ps.file, asked: ps.asked }));
   t.check(calls.reg.every(([file, args]) => /[\\/]System32[\\/]reg\.exe$/i.test(file) && args[0] === "query") && calls.osascript.length === 0, "the registry only ever queried; osascript never run on Windows");
   await flatShot("assoc-windows");
   await page.click('[data-setting="association"] .assoc-defaults');
@@ -627,6 +638,13 @@ export async function updateReady(t) {
   });
   await page.reload({ waitUntil: "load" });
   await page.waitForFunction(() => window.__install.phase === "downloading");
+  await page.evaluate(() => { Object.assign(window.__install, { percent: 3, bytes: 5_390_000, size: 179_677_213, slow: true }); });
+  await openSettingsSection(t, "about");
+  await page.waitForSelector(".settings-update a.about-notes");
+  const lines = await page.$$eval(".settings-update .about-detail", (all) => all.map((el) => [el.textContent, el.getClientRects().length && el.offsetHeight < 24]));
+  t.check(JSON.stringify(lines) === JSON.stringify([["5.14 MB of 171 MB downloaded", true], ["This is taking a while. Download the installer in your browser", true]]), "the English lines of a slow download, one line each", JSON.stringify(lines));
+  await shoot(t, "update-slow-en");
+  await closeCard(t);
   await page.evaluate(() => {
     window.galleryDesktop.platform = "darwin";
     window.__install.phase = "ready";
@@ -1019,6 +1037,10 @@ export async function updateCheck(t) {
     await openSettingsSection(t, "about");
     t.check(await page.$eval('[data-setting="updates"]', el => el.textContent.includes("有新版本")) && !!await page.$('[data-settings-tab="about"] .ws-dot.update'), "About shows the update indicator and text");
     await shoot(t, "settings-menu-newer");
+    const before = (await opened()).length;
+    await page.click('.settings-about [data-setting="feedback"]');
+    t.check(JSON.stringify((await opened()).slice(before)) === JSON.stringify(["https://github.com/Heycys/gallery/issues"]), "问题反馈 goes to the shell's openExternal, which opens the system's browser", JSON.stringify(await opened()));
+    await page.evaluate((count) => { window.__opened?.splice(count); }, before);
     await page.keyboard.press("Escape");
     card = await check("desktop-newer", "newer", true);
     t.check(card.text === summary && card.notes === `${feed.url}release/v99.0.0` && !card.detail && !card.check && card.status === "status",
@@ -1069,7 +1091,7 @@ export async function updateCheck(t) {
           window.__installs.push([action, latest]);
           window.__phase = action === "download" ? "downloading" : "restarting";
         }
-        return { phase: window.__phase, latest: "99.0.0", percent: 47 };
+        return { phase: window.__phase, latest: "99.0.0", percent: 47, ...window.__more };
       };
     });
     await check("desktop-install", "newer");
@@ -1088,6 +1110,34 @@ export async function updateCheck(t) {
     t.check(card.text === "正在下载 99.0.0… 47%" && !card.check && !card.buttons.length && card.status === "status", "only download progress while downloading", JSON.stringify(card));
     await steady("downloading");
     await shoot(t, "updates-desktop-downloading");
+    // A shell from 0.5.5 on also says how much of how much, when it is slow, and when the system checks what has come.
+    const more = async (state, seen) => {
+      await page.evaluate((state) => { window.__more = state; }, state);
+      await page.waitForFunction(seen, { timeout: 5000 });
+      return page.evaluate(() => ({
+        lines: [...document.querySelectorAll(".settings-update .about-detail")].map((each) => each.textContent),
+        link: document.querySelector(".settings-update a.about-notes")?.href ?? null,
+        bar: Boolean(document.querySelector(".about-progress")), spinner: Boolean(document.querySelector(".settings-update .about-spinner")),
+      }));
+    };
+    let told = await more({ bytes: 84_410_000, size: 179_677_213, slow: false }, () => document.querySelector(".about-loading .about-detail"));
+    t.check(told.lines.join() === "已下载 80.5 MB，共 171 MB" && !told.link && told.bar, "how much of how much", JSON.stringify(told));
+    await steady("the bytes said");
+    await shoot(t, "updates-desktop-downloading-bytes");
+    told = await more({ percent: 3, bytes: 5_390_000, size: 179_677_213, slow: true }, () => document.querySelector(".settings-update a.about-notes"));
+    t.check(told.lines[1] === "下载比较慢，用浏览器下载安装包" && told.link === `${feed.url}download/Gallery-99.0.0-arm64.dmg`, "slow: a line whose link is the installer's own address", JSON.stringify(told));
+    const openedBefore = (await opened()).length;
+    await page.click(".settings-update a.about-notes");
+    t.check((await opened()).length === openedBefore + 1 && (await opened()).at(-1) === told.link && Boolean(await page.$('.settings-update[data-state="downloading"]')), "opened in the browser, the download going on");
+    await shoot(t, "updates-desktop-slow");
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+    await shoot(t, "updates-desktop-slow-dark");
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+    told = await more({ percent: null, checking: true }, () => document.querySelector(".settings-update .about-text")?.textContent === "正在检查安装包…");
+    t.check(told.spinner && !told.bar && !told.lines.length, "what has come is checked: no percent any more", JSON.stringify(told));
+    await steady("checking");
+    await shoot(t, "updates-desktop-checking");
+    await page.evaluate(() => { window.__more = {}; });
     await closeCard(t);
     await page.evaluate(() => { window.__phase = "ready"; });
     const checksBeforeReady = shellAsked.length;

@@ -20,9 +20,6 @@ const LOSSES = {
   // (A callout is a Markdown file's as it is: `> [!WARNING]`, `> [!callout]`, 0.5.2; in an Obsidian vault one of no type is
   // Obsidian's callout of type callout, which Obsidian draws as a note: documents.mjs markdownLossCounts.)
   "callout-vault": (n) => said("提示块 {0} 个（Obsidian 里显示成 Callout）", n),
-  // (Out of a vault one of a type in a list item, a quote, another callout or a highlight block, where GitHub reads no alert:
-  // `> [!callout]`, its type gone.)
-  "callout-nested": (n) => said("列表或引用里提示块的类型 {0} 个（写成无类型）", n),
   columns: (n) => said("分栏 {0} 个（并排的写成先后）", n),
   database: (n) => said("多维表格 {0} 个（只留下表格，没有视图和列的设置）", n),
   dialog: (n) => said("详情卡片 {0} 个（挪到文档最后）", n),
@@ -77,6 +74,10 @@ const LOSSES = {
   "csv-header-empty": (n) => said("空着的表头 {0} 个（用「列 N」做键）", n),
   "csv-ragged": (n) => said("格数和表头不一样的行 {0} 行（少的补成空字符串，多出的格用「列 N」做键）", n),
   "csv-header-only": () => said("只有表头、没有数据行（JSONL 里每行是一条记录，没有地方放表头）"),
+  // A CSV as either: bytes that are no character of the encoding its table reads it in (src/server/document-lifecycle.mjs; src/formats/csv/ wordsIn).
+  "csv-bytes": (n) => said("读不出来的字符 {0} 个（写成 �，和表格里显示的一样）", n),
+  // A CSV as a workbook (./workbook.mjs): a formula column of Gallery's that is no formula of Excel's, by its name.
+  "csv-formula-values": (n, names) => said("公式列「{0}」只留下算好的结果（Excel 里没有一样的公式）", names.join("、")),
   // A JSONL as a CSV (./data.mjs): what a table of text cannot hold.
   "json-nested": (n) => said("嵌套的对象或数组 {0} 个（写成一段 JSON 文字）", n),
   "json-keys": (n) => said("各行的键不一样：{0} 行缺一些列（缺的格是空的）", n),
@@ -106,13 +107,18 @@ export const LOSS_KEYS = Object.freeze(Object.keys(LOSSES));
 export const iconLost = () => LOSSES.icon();
 
 /**
- * The words of `counts` ([key, n] pairs, or a Map; a key twice adds up): said()'s objects in LOSSES' order, an unknown key's
+ * The words of `counts` ([key, n] pairs, a third the names of what is lost where its words say them, or a Map; a key twice adds up): said()'s objects in LOSSES' order, an unknown key's
  * as 其他 (never dropped).
  */
 export function lossWords(counts) {
   const total = new Map();
-  for (const [key, n] of counts instanceof Map ? counts : counts ?? []) if (n > 0) total.set(key, (total.get(key) ?? 0) + n);
-  const known = LOSS_KEYS.filter((key) => total.has(key)).map((key) => LOSSES[key](total.get(key)));
+  const named = new Map();
+  for (const [key, n, names = []] of counts instanceof Map ? counts : counts ?? []) {
+    if (!(n > 0)) continue;
+    total.set(key, (total.get(key) ?? 0) + n);
+    named.set(key, [...(named.get(key) ?? []), ...names]);
+  }
+  const known = LOSS_KEYS.filter((key) => total.has(key)).map((key) => LOSSES[key](total.get(key), named.get(key)));
   const unknown = [...total].filter(([key]) => !Object.hasOwn(LOSSES, key)).reduce((sum, [, n]) => sum + n, 0);
   return unknown ? [...known, said("其他 {0} 处", unknown)] : known;
 }

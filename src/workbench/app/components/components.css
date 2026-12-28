@@ -159,7 +159,7 @@
 /* 压在另一个对话框（写作偏好、导出）上的确认：下面那个已经被它自己的遮罩压暗了，这一层只淡淡地再压一下，免得两层叠成 84%，下面的对话框就读不出来了 */
 body:has(.pref-overlay, .xf-overlay, .settings-overlay) .dialog-overlay { background: var(--overlayNested); backdrop-filter: none; }
 /* 外壳圆角 16、出现和离开（和暗色一起淡入、淡出）：所有对话框一样，在 styles/base.css */
-.dialog { --ringBase: var(--bacEle); width: min(420px, 100%); max-height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 20px 20px 16px; background: var(--bacEle); box-shadow: var(--shaOutScr); }
+.dialog { position: relative; --ringBase: var(--bacEle); width: min(420px, 100%); max-height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 20px 20px 16px; background: var(--bacEle); box-shadow: var(--shaOutScr); }
 .dialog[role="alertdialog"] { display: flex; flex-direction: column; }
 .dialog[role="alertdialog"] > :not(.dialog-list) { flex: none; }
 .dialog-title { font-size: 16px; font-weight: 600; line-height: 1.4; color: var(--texPri); overflow-wrap: anywhere; }
@@ -169,6 +169,23 @@ body:has(.pref-overlay, .xf-overlay, .settings-overlay) .dialog-overlay { backgr
 .dialog-list { margin: 8px 0 0; padding: 0 0 0 18px; max-height: min(40dvh, max(70px, 100dvh - 265px)); overflow-y: auto; font-size: 13px; line-height: 1.6; color: var(--wb-muted); list-style: disc; overflow-wrap: anywhere; }
 .dialog-list { min-height: min(1.6em, 12dvh); scrollbar-width: thin; }
 .dialog-list li + li { margin-top: 2px; }
+/* 打开以后才查到的那一条（Dialog.tsx DialogItem）：一直只占一行，还在查时淡一档 */
+.dialog-line > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dialog-line.waiting { color: var(--texTer); }
+/* 一串勾选（askChecks：一个工作簿的哪几个工作表转成 CSV）：第一行是全部，底下一行一个，多了在框里滚动；勾选框和「显示的格式」里的一样 */
+.dialog-checks { display: flex; flex-direction: column; gap: 1px; min-height: min(100px, 24dvh); max-height: min(40dvh, max(70px, 100dvh - 265px)); margin: 10px -8px 0; overflow-y: auto; scrollbar-width: thin; }
+.dialog[role="alertdialog"] > .dialog-checks { flex: 0 1 auto; }
+.dialog-tick { flex: none; display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 4px 8px; border: 0; border-radius: var(--r-row); background: none; font: inherit; font-size: 14px; color: var(--texPri); text-align: start; cursor: pointer; }
+.dialog-tick:hover { background: var(--bacIntTra); }
+.dialog-tick:active { background: var(--bacPre); }
+.dialog-tick:focus-visible { outline: none; background: var(--bacTerTra); }
+.dialog-box { flex: none; display: grid; place-items: center; box-sizing: border-box; width: 16px; height: 16px; border-radius: 5px; box-shadow: inset 0 0 0 1.25px var(--icoSec); color: #fff; }
+.dialog-tick:hover .dialog-box:not(.on) { box-shadow: inset 0 0 0 1.25px var(--icoPri); }
+.dialog-box.on { background: var(--ctlBlue); box-shadow: none; }
+.dialog-box svg { display: block; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.dialog-box.on svg { opacity: 1; }
+.dialog-tick-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dialog-tick-note { flex: none; margin-left: auto; font-size: 12px; color: var(--texTer); }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .dialog-actions .dialog-btn { flex: none; height: auto; min-height: 32px; max-width: 100%; text-align: center; white-space: normal; overflow-wrap: anywhere; padding-block: 5px; }
 /* 弹窗和表单里的按钮（确认对话框、添加文件夹，导出和写作偏好的按钮同样：transfer.css、preferences.css）：
@@ -197,6 +214,6 @@ body:has(.pref-overlay, .xf-overlay, .settings-overlay) .dialog-overlay { backgr
   .dialog-actions { margin-top: 12px; }
 }
 @media (pointer: coarse) {
-  .menu .menu-item, .dialog-actions .dialog-btn { min-height: 44px; }
+  .menu .menu-item, .dialog-actions .dialog-btn, .dialog-tick { min-height: 44px; }
   .toast button { min-height: 36px; }
 }

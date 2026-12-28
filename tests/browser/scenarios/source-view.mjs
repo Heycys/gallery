@@ -117,9 +117,13 @@ export const editorText = (frame) => frame.evaluate(() => {
 // Line `line` of the source page put at the top of its window (CodeMirror's own heights), then where the page says it is.
 const sourceAtLine = (frame, line) => frame.evaluate(async (line) => {
   const view = document.querySelector(".cm-content").cmTile.root.view;
-  const block = view.lineBlockAt(view.state.doc.line(line).from);
-  scrollTo(0, block.top + view.documentTop + scrollY);
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  // Again until it stays: the editor guesses the height of lines not drawn yet, and this file's wrap beside the preview strip.
+  for (let tries = 0; tries < 6; tries++) {
+    const top = Math.round(view.lineBlockAt(view.state.doc.line(line).from).top + view.documentTop + scrollY);
+    if (Math.abs(top - scrollY) < 1) break;
+    scrollTo(0, top);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
   return window.__galleryViewNow();
 }, line);
 // The text of the first block whose top is in the window (the document page's), its id with it.

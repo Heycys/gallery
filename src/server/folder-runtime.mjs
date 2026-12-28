@@ -28,7 +28,7 @@ import { NEW_FOLDER, UNTITLED_FILE, fileLanguage, fileWords, htmlLang } from "..
 import { galleryVersion } from "../shared/preview-server.mjs";
 import { iconKind, iconValueOf } from "../shared/emoji/icon-value.mjs";
 import { listExtensions } from "../shared/extensions.mjs";
-import { DEFAULT_SETTINGS, FOLDER_READ_LIMIT, GALLERY_EDIT_LIMIT, GALLERY_READ_LIMIT, SETTINGS_FILE, dialectOf, hiddenOf, folderEntry, folderKey, folderSettings, folderSettingsIn, folderStateDirectory, foldersAround, rootReplaced, trustOf } from "../shared/folders.mjs";
+import { DEFAULT_SETTINGS, FOLDER_READ_LIMIT, GALLERY_EDIT_LIMIT, GALLERY_READ_LIMIT, SETTINGS_FILE, dialectOf, folderEntry, folderKey, folderSettings, folderSettingsIn, folderStateDirectory, foldersAround, rootReplaced, trustOf } from "../shared/folders.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
 import { bareFolderId } from "../shared/project-id.mjs";
 import { isFileId } from "../core/ids.mjs";
@@ -66,8 +66,8 @@ import { EMBED_FILE_MOST, createEmbeds, noteView } from "./folder-embeds.mjs";
 import { blockAnchor, blockFor, headingFor, linkTarget, linktextOf, missingLinks, nearPaths, pictureName, unresolvedSheet, vaultInner, vaultLinkTarget, viewLinks, wikiFile, wikiTarget } from "./folder-links.mjs";
 import { eachAtOnce } from "./texts-read.mjs";
 import { wikiParts } from "../shared/wikilinks.mjs";
-import { LEGACY_PAIRS, MOST_FOLDERS, coverageOf, createNameFinder, detectDialect, exclusionOf, inAttachments, inVersionStore, listedPath, readLevel, readDirents, rulesOf, scanFolder, skippedFile } from "./folder-scan.mjs";
-import { checkFormats } from "../shared/custom-formats.mjs";
+import { LEGACY_PAIRS, MOST_FOLDERS, attachmentsApart, coverageOf, createNameFinder, detectDialect, exclusionOf, gapsListed, inAttachments, inVersionStore, isPreview, listedPath, readLevel, readDirents, rulesOf, scanFolder, skippedFile } from "./folder-scan.mjs";
+import { settingsChange, settingsText } from "../shared/folder-settings.mjs";
 import { createDiscovery } from "./folder-discover.mjs";
 import { sniffText, watchExplicit } from "./folder-explicit.mjs";
 import { legacySourceIn } from "./legacy-source.mjs";
@@ -130,8 +130,8 @@ import { checkPanel } from "../render/preview-checks.mjs";
 import { checkWord, galleryQuickFailures, repairMetadata } from "./gallery-checks.mjs";
 import { projectHtml } from "./project-html.mjs";
 import { browserDirectories, servedModule } from "./app-routes.mjs";
-import { hostAllowed } from "./request-check.mjs";
-import { liveReloadScript, notAheadPage } from "./page-scripts.mjs";
+import { hostAllowed, readBody } from "./request-check.mjs";
+import { filesNews, liveReloadScript, notAheadPage, picturesAgain } from "./page-scripts.mjs";
 import { netAnswer } from "./app-routes.mjs";
 import { opaqueOrigin } from "./request-guard.mjs";
 import { createChartSandbox } from "./chart-sandbox.mjs";
@@ -140,6 +140,8 @@ import { linkKey, subpagesExport } from "./subpages-export.mjs";
 import { subpageLink, wikiAtom } from "./subpage-link.mjs";
 import { createRichRoute } from "./folder-rich.mjs";
 import { markdownPicture } from "./markdown-picture.mjs";
+import { ASKED_BODY, createPagePictures, gathered } from "./page-pictures.mjs";
+import { lookAtPictures, watchPictureFolders } from "./picture-watch.mjs";
 import { blockPicture, encodePictures, findBrowser } from "../transfer/browser.mjs";
 import { markedBlock, PICTURE_MARK } from "../transfer/picture.mjs";
 import { picturePages } from "./picture-pages.mjs";
@@ -291,6 +293,10 @@ const TEXT_SIZED = new Set(["markdown", "text", "csv", "jsonl", "json", "yaml"])
 //   POST /__gallery/folder/opened { slug }    a page loaded before its opening (?ahead: its row pressed) is opened now: what opening it does
 //   POST /__gallery/folder/ahead { slug }     a document's page made and kept for the opening likely next (its row under the pointer):
 //                                             { ok, made }; no opening of it: no version kept, no edit known, its record as it was
+//   POST /__gallery/folder/pictures { slug, pictures, files }  what is there now of the local pictures a page shows (./page-pictures.mjs):
+//                                             { ok, pictures, files }, each [stamp, when it changed], null (none) or 0 (being written); of a
+//                                             page of this server's alone (its exact Origin), with no token, as a presented page has none:
+//                                             it says of a picture what asking for it says
 //   POST /__gallery/folder/long-text { slug, texts, most }  (MF-10: a JSONL's long strings read as Markdown in the viewer's panel) the texts
 //                                             as safe HTML, each { html } | { error } (a worker ended after a few seconds,
 //                                             ./long-text.mjs; an answer of `most` bytes at most, 4 MB at most, a request whose
@@ -342,8 +348,10 @@ const TEXT_SIZED = new Set(["markdown", "text", "csv", "jsonl", "json", "yaml"])
 //   POST /__gallery/folder/json-level { slug, level }   0.5.2: a JSON's tree's 展开层级 (../shared/json-level.mjs), the reader's own for the
 //                                                     file (meta.json's jsonLevel), told its pages ("json-level <level>")
 //   POST /__gallery/folder/json-levels { slug, level }  0.5.2: 应用到全部, the level every JSON's tree opens to (appearance.json's json)
-// An Excel workbook's page (docs/folders.md "Excel workbooks") posts one thing, never of the file:
+// An Excel workbook's page (docs/folders.md "Excel workbooks") posts two things, the first never of the file:
 //   POST /__gallery/folder/sheet-freeze { slug, sheet, rows, cols }   表格设置 › 固定行, 固定列 of a sheet (meta.json's sheet.freeze)
+//   POST /__gallery/folder/sheet-edit { slug, op }   its cells changed, a step of that undone, whether a cell may be changed, the workbook
+//                                             as it was put beside it (./sheet-writes.mjs: the one route that writes a workbook)
 // A5 (docs/folders.md "Source view"): a Markdown's, a Gallery document's or a plain .html's source, a CSV's or JSONL's raw lines, on
 // the text page read only (./folder-source.mjs; GET generated/<doc id>.html?view=source or ?view=raw), nothing of the file written:
 //   GET /__gallery/events?slug=<doc id>&view=source   its stream ("source <hash>"), none of the document's listeners
@@ -357,7 +365,7 @@ const TEXT_SIZED = new Set(["markdown", "text", "csv", "jsonl", "json", "yaml"])
 // A7 (docs/folders.md "Raw records"): a CSV's record or a JSONL's line as the file holds it (./folder-data-raw.mjs, read only):
 //   POST /__gallery/folder/data-raw { slug, rows: [{ n, h }], want }  where the first is (its bytes' range, its lines as the source
 //                                             view counts them: the 原文 put there), or the words of each (复制原始记录); want
-//                                             "bad" (B4), the records that do not read (the table's 原文第 N 行解析失败)
+//                                             "bad" (B4), the records that do not read (the table's 3 处没读懂)
 // its versions kept and restored (/__gallery/edit/history, ?version=) as a data file's. Its file is renamed, moved and deleted as
 // any document's is.
 // The column lists no lockfile (folder-scan.mjs skippedFile), nor a document of a format 文件夹设置… hides (settings.hidden:
@@ -398,6 +406,8 @@ export const MIDWAY_TIMES = 5;
  * read by then, every link to what goes is known; longer, and that read is cut short, the item's own folders read next.
  */
 export const HURRY_AFTER = 3000;
+/** How long a rename or a move of `gallery move` (`wait`) lets the folder's reading go on after that before it goes ahead without the rest (ms). */
+export const COMMAND_WAIT = 8000;
 /**
  * C1: the folder's own routes answered once it is opened (its store, its registry, its engines, its watcher), never waiting for its
  * first full read: those of one document (a page's of its document, its look, its icon, a data file's rows, a text's window), a level
@@ -406,13 +416,13 @@ export const HURRY_AFTER = 3000;
  * a query, an export) wait for the read; a rename, a move, a delete for HURRY_AFTER of it (READ_FIRST).
  */
 const EARLY_ROUTES = new Set([
-  "/__gallery/folder/tree", "/__gallery/folder/progress", "/__gallery/folder/level", "/__gallery/folder/where", "/__gallery/folder/first", "/__gallery/folder/settle", "/__gallery/folder/doc", "/__gallery/folder/rows", "/__gallery/folder/entries", "/__gallery/folder/entry", "/__gallery/folder/entry-file",
+  "/__gallery/folder/tree", "/__gallery/folder/progress", "/__gallery/folder/gaps", "/__gallery/folder/level", "/__gallery/folder/where", "/__gallery/folder/first", "/__gallery/folder/settle", "/__gallery/folder/doc", "/__gallery/folder/rows", "/__gallery/folder/entries", "/__gallery/folder/entry", "/__gallery/folder/entry-file",
   "/__gallery/folder/icon", "/__gallery/folder/extensions", "/__gallery/folder/locate", "/__gallery/folder/keep", "/__gallery/folder/long-text",
-  "/__gallery/folder/rest", "/__gallery/folder/rested", "/__gallery/folder/ahead", "/__gallery/folder/opened",
+  "/__gallery/folder/rest", "/__gallery/folder/rested", "/__gallery/folder/ahead", "/__gallery/folder/opened", "/__gallery/folder/pictures",
   "/__gallery/folder/text-edit", "/__gallery/folder/text-read", "/__gallery/folder/text-outline", "/__gallery/folder/text-window", "/__gallery/folder/text-search",
   "/__gallery/folder/text-look", "/__gallery/folder/text-looks", "/__gallery/folder/json-level", "/__gallery/folder/json-levels", "/__gallery/folder/source-lines", "/__gallery/folder/source-edit", "/__gallery/folder/table-dialect", "/__gallery/folder/data-table",
   "/__gallery/folder/data-calc", "/__gallery/folder/data-raw", "/__gallery/folder/data-edit", "/__gallery/folder/data-paste", "/__gallery/folder/web-edit",
-  "/__gallery/folder/sheet-freeze",
+  "/__gallery/folder/sheet-freeze", "/__gallery/folder/sheet-edit",
   "/__gallery/workspace/query", "/__gallery/workspace/icon", "/__gallery/workspace/look", "/__gallery/workspace/looks", "/__gallery/workspace/look-save",
   "/__gallery/workspace/check-repair",
   "/__gallery/edit/upload", "/__gallery/edit/unfurl", "/__gallery/edit/frameable", "/__gallery/edit/isolated-key", "/__gallery/edit/menu",
@@ -493,7 +503,7 @@ const OWN_ROUTES = new Set(["/__gallery/workspace/icon", "/__gallery/workspace/l
   // 0.5.4 (docs/folders.md "A level from its names"): whether anybody is at work in a level whose empty folders are held back.
   "/__gallery/folder/settle",
   // batch-core (docs/folders.md "Batch operations"): a selection planned, moved or deleted, stopped, undone.
-  "/__gallery/folder/batch-plan", "/__gallery/folder/batch-run", "/__gallery/folder/batch-cancel", "/__gallery/folder/batch-undo",
+  "/__gallery/folder/batch-plan", "/__gallery/folder/batch-impact", "/__gallery/folder/batch-run", "/__gallery/folder/batch-cancel", "/__gallery/folder/batch-undo",
   // A folder's icon (2026-12-06).
   "/__gallery/folder/dir-icon",
   // 3e: a card's check of a to-do of a registered folder's document (the kit's workspace.setTodo).
@@ -514,6 +524,8 @@ const OWN_ROUTES = new Set(["/__gallery/workspace/icon", "/__gallery/workspace/l
   "/__gallery/folder/json-level", "/__gallery/folder/json-levels",
   // An Excel workbook's 表格设置 › 固定行, 固定列 (docs/folders.md "Excel workbooks": meta.json's sheet, never the file).
   "/__gallery/folder/sheet-freeze",
+  // Its cells changed (docs/folders.md "Editing a workbook": the one route that writes a workbook).
+  "/__gallery/folder/sheet-edit",
   // W3 (docs/folders.md "Words changed where they stand"): a plain page's live preview asks what words selected are in the file, writes them.
   "/__gallery/folder/web-edit",
   // MF-9: a text past 20 MB read a window of lines at a time, and searched (src/server/text-kinds/stream.mjs).
@@ -558,7 +570,7 @@ const OWN_ROUTES = new Set(["/__gallery/workspace/icon", "/__gallery/workspace/l
 // of 隔离预览, the "/" menu's custom blocks now. Each checked as the edit service's are.
 // The most a long-text request's body may be (BATCH_CHARS characters, as JSON escapes them: a control character six).
 const LONG_TEXT_BODY = 2_000_000;
-const PAGE_POSTS = new Set(["/__gallery/edit/isolated-key", "/__gallery/edit/menu", "/__gallery/folder/long-text", "/__gallery/folder/rest", "/__gallery/folder/rested", "/__gallery/folder/ahead", "/__gallery/folder/opened"]);
+const PAGE_POSTS = new Set(["/__gallery/edit/isolated-key", "/__gallery/edit/menu", "/__gallery/folder/long-text", "/__gallery/folder/rest", "/__gallery/folder/rested", "/__gallery/folder/ahead", "/__gallery/folder/opened", "/__gallery/folder/pictures"]);
 /** The largest file whose page is made ahead of its opening (aheadRoute): the page's making holds the server meanwhile. */
 const AHEAD_LIMIT = 512 * 1024;
 // The workbench's transfer routes a folder answers (2b): 导出 and 复制页面内容 of a Gallery document, POSTs alone; and the page's
@@ -569,18 +581,18 @@ const TRANSFER_ROUTES = new Set(["/__gallery/transfer/export", "/__gallery/trans
 // ./document-lifecycle.mjs), the same files the runtime held for them before.
 const QUEUED = new Set(["/__gallery/workspace/look-save", "/__gallery/edit/upload", "/__gallery/workspace/destroy",
   "/__gallery/workspace/check-repair",
-  "/__gallery/folder/order", "/__gallery/folder/unmove", "/__gallery/folder/data-edit", "/__gallery/folder/data-paste", "/__gallery/edit/unfurl"]);
+  "/__gallery/folder/order", "/__gallery/folder/unmove", "/__gallery/folder/data-edit", "/__gallery/folder/data-paste", "/__gallery/folder/sheet-edit", "/__gallery/edit/unfurl"]);
 /** The own routes that write a document's words to its file. */
-const CONTENT_ROUTES = new Set(["/__gallery/folder/data-edit", "/__gallery/folder/data-paste", "/__gallery/folder/text-edit", "/__gallery/folder/web-edit", "/__gallery/folder/source-edit"]);
+const CONTENT_ROUTES = new Set(["/__gallery/folder/data-edit", "/__gallery/folder/data-paste", "/__gallery/folder/sheet-edit", "/__gallery/folder/text-edit", "/__gallery/folder/web-edit", "/__gallery/folder/source-edit"]);
 /**
- * What a request of the runtime's own may do to an Excel workbook (docs/folders.md "Excel workbooks", the second of its read-only
+ * What a request of the runtime's own may do to an Excel workbook (docs/folders.md "Excel workbooks", the second of its
  * layers): an allow-list, so that a route added later refuses one until it is put here. Its file's own life (renamed, moved, into
- * Gallery's or the system's bin, copied) and what only the data folder keeps of it (its icon, its sheets' frozen rows and columns the
- * reader chose: 表格设置). Any other route whose body names one
+ * Gallery's or the system's bin, copied, its sheets made CSV files beside it: convert), what only the data folder keeps of it (its icon, its sheets' frozen rows and columns the
+ * reader chose: 表格设置) and, the one that writes in it, sheet-edit: its cells (./sheet-writes.mjs). Any other route whose body names one
  * (`slug`, `doc`) is refused (refuseUnwritten), whatever it would have done; the edit service's routes and the history refuse it
  * by refuseText; a data file's, a text's and a page's own routes ask for their own formats besides.
  */
-export const SHEET_ROUTES = Object.freeze(new Set(["/__gallery/workspace/icon", "/__gallery/folder/sheet-freeze", "/__gallery/folder/rename", "/__gallery/folder/move", "/__gallery/folder/trash", "/__gallery/folder/duplicate"]));
+export const SHEET_ROUTES = Object.freeze(new Set(["/__gallery/workspace/icon", "/__gallery/folder/sheet-freeze", "/__gallery/folder/sheet-edit", "/__gallery/folder/rename", "/__gallery/folder/move", "/__gallery/folder/trash", "/__gallery/folder/duplicate", "/__gallery/folder/convert"]));
 const TRASH_ID = /^[a-z0-9]+-[a-z0-9]+$/;
 /** A sheet's name's length at most (Excel's 31; a lying file's longer one kept up to this), the sheets kept of a workbook's frozen panes, rows or columns frozen at most. */
 const SHEET_NAME_MOST = 255;
@@ -631,15 +643,19 @@ export const MOST_ASKED = 256;
 
 // The live script of a document's page: it listens on its stream and has the page shown again (the workbench
 // swaps a new one in once drawn: editor/page/folder-page.mjs sets __galleryEditReload) when the file's version
-// is not the one it was served at. A block's context.fetch is answered as on any page this server serves (netAnswer,
+// is not the one it was served at; its pictures written again are told it as an editing page is (page-scripts.mjs filesNews). A block's context.fetch is answered as on any page this server serves (netAnswer,
 // 5a-M: its address under the folder's base, which ./projects.mjs hands to the server's net route).
-const liveScript = (slug, version) => `<script data-doc-dev>
+const liveScript = (slug, version, { pictures = true } = {}) => `<script data-doc-dev>
     (() => {
       document.currentScript.remove();
       ${netAnswer}
+      const assets = { stamps: {}, moved: {} };
+      ${pictures ? "window.__galleryAssets = assets;" : ""}
       const events = new EventSource("/__gallery/events?slug=${slug}");
+      ${picturesAgain}
       events.onmessage = (event) => {
-        const [kind, next] = String(event.data).split(" ");
+        const [kind, next, ids] = String(event.data).split(" ");
+        ${filesNews}
         if (kind === "assets") return void (window.__galleryEditReload ? window.__galleryEditReload() : location.reload());
         if (kind === "embeds") return void window.dispatchEvent(new CustomEvent("doc-embeds-changed", { detail: { stamp: next ?? "" } }));
         if (kind !== "report" || next === "${version}") return;
@@ -705,9 +721,10 @@ const defaultLooks = (state) => Object.freeze({
  * ./folder-watch.mjs watchFolder's; the tests' "linux" on Windows, a watch that throws ENOSPC). `unsaidAfter`: when a file the disk said
  * nothing of is looked at again (./folder-unsaid.mjs AGAIN_AFTER; the tests' own). `mentionsFrom`: how many documents its index of names begins
  * at (./mention-index.mjs FEWEST; the tests' fewer). `looks`: how far apart the folder is looked over after news with no name ({ quiet, times, most, near, folders }: ./folder-look.mjs createPace's, `near` the most of the levels shown, `folders`
- * how many of a folder come are read in the batch that tells of it: BATCH_FOLDERS; the tests' own).
+ * how many of a folder come are read in the batch that tells of it: BATCH_FOLDERS; the tests' own). `sheetEditing`: whether the cells of
+ * its Excel workbooks may be changed (the xlsx row's `cells`; a test's true).
  */
-export function createFolderRuntime({ id, root, logger = console, onTree = () => {}, onEntries = () => {}, onUpdated = () => {}, onReplaced = () => {}, watch = true, state = folderStateDirectory(id), data = dataDirectory(), registry = null, token = null, emojiLibrary = null, charts = null, documents = null, single = null, lifecycle: givenLifecycle = null, library: documentsLibrary = null, reviews = true, settling: engineSettling = {}, recordEdits = true, scanLeftFor = SCAN_LEFT_FOR, read: readWith = readLevel, gate = null, budget = MOST_FOLDERS, midway: midwayPace = {}, hurryAfter = HURRY_AFTER, entries: entryLimits = {}, watching: watchOptions = {}, unsaidAfter = undefined, looks: lookPace = {}, light: lightLimits, mentionsFrom = undefined }) {
+export function createFolderRuntime({ id, root, logger = console, onTree = () => {}, onEntries = () => {}, onUpdated = () => {}, onReplaced = () => {}, watch = true, state = folderStateDirectory(id), data = dataDirectory(), registry = null, token = null, emojiLibrary = null, charts = null, documents = null, single = null, lifecycle: givenLifecycle = null, library: documentsLibrary = null, reviews = true, settling: engineSettling = {}, recordEdits = true, scanLeftFor = SCAN_LEFT_FOR, read: readWith = readLevel, gate = null, budget = MOST_FOLDERS, midway: midwayPace = {}, hurryAfter = HURRY_AFTER, entries: entryLimits = {}, watching: watchOptions = {}, unsaidAfter = undefined, looks: lookPace = {}, light: lightLimits, mentionsFrom = undefined, sheetEditing = formatById("xlsx").cells === true }) {
   // A file opened by itself (2b, ./loose-files.mjs: `single` its { fileId, name }, the runtime's id fp-<its file id>, `registry`
   // the loose view of the FileRegistry): the folder it is in is `root`, but that one file alone is listed and watched (never a
   // scan of its folder), and the references it may read are its assets/ beside it alone (its places' resource root).
@@ -854,17 +871,31 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   // as 全部文件 opens one, and the folders holding one as its folders (shownDirs), their counts with them. `customVersion` moves as the set
   // does (a level's version: levelVersion); a whole read replaces it (takeRead), a batch's news and its reads of a folder again change it
   // path by path (settle: setCustom, dropCustoms), the levels that changes told the workbench as the tree's are.
+  // 0.5.5 (docs/folders.md "Which formats show"): the pictures, PDFs, sounds and videos of the folder are of these too (the rules' customOf
+  // answers their kind's id), each kind ticked until the reader unticks it; a document's attachments are none of them (`apart`:
+  // folder-scan.mjs attachmentsApart, by where this folder's pasted pictures go: the settings' place, else the vault's), looked at again as
+  // the folder opens, is refreshed or its settings change (attachmentsSeen). By their names alone: none is opened, none has a record.
   const customs = new Map();
   let customVersion = 0;
+  let apartOf = "";
+  let apart = attachmentsApart(apartOf);
+  const attachmentsSeen = () => {
+    const place = String(settings.attachments ?? obsidianApp(root)?.attachmentFolderPath ?? "");
+    if (place === apartOf) return;
+    apartOf = place;
+    apart = attachmentsApart(place);
+    customVersion++;
+    listingChanged++;
+  };
   const customShown = (relative) => {
     const format = customs.get(relative);
-    return Boolean(format) && listedFormat(format) && !leftover(relative) && !inAttachments(relative);
+    return Boolean(format) && listedFormat(format) && !leftover(relative) && !(isPreview(format) ? apart(relative) : inAttachments(relative));
   };
   // What 文档 lists of them: { byDir (level -> its files, by name), kids (level -> the folders right in it holding one), below (folder ->
   // how many it holds at any depth), revision(level) (another number once its files or folders of them changed) }: a tree of their own,
   // kept as the registry's is (0.5.4: ./folder-tree-index.mjs; each change of one made it all again before), their ids their paths.
   const customTree = createTreeIndex({ listed: (own) => customShown(own.path) });
-  const customNotes = createChangeNotes();
+  const customNotes = createChangeNotes({ kept: () => 4 * customs.size });
   const customFeed = createTreeFeed({
     index: customTree, ids: () => customs.keys(), record: (relative) => (customs.has(relative) ? { id: relative, path: relative, format: customs.get(relative) } : null),
     sources: [customNotes], rules: () => listingChanged, many: Infinity, slice: Infinity,
@@ -939,9 +970,9 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     seen: () => allFiles, // the 全部文件 levels listed (./folder-entries.mjs `seen`)
     settings: () => settings, // the walk's rules: the folder's exclusions and whether its .gitignore files count
     fed: true, // 0.5.4: the names the folder's own reads read are given it (rescan, batchReads), the walk's only what they pass by
-    // The files 文档's quick open finds besides the records (`previews`): a picture's, a PDF's, a sound's, a video's, none of a page's
-    // attachments (an assets/ folder's: the column lists none of them either); and those of the folder's own formats the column lists (0.5.2).
-    previewed: (file) => (Boolean(previewOf(file.name)) && !attachmentsOf(file.path)) || customShown(file.path),
+    // The files 文档's quick open finds besides the records (`previews`): a picture's, a PDF's, a sound's, a video's, its kind ticked
+    // (0.5.5), none of a page's attachments (an assets/ folder's); and those of the folder's own formats the column lists (0.5.2).
+    previewed: (file) => (Boolean(previewOf(file.name)) && listedFormat(rules.customOf(file.name)) && !attachmentsOf(file.path)) || customShown(file.path),
   });
   const listeners = new Set(); // { slug, response }
   // 0.5.2 (③ of the file tree's plan, "Linux"; docs/folders.md "Watching"): where the folder is watched one folder at a time, a level is
@@ -1070,6 +1101,8 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     const folders = ensureIndex().folders();
     return customListing().below.size ? dirsOfBoth : folders;
   };
+  /** The folders right in level `dir` that the column lists: the index's, and those holding only such files (a folder of pictures, 0.5.5). */
+  const columnFolders = (dir) => [...new Set([...ensureIndex().foldersIn(dir), ...(customListing().kids.get(dir) ?? [])])];
   const dirsOfBoth = {
     has: (dir) => treeIndex.has(dir) || customTree.has(dir),
     get size() { return [...this].length; },
@@ -2258,6 +2291,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     if (!single && files.noted) store.light = lightFilesOf(files, folderId, lightLimits);
     await order.load();
     dialect = await settleDialect(); // (the vault's settings read as its store opened: openFolderStore, for obsidianApp)
+    attachmentsSeen();
     // A Gallery document's page blocks searched by the titles its page shows (5a-L: chipPlaces, as an old workspace's index draws them).
     const targets = async (links, doc) => (isGallery(doc.id) && places.placeOf(doc.id) ? chipTitles(links, places.placeOf(doc.id), await chipPlaces(doc.id, null, links)) : null);
     // C1: none of a format the settings hide read (listedFormat: an .html by what it is shown as); shown again, read where it changed.
@@ -2372,7 +2406,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
         whole: () => !scanEnded || rest !== null || refreshing !== null,
         onPoll: () => logger.warn?.(`[gallery] ${root}: no more watches (ENOSPC), the folder is read again every 5 s`),
         onDegrade: (why) => logger.warn?.(`[gallery] ${root}: ${why === "ENOSPC" ? "no more watches (ENOSPC)" : `a watch failed (${why})`}: only the levels open are watched now, each looked at again every ${Math.round((watchOptions.recheckEvery ?? RECHECK_EVERY) / 1000)} s`),
-        passed: (relative) => { allFiles?.passed(relative); noticeExtra(relative); names?.touch([relative]); },
+        passed: (relative) => { allFiles?.passed(relative); noticeExtra(relative); names?.touch([relative]); pictureWritten(path.join(root, ...relative.split("/")), { files: true }); },
       });
       await watcher.listening();
     }
@@ -2432,18 +2466,84 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   // refOf: by its place's rule, its root held), none where its rule names no such file.
   const assetNews = createAssetNews({
     tell: (docId, reference, stamp) => {
-      for (const listener of listeners) if (listener.slug === docId) listener.response.write(`data: asset new ${newsName(reference)}=${stamp}\n\n`);
+      sayStamp(docId, reference, stamp);
     },
   });
+  // What comes close together in one line: a page takes it in one pass, a thousand files written as few.
+  const sayStamp = gathered((docId, said) => toPages(docId, `asset new ${[...said].map(([reference, stamp]) => `${newsName(reference)}=${stamp}`).join(",")}`));
+  const toPages = (docId, line) => {
+    for (const listener of listeners) if (listener.slug === docId && !listener.response.destroyed) listener.response.write(`data: ${line}\n\n`);
+  };
+  // The local pictures the open pages show (./page-pictures.mjs): a Markdown page's news of them goes by what it asked about, and
+  // so does a Gallery document's of the folders the scan leaves out (build/, .fig/), whose news is heard and passed over (`passed`).
+  // (`disk`: diskFiles for its real path, null for its path as it is written, no link of it followed.)
+  const placeOfPicture = (doc, src, disk = diskFiles) => {
+    const file = DOC_ID.test(doc) ? store.fileOf(doc) : null;
+    if (!file) return null;
+    const place = resourcePlace(doc, file);
+    const found = /^[\\/]/.test(src) && !isGallery(doc) ? resolveResource({ ...place, baseDir: root }, src.replace(/^[\\/]+/, ""), PURPOSE.picture, disk) : resolveResource(place, src, PURPOSE.picture, disk);
+    return found.allowed ? found.path : null;
+  };
+  const pagePictures = createPagePictures({
+    pictureOf: async (doc, src, wiki) => (DOC_ID.test(doc) && store.recordOf(doc)?.format === "markdown" ? pictureOf(doc, src, wiki) : null),
+    placeOf: (doc, src) => placeOfPicture(doc, src),
+    fileOf: (docId, ref) => (isGallery(docId) ? placeOfPicture(docId, ref) : null),
+    wayTo: (docId, ref) => placeOfPicture(docId, ref, null),
+    tell: toPages,
+    fileNews: (docId, at, reference) => assetNews(docId, at, reference),
+  });
+  // One made or written, told by its path wherever the news of it came from. (A picture an embed finds by its name alone is looked for anew.)
+  // A folder come, or put in another's place, is named alone: what is in it has no news of its own.
+  const pictureWritten = (absolute, options) => {
+    if (closed) return;
+    pagePictures.moved(absolute);
+    if (!pagePictures.names(absolute)) return;
+    named.delete(path.basename(absolute).toLowerCase());
+    pagePictures.written(absolute, options);
+  };
+  // The folders of those pictures the folder's own watcher hears nothing of (./picture-watch.mjs): a document's opened by itself, and where
+  // each folder has a watch of its own (Linux), one it has none of. Only of the pages listening now, never of one kept out of sight,
+  // which asks as it is shown again. Those of a document opened by itself are looked at on Windows, where a watch would hold its folder and
+  // all above it (`looks`; the tests' own on another system).
+  let pictureWatch = null;
+  const syncPictureWatch = () => {
+    if (!watch || closed || (!single && !["dirs", "degraded"].includes(watcher?.mode))) return;
+    const heard = new Set(watcher?.dirs ?? []);
+    const shown = new Set([...listeners].filter((listener) => listener.slug && !listener.resting).map((listener) => listener.slug));
+    const folders = pagePictures.folders(shown)
+      .filter((folder) => !heard.has(path.relative(root, folder).split(path.sep).join("/")));
+    if (!folders.length && !pictureWatch) return;
+    const { looks = Boolean(single) && process.platform === "win32", ...options } = watchOptions.pictures ?? {};
+    pictureWatch ??= (looks ? lookAtPictures : watchPictureFolders)({ root, changed: (absolute) => pictureWritten(absolute, { files: true }), came: () => pagePictures.lost(), ...options });
+    pictureWatch.set(folders, looks ? pagePictures.files(shown) : null);
+  };
+  // A page of document `docId` gone, or put out of sight.
+  const picturesLeft = (docId) => {
+    if (docId && ![...listeners].some((listener) => listener.slug === docId)) pagePictures.left(docId);
+    syncPictureWatch();
+  };
+  // POST /__gallery/folder/pictures: of a Gallery or a Markdown document alone.
+  async function picturesRoute({ slug, pictures, files: references }) {
+    if (typeof slug !== "string" || !DOC_ID.test(slug) || !store.fileOf(slug)) return [404, { ok: false, reason: "missing" }];
+    if (!["gallery-html", "markdown"].includes(store.recordOf(slug)?.format)) return [409, { ok: false, reason: "format" }];
+    if (![pictures ?? [], references ?? []].every(Array.isArray)) return [400, { ok: false, reason: "body" }];
+    const answer = await pagePictures.ask(slug, { pictures: pictures ?? [], files: references ?? [] });
+    // (A question whose page went meanwhile, or listens by no stream: a few are kept, the last ones.)
+    const silent = pagePictures.documents.filter((docId) => ![...listeners].some((listener) => listener.slug === docId));
+    for (const docId of silent.slice(0, -8)) pagePictures.left(docId);
+    syncPictureWatch();
+    return [200, { ok: true, ...answer }];
+  }
   async function filesWritten(batch) {
-    const open = [...new Set([...listeners].map((listener) => listener.slug))].filter((docId) => docId && ["gallery-html", "markdown"].includes(store?.recordOf(docId)?.format) && store.fileOf(docId));
-    if (!open.length) return;
+    const open = [...new Set([...listeners].map((listener) => listener.slug))].filter((docId) => docId && store?.recordOf(docId)?.format === "gallery-html" && store.fileOf(docId));
+    if (!open.length && !pagePictures.documents.length) return;
     const breath = breather();
     for (const relative of batch) {
       if (breath.due()) await breath.taken();
       if (!relative) continue;
       const absolute = path.join(root, ...relative.split("/"));
       if (docs.has(relative) || store.idOf(absolute)) continue; // a document's own file: its write is its pages' news (announce)
+      pictureWritten(absolute);
       for (const docId of open) {
         const reference = refOf(resourcePlace(docId, store.fileOf(docId)), absolute);
         if (reference) assetNews(docId, absolute, reference);
@@ -2469,6 +2569,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
       syncExplicitWatch();
       folderNotes.watch();
       scanLeft(slug, true);
+      picturesLeft(slug);
     },
   });
   let newsTold = 0;
@@ -2588,6 +2689,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     docs.forget();
     const docsBefore = docs.version;
     let whole = false; // the folder read again whole: every level read again
+    let came = false; // whether a folder came, or was put in another's place
     const gapsBefore = gapsNow(); // ①: what the reads did not reach, told the workbench when it changes as the tree is
     const extrasBefore = extrasNow(); // 1.3: whether 全部文件 lists more than the column, told the workbench when it changes too
     if (extra !== null) {
@@ -2642,6 +2744,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
         for (const relative of now.passed) await sawExtra(relative); // (passed over by its path: nothing of it but where it is, 全部文件 lists it)
         if (now.links || now.other.size) extraSeen = true; // (1.3: a file row of 全部文件's, the column lists none)
         const read = [...now.read].filter((dir) => !withinAny(parentOf(dir), now.read)); // (one in another is read with it)
+        came = read.length > 0;
         const gone = new Set([...now.gone.keys(), ...now.other, ...[...now.files.keys(), ...now.own.keys()].filter((relative) => readDirs.has(relative))]); // (a file where a folder was: that folder)
         const knownDirs = new Set(read.filter((dir) => readDirs.has(dir)));
         const dropped = await dropPaths(new Set([...gone, ...read]), ownLevels);
@@ -2719,7 +2822,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
         if (docId) touched.add(docId);
         else if (relative && store.light?.has(relative)) index?.touch(lightId(relative)); // (no record of it: the search's alone)
         // A file a plain page loaded (its sheet, its script, its data, a picture: stage P5): that page shown again.
-        if (relative) for (const page of webUsing(relative)) {
+        if (relative && !(webPut.has(relative) && (await asPut(relative)))) for (const page of webUsing(relative)) {
           webGen.set(page, (webGen.get(page) ?? 0) + 1);
           touched.add(page);
         }
@@ -2746,6 +2849,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     allFiles?.heard(batch); // A4: the 「全部文件」 levels listed that this batch changed (./folder-entries.mjs)
     names?.touch(batch); // A8 (2.1): the levels of the walk of the disk's names these paths are in read again once asked (null among them: all of it)
     named.clear();
+    if (came || whole) pagePictures.came(); // a picture an embed finds by its name alone may have come in it
     // The cards' facts of what changed (3e): the documents touched, and on a change of the tree those gone since they were read
     // and those come since (a folder of them added: none of them touched), never every one read again (3e's review: a note
     // added to a folder of thousands read them all again).
@@ -2792,6 +2896,11 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     if (closed || single) return;
     newsTold += 1;
     keptPages.clear();
+    // (Where the folder is only read again every few seconds, for want of watches, that is no news: a page asks as it is looked at.)
+    if (watcher?.mode !== "polling") {
+      named.clear();
+      pagePictures.lost();
+    }
     near.told();
     far.told();
   }
@@ -2888,6 +2997,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
         own: {
           files: function* () { yield* docs.keys(); yield* customs.keys(); },
           lists: (relative) => docs.has(relative) || customs.has(relative),
+          bare: (relative) => isPreview(customs.get(relative)), // (listed by its name alone: a folder of photos costs no look at each)
           dirs: readDirs, state: (dir) => discovery?.stateOf(dir) ?? null, evidence: evidenceNow,
           // One with no record (./folder-light.mjs; a file of a format of the folder's own): the file it was, by what is held of it, and
           // not written since the folder was last looked over.
@@ -3081,6 +3191,14 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   const webGen = new Map(); // doc id -> how many times a file its page loaded changed
   const usedBy = new Map(); // relative path -> the relative paths of the pages and sheets that loaded it
   const usedAs = new Map(); // relative path -> the file it was then (statAt's: nearLook holds it against the one there now)
+  const webPut = new Map(); // relative path -> the picture 换图 put there (webUpload), as it was then (statAt's)
+  // Whether `relative` is such a picture, that very file still: the watcher's news of it comes once the page has loaded it (D34: never loaded again for it).
+  async function asPut(relative) {
+    const now = await statAt(relative);
+    if (now && !differs(webPut.get(relative), now)) return true;
+    webPut.delete(relative);
+    return false;
+  }
   const webOpened = new Set(); // doc ids whose page was served: its file's changes kept among its versions from then on
   const webHashes = new Map(); // doc id -> the hash of the text last kept of it
   let content = null;
@@ -3536,11 +3654,11 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   const isJson = (docId) => store?.recordOf(docId)?.format === "json";
   // One whose text edits on its page (MF-3: a .txt or .log), whose versions are kept and restored.
   const textEdits = (docId) => isText(docId) && formatById(store?.recordOf(docId)?.format)?.textEdit === true;
-  // An Excel workbook (the registry's row of bytes: docs/folders.md "Excel workbooks"): shown by ./folder-sheets.mjs, written by nothing.
+  // An Excel workbook (the registry's row of bytes: docs/folders.md "Excel workbooks"): shown by ./folder-sheets.mjs, written by its edits alone.
   const isSheet = (docId) => formatById(store?.recordOf(docId)?.format)?.binary === true;
-  const SHEET_READ_ONLY = "Excel 工作簿在 Gallery 里只能看，不能改";
+  const SHEET_READ_ONLY = "这个工作簿只能看，不能改";
   // A refusal of a route of the engines that writes document `docId`'s content, for a plain text file (its own routes write it) and
-  // an Excel workbook (nothing writes it), or null.
+  // an Excel workbook (its one route writes it: sheetEdit), or null.
   const refuseText = (docId) => (typeof docId === "string" && DOC_ID.test(docId) && isSheet(docId) ? [400, { ok: false, reason: "format", ...saying(SHEET_READ_ONLY) }]
     : typeof docId === "string" && DOC_ID.test(docId) && isText(docId) ? [400, { ok: false, reason: "format", ...saying("这种文件在 Gallery 里只能看，不能改") }] : null);
   // A refusal of request `pathname` of the runtime's own (OWN_ROUTES) whose body names an Excel workbook, but those SHEET_ROUTES allows; or null.
@@ -3656,11 +3774,15 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     const page = await textDocs().page(docId, { surface, module: `/__gallery/edit/v/${editor}/src/editor/page/text-view/index.mjs`, streamModule: `/__gallery/edit/v/${editor}/src/editor/page/text-view/stream.mjs`, lang: htmlLang(fileLanguage()), name: record.name, path: record.path, ref: await refPathOf({ root, relative: record.path, loose: looseOne, roots: () => libraryOf().roots() }), look, source: true, fallback: raw, notes });
     return page ? nonced(page, 3) : null;
   }
+  // Whether a CSV's, a JSONL's or a workbook's file is reached through no link, as every text is read (textOf). What the disk does not say
+  // is left to the reading of it, which says why.
+  const plainlyThere = (file) => reachedPlainly(root, file, { platform: store.platform, unsaid: true });
   let dataDocs = null;
   let longText = null; // MF-10: the Markdown worker, made when a page first asks
   const dataOf = () => (dataDocs ??= createDataDocs({
     fileOf: (docId) => store.fileOf(docId),
     recordOf: (docId) => store.recordOf(docId),
+    reached: plainlyThere,
     // A splice plan of a cell, a row, a line written by the DocumentService (the folder's mount: in the queue the route holds).
     write: (docId, plan, options) => mount.writePlan(docId, plan, options),
     receipts: {
@@ -3758,16 +3880,23 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   }
 
   // ---------- Excel workbooks (docs/folders.md "Excel workbooks"; ./folder-sheets.mjs) ----------
-  // Shown read only, a sheet at a time; never written, never read as text (textOf), no history, no review. Their pages' stream tells
+  // Shown a sheet at a time; written by the edits of their cells alone (sheetEdit), where they may be (`sheetEditing`); never read as text
+  // (textOf), no history, no review. Their pages' stream tells
   // "sheet {…}" (how far a sheet has read, a new version, an old one kept while the new one does not read).
   let sheetDocs = null;
   const sheetsOf = () => (sheetDocs ??= createFolderSheets({
-    fileOf: (docId) => (isSheet(docId) ? store.fileOf(docId) : null),
+    fileOf: async (docId) => {
+      const file = isSheet(docId) ? store.fileOf(docId) : null;
+      return file && (await plainlyThere(file)) ? file : null; // (behind a link: none)
+    },
     say: (docId, line) => {
       for (const listener of listeners) if (listener.slug === docId && !listener.response.destroyed) listener.response.write(`data: ${line}\n\n`);
     },
     listening: (docId) => [...listeners].some((listener) => listener.slug === docId),
     lang: () => fileLanguage(),
+    // The plan of an edit written by the DocumentService (the folder's mount: in the queue the route holds).
+    // (made whether or not the page may edit: gallery cells writes through it too, sheetEdit; a page's row marks only where it may)
+    editing: { write: (docId, plan, options) => mount.writePlan(docId, plan, options), data, platform: store.platform, marked: sheetEditing },
     logger,
   }));
   const sheetOpened = new Set(); // doc ids whose page was served: the sidebar's dot as their file changes
@@ -3789,9 +3918,12 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     if (!shown) return null;
     sheetOpened.add(docId);
     told.set(docId, shown.version);
-    const [editor, meta] = await Promise.all([editorStamp(), metaOf([docId])]);
-    // The token for its one post (表格设置's frozen rows and columns: sheet-freeze, the data folder's), what the reader chose of them.
-    const config = { ...shown, view, slug: docId, name: record.name, path: record.path, file: store.fileOf(docId), icon: iconOf(meta, docId), base, format: record.format, token: edits.token, freeze: sheetFreezeOf(meta[docId]) };
+    // Whether its cells may be edited here at all (what the file itself does not let is said by the first `ready`: ./sheet-writes.mjs),
+    // and whether it is kept as it was before an edit (「另存一份改之前的…」).
+    const editing = sheetEditing && !readOnlyOf(docId);
+    const [editor, meta, original] = await Promise.all([editorStamp(), metaOf([docId]), editing ? sheetsOf().originalKept(docId) : false]);
+    // The token for its posts (an edit, 表格设置's frozen rows and columns: sheet-freeze, the data folder's), what the reader chose of them.
+    const config = { ...shown, view, editing, original, slug: docId, name: record.name, path: record.path, file: store.fileOf(docId), icon: iconOf(meta, docId), base, format: record.format, token: edits.token, freeze: sheetFreezeOf(meta[docId]) };
     return nonced(dataPage({ config, module: `/__gallery/edit/v/${editor}/src/editor/page/sheet-view/index.mjs`, lang: htmlLang(fileLanguage()) }), 2);
   }
   // ---------- a workbook's frozen panes (表格设置 › 固定行, 固定列: docs/folders.md "Excel workbooks" "表格设置") ----------
@@ -3824,9 +3956,35 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     // (A workbook's sheets at most: their names kept, the oldest let go.)
     const names = Object.keys(freeze);
     for (const old of names.slice(0, Math.max(0, names.length - SHEET_FREEZE_MOST))) delete freeze[old];
+    await keepSheetFreeze(slug, freeze);
+    return [200, { ok: true, freeze }];
+  }
+  async function keepSheetFreeze(slug, freeze) {
     await meta.change(slug, { sheet: Object.keys(freeze).length ? { freeze } : null });
     for (const listener of listeners) if (listener.slug === slug && !listener.response.destroyed) listener.response.write(`data: sheet ${JSON.stringify({ kind: "freeze", freeze })}\n\n`);
-    return [200, { ok: true, freeze }];
+  }
+  // A sheet has another name (sheetEdit): what the reader froze of it goes with it.
+  async function freezeRenamed(slug, { from, to }) {
+    const { [from]: own, [to]: stale, ...freeze } = sheetFreezeOf((await metaOf([slug]))[slug]);
+    if (own || stale) await keepSheetFreeze(slug, { ...freeze, ...(own ? { [to]: own } : {}) });
+  }
+  // POST /__gallery/folder/sheet-edit { slug, op, agent } (docs/folders.md "Editing a workbook"; ./sheet-writes.mjs says what `op` is and
+  // what it answers): the cells of workbook `slug` changed, in the queue commits run in, its other pages told its version; a refusal 409
+  // with its sentence, the file not touched. The one route that writes a workbook. `agent` (gallery cells, src/cli/cells.mjs): its cells
+  // are written against the file as it is (`current`, which no page's request is given), with looks, widths and sheets more in one call
+  // ("several"), and the sidebar's dot is told of a workbook opened before, as of another program's write.
+  async function sheetEdit({ slug, op, agent = false }) {
+    if (typeof slug !== "string" || !DOC_ID.test(slug) || !isSheet(slug)) return failure(404, "missing", "找不到这个文件");
+    const command = agent === true && ["cells", "rename-sheet", "several"].includes(op?.kind);
+    if ((!sheetEditing && !command) || readOnlyOf(slug)) return failure(400, "format", SHEET_READ_ONLY);
+    const answer = await sheetsOf().edit(slug, !op || typeof op !== "object" ? op : command && op.kind === "several" ? { ...op, current: true } : command ? op : { ...op, current: false });
+    if (!answer.ok) return [{ missing: 404, body: 400, format: 400 }[answer.reason] ?? 409, answer];
+    if (answer.version) told.set(slug, answer.version);
+    if (answer.renamed) await freezeRenamed(slug, answer.renamed).catch((error) => logger.warn?.(`[gallery] ${root}: ${error.message}`)); // (the file is written)
+    if (command && !answer.same && sheetOpened.has(slug)) onUpdated(slug);
+    // (a copy put beside it: taken in at once, as a watcher's news of it would be)
+    if (answer.name) settling = settling.then(() => settle(new Set([path.posix.join(parentOf(store.recordOf(slug).path), answer.name)]))).catch((error) => logger.warn?.(`[gallery] ${root}: ${error.message}`));
+    return [200, answer];
   }
   // GET /__gallery/folder/sheet-rows|sheet-cell|sheet-find ?slug=<doc id>&…: a workbook's window, a cell, a find (./folder-sheets.mjs).
   async function sheetGet(pathname, url, request) {
@@ -3999,7 +4157,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     // Of the levels asked alone (②: the index's, by parent): their folders, and their documents that are pages.
     const index = ensureIndex();
     for (const [dir, level] of levels) {
-      for (const folder of index.foldersIn(dir)) level.folders.push({ name: nameOf(folder), path: folder });
+      for (const folder of columnFolders(dir)) level.folders.push({ name: nameOf(folder), path: folder });
       for (const doc of index.docsIn(dir)) {
         const format = shownFormat(doc.id, doc.format);
         if (doc.light || !isPageFormat(format)) continue;
@@ -4136,7 +4294,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   const buildDocumentsLevel = async (dir) => {
     const index = ensureIndex();
     const own = customListing(); // 0.5.2: the files of the folder's own formats, and the folders holding them
-    const folders = [...new Set([...index.foldersIn(dir), ...(own.kids.get(dir) ?? []), ...levelNames.folders(dir)])].map((folder) => ({ name: nameOf(folder), path: folder })).sort(byName);
+    const folders = [...new Set([...columnFolders(dir), ...levelNames.folders(dir)])].map((folder) => ({ name: nameOf(folder), path: folder })).sort(byName);
     const documents = index.docsIn(dir).map((record) => {
       const listed = listedPath(record.path, record.format);
       return record.light ? { name: nameOf(listed), path: listed, format: record.format } : { id: record.id, name: nameOf(listed), path: listed, format: shownFormat(record.id, record.format), record };
@@ -4532,16 +4690,16 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     if (isAway(docId) && !explicitNow.has(store.recordOf(docId)?.path)) return telling ? { text: "", problem: "unread", known: true, bytes: null, stat: null } : null;
     const file = store.fileOf(docId);
     const unread = (error = null) => (telling && !saysGone(error) ? { text: "", problem: "unread", known: error?.code === "EBUSY" || Boolean(files.get(docId)?.evidence?.sha256), bytes: null, stat: null } : null);
-    // A file of bytes (an Excel workbook): never read as text, whoever asks (a page of another kind, 隔离预览, 演示视图, a command's
-    // route, the search, an export): its stat alone, said "binary" (docs/folders.md "Excel workbooks").
-    if (isSheet(docId)) {
-      const stat = file ? await fs.stat(file).catch(() => null) : null;
-      return stat ? { text: "", problem: "binary", bytes: null, stat } : null;
-    }
     // Reached through a link (a folder of its path swapped for a junction to one outside, before the watcher's batch: the review
     // of MF-3, its first): none, nothing of that file read, its inode never taken for this record's (store.touch below).
     const plainly = file ? await reachedPlainly(root, file, { platform: store.platform, dirs, unsaid: null }) : false;
     if (!plainly) return plainly === null ? unread() : null;
+    // A file of bytes (an Excel workbook): never read as text, whoever asks (a page of another kind, 隔离预览, 演示视图, a command's
+    // route, the search, an export): its stat alone, said "binary" (docs/folders.md "Excel workbooks").
+    if (isSheet(docId)) {
+      const stat = await fs.stat(file).catch(() => null);
+      return stat ? { text: "", problem: "binary", bytes: null, stat } : null;
+    }
     let failed = null;
     const stat = await fs.stat(file).catch((error) => { failed = error; return null; });
     if (!stat) return unread(failed);
@@ -4893,7 +5051,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     const { html } = pageHtml(legacyText(docId, read), {
       place, places: own, looks, kit: (asset) => `${publicPathOf(asset)}?v=${stamps.get(asset)}`, workspace: false,
       view: (source) => servedView(source, { docId, remote: settings.remoteImages }).replace(/<main\b[^>]*>/i, (tag) => `${tag}\n<div data-folder-legacy="${escapeAttribute(path.dirname(file))}" contenteditable="false"></div>`),
-      live: () => liveScript(docId, version),
+      live: () => liveScript(docId, version, { pictures: false }), // (an old document: its pictures by the old rule, not followed)
     });
     const shown = placeAll(html, [{ where: "head-end", text: presentStyle }, { where: "head-end", text: nonced(`<script type="module" src="/__gallery/edit/v/${editor}/src/editor/page/folder-page.mjs" data-doc-dev></script>`, 1) }]);
     return projectHtml(withLook(shown, looks.shown(place)), base);
@@ -6670,6 +6828,10 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   const askMixed = (asked) => [200, { ok: true, ask: "mixed", folder: asked.folder, others: asked.others, names: asked.names, ...(asked.cut ? { cut: true } : {}) }];
   const folderChoice = (value) => (value === "with" || value === "without" ? value : null);
   const askLinks = (asked) => [200, { ok: true, ask: true, ...wholeSaid(asked), count: asked.count, names: asked.names, ...(asked.pages ? { pages: asked.pages } : {}), ...(asked.props ? { props: asked.props, propsOnly: asked.propsOnly } : {}), ...(asked.broken ? { broken: true, inbound: asked.inbound, outbound: asked.outbound } : {}) }];
+  // gallery move's `wait`: a command waits a few seconds rather than have its Agent look for the links nobody has read yet.
+  const readSoon = async () => {
+    for (const until = Date.now() + COMMAND_WAIT; !closed && unreadSaid() === "reading" && Date.now() < until; ) await new Promise((resolve) => setTimeout(resolve, 100));
+  };
   // A refusal of the lifecycle ({ ok: false, status, reason, message, … }) as a route answers it.
   const answerOf = ({ ok: _, status = 409, reason, message, ...extra }) => [status, { ok: false, reason, ...(message ? saying(message) : {}), ...extra }];
   // 5a-S: the part of path `relative` (posix) the column passes over (rulesOf), the folders on its way first, then it (`directory`:
@@ -6723,8 +6885,17 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     isLegacy: (docId) => isLegacy(docId),
     // MF-18a: whether the column lists files of a format (文件夹设置's 显示的格式): a conversion makes none it would not list.
     shows: (format) => listedFormat(format),
-    // MF-18b: a CSV's dialect as its table has it (its open entry's, else meta.json's `csv`: { delimiter, quote, header, encoding, detected }), or null.
-    tableDialect: async (docId) => dataDocs?.entry(docId)?.dialect ?? (await meta.read([docId]).catch(() => ({})))[docId]?.csv ?? null,
+    // MF-18b: the dialect a CSV is held to ({ delimiter, quote, header, encoding, detected }): its open table's, while that is of the file as it
+    // is now (`stat`), else the one the reader chose (meta.json's `csv`, `detected` false); null: worked out from its first bytes, as its table opens.
+    tableDialect: async (docId, stat) => {
+      const entry = dataDocs?.entry(docId);
+      await entry?.ready?.catch(() => {});
+      if (entry?.dialect && entry.size === stat.size && entry.mtime === stat.mtimeMs) return entry.dialect;
+      const kept = (await meta.read([docId]).catch(() => ({})))[docId]?.csv;
+      return kept?.detected === false ? kept : null;
+    },
+    // What Gallery keeps of a CSV's columns (table.json: their kinds, widths, its formula columns: ./folder-table.mjs), or null.
+    columnsOf: (docId) => tables.read(docId),
     // Subpages (docs/folders.md "Subpages"): whether this column pairs pages with folders (文件夹设置's 同名文件夹作为子页面; never a
     // file opened by itself), the disk's platform, a folder's facts (withSubpages's), the attachments' place of a level, and a
     // document's format as the column shows it (an .html by its hint too): the lifecycle's pageFolder asks what the tree pairs by.
@@ -6827,6 +6998,32 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
         await seeUnseen(made.id);
         onTree();
       },
+      // CSV files made of a workbook's sheets, the workbook staying: listed right below it, in the order of its sheets.
+      made: async ({ from, made }) => {
+        let after = from.id;
+        for (const { id: docId, relative, format } of made) {
+          docs.set(relative, format);
+          await placeNew(parentOf(relative), docId, after);
+          docChanged(docId);
+          await seeUnseen(docId);
+          after = docId;
+        }
+        await take();
+        onTree();
+      },
+      // Those taken away again (its 撤销).
+      unmade: async ({ made }) => {
+        for (const { id: docId, relative } of made) {
+          dropNow(relative);
+          dataDocs?.forget(docId);
+        }
+        await take();
+        for (const { id: docId } of made) {
+          docChanged(docId);
+          await tell(docId);
+        }
+        onTree();
+      },
       // A conversion undone: the original listed again where the converted file was, that one gone.
       unconverted: async ({ from, made, left }) => {
         if (!left) dropNow(made.relative);
@@ -6864,12 +7061,13 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   // into the renamed folder) are asked about first (`links` absent: { ask, count, names }, nothing done); "update" writes
   // those links again (./folder-relink.mjs, each file's change the reader's), "keep" leaves them. The lifecycle's rename (3p:
   // said to the store beforehand, made, the records moved, the ids staying, the links written), its bookkeeping the hooks.
-  // Answers { ok, renamed, doc | dir, updated, missed, propsLeft } (propsLeft: the files whose front matter keeps links as written,
+  // Answers { ok, renamed, doc | dir, updated, relinked (the paths of those updated), missed, propsLeft } (propsLeft: the files whose front matter keeps links as written,
   // ob-relink: an anchor, a type tag, a rewrite YAML would read otherwise; the question's `props`, `propsOnly` count them first).
   // A page with its subpages' folder (docs/folders.md "Subpages"): the folder renamed with it (the answer's `folder` { from, to }:
   // the sidebar's open folders follow it), asked first where it holds files of others' ({ ok, ask: "mixed", folder, others, names,
-  // cut? }; `folder` "with" | "without" the answer).
-  async function renameEntry({ slug = null, dir = null, name, links = null, folder = null }) {
+  // cut? }; `folder` "with" | "without" the answer). `wait` (gallery move's): readSoon first.
+  async function renameEntry({ slug = null, dir = null, name, links = null, folder = null, wait = false }) {
+    if (wait === true) await readSoon();
     if (slug !== null) {
       if (!known(slug)) return failure(404, "missing", "找不到这份文档");
     } else if (!goodDir(dir) || dir === "" || !shownDirs().has(dir)) return failure(404, "dir", "找不到这个文件夹");
@@ -6877,8 +7075,8 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     if (!done.ok) return answerOf(done);
     if (done.ask === "mixed") return askMixed(done);
     if (done.ask) return askLinks(done);
-    if (slug !== null) return [200, { ok: true, renamed: done.renamed, doc: factsOf(slug, await metaOf([slug])), ...wholeSaid(done), ...(done.renamed ? { updated: done.updated, missed: done.missed, propsLeft: done.propsLeft ?? [] } : {}), ...(done.folder ? { folder: done.folder } : {}) }];
-    return [200, { ok: true, renamed: done.renamed, dir: done.to, ...wholeSaid(done), ...(done.renamed ? { updated: done.updated, missed: done.missed, propsLeft: done.propsLeft ?? [] } : {}) }];
+    if (slug !== null) return [200, { ok: true, renamed: done.renamed, doc: factsOf(slug, await metaOf([slug])), ...wholeSaid(done), ...(done.renamed ? { updated: done.updated, relinked: done.relinked, missed: done.missed, propsLeft: done.propsLeft ?? [] } : {}), ...(done.folder ? { folder: done.folder } : {}) }];
+    return [200, { ok: true, renamed: done.renamed, dir: done.to, ...wholeSaid(done), ...(done.renamed ? { updated: done.updated, relinked: done.relinked, missed: done.missed, propsLeft: done.propsLeft ?? [] } : {}) }];
   }
 
   // POST /__gallery/folder/duplicate { slug }: 创建副本 of a Gallery document or a Markdown file (5a: the lifecycle's duplicate, beside
@@ -6913,12 +7111,20 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   // original, as a rename asks first: askLinks), and the answer's `updated`, `missed`, `propsLeft` (rename's) and `versions` (the original's history, left with it).
   // A rename that converts of a page with its subpages' folder (docs/folders.md "Subpages"): the folder renamed with it, as a rename's
   // (`folder`, its "mixed" question and the answer's `folder` { from, to }).
-  async function convertEntry({ slug = null, to = null, confirm = null, name = null, links = null, folder = null }) {
+  // A workbook's sheets into CSV files, the workbook staying (the lifecycle's convertBook): with several sheets and no `sheets` (the
+  // places of those wanted) it asks first, { ok, ask: "sheets", sheets: [{ index, name, hidden }], active }; then { ok, kept: true,
+  // docs (the CSV files, in the order of the sheets), from, undo, uncalculated }.
+  async function convertEntry({ slug = null, to = null, confirm = null, name = null, links = null, folder = null, sheets = null }) {
     if (!known(slug)) return failure(404, "missing", "找不到这份文档");
-    const done = await lifecycle.convert(side(), { fileId: slug, to, confirm: typeof confirm === "string" ? confirm : null, name: name === null || name === undefined ? null : String(name), links: links === "update" || links === "keep" ? links : null, folder: folderChoice(folder) });
+    const done = await lifecycle.convert(side(), { fileId: slug, to, confirm: typeof confirm === "string" ? confirm : null, name: name === null || name === undefined ? null : String(name), links: links === "update" || links === "keep" ? links : null, folder: folderChoice(folder), sheets });
     if (!done.ok) {
       await take();
       return answerOf(done);
+    }
+    if (done.ask === "sheets") return [200, done];
+    if (done.kept) {
+      const metas = await metaOf(done.made.map(({ id: docId }) => docId));
+      return [200, { ok: true, kept: true, docs: done.made.map(({ id: docId }) => factsOf(docId, metas)), from: done.from.id, undo: done.undo, uncalculated: done.uncalculated }];
     }
     if (done.ask === "mixed") return askMixed(done);
     if (done.ask === true) return askLinks(done);
@@ -6936,10 +7142,12 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   // file taken away, while it holds what the conversion wrote (409 changed, gone: said, the original left in the bin). Answers
   // { ok, doc (the original, as its column lists it), from (the converted file's id), left, keptAt? (left "changed" and kept
   // elsewhere than its name: its name taken meanwhile, Astra's review's High 1), folder? ({ from, to }: a rename that converts took
-  // its page's subpages' folder along, and it went back), folderLeft? (it could not: where it is) }.
+  // its page's subpages' folder along, and it went back), folderLeft? (it could not: where it is) }. A workbook's (it never went): { ok,
+  // kept: true, from (the workbook's id), gone (the ids of the CSV files taken away), left (the names of those written to since: kept) }.
   async function unconvertEntry({ undo = null }) {
     const done = await lifecycle.unconvert(side(), { undo: typeof undo === "string" ? undo : "" });
     if (!done.ok) return answerOf(done);
+    if (done.kept) return [200, { ok: true, kept: true, from: done.from.id, gone: done.made.map(({ id: docId }) => docId), left: done.left }];
     return [200, { ok: true, doc: factsOf(done.from.id, await metaOf([done.from.id])), from: done.made.id, left: done.left || undefined, keptAt: done.keptAt, ...(done.folder ? { folder: done.folder } : {}), ...(done.folderLeft ? { folderLeft: done.folderLeft } : {}) }];
   }
 
@@ -7045,7 +7253,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     const index = ensureIndex();
     // The level's whole order as tree() works it out: its folders (each one, a page's subpages' folder too), every document of it (shown
     // or not) by name, then the reader's lists and 新建's anchors.
-    const folderOrder = order.sort(dir, { folders: index.foldersIn(dir).map((folder) => ({ name: nameOf(folder), path: folder })).sort(byName), documents: [] }).folders;
+    const folderOrder = order.sort(dir, { folders: columnFolders(dir).map((folder) => ({ name: nameOf(folder), path: folder })).sort(byName), documents: [] }).folders;
     const everyDoc = order.sort(dir, { folders: [], documents: index.docsIn(dir, { all: true }).map((record) => ({ id: record.id, name: nameOf(listedPath(record.path, record.format)) })).sort(byName) }).documents.map((doc) => doc.id);
     if (folderOrder.length > ORDER_STORED_MOST || everyDoc.length > ORDER_STORED_MOST) return failure(400, "large", "这个文件夹太大，不能手动排序");
     const shown = new Set(index.docsIn(dir).map((doc) => doc.id));
@@ -7091,21 +7299,26 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   // where it is not there, the answer's `madeDir`; what moves in listed last there unless `place` says). A page with its subpages'
   // folder moves with it (the answer's `folder` { from, to }: the sidebar's open folders follow it); a folder holding files of others'
   // asked first ({ ok, ask: "mixed", folder, others, names, cut? }; `folder` "with" | "without" the answer).
-  async function moveEntry({ slug = null, dir = null, to = null, under = null, links = null, place = null, folder = null }) {
+  // gallery move's (0.5.5): `name`, the name it has there, given with the move, one thing (in the folder it is in already: a rename);
+  // `make: true`, the folders of `to` that are not there made; `wait`, as a rename's.
+  async function moveEntry({ slug = null, dir = null, to = null, under = null, links = null, place = null, folder = null, name = null, make = false, wait = false }) {
+    if (wait === true) await readSoon();
+    if (name !== null && (typeof name !== "string" || under !== null)) return failure(400, "name", "请求格式不对");
     if (under !== null) {
       if (!known(under)) return failure(404, "missing", "找不到这份文档");
-    } else if (!goodDir(to) || (to !== "" && !shownDirs().has(to))) return failure(404, "dir", "找不到要移到的文件夹");
+    } else if (!goodDir(to) || (make !== true && to !== "" && !shownDirs().has(to))) return failure(404, "dir", "找不到要移到的文件夹");
     if (slug !== null) {
       if (!known(slug)) return failure(404, "missing", "找不到这份文档");
     } else if (!goodDir(dir) || dir === "" || !shownDirs().has(dir)) return failure(404, "dir", "找不到这个文件夹");
     const placed = place && typeof place === "object" ? { docs: orderList(place.docs, (each) => DOC_ID.test(each)), folders: orderList(place.folders, goodName) } : null;
     if (placed && (placed.docs === null || placed.folders === null)) return failure(400, "order", "顺序不对");
     const from0 = slug !== null ? store.recordOf(slug).path : dir;
+    if (name !== null && relativeKey(parentOf(from0)) === relativeKey(to)) return renameEntry({ slug, dir, name, links, folder });
     // The page's subpages' folders as they are (its own, and the one it goes into): their order kept for 撤销 as its folder's is.
     const own0 = slug !== null ? await lifecycle.pageFolder(side(), slug) : null;
     const into0 = under !== null ? await lifecycle.pageFolder(side(), under) : null;
     const to0 = into0?.ok ? into0.dir : to ?? "";
-    const taken = order.snapshot([parentOf(from0), to0, ...order.under(from0), ...order.under(joinPath(to0, nameOf(from0))), ...(own0?.ok ? [...order.under(own0.dir), ...order.under(joinPath(to0, own0.name))] : [])]);
+    const taken = order.snapshot([parentOf(from0), to0, ...order.under(from0), ...order.under(joinPath(to0, name ?? nameOf(from0))), ...(own0?.ok ? [...order.under(own0.dir), ...order.under(joinPath(to0, name?.replace(/\.[^.]*$/, "") ?? own0.name))] : [])]);
     const done = await lifecycle.move(side({
       // A folder's own lists go along under its new path (what it holds keeps its order); a document leaves its folder's list;
       // a folder's icon and those under it go with it (meta.json's dirs, by their paths). A page's subpages' folder as a folder's;
@@ -7126,7 +7339,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
           onTree();
         }
       },
-    }), { fileId: slug, dir, to: to ?? "", under, links, folder: folderChoice(folder) });
+    }), { fileId: slug, dir, to: to ?? "", under, links, folder: folderChoice(folder), name, make: make === true });
     if (!done.ok) {
       if (done.reason === "left") { // its subpages' folder not back where it was (folderBack): the column read again
         onTree();
@@ -7146,7 +7359,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     const meta = await metaOf(done.inside.map(({ docId }) => docId));
     return [200, {
       ok: true, moved: true, ...wholeSaid(done), ...(kind === "doc" ? { doc: factsOf(slug, meta) } : { dir: done.dest }), docs: done.inside.map(({ docId }) => factsOf(docId, meta)).filter(Boolean),
-      from: done.from, to: done.dest, undo, updated: done.updated, missed: done.missed, propsLeft: done.propsLeft ?? [],
+      from: done.from, to: done.dest, undo, updated: done.updated, relinked: done.relinked, missed: done.missed, propsLeft: done.propsLeft ?? [],
       ...(done.folder ? { folder: done.folder } : {}), ...(done.madeDir ? { madeDir: done.madeDir } : {}),
     }];
   }
@@ -7354,6 +7567,8 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
 
   // POST /__gallery/folder/refresh remains available for an explicit rescan.
   async function refreshFolder() {
+    await readObsidianApp(root).catch(() => {});
+    attachmentsSeen();
     await refresh();
     return [200, { ok: true }];
   }
@@ -7372,13 +7587,13 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   // away, or, not folded, those it would fold), dirs ([{ dir, count }]: by the first folder of each path, "exports/", a file at the root
   // by its name, the most first),
   // migrations }. The offer (../migrations/leftovers.mjs leftoversIn: the migrations' lists, or their records) read again at
-  // most every 30 s, and at once when the reader folds them; of its files those of a format the scan lists alone.
+  // most every 30 s, and at once when the reader folds them; of its files those of a format the scan lists, and pictures, PDFs, sounds and videos.
   let offer = null;
   const offerNow = async (fresh = false) => {
     if (single) return { migrations: [], files: [] };
     if (!fresh && offer?.value.files.length && Date.now() - offer.at < 30_000) return offer.value; // none kept: a migration that ends now offers at once
     const found = await leftoversIn({ data, root }).catch(() => ({ migrations: [], files: [] }));
-    const value = { migrations: found.migrations, files: found.files.filter((relative) => formatOf(nameOf(relative))?.register === "scan") };
+    const value = { migrations: found.migrations, files: found.files.filter((relative) => formatOf(nameOf(relative))?.register === "scan" || previewOf(nameOf(relative))) };
     offer = { at: Date.now(), value };
     return value;
   };
@@ -7446,48 +7661,16 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
       if (refused) return refused;
       if (Object.keys(body).every((key) => key === "leftovers")) return [200, await settingsAnswer()];
     }
-    const change = {};
-    if (body.attachments !== undefined) {
-      const value = typeof body.attachments === "string" ? body.attachments.trim().replaceAll("\\", "/") : null;
-      if (value === null || value.length > 500 || value.split("/").includes("..") || path.isAbsolute(value) && !value.startsWith("/")) return failure(400, "attachments", "附件位置要写文件夹里的路径");
-      change.attachments = value;
-    }
-    if (body.exclude !== undefined) {
-      if (!Array.isArray(body.exclude) || body.exclude.some((each) => typeof each !== "string" || each.length > 500)) return failure(400, "exclude", "排除的路径不对");
-      change.exclude = body.exclude.map((each) => each.trim()).filter(Boolean).slice(0, 200);
-    }
-    if (body.gitignore !== undefined) change.gitignore = body.gitignore === true;
-    if (body.remoteImages !== undefined) change.remoteImages = body.remoteImages !== false;
-    if (body.trust !== undefined) {
-      if (body.trust !== "restricted" && body.trust !== "trusted") return failure(400, "trust", "信任只能是受限或信任");
-      change.trust = body.trust;
-    }
-    if (body.formats !== undefined) {
-      const checked = checkFormats(body.formats);
-      if (!checked.formats) return failure(400, "formats", checked.problem); // (said()'s shape: its template is one of custom-formats.mjs)
-      change.formats = checked.formats;
-    }
-    const formatsNow = change.formats ?? settings.formats ?? [];
-    if (body.hidden !== undefined) {
-      if (!Array.isArray(body.hidden) || body.hidden.some((each) => typeof each !== "string") || hiddenOf(body.hidden, formatsNow).length !== new Set(body.hidden).size) return failure(400, "hidden", "要隐藏的格式不对");
-      change.hidden = hiddenOf(body.hidden, formatsNow);
-    }
-    if (body.subpages !== undefined) {
-      if (typeof body.subpages !== "boolean") return failure(400, "subpages", "子页面的开关只能是开或关");
-      change.subpages = body.subpages;
-    }
+    const { change, refused } = settingsChange(body, settings);
+    if (refused) return failure(400, ...refused); // (said()'s shape where a format of its own is wrong: its template is one of custom-formats.mjs)
     let stored = {};
     try {
       stored = JSON.parse(await fs.readFile(settingsFile, "utf8"));
     } catch {}
-    const next = { ...DEFAULT_SETTINGS, ...(stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {}), ...change };
-    if (change.formats && Array.isArray(next.hidden)) next.hidden = hiddenOf(next.hidden.filter((each) => typeof each === "string"), change.formats); // a format gone: no longer hidden
-    if (next.attachments === "") delete next.attachments;
-    if (next.subpages !== false) delete next.subpages; // on, the default: never written
-    delete next.newFormat; // the kind 新建's ＋ made last, kept by 0.5.0's earlier builds: no longer read (MF-17), dropped as the file is written
-    await store.write(settingsFile, `${JSON.stringify(next, null, 2)}\n`);
+    await store.write(settingsFile, settingsText(stored, change));
     const before = settings;
     settings = folderSettingsIn(state);
+    attachmentsSeen();
     levelSettings++; // ④: the level's pages worked out again (their pairs)
     listingChanged++; // ②: the formats it hides, read again by the tree's index
     const formatsChanged = JSON.stringify(before.formats ?? []) !== JSON.stringify(settings.formats ?? []);
@@ -7527,7 +7710,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     "/__gallery/folder/text-looks": setTextLooks,
     "/__gallery/folder/json-level": setJsonLevel,
     "/__gallery/folder/json-levels": setJsonLevels,
-    "/__gallery/folder/sheet-freeze": setSheetFreeze,
+    "/__gallery/folder/sheet-freeze": setSheetFreeze, "/__gallery/folder/sheet-edit": sheetEdit,
     "/__gallery/folder/web-edit": (body, request) => webEditRoute(body, request),
     "/__gallery/folder/text-window": (body) => textDocs().window(body),
     "/__gallery/folder/text-search": (body) => textDocs().search(body),
@@ -7555,6 +7738,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     "/__gallery/folder/unmove": unmoveEntry,
     // batch-core: a selection moved or deleted at once (./folder-batch.mjs; not QUEUED: what it moves or deletes holds itself).
     "/__gallery/folder/batch-plan": (body) => batches.plan(body),
+    "/__gallery/folder/batch-impact": (body) => batches.impact(body),
     "/__gallery/folder/batch-run": (body) => batches.run(body),
     "/__gallery/folder/batch-cancel": (body) => batches.cancel(body),
     "/__gallery/folder/batch-undo": (body) => batches.undo(body),
@@ -7682,6 +7866,8 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
         await fs.mkdir(path.dirname(target), { recursive: true });
         if (!asRef().allowed) return failure(409, "outside", "设置里的附件位置在这个文件夹外面");
         await store.write(target, bytes);
+        const put = await statAt(relative);
+        if (put) webPut.set(relative, put);
       }
       named.delete(name.toLowerCase());
       return [200, { ok: true, address, path: relative, name }];
@@ -7694,7 +7880,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   // title) that document; a change of the tree (a rename, a move, the trash, a restore, an undo of a move) the folder's tree
   // and the documents it may write: those under the entry it names, and every Markdown document of the folder (whose links a
   // move writes again). A data file's long copy, a plain page's restore, never held by a move of something else.
-  const DOC_ROUTES = new Set(["/__gallery/folder/data-edit", "/__gallery/folder/data-paste", "/__gallery/edit/upload", "/__gallery/workspace/look-save", "/__gallery/workspace/check-repair", "/__gallery/edit/unfurl"]);
+  const DOC_ROUTES = new Set(["/__gallery/folder/data-edit", "/__gallery/folder/data-paste", "/__gallery/folder/sheet-edit", "/__gallery/edit/upload", "/__gallery/workspace/look-save", "/__gallery/workspace/check-repair", "/__gallery/edit/unfurl"]);
   const TREE_ONLY = new Set(["/__gallery/folder/order", "/__gallery/folder/mkdir"]);
   function heldBy(pathname, body) {
     const slug = typeof body.slug === "string" && DOC_ID.test(body.slug) && store.recordOf(body.slug) ? body.slug : null;
@@ -7707,7 +7893,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
   }
   async function own(request, response, pathname) {
     try {
-      const checked = await edits.check(request, pathname === "/__gallery/folder/drop" ? DROP_BODY : pathname === "/__gallery/edit/upload" ? UPLOAD_BODY : pathname === "/__gallery/folder/data-paste" ? PASTE_BODY : pathname === "/__gallery/folder/text-edit" || pathname === "/__gallery/folder/web-edit" || pathname === "/__gallery/folder/source-edit" ? TEXT_BODY : undefined);
+      const checked = await edits.check(request, pathname === "/__gallery/folder/drop" ? DROP_BODY : pathname === "/__gallery/edit/upload" ? UPLOAD_BODY : pathname === "/__gallery/folder/data-paste" || pathname === "/__gallery/folder/sheet-edit" ? PASTE_BODY : pathname === "/__gallery/folder/text-edit" || pathname === "/__gallery/folder/web-edit" || pathname === "/__gallery/folder/source-edit" ? TEXT_BODY : undefined);
       if (checked.error) return sendJson(response, ...checked.error);
       return sendJson(response, ...(await ownAnswer(pathname, checked.body ?? {}, request)));
     } catch (error) {
@@ -8274,6 +8460,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
           if (listener.slug && sheetDocs) sheetDocs.left(listener.slug, listener.sheetView); // a workbook's sheet no page shows: its read stopped
           syncExplicitWatch(); // A3: a file opened by its path, no longer watched once no page of it listens
           folderNotes.watch(); // its 批注 file no longer looked at once no page of it listens
+          picturesLeft(listener.slug); // the pictures it asked about, the folders watched for them
           scanLeft(listener.slug, true);
         });
         await opened;
@@ -8283,6 +8470,7 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
         syncExplicitWatch(); // A3: a file opened by its path, watched by itself while a page of it listens
         folderNotes.watch(); // its 批注 file looked at while a page of it listens (5a-J: ./folder-notes.mjs)
         watchOpen(listener.slug); // 0.5.2 (Linux): its folder watched, read or not, before the version now is told it
+        syncPictureWatch();
         watcher?.keepNow(); // 0.5.2: its folder kept watched where the folder is watched in part (Linux, out of watches)
         // A page served a moment before a write is told the version now (it shows again when that is not its own).
         const file = listener.slug ? store.fileOf(listener.slug) : null;
@@ -8383,6 +8571,18 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
         const answers = { rest: restRoute, rested: restedRoute, ahead: aheadRoute, opened: openedRoute }[pathname.slice("/__gallery/folder/".length)];
         return sendJson(response, ...(await answers(checked.body ?? {})));
       }
+      if (pathname === "/__gallery/folder/pictures") {
+        // (The Host is checked above. A presented page and one read only have no token, and nothing is written.)
+        if (request.headers.origin !== `http://${request.headers.host}`) return sendJson(response, 403, { ok: false, reason: "origin" });
+        if (!/^application\/json\b/i.test(request.headers["content-type"] ?? "")) return sendJson(response, 415, { ok: false, reason: "type" });
+        let body;
+        try {
+          body = JSON.parse(await readBody(request, ASKED_BODY));
+        } catch (error) {
+          return sendJson(response, error.message === "too-large" ? 413 : 400, { ok: false, reason: "body" });
+        }
+        return sendJson(response, ...(await picturesRoute(body ?? {})));
+      }
       if (pathname === "/__gallery/edit/menu") {
         const checked = await edits.check(request, 4096);
         if (checked.error) return sendJson(response, ...checked.error);
@@ -8422,6 +8622,8 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
       if (pathname === "/__gallery/folder/entries") return sendJson(response, ...(await entriesAnswer(url.searchParams.get("dir") ?? "")));
       // ③: how far the folder's read is (its discovery's progress).
       if (pathname === "/__gallery/folder/progress") return sendJson(response, 200, { ok: true, progress: progressNow() });
+      // 0.5.5 (docs/folders.md "What a read did not reach"): the folders not read, by their paths, for the card at the column's notice.
+      if (pathname === "/__gallery/folder/gaps") return sendJson(response, 200, { ok: true, unread: gapsListed(gapsList()) });
       // A file opened by itself (2b): a file's facts and bytes of its own name and of the assets/ beside it alone, as its content source
       // grants them (a Markdown link of it to a picture there opens that picture's view: the media plan's P7), never another of its folder.
       if (looseOne && (pathname === "/__gallery/folder/entry" || pathname === "/__gallery/folder/entry-file") && !looseReaches(url.searchParams.get("path") ?? "")) return sendJson(response, ...failure(404, "missing", "找不到这个文件"));
@@ -9100,6 +9302,10 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
     recheck: () => watcher?.recheck() ?? Promise.resolve(),
     /** A3: how many watches of files opened by their path are open now (the tests': none once no page listens, none after close). */
     get explicitWatches() { return explicitWatch?.handles ?? 0; },
+    /** The folders watched for the open pages' pictures now (the tests': none where one watch hears the whole folder, none once no page listens). */
+    get pictureFolders() { return pictureWatch?.watched ?? []; },
+    /** Those looked at in place of a watch (Windows, a document opened by itself). */
+    get pictureLooks() { return pictureWatch?.looked ?? []; },
     async close() {
       const seen = scanned && watched() && !pending.size && !far.waits ? Date.now() : null; // (nothing of the folder unheard: as it is now it was taken in)
       closed = true;
@@ -9116,8 +9322,11 @@ export function createFolderRuntime({ id, root, logger = console, onTree = () =>
       clearTimeout(timer);
       folderNotes.close(); // its pages' telling put off no more, every 批注 file let go
       assetNews.close();
+      sayStamp.close();
       const unwatched = watcher?.close(); // (Windows: the folder is held until it is)
       explicitWatch?.close(); // A3: every file opened by its path let go
+      pagePictures.close();
+      pictureWatch?.close();
       allFiles?.close(); // A4: its own watches, the levels listed
       await names?.close(); // A8: the walk of the names
       if (single) unwatchFile(path.join(root, single.name), singleChanged);

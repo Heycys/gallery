@@ -18,9 +18,14 @@
 // Its pairing is micromark's way for its own delimiters (as micromark-extension-gfm-strikethrough pairs `~~`): each run of `=`
 // a temporary token, resolved for all of a text at once and again inside each span another construct resolves (insideSpan),
 // what pairs nothing data. Resolved in place, as micromark's own resolvers are (the events array is the one micromark holds).
+// Outside a vault the same words are read by a stricter rule (`strict`, 0.5.5: docs/folders.md "Highlights outside a vault"): people and
+// Agents write ==重点== in any Markdown file, but `a == b`, `if x==1` and base64's `==` are words there. strictSides (src/shared/highlight-sides.mjs) says which
+// `==` may open and which may close by the characters beside it; the writer asks the same (words.mjs, escape.mjs).
 // And Obsidian's #tag (S6, docs/folders.md "Obsidian's tags"), which render.mjs finds among a text node's words as it finds a wikilink,
 // no construct of the parse's (whether a `#` follows another inline construct is the tree's to say, not micromark's at its `#`): tagsOf,
 // and the comments it holds none in, commentSpans.
+
+import { BESIDE_TAG, strictSides } from "../../shared/highlight-sides.mjs";
 
 const EQUALS = 61;
 const HIGH = 0xd83d;
@@ -60,8 +65,8 @@ const color = {
 };
 
 // A run of `=`: one temporary token, the point before each `=` and after the last kept (a split of it is made of them), and
-// the characters either side.
-function tokenizeRun(effects, ok, nok) {
+// the characters either side (`strict`: no colour's emoji of its own: outside a vault it is a word).
+const tokenizer = (strict) => function tokenizeRun(effects, ok, nok) {
   const { previous, events } = this;
   const now = () => this.now();
   const points = [];
@@ -80,10 +85,10 @@ function tokenizeRun(effects, ok, nok) {
     points.push(now());
     const token = effects.exit(RUN);
     Object.assign(token, { _points: points, _before: previous, _after: code });
-    if (code === HIGH) return effects.attempt(color, ok, ok)(code);
+    if (code === HIGH && !strict) return effects.attempt(color, ok, ok)(code);
     return ok(code);
   }
-}
+};
 
 // Whether `offset` lies in one of `spans` ([from, to) each, in order, none overlapping).
 function within(spans, offset) {
@@ -99,9 +104,9 @@ function within(spans, offset) {
 
 // The offsets [from, to) of what binds tighter than a highlight among the words of `events` (their outermost tokens' source),
 // the one opened first winning: a [[wikilink]] or an embed, and a comment on one line, `%%…%%` (its `%%` words: a data token's,
-// not code's, a formula's, HTML's, an escape's). What lies in a block comment (`blocks`, blockComments: the whole text's) is
-// skipped; the caller guards it.
-function guardSpans(events, blocks) {
+// not code's, a formula's, HTML's, an escape's; none outside a vault, `strict`). What lies in a block comment (`blocks`, blockComments:
+// the whole text's) is skipped; the caller guards it.
+function guardSpans(events, blocks, strict) {
   let text = "";
   const offsets = [];
   const words = [];
@@ -120,9 +125,9 @@ function guardSpans(events, blocks) {
     }
     text += source;
   }
-  if (!text.includes("[[") && !text.includes("%%")) return [];
+  if (!text.includes("[[") && (strict || !text.includes("%%"))) return [];
   const links = [...text.matchAll(WIKILINK)].filter((found) => text[found.index - 1] !== "\\").map((found) => [found.index, found.index + found[0].length]);
-  const comment = (at) => words[at] && words[at + 1] && text.startsWith("%%", at) && !(offsets[at] >= 0 && within(blocks, offsets[at]));
+  const comment = (at) => !strict && words[at] && words[at + 1] && text.startsWith("%%", at) && !(offsets[at] >= 0 && within(blocks, offsets[at]));
   const spans = [];
   const add = (start, end) => {
     const [first, last] = [offsets[start], offsets[end - 1]];
@@ -164,20 +169,41 @@ function resolveInside(constructs, events, context) {
   return events;
 }
 
-function resolveAllMarks(events, context, blocks) {
-  // The runs, in order.
-  const runs = [];
-  for (let index = 0; index < events.length; index++) {
-    const [kind, token] = events[index];
-    if (kind !== "enter" || token.type !== RUN) continue;
-    const next = events[index + 2];
-    runs.push({ index, token, n: token._points.length - 1, free: 0, cuts: [], color: next?.[0] === "enter" && next[1].type === COLOR ? next[1] : null });
+// The pairs outside a vault (strictSides), each run of `runs` its cuts: a < or > beside a run may be a tag's (`<br>==重点==`; an
+// autolink's too).
+const TAGGED = new Set(["htmlText", "autolink"]);
+function strictPairs(runs, events) {
+  const char = (code, event) => (TAGGED.has(event?.[1].type) ? BESIDE_TAG : code > 0 ? String.fromCharCode(code) : code === null || code === undefined ? "" : " ");
+  const pairs = [];
+  let opening = null; // { run, at }
+  const closed = (run) => {
+    const pair = { colored: null };
+    opening.run.cuts.push({ at: opening.at, role: "open", pair });
+    run.cuts.push({ at: 0, role: "close", pair });
+    pairs.push(pair);
+    opening = null;
+  };
+  for (const run of runs) {
+    if (run.guarded || (run.n !== 2 && run.n !== 4)) continue;
+    const [before, after] = [char(run.token._before, events[run.index - 1]), char(run.token._after, events[run.index + 2])];
+    if (opening && opening.run.token.start.line !== run.token.start.line) opening = null;
+    if (run.n === 4) {
+      if (!opening || !strictSides(before, "").close || !strictSides("", after).open) continue;
+      closed(run);
+      opening = { run, at: 2 };
+      continue;
+    }
+    const { open, close } = strictSides(before, after);
+    if (close && opening) closed(run);
+    else if (open) opening = { run, at: 0 };
   }
-  if (runs.length < 2) return dataOf(events);
-  const spans = guardSpans(events, blocks);
-  for (const run of runs) run.guarded = within(blocks, run.token.start.offset) || spans.some(([from, to]) => run.token.start.offset >= from && run.token.start.offset < to);
-  // The pairs: the leftmost opening, the nearest close after it; then on from the close. (Which run may close is its own: the
-  // nearest after each run found once, from the right, so that a text of openings that never close is read in one pass.)
+  return pairs;
+}
+
+// The pairs of a vault, each run of `runs` its cuts: the leftmost opening, the nearest close after it; then on from the close. (Which
+// run may close is its own: the nearest after each run found once, from the right, so that a text of openings that never close is read
+// in one pass.)
+function vaultPairs(runs) {
   const closing = new Array(runs.length).fill(-1);
   for (let s = runs.length - 2; s >= 0; s--) {
     const other = runs[s + 1];
@@ -201,6 +227,22 @@ function resolveAllMarks(events, context, blocks) {
     pairs.push(pair);
     r = close.s - 1; // (the loop's step: the close's run, whose `=` after it may open)
   }
+  return pairs;
+}
+
+function resolveAllMarks(events, context, blocks, strict) {
+  // The runs, in order.
+  const runs = [];
+  for (let index = 0; index < events.length; index++) {
+    const [kind, token] = events[index];
+    if (kind !== "enter" || token.type !== RUN) continue;
+    const next = events[index + 2];
+    runs.push({ index, token, n: token._points.length - 1, free: 0, cuts: [], color: next?.[0] === "enter" && next[1].type === COLOR ? next[1] : null });
+  }
+  if (runs.length < 2) return dataOf(events);
+  const spans = guardSpans(events, blocks, strict);
+  for (const run of runs) run.guarded = within(blocks, run.token.start.offset) || spans.some(([from, to]) => run.token.start.offset >= from && run.token.start.offset < to);
+  const pairs = strict ? strictPairs(runs, events) : vaultPairs(runs);
   if (!pairs.length) return dataOf(events);
   // Each run cut into its words and its marks.
   const byIndex = new Map(runs.map((run) => [run.index, run]));
@@ -269,11 +311,11 @@ function dataOf(events) {
 }
 
 /**
- * The micromark extension (a vault's parse alone: parse.mjs). `blocks`: the text's block comments (blockComments), whose
- * `==` are words.
+ * The micromark extension (parse.mjs). `blocks`: a vault's text's block comments (blockComments), whose `==` are words; `strict`: the
+ * reading of a file of no vault (strictSides).
  */
-export function obsidianMarks({ blocks = [] } = {}) {
-  const construct = { name: "obsidianMarks", tokenize: tokenizeRun, resolveAll: (events, context) => resolveAllMarks(events, context, blocks) };
+export function obsidianMarks({ blocks = [], strict = false } = {}) {
+  const construct = { name: "obsidianMarks", tokenize: tokenizer(strict), resolveAll: (events, context) => resolveAllMarks(events, context, blocks, strict) };
   return { text: { [EQUALS]: construct }, insideSpan: { null: [construct] } };
 }
 

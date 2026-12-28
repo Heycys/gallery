@@ -27,6 +27,7 @@ export function changesPage(line, { version, reads = [], notes = null, names = n
   if (kind === "report") return next !== version;
   if (kind === "notes") return next !== (notes ?? ""); // (none: said with no version)
   if (kind === "data") return reads.includes(next);
+  if (kind === "pictures") return false; // (it asks about its pictures as it is shown again: editor/page/pictures-live.mjs)
   // Files written, said for every file beside the document whether it shows it or not (asset-news.mjs: "asset new <file>=<stamp>,…", each
   // as newsName writes the reference, which has escapes of its own).
   if (kind === "asset" && names) return files.split(",").some((pair) => names(decoded(decoded(pair.replace(/=[^=]*$/, ""))).split("/").at(-1)));

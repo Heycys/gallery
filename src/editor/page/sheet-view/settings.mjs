@@ -2,8 +2,8 @@
 // as a CSV's), the table core's card of pages (src/shared/grid/menu.mjs, the CSV's card ../data-view/table-settings.mjs in look and
 // words): 固定行 › and 固定列 ›, each 不固定, then the first rows or columns of the sheet as shown (as many as FREEZE_LIST, those
 // that would take more than half the view gray, 窗口太矮 / 太窄 said), the one the file freezes marked 「文件里的」 (and listed where
-// it is past them). What it sets is the reader's own of the sheet (Gallery's data folder, by the sheet's name: never the file, a
-// workbook is read only), kept in every tab of it; the file's own given back by choosing it.
+// it is past them). What it sets is the reader's own of the sheet (Gallery's data folder, by the sheet's name: never the file, whose
+// frozen panes are its author's), kept in every tab of it; the file's own given back by choosing it.
 import { heading, item, note, pageHead, pop } from "../../../shared/grid/menu.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 

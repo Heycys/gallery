@@ -39,15 +39,18 @@ const existingFile = async (word) => {
 export async function run(argv) {
   // Any file Gallery shows (a Gallery document's .html, a Markdown file, a CSV, a JSONL, a plain page; a .txt, .json, .yaml since
   // MF-16c), by its path (3d), taken in on the spot (its folder's runtime locates it, a file in no folder is opened by itself).
-  const { openGalleryFile } = await import("./gallery-file.mjs");
-  const { namesFile } = await import("./markdown-docs.mjs");
   // A3: a file there by its path of no extension Gallery names (a LICENSE, an .env): opened as any (the server sniffs it, Q8).
   // A9: a place asked for (--line, --heading, --block: ./locate.mjs) is the file's, its value no file's word; a file that is not there
   // all the same goes the file's way, which says so.
   // X5: --cell 销售!B12 is an Excel workbook's place.
   const placed = argv.some((each) => /^--(?:line|heading|block|cell)(?:=|$)/.test(each));
   const word = argv.find((each, at) => !each.startsWith("-") && !/^--(?:line|heading|block|cell)$/.test(argv[at - 1] ?? ""));
-  if (namesFile(word) || (await existingFile(word)) || (placed && word)) return openGalleryFile(argv);
+  // The files' modules (nearly the whole server's) are loaded once a word is there to be a file: gallery open alone, which every cold
+  // start of the desktop app runs first, needs none of them (tests/unit/start-modules.mjs).
+  if (word) {
+    const { namesFile } = await import("./markdown-docs.mjs");
+    if (placed || namesFile(word) || (await existingFile(word))) return (await import("./gallery-file.mjs")).openGalleryFile(argv);
+  }
   if (placed) throw new UsageError("--line, --heading, --block and --cell place a file: gallery open <file> --line 40 (an Excel workbook: gallery open <file.xlsx> --cell 销售!B12).");
   const { positional, options, values } = commandArguments({ options: ["--no-browser", "--present", "--json"], values: ["--settings"], argv });
   const settings = values.get("--settings");

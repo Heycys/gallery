@@ -1,13 +1,14 @@
 import { realpathSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { TEXT_FORMATS, coverageOf, previewFolder, scanFolder } from "../server/folder-scan.mjs";
+import { DATA_FORMATS, TEXT_FORMATS, coverageOf, previewFolder, scanFolder } from "../server/folder-scan.mjs";
 import { migrateAlone } from "../server/state-migration.mjs";
-import { DEFAULT_SETTINGS, addFolder, folderFacts, folderId, folderKey, folderRefusal, folderRoot, folderSettings, folderStateDirectory, foldersEnabled, forgetFolder, readFolders } from "../shared/folders.mjs";
+import { DEFAULT_SETTINGS, addFolder, folderFacts, folderId, folderKey, folderRefusal, folderRoot, folderSettings, folderStateDirectory, foldersEnabled, forgetFolder, readFolders, realFolderKey } from "../shared/folders.mjs";
 import { overlapSaid } from "../shared/overlap-said.mjs";
 import { readLeftovers } from "../server/folder-leftovers.mjs";
 import { bareFolderId, folderProjectId, isFolderId } from "../shared/project-id.mjs";
 import { shortPath } from "../shared/short-path.mjs";
+import { gapKind } from "../shared/tree-rows.mjs";
 import { createHtmlDetection, hintedFormats } from "../server/html-detect.mjs";
 import { findPreviewServer } from "../shared/preview-server.mjs";
 import { commandArguments, UsageError } from "./arguments.mjs";
@@ -18,7 +19,7 @@ import { FOLDERS_OFF, knownDocs, scannedDocs } from "./markdown-docs.mjs";
 import { takeLooseIn } from "../server/file-mount.mjs";
 import { defaultFolderPath } from "../shared/places.mjs";
 
-// gallery folder add <path> | list [--json] | remove <path or id> (./usage.mjs; stage P4a, docs/folders.md "The
+// gallery folder add <path> | list [--json] | remove <path or id> | settings <path or id> [<key>=<value>…] (./folder-settings.mjs) (./usage.mjs; stage P4a, docs/folders.md "The
 // commands"): the sidebar's 添加本地文件夹… for an Agent, through the same registry (shared/folders.mjs: folders.json under
 // its lock, Gallery's state of each in its data folder, nothing in the folder itself). add refuses what the card
 // refuses (folderRefusal: a disk's root, the user's home, Gallery's data folder and asset folder, an old Gallery workspace (to migrate first), a folder in an
@@ -54,14 +55,19 @@ export const countSaid = (documents, html = 0, data = 0, legacy = 0, gallery = 0
   const markdown = documents - html - data - legacy - gallery - text;
   const kinds = [gallery && `${gallery} 篇 Gallery 文档`, markdown && `${markdown} 篇 Markdown`, data && `${data} 个表格`, text && `${text} 个文本文件`, html && `${html} 个网页`, legacy && `${legacy} 篇旧版 Gallery 文档`].filter(Boolean);
   if (!kinds.length) return `${documents} 篇 Markdown`;
-  // 和 after a Latin word (Markdown) with a space before it, after a Chinese one without; a number after it, a space.
-  const and = (left, right) => `${left}${/[A-Za-z]$/.test(left) ? " " : ""}和 ${right}`;
-  return kinds.length === 1 ? kinds[0] : and(kinds.slice(0, -1).join("、"), kinds.at(-1));
+  return listSaid(kinds);
 };
-/** How many of the formats' documents (a folder's scan, its .html as hintedFormats says them) are plain .html, Gallery documents, data files (CSV, JSONL) and plain text files (MF-1). */
+// 和 after a Latin word (Markdown) with a space before it, after a Chinese one without; a number after it, a space.
+const listSaid = (kinds) => (kinds.length === 1 ? kinds[0] : `${kinds.slice(0, -1).join("、")}${/[A-Za-z]$/.test(kinds.at(-2)) ? " " : ""}和 ${kinds.at(-1)}`);
+/** The pictures, PDFs, sounds and videos of a folder (previewFolder's `media`) in words, "" for none: 340 张图片、2 个 PDF 和 3 个音视频. */
+const mediaSaid = ({ image = 0, pdf = 0, audio = 0, video = 0 } = {}) => {
+  const kinds = [image && `${image} 张图片`, pdf && `${pdf} 个 PDF`, audio + video && `${audio + video} 个音视频`].filter(Boolean);
+  return kinds.length ? listSaid(kinds) : "";
+};
+/** How many of the formats' documents (a folder's scan, its .html as hintedFormats says them) are plain .html, Gallery documents, tables (CSV, JSONL, Excel workbooks) and plain text files (MF-1). */
 const kindsOf = (docs) => {
   const formats = [...docs.values()];
-  return { html: formats.filter((format) => format === "web-html").length, gallery: formats.filter((format) => format === "gallery-html").length, data: formats.filter((format) => format === "csv" || format === "jsonl").length, legacy: formats.filter((format) => format === "gallery-legacy").length, text: formats.filter((format) => TEXT_FORMATS.has(format)).length };
+  return { html: formats.filter((format) => format === "web-html").length, gallery: formats.filter((format) => format === "gallery-html").length, data: formats.filter((format) => DATA_FORMATS.has(format)).length, legacy: formats.filter((format) => format === "gallery-legacy").length, text: formats.filter((format) => TEXT_FORMATS.has(format)).length };
 };
 /**
  * `shown` (a folder's documents by their formats) but those of a format folder `id`'s settings hide (MF-1: 显示哪些格式), and the
@@ -93,21 +99,23 @@ export function gapsSaid(coverage) {
     ["denied", (n) => `${n} 个文件夹没有权限读取`],
     ["other", (n) => `${n} 个文件夹读不出来`],
   ];
-  const kindOf = (reason) => (reason === "budget" || reason === "denied" ? reason : "other");
   const parts = [];
   for (const [kind, said] of kinds) {
-    const count = Object.entries(coverage.reasons ?? {}).filter(([reason]) => kindOf(reason) === kind).reduce((sum, [, n]) => sum + n, 0);
+    const count = Object.entries(coverage.reasons ?? {}).filter(([reason]) => gapKind(reason) === kind).reduce((sum, [, n]) => sum + n, 0);
     if (!count) continue;
-    const named = gaps.filter((gap) => kindOf(gap.reason) === kind).slice(0, GAPS_NAMED).map((gap) => shortPath(gap.path, GAP_PATH_SAID));
+    const named = gaps.filter((gap) => gapKind(gap.reason) === kind).slice(0, GAPS_NAMED).map((gap) => shortPath(gap.path, GAP_PATH_SAID));
     parts.push(`${said(count)}：${named.join("、")}${count > named.length ? " 等" : ""}`);
   }
   return parts.join("；");
 }
 
-/** What the card's preview says of a folder (FolderForm.tsx's words; the kinds as 添加文件夹…'s card names them: 表格, 网页): 找到 312 篇 Markdown，分在 41 个文件夹里；… */
-export function previewSaid({ documents, html = 0, gallery = 0, data = 0, legacy = 0, text = 0, folders, gitignored, obsidian, coverage = null, workspaces = 0 }) {
+/** What the card's preview says of a folder (FolderForm.tsx's words; the kinds as 添加文件夹…'s card names them: 表格, 网页): 找到 312 篇 Markdown，分在 41 个文件夹里，另有 340 张图片；… */
+export function previewSaid({ documents, html = 0, gallery = 0, data = 0, legacy = 0, text = 0, media, folders, gitignored, obsidian, coverage = null, workspaces = 0 }) {
   // previewFolder's `html` every .html (the card's count, by their names), `gallery` the Gallery documents of them.
-  const parts = [documents ? `找到 ${countSaid(documents, html - gallery, data, legacy, gallery, text)}，分在 ${folders ?? 0} 个文件夹里` : "这个文件夹里还没有 Markdown 文件"];
+  // The pictures and the like after the documents, however many: a folder's notes are what it is added for. Alone where it has no document.
+  const seen = mediaSaid(media);
+  const found = documents ? countSaid(documents, html - gallery, data, legacy, gallery, text) : seen;
+  const parts = [found ? `找到 ${found}，分在 ${folders ?? 0} 个文件夹里${documents && seen ? `，另有 ${seen}` : ""}` : "这个文件夹里还没有能打开的文件"];
   if (legacy) parts.push("旧版 Gallery 文档只能看，可以让 Agent 用 gallery migrate 迁移成单个 .html");
   // The old workspaces below it, passed over whole (stage 3c).
   if (workspaces) parts.push(`有 ${workspaces} 个旧版 Gallery 工作区没有计入，可以让 Agent 用 gallery migrate 迁移`);
@@ -372,7 +380,7 @@ export async function folderDocuments({ only = null, words = "" } = {}) {
 }
 
 // What a line says of a file of a format other than Markdown (3d): a Gallery document, a plain page, data, an old document.
-const KIND_SAID = { "gallery-html": "Gallery 文档", "web-html": "网页", csv: "表格", jsonl: "记录", text: "文本", json: "JSON", yaml: "YAML", latex: "LaTeX", "gallery-legacy": "旧版 Gallery 文档" };
+const KIND_SAID = { "gallery-html": "Gallery 文档", "web-html": "网页", csv: "表格", jsonl: "记录", xlsx: "Excel", text: "文本", json: "JSON", yaml: "YAML", latex: "LaTeX", "gallery-legacy": "旧版 Gallery 文档" };
 
 /** gallery list's lines of the folders (folderDocuments' answer): each folder's head, its documents (at most `most` each). */
 export function folderSections(folders, { most = Infinity, words = "" } = {}) {
@@ -401,17 +409,27 @@ export function folderSections(folders, { most = Infinity, words = "" } = {}) {
     for (const document of folder.documents.slice(0, most)) lines.push(`  ${document.path}${KIND_SAID[document.format] ? `（${KIND_SAID[document.format]}）` : ""}  上次编辑：${when(document.edited)}`);
     if (folder.documents.length > most) lines.push(`  还有 ${folder.documents.length - most} 篇：gallery list --folder ${folder.id} 列出全部`);
   }
-  // The skill's "Markdown in a local folder" said only when a Markdown file is listed (5a-H, 2nd): a Gallery document is written
+  // The skill's "Local files" said only when a Markdown file is listed (5a-H, 2nd): a Gallery document is written
   // as the skill's Gallery HTML says, a page, a table and a record file by their own sections.
   const markdown = folders.some((folder) => folder.there && !folder.replaced && folder.documents.slice(0, most).some((document) => document.format === "markdown"));
-  if (lines.length) lines.push(markdown ? "提示：本地文件夹的文档按路径交给命令（gallery read <路径>）；Markdown 用文件工具改（技能里「Markdown in a local folder」一节）。" : "提示：本地文件夹的文档按路径交给命令（gallery read <路径>）。");
+  if (lines.length) lines.push(markdown ? "提示：本地文件夹的文档按路径交给命令（gallery read <路径>）；Markdown 用文件工具改（技能里「Local files」一节）。" : "提示：本地文件夹的文档按路径交给命令（gallery read <路径>）。");
   return lines;
+}
+
+// The sidebar's folder `written` names (gallery folder settings): its id, its path, or the name its column shows where one has it alone.
+function folderNamed(written) {
+  const word = String(written).trim().replace(/^"(.*)"$/, "$1");
+  const facts = namedAsShown(folderFacts(readFolders()));
+  const at = realFolderKey(path.resolve(word));
+  const called = Object.keys(facts).filter((id) => facts[id].name.toLowerCase() === word.toLowerCase());
+  const id = facts[word] ? word : Object.keys(facts).find((each) => realFolderKey(facts[each].root) === at) ?? (called.length === 1 ? called[0] : null);
+  return id ? { id, ...facts[id] } : { refused: called.length > 1 ? `侧栏里有 ${called.length} 个文件夹都叫「${word}」，用路径指明：${called.map((each) => facts[each].root).join("、")}` : `${word} 不是侧栏里的文件夹（gallery folder list 列出添加了哪些）。` };
 }
 
 export async function run(argv) {
   const { positional, options } = commandArguments({ options: ["--json"], argv });
   const [action, ...rest] = positional;
-  if (!["add", "list", "remove", "pending", "accept", "fresh"].includes(action)) throw new UsageError(action ? `No such folder command: ${action} (add, list, remove, pending, accept, fresh).` : "Say what to do: gallery folder add <path> | list | remove <path or id> | pending | accept <file id> <candidate> | fresh <file id>.");
+  if (!["add", "list", "remove", "settings", "pending", "accept", "fresh"].includes(action)) throw new UsageError(action ? `No such folder command: ${action} (add, list, remove, settings, pending, accept, fresh).` : "Say what to do: gallery folder add <path> | list | remove <path or id> | settings <path or id> [<key>=<value>...] | pending | accept <file id> <candidate> | fresh <file id>.");
   if (!foldersEnabled()) {
     console.error(`问题：${FOLDERS_OFF}。`);
     process.exitCode = 1;
@@ -428,7 +446,23 @@ export async function run(argv) {
     if (rest.length) throw new UsageError("gallery folder pending takes nothing: it lists them all.");
     return pending({ json: options.has("--json") });
   }
-  if (options.has("--json")) throw new UsageError(`--json is gallery folder list's and pending's, not ${action}'s.`);
+  if (action === "settings") {
+    if (!rest.length) throw new UsageError("Name one folder: gallery folder settings <path or id> [<key>=<value>...].");
+    const folder = folderNamed(rest[0]);
+    if (folder.refused) {
+      console.error(`问题：${folder.refused}`);
+      process.exitCode = 1;
+      return;
+    }
+    const { folderSettingsCommand } = await import("./folder-settings.mjs");
+    try {
+      return await folderSettingsCommand(folder, rest.slice(1), { json: options.has("--json") });
+    } catch (error) {
+      if (error instanceof UsageError) error.synopsis = "Usage: gallery folder settings <path or id> [<key>=<value>...] [--json]";
+      throw error;
+    }
+  }
+  if (options.has("--json")) throw new UsageError(`--json is gallery folder list's, settings' and pending's, not ${action}'s.`);
   if (action === "accept") {
     if (rest.length !== 2) throw new UsageError("Name the record and the candidate: gallery folder accept <file id> <candidate's file id>.");
     return decide(rest[0], rest[1]);

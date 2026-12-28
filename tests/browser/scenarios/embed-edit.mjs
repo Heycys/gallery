@@ -325,6 +325,8 @@ export async function embedTypeWhileSaving(t) {
       host.hold = false;
       await host.release();
       const all = await until(t, () => memory.files.get(DOC).includes("导出。甲乙丙"), 10_000);
+      // (The words are in the memory before the last batch's receipt is said: its `saved` comes after.)
+      await until(t, async () => (await rawSince(t, "w", since)).some((message) => message.type === "saved" && message.editGen === host.saves.at(-1).editGen), 10_000);
       const said = await rawSince(t, "w", since);
       const saved = said.filter((message) => message.type === "saved");
       const firstSaved = saved[0];

@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { FORMATS, PREVIEWS, bareName, extensionsOf, formatById, formatOf, languageOf, rowNamed } from "../../src/shared/format-rows.mjs";
 import * as registry from "../../src/formats/registry.mjs";
+import { LIMITS } from "../../src/formats/xlsx/index.mjs";
 import { TEXT_LANGUAGES, TEXT_LANGUAGE_NAMES, TEXT_LANGUAGE_PACKAGES } from "../../src/shared/surface-languages.mjs";
 import { SURFACE_LANGUAGES } from "../../src/render/surface-build.mjs";
 import { HIDEABLE_FORMATS } from "../../src/shared/folders.mjs";
@@ -33,7 +34,7 @@ const OWN = ["@codemirror/state", "@codemirror/view", "@codemirror/commands", "@
 {
   assert.equal(FORMATS, registry.FORMATS, "the registry's rows are these");
   assert.equal(registry.formatOf, formatOf);
-  assert.deepEqual(FORMATS.map((row) => row.id), ["markdown", "gallery-html", "web-html", "csv", "jsonl", "xlsx", "text", "json", "yaml", "latex", "code", "gallery-legacy"], "twelve rows, in this order");
+  assert.deepEqual(FORMATS.map((row) => row.id), ["markdown", "gallery-html", "web-html", "xlsx", "csv", "json", "jsonl", "yaml", "text", "latex", "code", "gallery-legacy"], "twelve rows, in this order");
   for (const row of FORMATS) {
     const at = row.id;
     assert.ok(Object.isFrozen(row), `${at}: frozen`);
@@ -63,7 +64,7 @@ const OWN = ["@codemirror/state", "@codemirror/view", "@codemirror/commands", "@
     "web-html": ["document", "page+source", "-", "system", true, "view"],
     csv: ["data", "table+raw", ".csv", "system", true, "window"],
     jsonl: ["data", "table+raw", ".jsonl", "system", true, "window"],
-    xlsx: ["data", "table", "-", "system", true, "view"],
+    xlsx: ["data", "table", ".xlsx", "system", true, "view"],
     text: ["text", "text", ".txt", "system", true, "tiers"],
     json: ["config", "text", ".json", "system", true, "tiers"],
     yaml: ["config", "text", ".yaml .yml", "system", true, "tiers"],
@@ -73,23 +74,37 @@ const OWN = ["@codemirror/state", "@codemirror/view", "@codemirror/commands", "@
   });
 }
 
+// ---------- a workbook's edit, judged by the file ----------
+{
+  // The switch (`cells`) as it is, on: a workbook of at most its size is changed (the rest of what may keep it is asked of its bytes:
+  // src/server/sheet-writes.mjs).
+  const row = formatById("xlsx");
+  const can = (own, size) => registry.formatAdapter(own).capabilities({ size }).edit;
+  assert.deepEqual([row.cells, row.limits.edit], [true, LIMITS.EDIT_FILE]);
+  assert.match(can({ ...row, cells: false }, 1000), /^read only/, "off: none is");
+  assert.equal(can(row, row.limits.edit), true);
+  assert.match(can(row, row.limits.edit + 1), /larger than 52428800 bytes/);
+  assert.match(registry.formatAdapter(row).capabilities({ size: 1 }).history, /^none/, "no versions of it kept");
+}
+
 // ---------- the lists made of the rows, each what it was ----------
 {
-  assert.deepEqual(HIDEABLE_FORMATS, ["markdown", "web-html", "csv", "jsonl", "xlsx", "text", "json", "yaml", "latex"], "the formats a folder may hide (no code file: the column never lists one)");
-  assert.deepEqual(NEW_FORMATS, ["gallery-html", "markdown", "csv", "jsonl", "text", "json", "yaml", "latex"], "the kinds of 新建");
+  assert.deepEqual(HIDEABLE_FORMATS, ["markdown", "web-html", "xlsx", "csv", "json", "jsonl", "yaml", "text", "latex", "image", "pdf", "audio", "video"], "the formats a folder may hide (no code file: the column never lists one)");
+  assert.deepEqual(NEW_FORMATS, ["gallery-html", "markdown", "xlsx", "csv", "json", "jsonl", "yaml", "text", "latex"], "the kinds of 新建");
   assert.deepEqual(NEW_KINDS.map((kind) => [kind.id, kind.extension, String(kind.name), kind.titled]), [
     ["gallery-html", ".html", "/(?:\\.html|\\.htm)$/i", true],
     ["markdown", ".md", "/(?:\\.md|\\.markdown)$/i", true],
+    ["xlsx", ".xlsx", "/(?:\\.xlsx)$/i", false],
     ["csv", ".csv", "/(?:\\.csv)$/i", false],
-    ["jsonl", ".jsonl", "/(?:\\.jsonl)$/i", false],
-    ["text", ".txt", "/(?:\\.txt)$/i", false],
     ["json", ".json", "/(?:\\.json)$/i", false],
+    ["jsonl", ".jsonl", "/(?:\\.jsonl)$/i", false],
     ["yaml", ".yaml", "/(?:\\.yaml|\\.yml)$/i", false],
+    ["text", ".txt", "/(?:\\.txt)$/i", false],
     ["latex", ".tex", "/(?:\\.tex)$/i", false],
   ]);
   for (const kind of NEW_KINDS) assert.ok(typeof kind.refusal === "string" && kind.refusal.length > 0, `${kind.id}: its refusal said`);
-  assert.deepEqual({ ...EXTENSION_OF }, { "gallery-html": ".html", markdown: ".md", csv: ".csv", jsonl: ".jsonl", text: ".txt", json: ".json", yaml: ".yaml", latex: ".tex" }, "a conversion's extension (a .tex none converts into: no conversion names it)");
-  assert.deepEqual(Object.keys(TEXT_PLUGINS), ["text", "json", "yaml", "latex", "code"], "the text surface's formats");
+  assert.deepEqual({ ...EXTENSION_OF }, { "gallery-html": ".html", markdown: ".md", csv: ".csv", jsonl: ".jsonl", xlsx: ".xlsx", text: ".txt", json: ".json", yaml: ".yaml", latex: ".tex" }, "a conversion's extension (a .tex none converts into: no conversion names it)");
+  assert.deepEqual(Object.keys(TEXT_PLUGINS), ["json", "yaml", "text", "latex", "code"], "the text surface's formats");
   const { language: codeLanguage, ...code } = TEXT_PLUGINS.code;
   const { language: latexLanguage, ...latex } = TEXT_PLUGINS.latex;
   assert.deepEqual(latex, { edit: true, wrap: true }, "a LaTeX source: edited, wrapped, its language by its extension");
@@ -103,8 +118,8 @@ const OWN = ["@codemirror/state", "@codemirror/view", "@codemirror/commands", "@
   });
   assert.deepEqual(code, { edit: true, wrap: true }, "a code file: edited, wrapped, its language by its name");
   assert.equal(codeLanguage, formatById("code").language, "the row's language table");
-  assert.deepEqual([...TEXT_TIERED], ["text", "json", "yaml", "latex", "code"], "the tiered ones");
-  assert.deepEqual([...TEXT_FORMATS], ["text", "json", "yaml", "latex"], "the plain text formats a scan lists and a count tells (no code file: no scan lists one)");
+  assert.deepEqual([...TEXT_TIERED], ["json", "yaml", "text", "latex", "code"], "the tiered ones");
+  assert.deepEqual([...TEXT_FORMATS], ["json", "yaml", "text", "latex"], "the plain text formats a scan lists and a count tells (no code file: no scan lists one)");
   // The desktop app's (CommonJS, its list written out: held to the rows whose open.desktop is true, the formats' and the previews'
   // (a picture, a PDF, a sound, a video: only looked at, docs/folders.md "Previews"), as tests/unit/desktop-open.mjs holds them).
   const desktopRows = [...FORMATS, ...PREVIEWS].filter((row) => row.open.desktop);

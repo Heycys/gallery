@@ -82,6 +82,63 @@ export function zipBuffer(files) {
   return Buffer.concat([...locals, directory, endRecord(files.length, directory.length, offset)]);
 }
 
+/** The time writersZip gives every entry, in a zip's own form. */
+export const STAMP = { time: 0x6b2d, date: 0x5b9b };
+/**
+ * A zip as other writers make them: [{ name, data, method?, behind? (sizes behind the bytes), extra?, localExtra?, comment?, flags?,
+ * after? (bytes that follow the entry), said? ({ crc, size, packed, local, method, name } the directory's lies) }].
+ */
+export function writersZip(files, { comment = "", before = "", gap = "", count = files.length, tail = "", disk = 0 } = {}) {
+  const out = [Buffer.from(before)];
+  const lines = [];
+  let at = out[0].length;
+  const put = (...blocks) => blocks.forEach((block) => (out.push(block), (at += block.length)));
+  for (const file of files) {
+    const data = Buffer.from(file.data ?? "");
+    const method = file.method ?? 8;
+    const packed = method === 8 ? zlib.deflateRawSync(data) : data;
+    const crc = zlib.crc32(data);
+    const name = Buffer.from(file.name, "utf8");
+    const flags = (file.flags ?? 0) | (file.behind ? 8 : 0);
+    const local = at;
+    const said = { crc, size: data.length, packed: packed.length, local, method, name, ...file.said };
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0);
+    [20, flags, method, STAMP.time, STAMP.date].forEach((value, index) => head.writeUInt16LE(value, 4 + index * 2));
+    if (!file.behind) [crc, packed.length, data.length].forEach((value, index) => head.writeUInt32LE(value, 14 + index * 4));
+    head.writeUInt16LE(name.length, 26);
+    head.writeUInt16LE((file.localExtra ?? Buffer.alloc(0)).length, 28);
+    put(head, name, file.localExtra ?? Buffer.alloc(0), packed);
+    if (file.behind) {
+      const sizes = Buffer.alloc(16);
+      [0x08074b50, crc, packed.length, data.length].forEach((value, index) => sizes.writeUInt32LE(value, index * 4));
+      put(sizes);
+    }
+    put(Buffer.from(file.after ?? ""));
+    const line = Buffer.alloc(46);
+    line.writeUInt32LE(0x02014b50, 0);
+    [0x0314, 20, flags, said.method, STAMP.time, STAMP.date].forEach((value, index) => line.writeUInt16LE(value, 4 + index * 2));
+    [said.crc, said.packed, said.size].forEach((value, index) => line.writeUInt32LE(value, 16 + index * 4));
+    line.writeUInt16LE(said.name.length, 28);
+    line.writeUInt16LE((file.extra ?? Buffer.alloc(0)).length, 30);
+    line.writeUInt16LE(Buffer.byteLength(file.comment ?? ""), 32);
+    line.writeUInt32LE(0x81a40000, 38);
+    line.writeUInt32LE(said.local, 42);
+    lines.push(line, said.name, file.extra ?? Buffer.alloc(0), Buffer.from(file.comment ?? ""));
+  }
+  const directory = Buffer.concat(lines);
+  const start = at;
+  put(directory, Buffer.from(gap));
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  [disk, disk, count, count].forEach((value, index) => end.writeUInt16LE(value, 4 + index * 2));
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(start, 16);
+  end.writeUInt16LE(Buffer.byteLength(comment), 20);
+  put(end, Buffer.from(comment), Buffer.from(tail));
+  return Buffer.concat(out);
+}
+
 /**
  * A zip written to disk a chunk at a time: add(name, chunks) takes an (async) iterable of Buffers and deflates them as they come
  * (the CRC and the sizes counted on the way, the local header written again when they are known); finish() writes the directory.

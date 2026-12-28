@@ -156,6 +156,21 @@ export const mediaPath = (route, slug, value) => (assetFile(value)
 export const FOLDER_FILE_ROUTE = "/__gallery/folder/file/";
 export const folderPictureUrl = (docId, src, wiki = false) => pictureAddress(FOLDER_FILE_ROUTE, docId, src, wiki);
 
+/**
+ * The name a picture written `src` (a reference, a path, an embed's inside) goes by: its last part, its query and fragment dropped, its
+ * %-escapes read, in one case and Unicode form (nameKey). What the page and the server both match a file written to the pictures shown
+ * by (editor/page/pictures-live.mjs, server/page-pictures.mjs), the file's own name by nameKey alone.
+ */
+export function pictureName(src) {
+  let name = String(src ?? "").replace(/[?#].*$/s, "").split(/[\\/]/).at(-1);
+  try {
+    name = decodeURIComponent(name);
+  } catch {} // a stray "%": the name as it is
+  return nameKey(name.split(/[\\/]/).at(-1));
+}
+/** A file's name as pictureName writes one (disks tell case and Unicode form apart differently; a name too many only asks once more). */
+export const nameKey = (name) => String(name).normalize("NFC").toLowerCase();
+
 /** `url` (a media address, mediaUrl's) naming the file by `stamp` (?v=<stamp>, or &v= after a query's src). */
 export const withStamp = (url, stamp) => `${url}${url.includes("?") ? "&" : "?"}v=${stamp}`;
 

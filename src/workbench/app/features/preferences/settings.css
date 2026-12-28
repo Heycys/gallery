@@ -191,6 +191,8 @@
 /* Download, progress and restart share the same action row, including touch targets. */
 .settings-update .dialog-actions { justify-content: center; align-items: center; flex-wrap: wrap; min-height: 32px; margin-top: 10px; }
 @media (pointer: coarse) { .settings-update .dialog-actions { min-height: 44px; } }
+.settings-update .about-loading { display: grid; justify-items: center; gap: 8px; }
+.settings-update .about-loading .about-detail { margin: 0; }
 .settings-update .about-progress { width: 128px; max-width: 100%; height: 4px; overflow: hidden; border-radius: 2px; background: var(--fillStrong); }
 .settings-update .about-progress > span { display: block; height: 100%; background: var(--blueTex); border-radius: inherit; }
 .settings-keys kbd { padding: 1px 7px; border-radius: 5px; border: 1px solid var(--borPriTra); color: var(--texAcc); font: inherit; font-size: 12px; }
@@ -268,12 +270,13 @@
 }
 .settings-about .settings-service::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: var(--settings-line); }
 .settings-service span:last-child { color: var(--settings-muted); }
-/* 关于 Gallery 最下面的「再看一遍入门引导」（features/welcome/）：安静的一行，平时没有底，指针在上面时浅灰 */
-.settings-about .settings-welcome { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-top: 12px; padding: 0 10px 0 8px; border-radius: var(--r-ctl); font-size: 13px; color: var(--texPri); }
-.settings-about .settings-welcome svg { width: 16px; height: 16px; stroke-width: 1.4; }
-.settings-about .settings-welcome:hover { background: var(--fillQuiet); color: var(--texPri); }
-body:not(.dragging) .settings-about .settings-welcome:active { background: var(--fillStrong); }
-.settings-about .settings-welcome:focus-visible { outline: none; background: var(--bacTerTra); color: var(--texPri); }
+/* 关于 Gallery 最下面一行：「问题反馈」和「再看一遍入门引导」（features/welcome/）。安静的字，平时没有底，指针在上面时浅灰；放不下就各占一行 */
+.settings-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 6px; margin-top: 12px; }
+.settings-more button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: var(--r-ctl); font-size: 13px; color: var(--texPri); }
+.settings-more svg { width: 16px; height: 16px; stroke-width: 1.4; }
+.settings-more button:hover { background: var(--fillQuiet); color: var(--texPri); }
+body:not(.dragging) .settings-more button:active { background: var(--fillStrong); }
+.settings-more button:focus-visible { outline: none; background: var(--bacTerTra); color: var(--texPri); }
 .trash-head, .trash-item { display: flex; gap: 10px; align-items: center; min-height: 34px; }
 .trash-head { justify-content: space-between; margin-bottom: 8px; }
 .trash-head p { color: var(--settings-muted); font-size: 13px; line-height: 1.65; text-wrap: pretty; }

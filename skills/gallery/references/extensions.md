@@ -161,7 +161,7 @@ The browser supplies Origin for POST. For GET/HEAD, Gallery also accepts the sam
 
 ## Settings
 
-When the user should be able to switch something of the extension on or off (统一排版 on publishing, a sync), declare it in `extension.json`'s `settings` (the example above) rather than building a panel: Gallery draws each one as a switch on the extension's detail in 设置 › 拓展列表, saves it and hands the value to the extension.
+When the user should be able to switch something of the extension on or off (统一排版 on publishing, a sync), declare it in `extension.json`'s `settings` (the example above) rather than building a panel: Gallery draws each one as a switch on the extension's detail in 设置 › 扩展列表, saves it and hands the value to the extension.
 
 | Field | Rule |
 | --- | --- |

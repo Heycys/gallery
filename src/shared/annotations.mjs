@@ -406,19 +406,54 @@ export function locateAnchor(anchor, units, { searchAll = false } = {}) {
     if (!searchAll) return null;
   }
   // None of its blocks (or, `searchAll`, its words gone from them): the words as they are, in the innermost blocks holding them,
-  // where they stand as they stood and the words around agree most (findAmong).
-  const needle = squash(anchor.quote);
-  if (!needle) return null;
-  const holding = [];
-  units.forEach((unit, at) => { if (squash(unit.text).includes(needle)) holding.push(at); });
-  const innermost = holding.filter((at) => !holding.some((other) => other !== at && isInside(units, other, at)));
-  const found = findAmong(innermost.map((at) => units[at].text), anchor);
+  // where they stand as they stood and the words around agree most (findAmong). A Markdown file's: so too without the callouts' marks
+  // that stood around them (unmarked), in a block's whole text or in its first line, which a callout's title is, or (a title and the words
+  // under it one paragraph before) in that of the one right around the innermost.
+  const among = (excerpt, read = (text) => text, around = false) => {
+    const needle = squash(excerpt.quote);
+    if (!needle) return {};
+    const holding = [];
+    units.forEach((unit, at) => { if (squash(read(unit.text)).includes(needle)) holding.push(at); });
+    const least = (places) => places.filter((at) => !places.some((other) => other !== at && isInside(units, other, at)));
+    let innermost = least(holding);
+    if (around) innermost = least(holding.filter((at) => !innermost.includes(at)));
+    return { innermost, found: findAmong(innermost.map((at) => read(units[at].text)), excerpt) };
+  };
+  let { innermost, found } = among(anchor);
+  if (!found && searchAll && [anchor.quote, anchor.prefix, anchor.suffix].some((words) => words && /\[!|:::|!!!|\?\?\?/.test(words))) {
+    ({ innermost, found } = among(unmarked(anchor)));
+    if (!found) ({ innermost, found } = among(unmarked(anchor), (text) => text.split("\n", 1)[0]));
+    if (!found) ({ innermost, found } = among(unmarked(anchor), undefined, true));
+  }
   if (!found) return null;
   if (found.ambiguous) return { ambiguous: true, count: found.count, at: innermost[found.places[0].index] };
   const at = innermost[found.index];
   const unit = units[at];
   return { at, offset: found.start, anchor: { kind: "text", blocks: unit.id ? [unit.id] : [...(anchor.blocks ?? [])], ...excerptOf(unit.text, found.start, found.end) } };
 }
+
+// An anchor on words of a callout with a title, made while Gallery showed such a one of a folder that is no Obsidian vault as the quote it
+// is by GitHub (`[!WARNING]- 标题` its first words; before 0.5.5), as its blocks' texts are now: its mark, which says its type, in none of
+// them, its title apart from the paragraph under it. So too on words of a container between two lines of colons (`::: tip 标题`, `:::`:
+// markdown-forms.mjs), which showed as the words they are, and of one written by its indentation (`!!! note "标题"`, `??? note`).
+const MARK = /(^|\s)\[![^\s\]][^\]\n]{0,60}\][+-]?(?=\s|$)/g;
+const COLONS = /(^|\s):{3,}(?:[ \t]*[A-Za-z]+(?:\[([^\]\n]*)\]|(?=\s|$)))?(?=\s|$)/g;
+const OPENS = /(^|\s):{3,}[ \t]*[A-Za-z]+\[(?=[^\]\n]*$)/;
+const TYPED = "(^|\\s)(?:!!!|\\?\\?\\?\\+?)[ \\t]+[A-Za-z][\\w-]*(?:[ \\t]+inline)?(?:[ \\t]+end)?";
+const MARKED = new RegExp(`${TYPED}(?:[ \\t]+"([^\\n]*?)")?(?=\\s|$)`, "g");
+const QUOTED = new RegExp(`${TYPED}[ \\t]+"(?=[^"\\n]*$)`);
+const unmarked = ({ quote: said = "", prefix: before = "", suffix: after = "" }) => {
+  // (On words within the brackets, or the quotes, of a title: the one before them, and the one after.)
+  for (const [opens, close] of [[OPENS, "]"], [QUOTED, '"']]) {
+    if (!opens.test(before)) continue;
+    before = before.replace(opens, "$1");
+    if (said.includes(close)) said = said.replace(close, "");
+    else after = after.replace(close, "");
+  }
+  const [quote, prefix, suffix] = [said, before, after].map((words) => words.replace(COLONS, "$1$2").replace(MARKED, "$1$2"));
+  const at = [...prefix.matchAll(MARK)].at(-1);
+  return { quote: quote.replace(MARK, "$1"), prefix: at ? prefix.slice(at.index + at[0].length) : prefix, suffix: suffix.replace(new RegExp(`${MARK.source}[^]*`), "$1") };
+};
 
 // The unit right after unit `at` and what it holds (the next in page order not inside it), or null.
 function unitAfter(units, at) {
@@ -644,7 +679,7 @@ export function asideOf(before, clean, items = []) {
 
 /** What the Markdown says, in the UI's language (the workbench passes them through t()). */
 export const MARKDOWN_WORDS = {
-  head: "以下是我对这份文档的批注，共 {0} 条。请逐条按“建议”修改底稿；每条给出它在文档里的位置、块的 data-block-id、批注的原文和批注 id。改完一条，运行 `gallery notes done <文件> <批注 id>`。",
+  head: "以下是我对这份文档的批注，共 {0} 条。请逐条按“建议”修改底稿；每条给出它在文档里的位置、块的 data-block-id、批注的原文和批注 id。改好以后，用一条 `gallery notes done <文件> <批注 id>…` 把改好的一起标为已完成。",
   headOne: "以下是我对这份文档的一条批注。请按“建议”修改底稿；它给出在文档里的位置、块的 data-block-id、批注的原文和批注 id。改完运行 `gallery notes done <文件> <批注 id>`。",
   report: "文档",
   source: "底稿",
@@ -758,28 +793,29 @@ export function stackItems(items, { markers = 4, cards = 8, top = 52, bottom = I
 }
 
 /**
- * The measures of the cards standing beside the page: how far above its anchor a card stands, the gap under each, how much further
- * down a new one's anchor counts, the room under the last, to scroll it up to.
+ * The measures of the cards standing beside the page: how far under a card's top the middle of its first line is (its face's 8px, half
+ * a line of 22), the gap under each, the room under the last, to scroll it up to.
  */
-export const CARD = Object.freeze({ above: 18, gap: 10, draft: 14, end: 50 });
+export const CARD = Object.freeze({ line: 19, gap: 10, end: 50 });
+
+/** Where a card's top is, its first line level with `line` (the middle of the first line of what it is on, down the page): never above the page's top. */
+export const cardTop = (line) => Math.max(0, line - CARD.line);
 
 /**
- * Where the cards stand, given [{ id, top (its anchor's), height, created }] and the id of the one in
- * front (or null). In page order (those level with each other, the one made first first), each
- * CARD.above above its anchor (one nearer the page's top than that stays there), pushed down by the one
- * above it with CARD.gap between them. The one in front, pushed down, comes back beside its anchor, and
+ * Where the cards stand, given [{ id, line (the middle of the first line of what it is on), height, created }] and the id of the one
+ * in front (or null). In page order (those level with each other, the one made first first), each with its first line level with
+ * that (cardTop), pushed down by the one above it with CARD.gap between them. The one in front, pushed down, comes back beside its anchor, and
  * only what it would meet makes way (the user's 2026-12-17: "只把上一个的批注往上顶着移动就好了，而不是全部批注都
  * 平移"): the one right before it goes up just as far as clears it, then the one before that if it meets
  * that one, and so on, the first with room enough staying and all before it; one after it it would meet
  * goes down just as far, and so on; all others stay where they were. Returns [{ id, top }] in that order.
  */
 export function cardTops(items, front = null) {
-  const order = items.map((item) => ({ ...item })).sort((a, b) => a.top - b.top || (a.created < b.created ? -1 : a.created > b.created ? 1 : 0) || (a.id < b.id ? -1 : 1));
+  const order = items.map((item) => ({ ...item, top: cardTop(item.line) })).sort((a, b) => a.line - b.line || (a.created < b.created ? -1 : a.created > b.created ? 1 : 0) || (a.id < b.id ? -1 : 1));
   let floor = 0;
   let at = -1;
   let own = 0;
   order.forEach((item, index) => {
-    if (item.top >= CARD.above) item.top -= CARD.above;
     if (item.id === front) {
       at = index;
       own = item.top;

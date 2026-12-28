@@ -1585,6 +1585,8 @@ export function naturalizeMapped(written) {
   }
 
   // ---------- the walk ----------
+  // A Markdown page's formulas are elements already; a `\\(` left in its words is one of the file's words (`\\\\(foo\\\\)` there).
+  const markdown = attr(main, "data-md-page") !== undefined;
   // `text`: inside a text block (a paragraph, a heading, an item, a cell…), where inline tags are
   // words' formats; elsewhere an inline element is a part of something (a scope line's spans).
   function walk(node, parent = null, text = false) {
@@ -1596,7 +1598,7 @@ export function naturalizeMapped(written) {
     else if (flowStep(node) && start(node)) stepWords(node); // a flowchart's step written the short way: a node
     for (const child of node.childNodes ?? []) {
       if (isText(child)) {
-        if (child.sourceCodeLocation && child.value.includes("\\(") && !tex.has(child)) formulas(child);
+        if (!markdown && child.sourceCodeLocation && child.value.includes("\\(") && !tex.has(child)) formulas(child);
         continue;
       }
       if (!child.tagName || SKIPPED.has(child.tagName) || named.has(child)) continue;

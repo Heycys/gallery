@@ -151,14 +151,14 @@ try {
     const worded = [...document.querySelectorAll(".doc-panel")].find((each) => each.textContent.includes("三"));
     assert.ok(worded.classList.contains("doc-highlight-red") && worded.querySelector(".doc-icon")?.textContent === "🔥", "turned into one: the defaults as well");
     assert.equal(isFresh(worded), false, "but with words: not a new one");
-    // A callout: its type; in a list item (GitHub reads no alert there) none.
+    // A callout: its type; in a list item too (0.5.5).
     convertBlock(document.getElementById("a"), "callout", { fresh: true });
     assert.equal(document.querySelector(".doc-callout").getAttribute("data-callout"), "warning", "a new callout: Warning");
     const nested = document.createElement("div");
     nested.className = "doc-callout";
     document.getElementById("item").append(nested);
     dressNew(nested, "callout");
-    assert.equal(nested.hasAttribute("data-callout"), false, "one made in a list item: of none");
+    assert.equal(nested.getAttribute("data-callout"), "warning", "one made in a list item: of it as well");
     nested.remove();
     // A highlight block turned into a callout and back.
     convertContainer(document.querySelector(".doc-callout"), "highlight");

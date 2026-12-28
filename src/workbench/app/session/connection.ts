@@ -61,8 +61,8 @@ export interface ConnectOptions {
   onNotice: (notice: Notice) => void;
   /** 报告页底部的面板占到离框底多高变了（提示条站在它上面） */
   onNoticeRoom?: (room: number) => void;
-  /** 报告页请工作台重新显示这份报告（文件变了；它自己不再刷新）；live：这期间它照样能操作（分屏里跟着的页面，protocol.ts 的 reload） */
-  onReload?: (live: boolean) => void;
+  /** 报告页请工作台重新显示这份报告（文件变了；它自己不再刷新）；live、keys：这期间它照样能操作（protocol.ts 的 reload） */
+  onReload?: (live: boolean, keys: boolean) => void;
   /** 报告页里的链接要去另一份文档；tab：页面说在新标签里开（按着 Ctrl、⌘ 或中键点的） */
   onOpen?: (place: PagePlace, tab: boolean) => void;
   /** 报告页里的链接要去本页的一个块：加一条历史，place 是点之前读者在的地方 */
@@ -100,6 +100,8 @@ export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, 
   /** 这个页面说的协议名：命令用它发（没说过时用新的）；说过新的以后，旧名的消息不再理 */
   let speaks: ProtocolId | null = null;
   const pending = new Map<string, (reply: Reply) => void>();
+  /** 页面上一次说的状态是第几条（state 的 turn）：当场交来的那一条比还在路上的先到，后到的旧状态不理 */
+  let turn = 0;
 
   const emit = (next: Partial<SessionSnapshot>) => {
     snapshot = { ...snapshot, ...next };
@@ -136,17 +138,30 @@ export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, 
   };
 
   const onMessage = (e: MessageEvent) => {
-    if (e.source !== frame.contentWindow || e.origin !== location.origin || !isReportMessage(e.data) || e.data.slug !== slug) return;
-    const msg = e.data;
+    if (e.source === frame.contentWindow && e.origin === location.origin) take(e.data);
+  };
+  /**
+   * 页面当场交来的状态（同源的页面在框上发的事件，editor/page/session.mjs atOnce）：在表格里按 Ctrl+F，顶栏的搜索框要在下一个键之前就拿到焦点，
+   * 等消息的话，已经按下的字没有地方去（2026-12-28）。同一条消息随后也到（turn 一样），不再理
+   */
+  const onNow = (e: Event) => { if (snapshot.connected) take((e as CustomEvent<unknown>).detail); };
+
+  const take = (msg: unknown) => {
+    if (!isReportMessage(msg) || msg.slug !== slug) return;
     if (msg.protocol === OLD_PROTOCOL && speaks === PROTOCOL) return; // 同一条消息的旧名那一份
     speaks = msg.protocol;
     switch (msg.type) {
       case 'ready':
         watchDocument();
+        turn = 0;
         emit({ connected: true, reloading: false, focus: undefined, title: msg.title ?? undefined, icon: msg.icon ?? null, look: msg.look, commands: msg.commands, flags: msg.state, annotations: msg.annotations, outline: msg.outline, card: msg.card ?? false, cardAt: undefined, bar: msg.bar, databases: databasesOf(msg.databases), full: msg.full ?? (msg.databases ? null : undefined), unrun: msg.unrun === true });
         onReady(command);
         break;
       case 'state':
+        if (msg.turn !== undefined) {
+          if (msg.turn <= turn) break;
+          turn = msg.turn;
+        }
         emit({ flags: msg.state, title: msg.title ?? undefined, icon: msg.icon ?? null, look: msg.look, annotations: msg.annotations, outline: msg.outline, card: msg.card ?? false, cardAt: typeof msg.cardAt === 'number' ? msg.cardAt : undefined, bar: msg.bar, databases: databasesOf(msg.databases, snapshot.databases), full: msg.full ?? (msg.databases ? null : undefined), unrun: msg.unrun === true });
         break;
       case 'reply':
@@ -163,7 +178,7 @@ export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, 
         break;
       case 'reload':
         emit({ reloading: true });
-        onReload?.(msg.live === true);
+        onReload?.(msg.live === true, msg.keys === true);
         break;
       case 'open':
         onOpen?.(msg, msg.tab === true);
@@ -204,6 +219,7 @@ export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, 
   };
 
   window.addEventListener('message', onMessage);
+  frame.addEventListener('gallery-session', onNow);
   frame.addEventListener('load', onLoad);
 
   return {
@@ -215,6 +231,7 @@ export function connectFrame(frame: HTMLIFrameElement, { slug: entry, pageSlug, 
     command,
     dispose() {
       window.removeEventListener('message', onMessage);
+      frame.removeEventListener('gallery-session', onNow);
       frame.removeEventListener('load', onLoad);
       pending.forEach(finish => finish({ ok: false, reason: 'gone' }));
       listeners.clear();

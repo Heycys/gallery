@@ -54,7 +54,7 @@ const sections: Section[] = [
   { id: 'files', icon: 'trash', name: t('回收区'), fields: [['trashLimit', t('单项保留上限')], ['trash', t('恢复')], ['trash', t('移到系统回收站')], ['trash', t('清空回收区')]] },
   { id: 'skill', icon: 'ai', name: t('安装 Skill'), fields: [['skill', t('安装 Skill')], ['skill', 'Agent Skill']] },
   { id: 'about', icon: 'migInfo', name: t('关于 Gallery'), fields: [
-    ['updates', t('检查更新')], ['updates', t('版本更新')], ['updates', t('版本')], ['connection', t('本地服务')], ['welcome', t('入门引导')],
+    ['updates', t('检查更新')], ['updates', t('版本更新')], ['updates', t('版本')], ['connection', t('本地服务')], ['feedback', t('问题反馈')], ['feedback', 'GitHub Issues'], ['welcome', t('入门引导')],
   ] },
 ];
 const pages = { appearance: Appearance, general: General, reading: Reading, editing: Editing, agent: Agent, components: ComponentSettings,

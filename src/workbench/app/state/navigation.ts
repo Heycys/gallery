@@ -17,9 +17,10 @@ import { consumeExtensionSettingsLink } from './extensionSettings';
 import { setExpandedKey } from './tree';
 import { arrive, holdViews, leftView } from './recall';
 import { TAB_FACES, docTabs, identityOf, normalizeTabs, sameTarget, savedOf, tabKey, type OpenIntent, type TabFace, type TabTarget } from './tabs';
-import { DEFAULT_RATIO, groupOf, groupOfTab, otherSlot, readSplit, splitOf, splitStore, type PaneId, type SplitState } from './split';
-import { blocksPairedView, closeSide, focusPane, keysTo, openToSide, pairedSourcePane } from './splitNav';
+import { DEFAULT_RATIO, groupOf, groupOfTab, otherSlot, paneOfTab, readSplit, splitOf, splitStore, type PaneId, type SplitState } from './split';
+import { blocksPairedView, closeSide, focusPane, keysTo, openToRight, openToSide, pairedSourcePane, viewIn } from './splitNav';
 import { closeGuarded, confirmClose } from './tabGuard';
+import { closedTabs, type ClosedTab } from './closedTabs';
 import { faceChange, handFace, takeRefused } from './handoff';
 import { takeHandoff } from './windowHandoff';
 import { tabHistory, type HistoryEntry } from './tabHistory';
@@ -143,7 +144,7 @@ const fileThere = (ws: WorkspaceState, slug: string) => {
 };
 
 /** 它在不在、能不能打开（文档在读到的文件夹文档里，自定义页在页面列表里，扩展的条目是有网址的、在扩展的文件里的，文件的信息页在它的文件夹还在时） */
-const there = (ws: WorkspaceState, target: Current) => (target.kind === 'page' ? Boolean(pageOf(target.slug, ws))
+export const there = (ws: WorkspaceState, target: Current) => (target.kind === 'page' ? Boolean(pageOf(target.slug, ws))
   : target.kind === 'extension' ? Boolean(extensionEntry(target.slug, ws)?.entry.url)
   : target.kind === 'file' ? fileThere(ws, target.slug)
     : Boolean(ws.reports[target.slug]));
@@ -551,6 +552,7 @@ async function goTo(asked: Current, { push = true, reveal = true, skipGuard = fa
   if (!there(workspaceStore.get(), asked) && !keptGone(asked)) return false;
   // 在右侧打开（Alt+点击、快速打开的 Alt+Enter；分屏 SV5）：分屏的动作（splitNav.ts openToSide，它再经 openInPane 带着 pane 回到这里）；桌面版、浏览器版一样
   if (intent === 'side') return openToSide(asked, { fresh });
+  if (intent === 'right') return openToRight(asked, { fresh }); // 「向右分屏…」里选的：总在右边那一栏
   restoredFresh = false;
   const split = splitStore.get();
   const paired = pairedSourcePane();
@@ -782,20 +784,40 @@ export function cycleTab(step: 1 | -1): Promise<boolean> {
   return tab ? switchTab(tab.id) : Promise.resolve(false);
 }
 
+/** 标签 id 现在的样子，关掉以后能照样打开（state/closedTabs.ts）：第几个、分屏时在哪一侧、读者在它的哪里、它自己的返回和前进。没有它时 null */
+function tabNow(id: string): ClosedTab | null {
+  const { tabs, active } = docTabs.store.get();
+  const at = tabs.findIndex(tab => tab.id === id);
+  if (at < 0) return null;
+  const { target, title, view } = tabs[at];
+  const split = splitStore.get();
+  const pane = paneOfTab(split, id, active);
+  return {
+    target, title, at,
+    view: (pane && viewIn(pane) as ClosedTab['view']) ?? view,
+    side: split.other ? (groupOfTab(split, id, active) === split.left ? 'left' : 'right') : null,
+    steps: tabHistory.list(id),
+  };
+}
+
 /**
  * 关掉标签 id：关的是活动的，先问它的页面（照关窗口的判断，有字哪里都没存住时问读者一句：state/tabGuard.ts closeGuarded），
  * 再换到它旁边的（右边的，没有时左边的：显示着的那页照常先离开），换过去了才拿掉它；只剩一个标签时不关
  * （窗口留一个标签：单标签时关的是窗口，桌面版的 Ctrl+W）。关掉了 true；读者点了「取消」false。
  * 分屏时它显示在哪一栏、那一栏只有它这一个标签，那一栏就收起（closeSide，state/splitNav.ts：那一栏的页面照常离开），另一栏变成单栏；
- * 那一栏还有别的标签（每栏自己的标签，第 88 条）时换到那一栏里它旁边的：它显示在不是焦点的那一栏时先把焦点给那一栏（点那一栏顶栏上的 × 时已经是了）
+ * 那一栏还有别的标签（每栏自己的标签，第 88 条）时换到那一栏里它旁边的：它显示在不是焦点的那一栏时先把焦点给那一栏（点那一栏顶栏上的 × 时已经是了）。
+ * 关掉了的记下来，能重新打开（state/reopenTab.ts）；moved：它移到了另一个窗口（state/windowHandoff.ts），不算关掉
  */
-export function closeTab(id: string): Promise<boolean> {
+export async function closeTab(id: string, { moved = false }: { moved?: boolean } = {}): Promise<boolean> {
+  const was = moved ? null : tabNow(id);
   const split = splitStore.get();
   if (split.other && !split.folded && split.other.tab === id && docTabs.store.get().active !== id && groupOf(split, docTabs.store.get(), split.other.pane).length > 1) {
     const to = split.other.pane;
     if (focusPane(to)) keysTo(to);
   }
-  return closeGuarded(id, { switchTo: switchTab, closeSide, reopen: tab => void goTo(tab.target, { intent: 'new', reveal: tab.target.kind === 'document' }) });
+  const closed = await closeGuarded(id, { switchTo: switchTab, closeSide, reopen: tab => void goTo(tab.target, { intent: 'new', reveal: tab.target.kind === 'document' }) });
+  if (closed && was) closedTabs.put(was);
+  return closed;
 }
 
 /**

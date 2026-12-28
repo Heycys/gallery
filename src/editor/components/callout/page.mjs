@@ -1,4 +1,4 @@
-import { CALLOUT_KIND, calloutKindOf, calloutNested } from "../../../shared/components/callout.mjs";
+import { CALLOUT_KIND, calloutKindOf } from "../../../shared/components/callout.mjs";
 import { ALERT_LOOKS, alertIcon } from "../../../shared/markdown-looks.mjs";
 import { t } from "../../../shared/i18n/index.mjs";
 import { rememberCallout } from "../../page/new-blocks.mjs";
@@ -9,9 +9,8 @@ import { CALLOUT_ICON } from "../icons.mjs";
 // GitHub's five as github.com names and draws them (Note, Tip, Important, Warning, Caution, each its Octicon in its color),
 // the current one ticked. A type picked is the block's data-callout changed (the editor's look(): one undo step, the same
 // element, its blocks as they were), which a Markdown file writes as the word in its `[!WARNING]` line (src/formats/markdown/
-// put.mjs). Where GitHub reads no alert (`calloutNested`: in a list item, a quote, another callout or a highlight block, a
-// footnote's definition) it offers 无类型 alone
-// (and the type it has, ticked, so that it can be taken away): a Markdown file writes one of a type there as one of none.
+// put.mjs), in a list item, a quote or another callout too (0.5.5: a Markdown file's read of its type there, though GitHub
+// reads an alert at the top level alone).
 // A type picked, the one it has too, is the next new callout's while 自动记忆新建偏好 is on (0.5.2's notes 6.3: "用户主动选择类型后更新",
 // 无类型 among them: ../../page/new-blocks.mjs rememberCallout).
 
@@ -26,11 +25,9 @@ export function create({ look }) {
     menuItems(target) {
       if (!look || !target?.classList?.contains("doc-callout")) return [];
       const type = calloutKindOf(target);
-      const nested = calloutNested(target);
       const rows = () => [
         { label: t("无类型"), icon: CALLOUT_ICON, current: type === null, run: () => setType(target, null) },
-        ...ALERT_LOOKS.filter(([name]) => !nested || name === type)
-          .map(([name, label]) => ({ label, icon: alertIcon(name), current: name === type, run: () => setType(target, name) })),
+        ...ALERT_LOOKS.map(([name, label]) => ({ label, icon: alertIcon(name), current: name === type, run: () => setType(target, name) })),
       ];
       return [{ label: t("类型"), icon: type ? alertIcon(type) : CALLOUT_ICON, submenu: rows }];
     },

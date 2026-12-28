@@ -85,18 +85,12 @@ assert.ok(Object.keys(TYPE_ICONS).every((extension) => extensions.includes(exten
 const icons = [...new Set(types.map((type) => type.icon))];
 assert.deepEqual([...icons].sort(), ["csv", "html", "json", "jsonl", "log", "markdown", "tsv", "txt", "yaml"], "nine document icons, one a format (the extensions of one format share it)");
 assert.deepEqual(fs.readdirSync(path.join(root, "desktop", "build", "doc-icons")).filter((name) => /\.(ico|icns)$/.test(name)).sort(), icons.flatMap((icon) => [`${icon}.icns`, `${icon}.ico`]).sort(), "and nothing else in desktop/build/doc-icons");
-// Each .ico: the sizes Explorer asks for, 16 to 256; each .icns: the sizes Finder asks for, 16 to 1024.
+// Each .ico: the sizes Explorer asks for, 16 to 256 (each .icns: desktop-icons.mjs).
 for (const icon of icons) {
   const ico = fs.readFileSync(path.join(root, "desktop", "build", "doc-icons", `${icon}.ico`));
   assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2)], [0, 1], `${icon}.ico: an icon file`);
   const sizes = Array.from({ length: ico.readUInt16LE(4) }, (_, at) => ico[6 + at * 16] || 256);
   assert.deepEqual(sizes, [16, 20, 24, 32, 40, 48, 64, 128, 256], `${icon}.ico: 16 to 256`);
-  const icns = fs.readFileSync(path.join(root, "desktop", "build", "doc-icons", `${icon}.icns`));
-  assert.equal(icns.toString("ascii", 0, 4), "icns");
-  assert.equal(icns.readUInt32BE(4), icns.length, `${icon}.icns: whole`);
-  const chunks = [];
-  for (let at = 8; at < icns.length; at += icns.readUInt32BE(at + 4)) chunks.push(icns.toString("ascii", at, at + 4));
-  assert.deepEqual(chunks, ["icp4", "icp5", "icp6", "ic07", "ic08", "ic09", "ic10", "ic11", "ic12", "ic13", "ic14"], `${icon}.icns: 16 to 1024, and the Retina sizes`);
 }
 
 // ---------- the script itself ----------
@@ -311,7 +305,7 @@ foreach ($e in (ConvertFrom-Json -InputObject $env:GALLERY_UNIT_LOCK)) {
     // ---- W1: a first install, Chinese: candidates only ----
     let run = helperRun("AssocAdd", { GALLERY_EXE: exeA, GALLERY_ASSOC_TYPES: list, GALLERY_INSTALLER_LANG: "zh" });
     assert.equal(run.status, 0, run.said);
-    assert.match(run.said, /^associations: Gallery offered for 13 types \(\.md \.markdown .*\.yml\), zh names/m);
+    assert.match(run.said, /^associations: Gallery offered for 13 types \(\.md \.markdown .*\.log\), zh names/m);
     assert.match(run.said, /^associations: \.md: no .*markdown\.ico, the app's icon instead$/m, "an install without the document icons: said, and the app's icon");
     assert.deepEqual(unitTree(), expected(types, "zh", exeA), "W1: under the root exactly the identifiers, OpenWithProgids' names, Capabilities and RegisteredApplications; no extension's default value, nothing else");
 

@@ -4,16 +4,15 @@ import type { MenuEntry } from '../../components/Menu';
 import { openMenu, usePopoverOwner } from '../../components/Popover';
 import { createStore, useStore } from '../../lib/store';
 import { cls } from '../../lib/util';
-import { revealFolderDoc } from '../../state/folders';
 import { fileParts } from '../../state/navigation';
 import { splitStore, type PaneId } from '../../state/split';
 import type * as api from '../../workspace/api';
-import { workspaceStore, type WorkspaceState } from '../../workspace/store';
+import { workspaceStore } from '../../workspace/store';
 import { sizeSaid } from '../../../../shared/media.mjs';
 import { isPreviewGrantId } from '../../../../shared/project-id.mjs';
 import { language, t } from '../../../../shared/i18n/index.mjs';
 import { splitName } from '../sidebar/SidebarFolder';
-import { TabBar } from '../topbar/TabBar';
+import { TabBar, filePathOf, nameTip } from '../topbar/TabBar';
 import { moreEntries, pathEntries } from '../topbar/pathEntries';
 import { importAsDocument, openWithSystem } from './actions';
 import { previewOfName } from './kinds';
@@ -23,7 +22,7 @@ import { clock } from './MediaView';
 /**
  * 文件视图的顶栏（用户 2026-12-16：“不管单标签还是多标签都统一成「一行顶栏」，不要在下面再搞一个顶栏”；docs/workbench.md「File views」的 The top bar）。
  * 图片、PDF、音视频和「全部文件」的信息页（FileInfo.tsx）都是这一条，和 Markdown、CSV 的顶栏一个样子：
- * - 左边：单标签时是面包屑「所在文件夹 / 文件名」（照 CSV 的：文件夹那一级点了在侧栏里显示，文件名点了把焦点给视图，键位马上能用）；单独查看的一个文件只有文件名；
+ * - 左边：单标签时是文件名（和文档的顶栏一样只有名字，用户 2026-12-28；点了把焦点给视图，键位马上能用；停一会儿的提示是它的完整路径，和标签上的一样）；
  *   开着两个以上标签时是标签条（TabBar.tsx）。分屏时每栏一条顶栏（用户 2026-12-18 第 88 条，features/topbar/barPane.ts）：这一条是它那一栏的（pane），
  *   那一栏自己有两个以上标签时才是标签条，只有一个时就是面包屑。
  * - 右边：这一栏的视图的工具（视图用 createPortal 放进这里的 .file-view-tools：FileView.tsx 交给它自己那一栏的顶栏，分屏时两栏的工具各在各的顶栏上），最后是「···」。
@@ -84,15 +83,6 @@ const headOf = (slug: string, pane?: PaneId) => {
   const head = fileBarStore.get().heads[pane ?? splitStore.get().focus];
   return head && head.slug === slug ? head : null;
 };
-
-/** 面包屑的上一级：文件所在文件夹的名字，在根目录就是这一栏的名字（照 CSV 的，DataBar.tsx dataFolderOf）；单独查看的一个文件没有 */
-function folderOf(id: string, rel: string, ws: WorkspaceState): { name: string; dir: string } | null {
-  if (isPreviewGrantId(id) || !ws.folders[id]) return null;
-  const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-  if (dir) return { name: dir.slice(dir.lastIndexOf('/') + 1), dir };
-  const column = ws.meta.groups.find(group => group.folder === id);
-  return { name: column?.title || ws.folders[id]?.name || '', dir: '' };
-}
 
 /**
  * 元信息的几行：「PNG · 960 × 600 · 552 KB」「PDF · 3 页 · 1.20 MB」「MP4 · 1920 × 1080 · 0:03 · 47.9 KB」，下一行修改时间；不是文件（链接、文件夹）时没有。
@@ -164,7 +154,7 @@ function foldedFileTools(header: HTMLElement | null): MenuEntry[] {
   }));
 }
 
-/** 把焦点给那一栏（不给是焦点栏）的视图（点面包屑里的文件名、点选中的标签）：看图的区域、PDF 的框、播放器，键位马上能用 */
+/** 把焦点给那一栏（不给是焦点栏）的视图（点顶栏里的文件名、点选中的标签）：看图的区域、PDF 的框、播放器，键位马上能用 */
 function focusView(at?: PaneId) {
   const pane = document.querySelector(`.report-pane[data-pane="${at ?? splitStore.get().focus}"]`) ?? document;
   pane.querySelector<HTMLElement>('.file-view .image-view, .file-view iframe, .file-view video, .file-view audio')?.focus({ preventScroll: true });
@@ -172,7 +162,7 @@ function focusView(at?: PaneId) {
 
 /**
  * 文件视图（和信息页）的顶栏：left 是侧栏收起时的展开按钮那几个（Topbar.tsx leftControls），tabbed：换成标签条；
- * sideBySide：两栏并排时按各自宽度收起工具，只有显示标签条的一栏常显底部分隔线（topbar.css）。
+ * sideBySide：两栏并排时按各自宽度收起工具，底下的细线常显（topbar.css）。
  * pane：这一条是哪一栏的（每栏一条顶栏，第 88 条；工具槽、元信息、标签条都是那一栏的），place：它在哪一头（Topbar.tsx 的 tb-start、tb-end）
  */
 export function FileTopbar({ slug, left, tabbed, sideBySide = false, pane, place }: { slug: string; left: ReactNode; tabbed: boolean; sideBySide?: boolean; pane?: PaneId; place?: string }) {
@@ -183,7 +173,7 @@ export function FileTopbar({ slug, left, tabbed, sideBySide = false, pane, place
   const moreOpen = usePopoverOwner(moreKey);
   const { id, rel } = fileParts(slug);
   const name = rel.slice(rel.lastIndexOf('/') + 1);
-  const folder = folderOf(id, rel, ws);
+  const filePath = filePathOf({ kind: 'file', slug }, ws);
   const bar = useRef<HTMLElement>(null);
   return (
     <header ref={bar} className={cls('topbar', 'tb-file', place, tabbed && 'tb-tabbed', sideBySide && 'tb-split')}>
@@ -191,17 +181,9 @@ export function FileTopbar({ slug, left, tabbed, sideBySide = false, pane, place
         {left}
         {tabbed ? <TabBar pane={pane} onCurrent={() => focusView(at)} /> : (
           <div className="crumbs">
-            {folder && (
-              <span className="crumb-wrap">
-                <button className="crumb" data-folder-crumb="" data-tip={t('在侧栏里显示')} onClick={() => revealFolderDoc(id, folder.dir)}>
-                  <span className="t" data-tip-cut="">{folder.name}</span>
-                </button>
-              </span>
-            )}
             <span className="crumb-wrap">
-              {folder && <span className="crumb-sep">/</span>}
-              <button className="crumb" data-current="" onClick={() => focusView(at)}>
-                <span className="t" data-tip-cut="">{name}</span>
+              <button className="crumb" data-current="" onClick={() => focusView(at)} {...nameTip(name, filePath)}>
+                <span className="t" data-tip-cut={filePath ? undefined : ''}>{name}</span>
               </button>
             </span>
           </div>
@@ -210,7 +192,7 @@ export function FileTopbar({ slug, left, tabbed, sideBySide = false, pane, place
       <div className="tb-right">
         <span className="file-view-tools tb-file-tools" ref={SLOT_REFS[at]} />
         {/* 「N 个引用」（0.5.2 双链，features/backlinks/）：添加的文件夹里的文件，按路径问（图片、PDF 没有记录）；单独查看的文件、单独打开的文件没有 */}
-        {folder && !ws.folders[id]?.loose && <BacklinksButton of={{ folder: id, rel }} />}
+        {!isPreviewGrantId(id) && ws.folders[id] && !ws.folders[id].loose && <BacklinksButton of={{ folder: id, rel }} />}
         <button
           className={cls('icon-btn', moreOpen && 'menu-open')}
           data-tip={t('更多操作')}

@@ -4,13 +4,13 @@ import path from "node:path";
 import { headOf, verdict } from "../formats/gallery-html/index.mjs";
 import { formatOf } from "../formats/registry.mjs";
 import { sharedFileRegistry } from "../server/file-registry.mjs";
-import { galleryStarter } from "../server/gallery-starter.mjs";
+import { notMadeSaid, starterOf } from "../server/new-files.mjs";
 import { documentAddresses, fileOpened, galleryFileNamed, grantLines, inside, looseLines, openNamed, openedAnswer, real, unlistedLine } from "../server/open-file.mjs";
 import { makePlace } from "../core/documents/place.mjs";
 import { effectiveLook, knownLook } from "../shared/document-look.mjs";
 import { previewOf } from "../shared/format-rows.mjs";
-import { fileLanguage, htmlLang } from "../shared/file-language.mjs";
 import { addFolder, folderKey, readFolders } from "../shared/folders.mjs";
+import { newKindOf } from "../shared/new-kinds.mjs";
 import { dataDirectory } from "../shared/gallery-paths.mjs";
 import { findPreviewServer } from "../shared/preview-server.mjs";
 import { bareFolderId, folderProjectId } from "../shared/project-id.mjs";
@@ -22,7 +22,7 @@ import { AGENT_LINE, NO_PREVIEW, USER_LINE, browserLine, browserOpened, openFact
 // A Gallery document that is one .html, named by its path (docs/folders.md "The commands"):
 // gallery new <file.html> ["<title>"], gallery open <file.html>, gallery export <file.html>
 // (gallery read <file.html> is ./read.mjs's, by galleryFileNamed below). Since 3d every command takes a path (docs/folders.md
-// "Every command takes a path": ./markdown-docs.mjs fileNamed): gallery new makes a .md here too, gallery open opens any file
+// "Every command takes a path": ./markdown-docs.mjs fileNamed): gallery new makes a .md and a blank .xlsx here too, gallery open opens any file
 // Gallery shows, gallery export refuses a data file (a .md only as Word: --format docx), gallery check's .html words come here with their look.
 //
 // Where the file is: in a registered local folder (the folder registry's real paths: the deepest one holding it), its document
@@ -74,8 +74,8 @@ const OPENED_AS = {
   yaml: "（YAML：用户能改文字，旁边有大纲）",
   latex: "（LaTeX 源文件：用户能在页面上改文字，旁边有章节的大纲；Gallery 不编译它）",
   "gallery-legacy": "：旧版 Gallery 文档，只读显示（让 Agent 迁移成单个 .html 以后才能改）",
-  // X5: an Excel workbook (read only; the reader's selection is gallery status's, a cell of it gallery open --cell 销售!B12).
-  xlsx: "（Excel 工作簿：Gallery 只读显示它，不改它、不存历史；定位到某格：--cell 销售!B12；用户选中的格子 gallery status 看；读它的格子：gallery read）",
+  // X5: an Excel workbook (the page and gallery cells change its cells; the reader's selection is gallery status's, a cell of it gallery open --cell 销售!B12).
+  xlsx: "（Excel 工作簿：用户能在页面上改格子里的内容；你改格子、样子、列宽，加工作表，用 gallery cells <文件> --set \"销售!B12=120\" --look \"销售!A1:D1=bold\"；定位到某格：--cell 销售!B12；用户选中的格子 gallery status 看；读它的格子：gallery read）",
 };
 
 // The file a command's word names (3d): its path, or a local folder's address (~fp-<id>/<link>) read as the file it names
@@ -191,20 +191,21 @@ async function makeSubfolder(sub) {
  * gallery new <file.html> ["<title>"] [--add-folder] [--open] [--no-browser] [--no-preview] (./usage.mjs): a new Gallery document there, the
  * starter of one (its head, a Native ID, the hint line: src/server/gallery-starter.mjs), made by the server (its record, known
  * as a Gallery document at once), never over a file; then its addresses and what to do next. With no server to be had, the
- * starter written here.
+ * starter written here. A Markdown file (.md) and a blank Excel workbook (.xlsx) the same way: what each holds is ../server/new-files.mjs's.
  */
 export async function newGalleryFile(argv) {
   const { positional, options } = commandArguments({ options: ["--add-folder", "--open", "--no-browser", "--no-preview"], values: [], argv });
   const [written, title = ""] = positional;
-  if (positional.length < 1 || positional.length > 2) throw new UsageError("Name the file (a path ending in .html or .md), then its title if you choose one.");
+  if (positional.length < 1 || positional.length > 2) throw new UsageError("Name the file (a path ending in .html, .md or .xlsx), then its title if you choose one.");
   // --open with --no-browser: a mistake of the command line, said before anything is made (exit 2), as gallery new <slug>, gallery
   // import and gallery duplicate say it (5a-Z: a file's took both and made the document).
   const open = openAsked(options);
-  // 3d: a Gallery document (.html) or a Markdown file (.md: `# title`, or empty); a file of another format Gallery shows is the
-  // Agent's to write with its own tools (Gallery makes none of it), said.
-  const format = /\.html?["']?$/i.test(written) ? "gallery-html" : /\.(?:md|markdown)["']?$/i.test(written) ? "markdown" : null;
-  if (!format) return fail(`Gallery 只新建 Gallery 文档（.html）和 Markdown（.md）：${written} 用文件工具写好，再 gallery open ${written} 交给用户。`);
-  const kind = format === "markdown" ? "Markdown 文件" : "Gallery 文档";
+  // 3d: a Gallery document (.html), a Markdown file (.md: `# title`, or empty) or a workbook (.xlsx: blank, no title in it); a file of
+  // another format Gallery shows is the Agent's to write with its own tools, said.
+  const format = /\.html?["']?$/i.test(written) ? "gallery-html" : /\.(?:md|markdown)["']?$/i.test(written) ? "markdown" : /\.xlsx["']?$/i.test(written) ? "xlsx" : null;
+  if (/\.xlsm["']?$/i.test(written)) return fail(`${newKindOf("xlsx").refusal}：gallery new ${written.replace(/m(["']?)$/i, "x$1")}`);
+  if (!format) return fail(`Gallery 只新建 Gallery 文档（.html）、Markdown（.md）和 Excel 工作簿（.xlsx）：${written} 用文件工具写好，再 gallery open ${written} 交给用户。`);
+  const kind = { markdown: "Markdown 文件", xlsx: "Excel 工作簿" }[format] ?? "Gallery 文档";
   let named = await galleryFileNamed(written, { exists: false });
   // A subpage (docs/folders.md "Subpages"): its folder not there yet, a page of its name beside where it would be (方案/调研.html
   // beside 方案.html or 方案.md): that one folder made (by the server's folder/new { under } where one runs and the page is a
@@ -249,6 +250,7 @@ export async function newGalleryFile(argv) {
     }
   }
   const subSaid = pageName ? `（「${pageName}」的子页面）` : "";
+  const untitled = () => format === "xlsx" && title.trim() && console.log(`提示：工作簿没有标题，「${title.trim()}」没有写进去：它的名字就是文件名。`);
   const folderMade = (made) => made && console.log(`新建了文件夹：${sub.folder}（「${sub.pageName}」的子页面都放在这里）`);
   if (!result.ok) {
     // No server: the starter written here, the server knowing it as it reads the folder (and as a Gallery document once opened).
@@ -256,13 +258,16 @@ export async function newGalleryFile(argv) {
     const words = title.replace(/\s+/g, " ").trim();
     const madeHere = sub ? await makeSubfolder(sub) : false;
     try {
-      await fs.writeFile(named.file, format === "markdown" ? (words ? `# ${words}\n` : "") : await galleryStarter({ title: words, lang: htmlLang(fileLanguage()) }), { flag: "wx" });
+      await fs.writeFile(named.file, await starterOf(format, { title: words }), { flag: "wx" });
     } catch (error) {
       if (madeHere) await fs.rmdir(sub.folder).catch(() => {});
+      const why = notMadeSaid(error);
+      if (why) return fail(`${why}：${named.file}`);
       throw error;
     }
     console.log(`新建了 ${kind}：${named.file}${subSaid}`);
     folderMade(madeHere);
+    untitled();
     if (result.skipped) console.log(`提示：没有起 Gallery 的服务（--no-preview 或 ${NO_PREVIEW}）：要交给用户时运行 gallery open ${named.file}，它起服务、给出地址。`);
     else console.error(`问题：${result.message}（文档已经写好；Gallery 的服务起来以后用 gallery open ${named.file} 打开它）`);
     if (!named.folder) for (const line of looseLines(named.file)) console.log(line);
@@ -279,15 +284,19 @@ export async function newGalleryFile(argv) {
   if (under !== null && typeof made.doc?.path === "string") named = { ...named, file: path.join(named.folder.root, ...made.doc.path.split("/")) }; // as the server made it
   // Its starter kept as its first version and its versions kept from now on (G10's mid 1: an Agent's writes before anyone opens
   // its page are taken back by gallery revert): ./markdown-edits.mjs keepFile, as the starter it is (the Agent's first fill of it no
-  // change to review: a Markdown file's `# title` is known a starter by this alone, a Gallery document's by its text too).
-  await (await import("./markdown-edits.mjs")).keepFile({ docId: made.doc.id, project: made.id, file: named.file }, { starter: true });
+  // change to review: a Markdown file's `# title` is known a starter by this alone, a Gallery document's by its text too). A workbook
+  // keeps no versions.
+  if (format !== "xlsx") await (await import("./markdown-edits.mjs")).keepFile({ docId: made.doc.id, project: made.id, file: named.file }, { starter: true });
   console.log(`新建了 ${kind}：${named.file}${subSaid}${named.folder ? `（本地文件夹 ${named.folder.root}）` : ""}`);
   folderMade(madeHere || Boolean(made.madeDir));
+  untitled();
   if (made.loose) for (const line of looseLines(named.file)) console.log(line);
   const news = serverLine(result);
   const lines = addressLines(result.port, made.id, made.doc);
   if (news) console.log(news);
-  console.log(format === "markdown"
+  console.log(format === "xlsx"
+    ? `下一步：先把这个地址发给用户：${lines.at(-1).slice(USER_LINE.length)}；要往里面写，用 gallery cells ${/\s/.test(named.file) ? `"${named.file}"` : named.file} --set "A1=项目"（一张空白的表 Sheet1；别用文件工具写 .xlsx）。`
+    : format === "markdown"
     ? `下一步：先把这个地址发给用户：${lines.at(-1).slice(USER_LINE.length)}；然后用文件工具写 ${named.file}（普通 Markdown），写完运行 gallery check ${named.file}。`
     : `下一步：先把这个地址发给用户：${lines.at(-1).slice(USER_LINE.length)}；然后照 Gallery skill 写 ${named.file}（<head> 的几个 meta 和 <body> 开头那行提示照原样留着），写完运行 gallery check ${named.file}。`);
   for (const line of lines) console.log(line);
@@ -301,7 +310,7 @@ export async function newGalleryFile(argv) {
 export async function openGalleryFile(argv) {
   const locating = await import("./locate.mjs");
   const { positional, options, values } = commandArguments({ options: ["--add-folder", "--no-browser", "--present", "--json"], values: [...locating.PLACE_VALUES, "--cell"], argv });
-  if (positional.length !== 1) throw new UsageError("Name one file (the path of a file Gallery shows: a .html, .md, .csv, .jsonl, .txt, .json, .yaml, .xlsx…).");
+  if (positional.length !== 1) throw new UsageError("Name one file (the path of a file Gallery shows: a .html, .md, .xlsx, .csv, .json, .jsonl, .yaml, .txt…).");
   // A9: the place the Agent asks the file to be opened at (--line, --heading, --block: ./locate.mjs), one at most.
   const wanted = locating.placeAsked(values);
   // X5: an Excel workbook's cell (--cell 销售!B12): the sheet and the cell, not a place of lines (not with --line, --heading or --block).

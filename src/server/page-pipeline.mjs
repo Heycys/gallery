@@ -2,6 +2,7 @@ import { renderReportHtml } from "../render/report-html.mjs";
 import { placeAll, settleDocument, sharingTrees } from "../render/report-tree.mjs";
 import { needPlace, needResolver } from "../core/documents/place.mjs";
 import { guardDrops } from "../shared/drop-guard.mjs";
+import { keepFocus } from "../shared/keep-focus.mjs";
 import { guardTargets } from "../shared/link-guard.mjs";
 import { languageScript } from "../shared/i18n/index.mjs";
 import { QUERY_ROUTE, WORKSPACE_GLOBAL } from "../shared/workspace-query.mjs";
@@ -43,6 +44,9 @@ export const dropGuardScript = nonced(`<script data-doc-dev>document.currentScri
 // A link whose target (its own, or the document's <base target>) names another window than the page's own (_top, _parent, a
 // name): never followed there, so that it never takes the workbench away (shared/link-guard.mjs, 5a-Q2), on the same pages.
 export const linkGuardScript = nonced(`<script data-doc-dev>document.currentScript.remove(); (${guardTargets})(window);</script>`, 1);
+// The focus Chrome takes from the page as a frame in a process of its own joins the window, given back (shared/keep-focus.mjs): from
+// the page's start, a press before its editor is there included, on the same pages.
+export const keepFocusScript = nonced(`<script data-doc-dev>document.currentScript.remove(); (${keepFocus})(window);</script>`, 1);
 /** The UI's language on the page's root (data-ge-language), before the kit draws its chrome: its own words follow it (src/render/kit/words.js). */
 export const languageTag = () => nonced(`<script data-doc-dev>${languageScript()}</script>`, 1);
 
@@ -102,6 +106,7 @@ function madePage(text, { place, places, looks, kit, view = null, instrument = n
     { where: "head-end", text: picturesScript },
     { where: "head-end", text: dropGuardScript },
     { where: "head-end", text: linkGuardScript },
+    { where: "head-end", text: keepFocusScript },
     ...(head ? [{ where: "head-end", text: nonced(head, scripts.head) }] : []),
   ]);
   const held = apart ? holdMapApart(snippet) : null;

@@ -1,5 +1,5 @@
 // The site's page: node src/site/page/build.mjs --engine <the window's build (src/site/build.mjs --out)> --out <a new folder>
-// Everything a static host needs, for the address `--address` (https://heycys.github.io/gallery/; its path is the one the window was built for):
+// Everything a static host needs, for the address `--address` (https://gallerydocs.com/; its path is the one the window was built for):
 //   index.html, zh/index.html   the page in English and in Chinese (./html.mjs, ./words.mjs), with its styles and the letters of its first screen in it;
 //                               404.html for an address that is none
 //   manual/, zh/manual/         the user's manual in both (./manual.mjs)
@@ -34,7 +34,7 @@ for (const [face, all] of Object.entries(used)) {
 
 const engine = path.resolve(option("--engine") ?? (() => { throw new Error("--engine <the window's build> is wanted"); })());
 const out = path.resolve(option("--out") ?? (() => { throw new Error("--out <folder> is wanted"); })());
-const { origin, pathname: base } = new URL(option("--address", "https://heycys.github.io/gallery/"));
+const { origin, pathname: base } = new URL(option("--address", "https://gallerydocs.com/"));
 const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const site = JSON.parse(fs.readFileSync(path.join(engine, "site.json"), "utf8"));
 if (site.version !== version) throw new Error(`the window is of ${site.version}, the page would be of ${version}`);

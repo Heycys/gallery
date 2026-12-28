@@ -273,8 +273,8 @@ const split = (s, words, offset) => {
   change("```js title=\"a.js\" showLineNumbers\nx\n```\n", (s) => box(s).removeAttribute("data-language"), "``` title=\"a.js\" showLineNumbers\nx\n```\n", "the language cleared: its attributes stay");
   change("``` title=\"a.js\"\nx\n```\n", (s) => box(s).setAttribute("data-language", "js"), "```js title=\"a.js\"\nx\n```\n", "a language put in before the attributes");
   // 自动识别 on a fence whose language another tool's word follows: that word goes too (else it reads as the language and the
-  // check refuses the write: the review of 2026-12-20), the attributes stay.
-  change("```js {1,3}\nx\n```\n", (s) => box(s).removeAttribute("data-language"), "```\nx\n```\n", "the language cleared before another tool's word");
+  // check refuses the write: the review of 2026-12-20), the attributes stay (and lines to light, no language since 0.5.5).
+  change("```js {1,3}\nx\n```\n", (s) => box(s).removeAttribute("data-language"), "``` {1,3}\nx\n```\n", "the language cleared before lines to light: they stay");
   change("```js showLineNumbers title=\"a\"\nx\n```\n", (s) => box(s).removeAttribute("data-language"), "``` title=\"a\"\nx\n```\n", "the language cleared: the words up to the first attribute");
   change("```js title=\"a.js\"\nx\n```\n", (s) => box(s).classList.add("doc-code--notitle"), "```js title=\"a.js\" showtitle=false\nx\n```\n", "显示标题 off: showtitle=false, the title kept");
   change("```js title=\"a.js\" showtitle=false\nx\n```\n", (s) => box(s).classList.remove("doc-code--notitle"), "```js title=\"a.js\"\nx\n```\n", "显示标题 on again: showtitle=false taken out");
@@ -348,7 +348,8 @@ const split = (s, words, offset) => {
   removeUnit(undo.unit("Words"));
   assert.ok(!undo.commit().written.refused);
   assert.equal(undo.md, "Next.\n");
-  assert.equal(undo.removed.size, 1, "the deleted unit's bytes kept by the caller's map");
+  assert.equal(undo.removed.size, 2, "the deleted unit's bytes kept by the caller's map, and the write");
+  undo.removed.delete("writes"); // (the unit's own bytes, as after a write not kept: put.mjs undone)
   main.replaceChildren(...children);
   const back = undo.commit();
   assert.ok(!back.written.refused, JSON.stringify(back.written.refused));

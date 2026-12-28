@@ -24,6 +24,15 @@ export function serviceConflict(record) {
   return `Incompatible Gallery service protocol (server ${protocol}, client ${SERVICE_PROTOCOL}). ${action}`;
 }
 
+/**
+ * What this server takes that one of 0.5.4 or before does not, by a name of its own, said in its announcement (`knows`): a route told
+ * something it does not know leaves it out and answers ok (0.5.4's mkdir made 新建文件夹 whatever `name` it was given), so that a
+ * command asks this list first (src/cli/older-server.mjs), never the version: a server run from source says the last release's.
+ * "move": folder/move with `name`, `make` and `wait` (gallery move); "window-settings": the windows' own settings (gallery settings);
+ * "hide-previews": the formats only previewed (PDF, pictures, audio, video) among those a folder may leave out (gallery folder settings).
+ */
+export const SERVER_KNOWS = Object.freeze(["move", "window-settings", "hide-previews"]);
+
 // A directory as one name, however it was reached: on Windows a drive letter and the folders' names
 // may be typed in either case (`cd /d d:\…` in cmd gives d:\), and they name the same directory.
 const canonical = (directory) => {
@@ -67,7 +76,7 @@ export async function announcePreviewServer({ home = internalWorkspace(), port, 
   const file = fileOf();
   const nonce = randomBytes(8).toString("hex");
   const keeper = typeof process.send === "function" && Number(process.env.GALLERY_KEEPER_PID) === process.ppid ? { keeper: process.ppid } : {};
-  const text = `${JSON.stringify({ port, pid: process.pid, ...keeper, home: path.resolve(home), token, nonce, kind, version, distribution, protocol: SERVICE_PROTOCOL, started: new Date().toISOString() })}\n`;
+  const text = `${JSON.stringify({ port, pid: process.pid, ...keeper, home: path.resolve(home), token, nonce, kind, version, distribution, protocol: SERVICE_PROTOCOL, knows: SERVER_KNOWS, started: new Date().toISOString() })}\n`;
   // Written whole at once (a file of its own renamed over it): a command never reads one half written.
   const save = (content) => writeAtomic(file, content, { mode: 0o600 });
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -232,7 +241,8 @@ export async function answerOf(found, timeout = 10_000) {
 }
 
 /**
- * The running server for this data directory: { port, token, pid, keeper } (keeper: its keeper's pid, or null), or null when none says it runs. With
+ * The running server for this data directory: { port, token, pid, keeper, knows } (keeper: its keeper's pid, or null; knows: its
+ * SERVER_KNOWS, [] for one of before that list), or null when none says it runs. With
  * `answering`, only one that answers on its port as the server its announcement names, within
  * `timeout` ms (gallery open, which gives its address to the user); gallery export asks without it,
  * its hand-in's own request telling whether the server takes it (a server slow to answer may still
@@ -243,7 +253,7 @@ export async function findPreviewServer({ answering = false, timeout = 10_000 } 
   if (!found || (answering && await answerOf(found, timeout) !== "yes")) return null;
   const conflict = serviceConflict(found);
   if (conflict) throw new Error(conflict);
-  return { port: found.port, token: found.token, pid: found.pid, keeper: Number.isInteger(found.keeper) ? found.keeper : null };
+  return { port: found.port, token: found.token, pid: found.pid, keeper: Number.isInteger(found.keeper) ? found.keeper : null, knows: Array.isArray(found.knows) ? found.knows : [] };
 }
 
 /**

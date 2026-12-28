@@ -10,7 +10,7 @@ import type { OpenIntent } from '../../state/tabs';
 import { folderKey, foldersStore, loadEntries, loadLevel, loadLevelFresh } from '../../state/folders';
 import { setExpandedKey, toggleExpandedKey } from '../../state/tree';
 import * as api from '../../workspace/api';
-import { copyFolderPath, renameFolderEntry, revealFolderPath } from '../../workspace/commands';
+import { copyFolderPath, openFolderPath, renameFolderEntry, revealFolderPath } from '../../workspace/commands';
 import { learnFolderDocs } from '../../workspace/store';
 import type { FolderEntryDoc } from '../../workspace/types';
 import { RenameInput, renameOnF2, secondClick, startRename, useRenaming } from './RenameInput';
@@ -37,7 +37,7 @@ import './all-files.css';
  *   复制路径、在文件夹中显示。
  * 钩子：.row.entry-dir[data-path]、.row.entry-file[data-path]、.entry-dim（灰着的）、.entry-cut（没列全的那一行，SidebarFolder.tsx NoteRow）
  */
-/** 文件夹那一行：点它展开或收起（读它那一层，模型说的：open）；「文档」里也列的（listed）用那边的菜单、能改名，别的只能复制路径、在文件夹中显示；dim：灰着（它自己或上面的文件夹） */
+/** 文件夹那一行：点它展开或收起（读它那一层，模型说的：open）；「文档」里也列的（listed）用那边的菜单、能改名，别的只能复制路径、打开本地文件夹；dim：灰着（它自己或上面的文件夹） */
 export function EntryDirRow({ id, folder, depth, open, dim }: { id: string; folder: api.EntryFolder; depth: number; open: boolean; dim: boolean }) {
   const key = folderKey(id, folder.path);
   const ownerKey = `row:entry:${key}`;
@@ -47,14 +47,14 @@ export function EntryDirRow({ id, folder, depth, open, dim }: { id: string; fold
   // 多选（usePick.tsx）：这一行的 key 是 dir:<路径>，和「文档」里那一行的一样
   const rowRef = useRef<HTMLDivElement>(null);
   const pick = usePick(id, `dir:${folder.path}`, folder.path);
-  // 菜单的分组照「文档」里那一行的（用户 2026-12-17，SidebarFolder.tsx folderRowMenu）：复制路径、在文件夹中显示 / 选择多个（多选里的选择、全选）……
+  // 菜单的分组照「文档」里那一行的（用户 2026-12-17，SidebarFolder.tsx folderRowMenu）：复制路径、打开本地文件夹 / 选择多个（多选里的选择、全选）……
   const entries = (): MenuEntry[] => {
     const picks = pickEntries(rowRef.current);
     return pickedMenu(rowRef.current) ?? (listed
       ? folderRowMenu(id, { dir: folder.path }, { path: folder.path, name: folder.name, renameKey: key, pick: picks })
       : [
         { icon: 'fileCode', label: t('复制路径'), tip: t('这个文件夹在电脑上的位置'), onSelect: () => copyFolderPath(id, folder.path) },
-        { icon: 'folder', label: t('在文件夹中显示'), onSelect: () => void revealFolderPath(id, folder.path) },
+        { icon: 'folder', label: t('打开本地文件夹'), onSelect: () => void openFolderPath(id, folder.path) },
         ...(picks.length ? [{ kind: 'sep' } as MenuEntry, ...picks] : []),
       ]);
   };

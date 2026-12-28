@@ -707,7 +707,7 @@ export function groupsOf(scanned) {
  * with the units outside any unit taken out whole, the insides of those text blocks and of <title> (the
  * title the page's commits keep it in step with), and its whitespace folded. As unitShell is a unit's. A
  * Gallery document's author's look (its <head>'s gallery:look) is no part of it either (lookSpans), nor are its
- * properties (propertiesSpans).
+ * properties (propertiesSpans) and its Native ID (identitySpans).
  */
 export function frameShell(source, scanned) {
   const head = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(source.slice(0, Math.max(0, source.search(/<body\b/i))));
@@ -718,6 +718,7 @@ export function frameShell(source, scanned) {
     ...frontBarSpans(source),
     ...lookSpans(source),
     ...propertiesSpans(source),
+    ...identitySpans(source),
   ];
   return hashOf(folded(source, [[0, source.length]], cuts));
 }
@@ -731,6 +732,29 @@ function lookSpans(source) {
   const body = source.search(/<body\b/i);
   const head = body < 0 ? source : source.slice(0, body);
   return [...head.matchAll(LOOK_META)].map((found) => ({ start: found.index, end: found.index + found[0].length }));
+}
+// A Gallery document's Native ID (<meta name="gallery:id"> in its <head>, and its <main>'s data-doc-id, the same): no part of the
+// frame. Gallery writes both at the first save of a file that has none (a hand-written one's: headSplices), and nothing on its page
+// shows them. A page alone with its file learns the frame of its own save (commit.mjs); one whose first save met someone else's
+// write (a link in it rewritten as the file it leads to was renamed) did not, took its own stamp for a change of the head, and
+// showed itself anew right after the save, as its reader typed on (docs/editor.md "The pull").
+const ID_META = /<meta\b[^>]*?\bname\s*=\s*(["']?)gallery:id\1(?=[\s/>])[^>]*>/gi;
+const MAIN_START = /<main\b(?:[^>"']|"[^"]*"|'[^']*')*>/i;
+const MAIN_ID = /(?<=\s)data-doc-id\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/i;
+function identitySpans(source) {
+  const body = source.search(/<body\b/i);
+  const head = body < 0 ? source : source.slice(0, body);
+  // With the space before each, which is written with it.
+  const spanOf = (start, end) => {
+    while (start > 0 && /\s/.test(source[start - 1])) start--;
+    return { start, end };
+  };
+  const spans = [...head.matchAll(ID_META)].map((found) => spanOf(found.index, found.index + found[0].length));
+  const from = Math.max(0, body);
+  const main = MAIN_START.exec(source.slice(from));
+  const id = main && MAIN_ID.exec(main[0]);
+  if (id) spans.push(spanOf(from + main.index + id.index, from + main.index + id.index + id[0].length));
+  return spans;
 }
 // A Gallery document's properties (<script data-gallery-properties> in its <head>: src/formats/gallery-html/properties.mjs, which
 // refuses a source holding "</script", "<!--", "</head" or "<body", so that the first "</script" after its start tag ends it):

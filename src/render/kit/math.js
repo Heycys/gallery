@@ -40,6 +40,17 @@ import { untie } from "./runtime/spacing.js";
     return [...dollar, ...outermost];
   }
 
+  // What of a flow KaTeX reads: all of it, but on a Markdown page its formulas alone, which its reader made an element each (src/formats/markdown/), and the
+  // HTML the file has of its own: `\\(x\\)`, `\$\$` in the file are words, and stay words on the page.
+  const FORMULA = ".doc-math-inline, .doc-math-block, .doc-md-raw";
+  function formulasOf(target) {
+    if (!target.closest("main[data-md-page]") || target.closest(HOLDER) || target.matches(FORMULA)) return [target];
+    return [...target.querySelectorAll(FORMULA)].filter((each) => {
+      const around = each.parentElement.closest(FORMULA);
+      return !around || !target.contains(around);
+    });
+  }
+
   // A formula KaTeX could not read is shown as the page editor shows one (styles/math.css: 无效的公式, a
   // chip in the text, a bar for a formula block), not as KaTeX's red TeX: its error (.katex-error, its
   // reason the title), and a formula it drew with a command it does not know in red that a strict reading
@@ -112,7 +123,7 @@ import { untie } from "./runtime/spacing.js";
         delimiters.push({ left: "$", right: "$", display: false });
       }
       const macros = { ...MACROS }; // a copy: \gdef and \DeclareMathOperator write into it
-      global.renderMathInElement(target, {
+      for (const each of formulasOf(target)) global.renderMathInElement(each, {
         delimiters,
         throwOnError: false,
         strict: "warn",

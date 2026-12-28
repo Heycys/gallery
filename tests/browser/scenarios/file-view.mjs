@@ -9,7 +9,7 @@ import { closeMenus, topbarMore } from "./file-bar.mjs";
 // fileViewShell: a folder of pictures, PDFs, a sound, a video, a file of no kind and the fixtures that go wrong (tests/fixtures/media),
 // 全部文件 on: each preview's row in the sidebar has its kind's icon (fileImage, filePdf, fileAudio, fileVideo; a file of no kind the
 // page), and opened it is the file view (never a folder/locate asked: a preview goes straight to its tab), its one top bar (the user's
-// 2026-12-16: no head row in the view) its crumbs 「pics / sunset.png」 and its ··· (复制路径 ⇄ 复制相对路径 /
+// 2026-12-16: no head row in the view) its name 「sunset.png」 and its ··· (复制路径 ⇄ 复制相对路径 /
 // 在文件夹中显示, 用默认程序打开, the facts at its foot: `PNG · W × H · size`, 修改于 its time; 复制路径 copies the full path, 用默认程序打开 asks the
 // server's external-editor of that file, the system's own program, nothing opened by the test; the rest: scenarios/file-bar.mjs); a picture shown (its view, scenarios/image-viewer.mjs: the bytes of entry-file
 // pinned to its stamp); an ASCII PDF a PDF (its view, no text page); a PNG past 8192 × 8192 said too large (its size from its head), a
@@ -175,7 +175,7 @@ export async function fileViewShell(t, { openHome, waitFor, workbenchPost }) {
       bordered: [...node.querySelectorAll("button")].some((button) => parseFloat(getComputedStyle(button).borderTopWidth) > 0 || getComputedStyle(button).boxShadow !== "none"),
     } : null;
   });
-  t.check(JSON.stringify(head?.crumbs) === JSON.stringify(["pics", "sunset.png"]) && head.rows === 0, "its top bar: the crumbs pics / sunset.png, no row in the view", JSON.stringify(head));
+  t.check(JSON.stringify(head?.crumbs) === JSON.stringify(["sunset.png"]) && head.rows === 0, "its top bar: its name alone, no row in the view", JSON.stringify(head));
   t.check(head?.more === "更多操作" && !head?.bordered, "…a ··· with no border", JSON.stringify(head));
   t.check(!asked.some((each) => each.startsWith("locate")), "no folder/locate asked for a preview", JSON.stringify(asked));
   t.check(!(await has(".file-info")), "no information page");

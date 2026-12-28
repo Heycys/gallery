@@ -1,4 +1,4 @@
-// A plain static file server that answers as GitHub Pages does (looked at on public github.io sites, 2026-12-26): node src/site/serve.mjs <folder> [--port 5200] [--base /gallery/]
+// A plain static file server that answers as GitHub Pages does (looked at on public github.io sites, 2026-12-26): node src/site/serve.mjs <folder> [--port 5200] [--base /]
 //   what it says of a file   gzip and nothing better (no brotli, though a browser asks for it), of any size, for text, scripts, JSON, SVG and WebAssembly; images, faces and
 //                            whatever has no type of its own (.bin) go as they are; max-age=600 for all of it, however its address is made; an ETag of its time and size, weak
 //                            where it was packed, and 304 for one that still holds; 404.html, kept by nobody, for what is not there; no header of the site's own
@@ -14,7 +14,7 @@ const TYPES = { html: "text/html; charset=utf-8", js: "application/javascript; c
 const PACKED = /^text\/|javascript|json|xml|wasm/;
 
 /** What such a host answers: `(pathname, headers) => { status, headers, body (null: nothing of it is sent) }`, for the files of `folder` under `base`. */
-export function answers(folder, base = "/gallery/") {
+export function answers(folder, base = "/") {
   const packed = new Map();
   return (pathname, asked = {}) => {
     if (`${pathname}/` === base) return { status: 301, headers: { location: base }, body: null };
@@ -40,7 +40,7 @@ export function answers(folder, base = "/gallery/") {
   };
 }
 
-export function serveSite(folder, { port = 5200, base = "/gallery/", log = null, line = null, instead = null } = {}) {
+export function serveSite(folder, { port = 5200, base = "/", log = null, line = null, instead = null } = {}) {
   const answer = answers(folder, base);
   // `instead(pathname)`: another answer ({ status, headers, body }) than the folder's, or null, for a check.
   // `line`: { mbit, latency }, one slow line all the answers share (ms before the first byte of each), for a measure.
@@ -68,7 +68,7 @@ export function serveSite(folder, { port = 5200, base = "/gallery/", log = null,
   return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server)));
 }
 if (import.meta.filename === path.resolve(process.argv[1] ?? "")) {
-  const [port, base] = [Number(option("--port", 5200)), option("--base", "/gallery/")];
+  const [port, base] = [Number(option("--port", 5200)), option("--base", "/")];
   await serveSite(path.resolve(process.argv[2]), { port, base });
   console.log(`http://localhost:${port}${base}`);
 }

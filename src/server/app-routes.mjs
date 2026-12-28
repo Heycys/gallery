@@ -38,10 +38,11 @@ import { systemTrash } from "./system-trash.mjs";
 import { sharedActivity } from "../workbench/activity.mjs";
 import { createIndex } from "../workbench/index.mjs";
 import { extensionEvents } from "./extensions.mjs";
-import { dropGuardScript, linkGuardScript, workspaceScript } from "./page-pipeline.mjs";
+import { dropGuardScript, keepFocusScript, linkGuardScript, workspaceScript } from "./page-pipeline.mjs";
 import { createAssetNews, newsName } from "./asset-news.mjs";
 import { createUpdates } from "./updates.mjs";
 import { watchGlobalPlaces } from "./watch.mjs";
+import { createWindowSettings } from "./window-settings.mjs";
 import { createCatalogWatch } from "./catalog-watch.mjs";
 import { serveComponentFile } from "./component-route.mjs";
 import { createComponentSettings } from "./component-settings.mjs";
@@ -69,7 +70,7 @@ import { createRequestCheck, hostAllowed } from "./request-check.mjs";
 // global places: shared/places.mjs), a path no one ever makes (G9: <data>/workspace is never created). What it answers:
 // - / the workbench (src/workbench/app/), its page the host's (`workbenchPage`), and its event stream (/__gallery/events?workspace:
 //   "workspace <stamp>" the sidebar's lists changed, "updated <key>" a page someone else wrote, "folder <id>…" a local folder's tree,
-//   "migration" the migration card's facts, "extensions <id>", and every page's "components", "settings" and "data <kind>");
+//   "migration" the migration card's facts, "extensions <id>", "window-settings <id> <set>" (./window-settings.mjs), and every page's "components", "settings" and "data <kind>");
 // - /__gallery/workspace/<command> the workbench's global commands (src/workbench/service.mjs in its app mode: the outline's columns,
 //   the sidebar's head, the custom pages, 设置 › 组件列表, 写作偏好's list, favorites, the folders added and removed, the trash of the
 //   custom pages and of the folders, gallery status, stop); a document's commands are its folder's runtime's (./folder-runtime.mjs);
@@ -335,8 +336,12 @@ export function createAppRoutes({
     await transfer.close();
     exit();
   })());
+  const windows = createWindowSettings({
+    tell: (message) => { for (const listener of listeners) if (listener.workspace) listener.response.write(`data: ${message}\n\n`); },
+    listening: () => [...listeners].filter((listener) => listener.workspace).length,
+  });
   const workspace = createWorkspaceService({
-    projects, presence, records,
+    projects, presence, records, windows,
     trash: { fits: fitsGallery, release: releaseTrashEntry, bin: systemTrash },
     server: { kind, version: galleryVersion, stop, sandbox, home: appRoot },
     edits, library,
@@ -395,6 +400,7 @@ export function createAppRoutes({
       { where: "head-end", text: workspaceScript },
       { where: "head-end", text: dropGuardScript },
       { where: "head-end", text: linkGuardScript },
+      { where: "head-end", text: keepFocusScript },
       { where: "head-end", text: nonced(`<script type="module" src="/__gallery/edit/v/${editor}/src/editor/page/custom-page.mjs" data-doc-dev></script>`, 1) },
     ]);
     return { html, handlers: own.handlers };

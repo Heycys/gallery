@@ -146,6 +146,8 @@ const bare = "# 标题\n\n第一行\n第二行";
 assert.equal(yuqueMarkdownCopy(clipboard({}), markdown), true, "its marks alone say it");
 assert.equal(yuqueMarkdownCopy(clipboard({ "text/html": span }), bare), true, "the toolbar's span says it");
 assert.equal(yuqueMarkdownCopy(clipboard({}), bare), false, "Markdown with neither is not");
+assert.deepEqual([":::tips", ":::color3", ":::warning", ":::info"].map((line) => yuqueMarkdownCopy(clipboard({}), `${line}\n字\n:::`)), [true, true, false, false], "a ::: of a kind other tools name so too says nothing by itself");
+assert.deepEqual(toBlocks(read({ "text/plain": ":::warning\n字\n:::" }).specs), [{ type: "callout", alert: "warning", blocks: [{ type: "paragraph", html: "字" }] }], "it is their container");
 assert.deepEqual(brief(toBlocks(read({ "text/plain": bare, "text/html": span }).specs)), "heading1 paragraph", "Yuque's: a paragraph's lines one paragraph");
 assert.deepEqual(brief(toBlocks(read({ "text/plain": bare }).specs)), "heading1 paragraph paragraph", "another program's: each line a paragraph");
 

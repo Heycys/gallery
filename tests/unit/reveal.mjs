@@ -8,7 +8,7 @@ import path from "node:path";
 import { createRequestCheck } from "../../src/server/request-check.mjs";
 import { addFolder } from "../../src/shared/folders.mjs";
 import { told } from "../../src/shared/i18n/index.mjs";
-import { reveal, revealCommand } from "../../src/workbench/reveal.mjs";
+import { folderToOpen, reveal, revealCommand } from "../../src/workbench/reveal.mjs";
 import { createWorkspaceService } from "../../src/workbench/service.mjs";
 
 // 在文件夹中显示 (src/workbench/reveal.mjs; docs/folders.md "Show in the file manager"; 0.5.1's 问题复现与排查记录 4.1): the reader's
@@ -17,7 +17,9 @@ import { createWorkspaceService } from "../../src/workbench/service.mjs";
 // platform (explorer.exe /select,"<path>" as its command line written, open -R, xdg-open of the folder), recorded by a starter of the
 // test's, never a real file manager; open and xdg-open waited for (an exit code other than 0 is no opening), explorer not; every
 // failure said in the reader's words (said(): the workbench shows told(), never `why`, which 0.5.1's sidebar showed as
-// "GALLERY_NO_BROWSER is set"); and the service's POST reveal answering the same.
+// "GALLERY_NO_BROWSER is set"); and the service's POST reveal answering the same. 打开本地文件夹 (`inside`): the folder itself opened, by
+// platform, its path ending in a separator; only a registered folder or one in it, never a file, a program named like it, nor by a link
+// a folder outside.
 
 const OFF = "这个 Gallery 服务设成了不打开系统里的程序（测试和没有界面的环境这样设）";
 const base = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-reveal-")));
@@ -45,6 +47,40 @@ const base = removedAtExit(await fs.mkdtemp(path.join(os.tmpdir(), "gallery-reve
   const headless = revealCommand("/home/me/a.md", { platform: "linux", env: {} });
   assert.ok(headless.skip && !headless.command, "Linux with no display: nothing");
   assert.equal(told(headless), "这台电脑没有图形界面，打不开文件管理器");
+}
+
+// ---------- 打开本地文件夹: the folder opened itself ----------
+{
+  const win = { platform: "win32", env: { SystemRoot: "C:\\Windows" }, inside: true };
+  // The path whole in quotes and a separator at its end: a folder alone answers to it, not the odd.exe beside a folder odd.
+  for (const [target, said] of [["D:\\笔记", '"D:\\笔记\\"'], ["D:\\", '"D:\\"'], ["D:\\a b,c=d&e", '"D:\\a b,c=d&e\\"'], ["\\\\nas\\share\\x.exe", '"\\\\nas\\share\\x.exe\\"']]) {
+    assert.deepEqual(revealCommand(target, win), { command: path.join("C:\\Windows", "explorer.exe"), args: [said], verbatim: true, watch: false }, `Windows: ${target}`);
+  }
+  const mac = (target) => revealCommand(target, { platform: "darwin", env: {}, inside: true }).args;
+  assert.deepEqual(mac("/Users/me/a, \"b\""), ["-a", "Finder", "/Users/me/a, \"b\"/"], "macOS: the Finder at the folder, its path one argument");
+  assert.deepEqual(mac("/Users/me/v1.2"), ["-a", "Finder", "/Users/me/v1.2/"], "a number after a dot is no extension");
+  // What macOS may take for an app or a document (a folder with an extension) is shown where it is, never opened.
+  for (const name of ["Tool.app", "Notes.rtfd", "Photos.photoslibrary", "X.App"]) assert.deepEqual(mac(`/Users/me/${name}`), ["-R", `/Users/me/${name}`], name);
+  assert.deepEqual(revealCommand("/home/me/notes", { platform: "linux", env: { DISPLAY: ":0" }, inside: true }).args, ["/home/me/notes/"], "Linux: xdg-open of the folder itself");
+  assert.deepEqual(revealCommand("/", { platform: "linux", env: { DISPLAY: ":0" }, inside: true }).args, ["/"]);
+  for (const platform of ["win32", "darwin", "linux"]) assert.equal(revealCommand("/x", { platform, env: { DISPLAY: ":0", GALLERY_NO_SYSTEM_OPEN: "1" }, inside: true }).skip, "GALLERY_NO_SYSTEM_OPEN is set", `${platform}: nothing`);
+  assert.ok(revealCommand("/x", { platform: "linux", env: {}, inside: true }).skip, "Linux with no display: nothing");
+
+  // Which folder: the root and those in it, by odd names too; no file, nothing out of it by the path or a link.
+  const root = path.join(base, "to-open");
+  const away = path.join(base, "away");
+  for (const each of ["深/a, b & c", "it's.app"]) await fs.mkdir(path.join(root, ...each.split("/")), { recursive: true });
+  await fs.mkdir(away);
+  await fs.writeFile(path.join(root, "run.cmd"), "exit\n");
+  await fs.symlink(away, path.join(root, "out"), "junction");
+  await fs.symlink(path.join(root, "深"), path.join(root, "in"), "junction");
+  const real = process.platform === "win32" ? root : await fs.realpath(root);
+  assert.equal(await folderToOpen(root), real, "the root");
+  for (const each of ["深", "深/a, b & c", "it's.app"]) assert.equal(await folderToOpen(root, each), path.join(real, ...each.split("/")), each);
+  assert.ok(await folderToOpen(root, "in"), "a link to a folder of it");
+  for (const each of ["run.cmd", "out", "..", "../away", "深/../../away", "nope", "run.cmd/x"]) assert.equal(await folderToOpen(root, each), null, `not ${each}`);
+  if (process.platform === "win32") for (const each of ["..\\away", "C:", "深:x"]) assert.equal(await folderToOpen(root, each), null, `not ${each}`);
+  assert.equal(await folderToOpen(path.join(base, "gone")), null, "a root not there");
 }
 
 // ---------- what reveal starts and answers (a starter of the test's: no file manager opens) ----------
@@ -133,6 +169,11 @@ const fake = (calls, { error = null, ends } = {}) => (command, args, options) =>
         assert.deepEqual([answer.status, answer.body], [200, { ok: true, path: where, opened: false, why: "GALLERY_NO_SYSTEM_OPEN is set", message: OFF, text: OFF, values: [] }], `${JSON.stringify(body)}, GALLERY_NO_BROWSER ${browser ?? "unset"}: the same answer`);
       }
     }
+    for (const [body, where] of [[{ folder: added.id, inside: true }, root], [{ folder: added.id, path: "sub", inside: true }, path.join(root, "sub")]]) {
+      const answer = await ask(body);
+      assert.deepEqual([answer.status, answer.body.path, answer.body.opened], [200, where, false], `打开本地文件夹 ${JSON.stringify(body)}`);
+    }
+    for (const body of [{ folder: added.id, path: "sub/a.md" }, { folder: "nope" }, { preview: root }, { path: root }]) assert.equal((await ask({ ...body, inside: true })).status, 404, `打开本地文件夹 of ${JSON.stringify(body)}: no folder of a registered one`);
     assert.equal((await ask({ folder: added.id, path: "sub/../../x" })).status, 404, "a path out of the folder: not there");
     assert.equal((await ask({ folder: added.id, path: "nope.md" })).status, 404, "a file that is not there");
     // Without it, GALLERY_NO_BROWSER set as the desktop app's server has it: the file manager is what the server would start (the command,
@@ -150,4 +191,4 @@ const fake = (calls, { error = null, ends } = {}) => (command, args, options) =>
   }
 }
 
-console.log("Checked 在文件夹中显示: the command by platform (explorer.exe /select with the path in quotes whole and the command line as written, open -R, xdg-open of the folder), GALLERY_NO_BROWSER holding nothing back and GALLERY_NO_SYSTEM_OPEN starting nothing, Linux with no display, open and xdg-open waited for and explorer not, every failure said in the reader's words, and POST reveal answering the same whoever started the server.");
+console.log("Checked 在文件夹中显示: the command by platform (explorer.exe /select with the path in quotes whole and the command line as written, open -R, xdg-open of the folder), GALLERY_NO_BROWSER holding nothing back and GALLERY_NO_SYSTEM_OPEN starting nothing, Linux with no display, open and xdg-open waited for and explorer not, every failure said in the reader's words, 打开本地文件夹 opening a registered folder or one in it and nothing else, and POST reveal answering the same whoever started the server.");

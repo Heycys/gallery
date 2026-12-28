@@ -10,6 +10,9 @@
 //   (before-input-event: Ctrl+N, Ctrl+O, Ctrl+W, Ctrl+R, the zoom keys, F11…, rules.cjs menuKeys), and Alt pressed and let go alone
 //   pops the menu up under the window's top left corner, where the bar was (Electron's own keys of a menu with no bar are not
 //   relied on: none can be pressed in a hidden test window, so the app does it and the test can see it);
+// - on Windows a right click on what drags the window is the page's, once the page says it has a menu for it (setTitleBar's `menu`): the
+//   system's window menu is not shown, and Electron then gives the page the click as a `contextmenu` where the pointer is. A page that
+//   says nothing (an older workbench, the offline page) keeps the system's; Alt+Space has it in every window;
 // - a page that does not draw the title bar (a workbench older than the app: a newer app on an older server) gets a few rules from
 //   the app (FALLBACK_CSS), so that its top bar still drags the window and its right end is not under the window's buttons.
 const { menuKeys, acceleratorMatches, titleBarAsked, lookOf, OVERLAY_COLOR, SYMBOLS, TITLE_BAR_HEIGHT, titleBarOf } = require("./rules.cjs");
@@ -34,6 +37,7 @@ html:not(.desktop-frame) body:has(> #root) > :not(#root) { -webkit-app-region: n
 function createTitleBar({ Menu, nativeTheme = null, remember = () => {}, platform = process.platform, test = false, log = () => {} }) {
   const overlay = titleBarOf(platform) === "overlay";
   const applied = new WeakMap(); // window → { symbolColor, height } last set
+  const menus = new WeakSet(); // the windows whose page takes a right click on what drags the window
   const set = (window, wanted, why, always = false) => {
     if (platform !== "win32" || !window || window.isDestroyed()) return;
     const before = applied.get(window) ?? {};
@@ -70,6 +74,7 @@ function createTitleBar({ Menu, nativeTheme = null, remember = () => {}, platfor
     const plain = titleBarAsked(options);
     if (!plain) return false;
     if (plain.theme) setLook(plain.theme, "the workbench's");
+    if (plain.menu) menus.add(window);
     const factor = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
     set(window, { ...(plain.symbolColor ? { symbolColor: plain.symbolColor } : {}), ...(plain.height ? { height: Math.max(16, Math.min(320, Math.round(plain.height * factor))) } : {}) }, "as the page asked");
     return true;
@@ -89,7 +94,7 @@ function createTitleBar({ Menu, nativeTheme = null, remember = () => {}, platfor
     }
   };
 
-  /** The menu's keys and Alt on `window` (Windows only: macOS keeps its menu bar at the top of the screen, Linux its frame). */
+  /** The menu's keys, Alt and the right click of the title bar on `window` (Windows only: macOS keeps its menu bar at the top of the screen, Linux its frame). */
   const follow = (window) => {
     if (platform !== "win32") return;
     const contents = window.webContents;
@@ -120,6 +125,8 @@ function createTitleBar({ Menu, nativeTheme = null, remember = () => {}, platfor
     });
     contents.on("before-mouse-event", (_event, mouse) => { if (mouse.type === "mouseDown") alone = false; });
     window.on("blur", () => { alone = false; });
+    contents.on("did-navigate", () => { menus.delete(window); }); // another page: until it says so itself
+    window.on("system-context-menu", (event) => { if (menus.has(window)) event.preventDefault(); });
   };
 
   /** The menu, popped up under the window's top left corner (where the menu bar was); never while testing (it would be on the screen). */

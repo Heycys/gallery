@@ -18,8 +18,8 @@
 // served and exported, a custom page with a card of Gallery's note (page new, add right after block add, a picture of its own
 // served, page try, page check), the acceptance checks of an Agent doing what the user can (parity-acceptance.mjs: look, export
 // formats, pages, packs, notes, status, revert, history and the --json of the lists), stop. The old workspaces' commands, gone in
-// 0.5.0 (init, workspaces, move, link, copy, column, trash, and --workspace): each one line saying what to do instead, exit 1,
-// nothing written. Since 5a-C2 and 5a-E: export <file> --allow-images … --embeds-as-links (<name>-web.html), qa <file> (a line
+// 0.5.0 (init, workspaces, link, copy, column, trash, and --workspace): each one line saying what to do instead, exit 1,
+// nothing written. Since 0.5.5: move (a link to the file follows), search, settings, and a workbook made, written and read (new, cells, read --looks). Since 5a-C2 and 5a-E: export <file> --allow-images … --embeds-as-links (<name>-web.html), qa <file> (a line
 // pointing to check, exit 1), import <file> --to <folder> (Markdown, Word, PDF) and into 我的文档, block try <file>. Since the media viewers' P5a, the PDF reader
 // the package carries, in a frame of its chart sandbox, drawing two PDFs (pdf-reader-smoke.mjs). The installed package's files are listed with their hashes before
 // and compared after: nothing is written there (on macOS and Linux it is also made read-only for the run). It prints what npm
@@ -315,7 +315,7 @@ try {
   // The old workspaces' commands, gone in 0.5.0 (src/cli/usage.mjs RETIRED), and --workspace before any command: each one line
   // saying what to do instead, exit 1, nothing written in 我的文档.
   const mineBefore = fs.readdirSync(mine).sort().join("|");
-  for (const args of [["init"], ["workspaces"], ["move", "a", "b"], ["link", "add", "https://example.com"], ["copy", "a"], ["column", "list"], ["trash", "a"], ["--workspace", mine, "list"], ["list", "--workspace=x"]]) {
+  for (const args of [["init"], ["workspaces"], ["link", "add", "https://example.com"], ["copy", "a"], ["column", "list"], ["trash", "a"], ["--workspace", mine, "list"], ["list", "--workspace=x"]]) {
     const gone = gallery(args, { expect: [1] });
     const said = gone.stderr.trim();
     const named = args[0] === "list" || args[0] === "--workspace" ? "--workspace 在 0.5.0 去掉了" : `gallery ${args[0]} 在 0.5.0 去掉了`;
@@ -632,6 +632,37 @@ try {
     assert.ok(fs.readFileSync(note).equals(bytesBefore), "the .md as it was");
     assert.equal(gallery(["folder", "remove", notesId]).status, 0);
   }
+  // What an Agent does for the user since 0.5.5, by the installed command: a note moved and renamed with the link to it, its words found
+  // where it is now, a setting changed and put back, a workbook made, written (words, a formula, a look, a width, a sheet) and read.
+  {
+    const files = path.join(temp, "agent-files");
+    fs.mkdirSync(files);
+    fs.writeFileSync(path.join(files, "甲.md"), "# 甲\n\n见 [乙](乙.md)。\n");
+    fs.writeFileSync(path.join(files, "乙.md"), "# 乙\n\n只有这里写着青花瓷。\n");
+    const filesId = /（(fp-[a-z2-7]{26})）/.exec(gallery(["folder", "add", files]).stdout)?.[1];
+    assert.ok(filesId, "the folder of an Agent's files");
+    const moved = path.join(files, "资料", "丙.md");
+    const saidMove = gallery(["move", path.join(files, "乙.md"), moved]).stdout;
+    assert.ok(saidMove.includes("甲.md") && fs.existsSync(moved) && !fs.existsSync(path.join(files, "乙.md")), `gallery move: ${saidMove}`);
+    assert.equal(fs.readFileSync(path.join(files, "甲.md"), "utf8"), "# 甲\n\n见 [乙](资料/丙.md)。\n", "the link to it follows");
+    await until(() => {
+      const { documents } = JSON.parse(gallery(["search", "青花瓷", "--json"]).stdout);
+      return documents.length === 1 && path.basename(documents[0].file) === "丙.md" && documents[0].count === 1;
+    }, "gallery search: the note where it is now");
+    const limit = () => JSON.parse(gallery(["settings", "--json"]).stdout).settings.find(({ key }) => key === "recent-limit").value;
+    const limitBefore = limit();
+    gallery(["settings", "recent-limit=7"]);
+    assert.equal(limit(), "7", "gallery settings <key>=<value>");
+    gallery(["settings", `recent-limit=${limitBefore}`]);
+    assert.equal(limit(), limitBefore, "and back");
+    const book = path.join(files, "预算.xlsx");
+    gallery(["new", book]);
+    const wrote = gallery(["cells", book, "--set", "A1=3", "--set", "A2=4", "--set", "A3==SUM(A1:A2)", "--look", "A3=bold fill:blue", "--width", "A=20", "--add-sheet", "汇总"]).stdout;
+    assert.ok(wrote.includes("Sheet1!A3 = 7") && wrote.includes("汇总"), `gallery cells: ${wrote}`);
+    const looked = gallery(["read", book, "--looks"]).stdout;
+    assert.ok(/3 │ 7/.test(looked) && looked.includes("Sheet1!A3=bold fill:blue") && looked.includes("Sheet1!A=20") && looked.includes("2. 汇总"), `gallery read --looks: ${looked}`);
+    assert.equal(gallery(["folder", "remove", filesId]).status, 0);
+  }
   // A stream read until `ends` (its text so far) holds, then closed.
   const heardUntil = async (address, ends, what, act) => {
     const reader = (await fetch(`${origin}${address}`)).body.getReader();
@@ -814,9 +845,16 @@ try {
   assert.ok(/<p><\/p>/.test(blocksStarter), blocksStarter);
   fs.writeFileSync(blocksFile, blocksStarter.replace(/<p><\/p>/, `${instanceOf("smoke-strip")}${instanceOf("smoke-ticker")}${chartCard}`));
   await until(async () => (await get(blocksPage)).body.includes("/__gallery/components/local/smoke-ticker/kit.js?v="), "the page holds the package's script");
-  const served = (await get(blocksPage)).body;
-  const ticking = /\/__gallery\/components\/local\/smoke-ticker\/kit\.js\?v=[a-f0-9]+/.exec(served)[0];
-  assert.deepEqual([(await get(ticking)).status, (await get(ticking)).type.startsWith("text/javascript"), (await get(ticking)).cache.includes("immutable")], [200, true, true], ticking);
+  // The check above has just put the block's two pictures in its folder, and they are part of its stamp: a page read before the
+  // catalog has taken them names it by the stamp of a moment ago, and a file under that one is given and never kept. So the page
+  // is read again until the address it holds is one that is kept.
+  let ticking = null;
+  await until(async () => {
+    ticking = /\/__gallery\/components\/local\/smoke-ticker\/kit\.js\?v=[a-f0-9]+/.exec((await get(blocksPage)).body)[0];
+    const script = await get(ticking);
+    assert.deepEqual([script.status, script.type.startsWith("text/javascript")], [200, true], ticking);
+    return script.cache.includes("immutable");
+  }, "the package's script kept for good under the stamp the page names");
   gallery(["check", blocksFile]);
   const holding = fs.readFileSync(exportOf([blocksFile, "--out", path.join(temp, "blocks-exports")]).file, "utf8");
   for (const id of ["local/smoke-strip", "local/smoke-ticker", "gallery/chart-card"]) assert.ok(holding.includes(`<style data-doc-package="${id}">`), `the export holds ${id}'s style`);

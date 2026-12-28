@@ -65,7 +65,7 @@ async function listFolders(positional, options) {
   const { folderSections } = await import("./folder.mjs");
   const lines = folderSections(folders, { most: 50, words });
   if (!folders.length) console.log(`侧栏里还没有文件夹。新建文档：gallery new "${newDocumentFile()}"；把文件夹放进侧栏：gallery folder add <目录>。`);
-  else if (!lines.length) console.log(`侧栏的文件夹里没有路径含有 ${words.split(/\s+/).map((word) => `"${word}"`).join(" 或 ")} 的文件（gallery list 列出全部）。${await unaddedFolder(positional[0])}`);
+  else if (!lines.length) console.log(`侧栏的文件夹里没有路径含有 ${words.split(/\s+/).map((word) => `"${word}"`).join(" 或 ")} 的文件（这里只比对路径：找正文用 gallery search ${words}；gallery list 列出全部）。${await unaddedFolder(positional[0])}`);
   for (const line of lines) console.log(line);
 }
 

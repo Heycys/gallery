@@ -13,6 +13,7 @@ import { jsonView, jsonViews } from "./source-view.mjs";
 //   four columns over three empty rows and 新建一行 under them; a JSON (MF-7) holds {} and a line break, renamed by its box, its tree (加一个键,
 //   its value typed next) and its text both written; a YAML's text page in an editor that edits; a LaTeX file (未命名.tex) holding the
 //   simplest document's skeleton, its page the text surface that edits, a .bib refused as its name.
+// (Excel 工作簿, the bytes of a workbook: folder-sheet-new.mjs.)
 // folderNewTop: the sidebar's 新建文档 and the same button of the empty page (the document kinds and 添加文件夹…),
 //   Enter making the first, in the folder of the document that is open; a folder that hides a kind (its settings) refuses it.
 // GALLERY_MF17_SHOTS=<folder> takes the pictures of the change.
@@ -104,6 +105,8 @@ export async function folderNewOther(t, context) {
   await t.press("Enter");
   t.check(await waitFor(t, () => exists(path.join(root, "客户.csv")), 8000), "typed over the stem: the file is 客户.csv, not 客户.csv.csv");
   t.check(!(await exists(path.join(root, "未命名.csv"))) && !(await exists(path.join(root, "客户.csv.csv"))), "no 未命名.csv left, no .csv.csv");
+  const crumb = () => t.page.evaluate(() => document.querySelector(".topbar .crumb[data-current] .t")?.textContent);
+  t.check(await waitFor(t, async () => (await crumb()) === "客户.csv", 4000), "the top bar has its new name", await crumb());
   t.check((await fs.readFile(path.join(root, "客户.csv"), "utf8")) === "列 1,列 2,列 3,列 4\n,,,\n,,,\n,,,\n", "the CSV as it was");
   // A new row, written after the three empty ones and typed into.
   if (frame) {

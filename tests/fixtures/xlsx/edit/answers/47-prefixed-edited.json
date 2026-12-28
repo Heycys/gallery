@@ -1,0 +1,7 @@
+{"file":"edit/47-prefixed-edited","excel":{"version":"16.0","build":"20625","locale":"zh-CN"},"opens":true,"calculation":-4105,"vba":false,"names":[],"sheets":[
+  {"name":"Sheet1","state":-1,"protected":false,"used":"A1:Z1","charts":0,"pivots":0,"tables":[],"conditionalFormats":0,"comments":0,"hyperlinks":0,"pictures":0,"validation":[],"merges":[],"hiddenRows":[],"hiddenCols":[],"cells":[
+   {"a":"A1","text":"prefixed","t":"string","v":"prefixed"},
+   {"a":"B1","text":"77","t":"number","v":77},
+   {"a":"Z1","text":"新","t":"string","v":"新"}
+  ]}
+]}

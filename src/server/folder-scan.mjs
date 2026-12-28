@@ -8,7 +8,9 @@ import { isWriteTemp } from "./document-writes.mjs";
 import { legacySourceIn } from "./legacy-source.mjs";
 import { createDiscovery } from "./folder-discover.mjs";
 import { customFormatOf } from "../shared/custom-formats.mjs";
+import { PREVIEWS, previewOf } from "../shared/format-rows.mjs";
 import { sameFile } from "../shared/same-file.mjs";
+import { gapKind } from "../shared/tree-rows.mjs";
 
 // What of a local folder Gallery reads (docs/folders.md "What a column lists"): the files of a format it
 // knows (src/formats/registry.mjs) and the folders that hold them, never
@@ -183,7 +185,8 @@ export async function readFolderConfig(root, relative, { limit = CONFIG_MOST } =
  * every RESULTS_KEPT paths, and once a read is done (`rest()`, the discovery's); the patterns, compiled, stay.
  * `differing(other)`: the folders whose .gitignore says otherwise in rules `other` than here ("" the root; `texts`: what each says).
  * `customOf(name)`: the folder's own format (settings.formats, none where they say none: ../shared/custom-formats.mjs) a file of
- * that name is of, its id, or null (0.5.2, 添加新格式: readLevel lists such a file apart, `custom`).
+ * that name is of, else the kind Gallery only looks at (0.5.5: a picture, a PDF, a sound, a video: ../shared/format-rows.mjs PREVIEWS),
+ * its id, or null (0.5.2, 添加新格式: readLevel lists such a file apart, `custom`, by its name alone).
  */
 export function rulesOf(root, settings = {}) {
   const ignores = new Map(); // a folder (posix, relative; "" the root) -> the rules of its .gitignore
@@ -241,7 +244,7 @@ export function rulesOf(root, settings = {}) {
     texts,
     differing: (other) => [...new Set([...texts.keys(), ...other.texts.keys()])].filter((dir) => texts.get(dir) !== other.texts.get(dir)),
     check: (relative, directory = null, { names = true } = {}) => decide(posix(relative), directory, names),
-    customOf: (name) => customFormatOf(formats, name),
+    customOf: (name) => (formats.length ? customFormatOf(formats, name) : null) ?? previewOf(name)?.id ?? null,
     rest,
     forget(dir) {
       for (const map of [ignores, texts]) for (const key of [...map.keys()]) if (key === dir || key.startsWith(`${dir}/`)) map.delete(key);
@@ -302,7 +305,7 @@ const stopped = () => Object.assign(new Error("the read was stopped"), { name: "
  * runtime's discovery and its batches' reads of a folder again). `rules`: rulesOf's, the .gitignore files of the folders above `dir`
  * loaded (a read from the root loads them on its way down). Resolves to { files: [[relative path, format id]] (the documents it lists
  * here), dirs: [relative path] (its folders the rules let in, each read on its own), custom: [[relative path, format id]] (the files of
- * the folder's own formats, rules.customOf's: 0.5.2, 添加新格式; never registered, listed as files), extra (how many names 全部文件 lists
+ * the folder's own formats and the pictures, PDFs, sounds and videos, rules.customOf's; never registered, listed as files), extra (how many names 全部文件 lists
  * that the column cannot: scanFolder's `extra`), gitignored (how many a .gitignore passed over), others (0.5.4: the names
  * of its files that are none of `files` and that neither the settings nor a .gitignore leave out: quick open's, ./folder-names.mjs), passed
  * (the names of its folders passed over by their name alone, a dot folder's, a dependency's) }, and besides: `workspace` (a folder below the
@@ -374,7 +377,7 @@ export async function readLevel(root, dir, rules, { signal = null, order: ordere
         order?.push(child);
         continue;
       }
-      // A file of the folder's own formats (a code file's extension, a preview's, one of no format: never a column's built-in one).
+      // A file of the folder's own formats (a code file's extension, one of no format: never a column's built-in one), or a preview's.
       const own = format?.register === "scan" ? null : rules.customOf?.(entry.name) ?? null;
       if (own) custom.push([child, own]);
       else extra++;
@@ -413,6 +416,22 @@ export function coverageOf(gaps, { dir = "", most = GAPS_SAID } = {}) {
   }
   if (!count) return { state: "complete" };
   return { state: "partial", cut: Boolean(reasons.budget), count, reasons, gaps: first.map(({ path: at, reason }) => ({ path: at, reason })) };
+}
+
+/** How many gaps of one kind gapsListed names at most. */
+export const GAPS_LISTED = 200;
+/**
+ * The folders not read, to list by their paths (the card at the sidebar's notice and in 添加文件夹…: docs/folders.md "What a read did not
+ * reach"): { denied: { count, gaps }, other: { count, gaps } }, a kind (tree-rows.mjs gapKind) with none left out, `gaps` the first
+ * `most` of it as coverageOf orders them. "budget" is none of them, as the sidebar says none; nor is a root not read, said as such.
+ */
+export function gapsListed(gaps, most = GAPS_LISTED) {
+  const listed = {};
+  for (const kind of ["denied", "other"]) {
+    const said = coverageOf((gaps ?? []).filter((gap) => gap.path && gapKind(gap.reason) === kind), { most });
+    if (said.count) listed[kind] = { count: said.count, gaps: said.gaps };
+  }
+  return listed;
 }
 
 /**
@@ -557,13 +576,15 @@ export function foldersHolding(paths) {
 /**
  * What 添加本地文件夹… says of folder `root` before it is added (the card's preview): { documents: how many
  * documents (Markdown and, from stage P5, plain .html, from stage P7 CSV and JSONL, from 2b old Gallery documents), html: how
- * many of them are .html, data: how many are CSV or JSONL, legacy: how many are old Gallery documents (doc.html and doc.json
- * in a folder, the .html one: an Agent migrates them), folders: in how many folders (the root counted when it holds one), gitignored,
+ * many of them are .html, data: how many are tables (DATA_FORMATS: CSV, JSONL, an Excel workbook), legacy: how many are old Gallery documents (doc.html and doc.json
+ * in a folder, the .html one: an Agent migrates them), media (0.5.5; only where there are some): { image, pdf, audio, video }, how many of
+ * each the column lists besides (attachmentsApart's left out, by the vault's place for them), folders: in how many folders those documents
+ * are, or where there are none these (the root counted when it holds one), gitignored,
  * obsidian, cut, workspaces: how many folders below it are old Gallery workspaces,
  * passed over whole (an Agent migrates them too: stage 3c's card says so) }. Of each file its name alone (and its folder's entries' kinds), never its content: a file a
  * cloud drive keeps online only is never fetched for it (stage 3c; an
  * .html is a page here whatever it holds, the Gallery documents among them told only as one is opened). The .gitignore files
- * alone are read, as the column reads them, for what it lists, and of a folder holding an old document's pair of names its
+ * alone are read, as the column reads them, for what it lists, a vault's app.json (where its attachments go), and of a folder holding an old document's pair of names its
  * .html's first 64 KB, read on where they say nothing yet (MF-16d: ./legacy-source.mjs, a placeholder never read). `heads` (gallery folder add's, 5a-D): each .html's first 8 KB
  * read too, as the column reads them (./html-detect.mjs hintedFormats: a placeholder never read, HINTS_MOST of them at most),
  * `gallery` then how many of the .html are Gallery documents, no one opened yet among them (the card says its count by names).
@@ -598,26 +619,55 @@ export async function previewFolder(root, settings = { exclude: [], gitignore: t
 
 // previewFolder's count, whole; null where `signal` stopped it.
 async function countFolder(root, settings, heads, signal) {
-  const { docs: found, gitignored, cut, workspaces, gaps, cancelled } = await scanFolder(root, { settings, signal });
+  const { docs: found, custom, gitignored, cut, workspaces, gaps, cancelled } = await scanFolder(root, { settings, signal });
   if (cancelled) return null;
   // An Obsidian vault's folder (the vault, or since K2 a folder of one added alone: vaultOf).
-  const obsidian = Boolean(await vaultOf(root));
+  const { vault, app } = await readVaultApp(root);
+  const obsidian = Boolean(vault);
   const hinted = heads ? await hintedFormats(root, found, { signal }) : null;
   if (signal.aborted) return null;
   const hidden = new Set(settings.hidden ?? []);
   const docs = new Map([...found].filter(([relative, format]) => !hidden.has(hinted?.get(relative) ?? format)));
-  const parents = new Set([...docs].map(([relative, format]) => listedPath(relative, format)).map((relative) => (relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "")));
+  const apart = attachmentsApart(settings.attachments ?? (vault ? vaultPlace(app.attachmentFolderPath, vault.inner) : ""));
+  const seen = [...custom].filter(([relative, format]) => isPreview(format) && !hidden.has(format) && !apart(relative));
+  const media = {};
+  for (const [, format] of seen) media[format] = (media[format] ?? 0) + 1;
+  const parents = new Set((docs.size ? [...docs] : seen).map(([relative, format]) => listedPath(relative, format)).map((relative) => (relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "")));
   const html = [...docs.values()].filter((format) => format === "web-html").length;
-  const data = [...docs.values()].filter((format) => format === "csv" || format === "jsonl").length;
+  const data = [...docs.values()].filter((format) => DATA_FORMATS.has(format)).length;
   const text = [...docs.values()].filter((format) => TEXT_FORMATS.has(format)).length;
   const legacy = [...docs.values()].filter((format) => format === "gallery-legacy").length;
   const gallery = heads ? { gallery: [...docs.keys()].filter((relative) => hinted.get(relative) === "gallery-html").length } : {};
-  return { documents: docs.size, html, ...gallery, data, text, legacy, folders: parents.size, gitignored, obsidian, cut, coverage: coverageOf(gaps), workspaces: workspaces.length };
+  return { documents: docs.size, html, ...gallery, data, text, legacy, ...(seen.length ? { media } : {}), folders: parents.size, gitignored, obsidian, cut, coverage: coverageOf(gaps), ...(gaps.length ? { unread: gapsListed(gaps) } : {}), workspaces: workspaces.length };
 }
 /** Whether path `relative` (posix) is in an attachments' folder (assets/, any case, on any level): the column draws none of it. */
 export const inAttachments = (relative) => String(relative).split("/").slice(0, -1).some((part) => part.toLowerCase() === "assets");
+/**
+ * Which of a folder's pictures, PDFs, sounds and videos are a document's attachments, not files a person put there to find again (0.5.5; docs/folders.md
+ * "Which formats show"): the column lists none of them. (relative path, posix) -> boolean: one in a folder `assets`, `<a note>.assets` (Typora's) or
+ * `<a page>_files` (a web page a browser saved), on any level; one in the folder `place` names (the settings' `attachments`, else the
+ * vault's attachmentFolderPath, as Obsidian writes it: "附件" from the root, "./附件" beside whichever note). A place that is the root or
+ * the note's own folder tells nothing apart. Case never told.
+ */
+export function attachmentsApart(place) {
+  const written = typeof place === "string" ? place.trim() : "";
+  const named = written.toLowerCase().split(/[\\/]+/).filter((part) => part && part !== "." && part !== "..").join("/");
+  const beside = written.startsWith(".");
+  return (relative) => {
+    const end = relative.lastIndexOf("/");
+    if (end < 0) return false;
+    const folder = `/${relative.slice(0, end).toLowerCase()}/`;
+    if (/(?:\/|\.)assets\/|_files\//.test(folder)) return true;
+    return named !== "" && (beside ? folder.includes(`/${named}/`) : folder.startsWith(`/${named}/`));
+  };
+}
+const PREVIEW_IDS = new Set(PREVIEWS.map((row) => row.id));
+/** Whether `format` (rules.customOf's) is a kind Gallery only looks at, none of the folder's own. */
+export const isPreview = (format) => PREVIEW_IDS.has(format);
 /** The plain text formats a scan lists (the registry's rows of planner "text" it makes records of: MF-1; no code file), as a count tells them apart. */
 export const TEXT_FORMATS = new Set(FORMATS.filter((row) => row.planner === "text" && row.register === "scan").map((row) => row.id));
+/** The tables a scan lists (CSV, JSONL, Excel workbooks), as a count tells them apart. */
+export const DATA_FORMATS = new Set(FORMATS.filter((row) => row.group === "data" && row.register === "scan").map((row) => row.id));
 
 /** How many folders above a folder its Obsidian vault is looked for (vaultOf): eight, the folder itself first. */
 export const VAULT_UP = 8;

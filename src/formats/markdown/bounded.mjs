@@ -493,9 +493,9 @@ export function anchorsOf(text, options = {}) {
   return out.costly ? null : out.value;
 }
 
-/** The links and pictures Markdown file `text` names: { bom, references (check.mjs referencesOf's, each with its `source`; `html`: its pieces of HTML too), front (its front matter's { kind, start, end }, or null: a vault's links in it are read by src/server/folder-relink.mjs) }, or null for a file too costly. */
-export function referencesIn(text, dialect = {}, { html = false } = {}) {
-  const out = bounded(String(text ?? ""), "references", { text, dialect, html }, "view");
+/** The links and pictures Markdown file `text` names: { bom, references (check.mjs referencesOf's, each with its `source`; `html`: its pieces of HTML too, `spaced`: the addresses with a space that make no link), front (its front matter's { kind, start, end }, or null: a vault's links in it are read by src/server/folder-relink.mjs) }, or null for a file too costly. */
+export function referencesIn(text, dialect = {}, { html = false, spaced = false } = {}) {
+  const out = bounded(String(text ?? ""), "references", { text, dialect, html, spaced }, "view");
   return out.costly ? null : out.value;
 }
 

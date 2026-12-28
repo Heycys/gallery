@@ -1,9 +1,9 @@
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { rowGroup, treeRow } from './rowGroup';
-import { FileIcon, Icon, parentName } from '../../components/Icon';
+import { FileIcon, Icon, parentName, pictureIconUrl } from '../../components/Icon';
 import type { IconName } from '../../components/icons';
 import type { MenuEntry } from '../../components/Menu';
-import { openMenu, usePopoverOwner, type PopoverOptions } from '../../components/Popover';
+import { openMenu, togglePopover, usePopoverOwner, type PopoverOptions } from '../../components/Popover';
 import { useStore } from '../../lib/store';
 import { cls } from '../../lib/util';
 import { openOwnTab, openReport } from '../../state/navigation';
@@ -14,22 +14,21 @@ import { updatesStore } from '../../state/updates';
 import { followFolders, folderKey, foldersStore, loadLevel, warmBin } from '../../state/folders';
 import { setAllFiles, setExpandedKey, toggleExpandedKey } from '../../state/tree';
 import { useColumnLevels, useColumnModel, useDrawnAll } from '../../state/treeModel';
-import type { TreeRow } from '../../../../shared/tree-rows.mjs';
+import { gapKind, type TreeRow } from '../../../../shared/tree-rows.mjs';
 import { shortPath } from '../../../../shared/short-path.mjs';
 import { useColumnWindow } from './columnWindow';
 import { EntryDirRow, EntryFileRow, registerNamed } from './SidebarAllFiles';
 import type { EntryFile, EntryFolder } from '../../workspace/api';
 import { LeftoversNote } from './LeftoversNote';
-import { addLooseFolder, changeFolderIcon, changeIcon, chooseFolderRoot, copyFolderPath, copyLoosePath, copyMigrationAsk, duplicateFolderDoc, forgetLooseFile, renameFolderEntry, revealFolderPath, toggleFavorite, trashFolderEntry } from '../../workspace/commands';
+import { ColumnUnread } from './UnreadFolders';
+import { addLooseFolder, changeFolderIcon, changeIcon, chooseFolderRoot, copyFolderPath, copyLoosePath, copyMigrationAsk, duplicateFolderDoc, forgetLooseFile, openFolderPath, renameFolderEntry, revealFolderPath, toggleFavorite, trashFolderEntry } from '../../workspace/commands';
 import { RenameInput, renameOnF2, secondClick, startRename, useRenaming, type RenameScope } from './RenameInput';
 import { useSessionIcon } from '../report/useSessionTitle';
 import { openIconPicker, useIconPicking } from './iconPicker';
-import type { FolderCoverage, FolderEntryDir, FolderEntryDoc, FolderExtras, FolderGapReason, FolderInfo, FolderNamedDoc } from '../../workspace/types';
+import type { FolderCoverage, FolderEntryDir, FolderEntryDoc, FolderExtras, FolderInfo, FolderNamedDoc, GapKind } from '../../workspace/types';
 import { onePick, trashPicks } from '../../workspace/batch';
 import { learnFolderDocs, workspaceStore } from '../../workspace/store';
 import { bareFolderId } from '../../../../shared/project-id.mjs';
-import { projectBase } from '../../../../shared/workspace-address.mjs';
-import { folderPictureUrl } from '../../../../shared/media.mjs';
 import { t } from '../../../../shared/i18n/index.mjs';
 import { addToCollectionEntry, collectionsShown, referencedFoot, type WithDoc } from './collectionMenus';
 import { folderNewEntries, openNewMenu, pageNewEntries } from './newMenu';
@@ -129,7 +128,7 @@ function ColumnRow({ id, row, all, current }: { id: string; row: TreeRow; all: b
     : <FolderDocRow id={id} doc={row.item as FolderEntryDoc | FolderNamedDoc} depth={row.depth} current={current} page={Boolean(row.page)} open={row.expanded} />;
   if (row.kind === 'file') return <EntryFileRow id={id} file={row.item as EntryFile} depth={row.depth} current={current} dim={Boolean(row.dim)} />;
   if (row.kind === 'db') return <ColumnDatabaseRow id={id} doc={row.id ?? ''} database={row.db ?? ''} depth={row.depth} />;
-  return <NoteRow row={row} all={all} />;
+  return <NoteRow id={id} row={row} all={all} />;
 }
 
 /** 打开着的那一篇的一个多维表格（SidebarDatabases.tsx）：名字和整页开着的是哪一个是页面报的；在树里是一项（treeitem，比文档深一级） */
@@ -144,29 +143,30 @@ function ColumnDatabaseRow({ id, doc, database, depth }: { id: string; doc: stri
  * 一栏里的一句说明（模型的 note 行，不能选、不能拖）：一层读了一阵还一行都没有（0.8 秒才说，state/treeModel.ts watchLate）、一层读不出来、这里没有能列的、没读到的文件夹（FolderGaps 的几行）、
  * 「全部文件」一层没列全。字和样子照原来各层自己画的
  */
-function NoteRow({ row, all }: { row: TreeRow; all: boolean }) {
+function NoteRow({ id, row, all }: { id: string; row: TreeRow; all: boolean }) {
   const depth = { '--depth': row.depth } as CSSProperties;
   switch (row.note) {
     case 'loading': return <div className={cls('sb-note inset wait', row.depth > 0 && 'folder-direct')} style={depth}>{t('正在读取文件夹…')}</div>;
     case 'error': return <div className="sb-note inset folder-note one-line" style={depth} data-tip={row.error ?? undefined}>{t('这个文件夹读不出来')}</div>;
-    case 'empty': return <div className="sb-note inset folder-note">{all ? t('这个文件夹是空的') : t('这里没有 Gallery 能打开的文件（Markdown、HTML、CSV、JSONL、文本）')}</div>;
+    case 'empty': return <div className="sb-note inset folder-note">{all ? t('这个文件夹是空的') : t('这里没有 Gallery 能打开的文件（Markdown、HTML、Excel、CSV、JSONL、文本）')}</div>;
     case 'cut': return <div className="sb-note inset entry-cut" style={depth}>{row.more ? t('还有至少 {0} 项没有列出', (row.cut ?? 0).toLocaleString()) : t('还有 {0} 项没有列出', (row.cut ?? 0).toLocaleString())}</div>;
     // 展开的一层自己读失败了（③，docs/folders.md「Scanning」，coverage.direct）：没有权限、读不出来。钩子：.folder-direct[data-direct]
     case 'direct-failed': return <div className="sb-note inset folder-note folder-direct one-line" data-direct="failed" data-tip-cut="" style={depth}>{(row.coverage as FolderCoverage | undefined)?.reason === 'denied' ? t('没有权限读取这个文件夹') : t('这个文件夹读不出来')}</div>;
-    default: return row.coverage && row.note?.startsWith('gaps-') ? <FolderGap coverage={row.coverage as FolderCoverage} kind={row.note.slice(5)} /> : null;
+    default: return row.coverage && row.note?.startsWith('gaps-') ? <FolderGap id={id} coverage={row.coverage as FolderCoverage} kind={row.note.slice(5) as GapKind | 'root'} /> : null;
   }
 }
 
 /**
  * 栏底的「其他文件 / 隐藏文件」（0.5.2，排查记录 1.3，docs/workbench.md「Local folder columns」）：这一栏的最后一行下面一个淡灰的文字按钮，没有边框和底，悬停时灰底。
  * 「文档」里，「全部文件」能多列出东西时（服务器在第一层说 extras 是 yes，还没读完、不知道时 unknown）是「其他文件」，点它打开这一栏的「显示全部文件」；
- * 两边列的一样（extras 是 no）就没有它。「全部文件」里一直是「隐藏文件」，点它换回只列文档：只是换回这一栏的视图，磁盘上的文件、已经开着的标签和别的设置都不动。
+ * 两边列的一样（extras 是 no）就没有它。「全部文件」里一直是「隐藏文件」（第一层读到时和各行一起出来），点它换回只列文档：只是换回这一栏的视图，磁盘上的文件、已经开着的标签和别的设置都不动。
  * 和栏菜单里的「显示全部文件」开关是同一个设置（state/tree.ts setAllFiles），谁改了另一个都跟着变。钩子：.sb-extras[data-extras="more" | "hide"]
  */
 function ScopeToggle({ id, all }: { id: string; all: boolean }) {
   const extras: FolderExtras | undefined = useStore(foldersStore, s => { const root = s.levels[id]?.['']; return root && typeof root === 'object' && 'documents' in root ? root.extras : undefined; });
+  const read = useStore(foldersStore, s => { const root = s.entries[id]?.['']; return root !== undefined && root !== 'loading'; });
   // 悬停提示一句短话（用户 2026-12-21）：「其他文件」是「显示本地的全部文件」（extras 是 yes 还是 unknown 都一样），「隐藏文件」是「只显示要求的格式」
-  if (all) return <button type="button" className="sb-extras" data-extras="hide" data-tip={t('只显示要求的格式')} onClick={() => setAllFiles(id, false)}>{t('隐藏文件')}</button>;
+  if (all) return read && <button type="button" className="sb-extras" data-extras="hide" data-tip={t('只显示要求的格式')} onClick={() => setAllFiles(id, false)}>{t('隐藏文件')}</button>;
   if (extras !== 'yes' && extras !== 'unknown') return null;
   return <button type="button" className="sb-extras" data-extras="more" data-tip={t('显示本地的全部文件')} onClick={() => setAllFiles(id, true)}>{t('其他文件')}</button>;
 }
@@ -178,30 +178,36 @@ function ScopeToggle({ id, all }: { id: string; all: boolean }) {
  */
 export const FORMAT_ICONS: Record<string, IconName> = { markdown: 'fileText', 'gallery-html': 'page', 'web-html': 'web', csv: 'fileTable', xlsx: 'sheets', jsonl: 'fileBraces', text: 'fileType', json: 'fileBracesCorner', yaml: 'fileSliders', latex: 'fileSigma', code: 'fileCode', 'gallery-legacy': 'folderDoc' };
 
-/** 没读到的文件夹按原因分的几类（①）：没有权限、别的读错（读的时候没了、盘不在、读出错）；budget（文件夹没有尽头的盘，套得太深或者太多）侧栏不说，点开照样读 */
-const gapKind = (reason: FolderGapReason) => (reason === 'budget' || reason === 'denied' ? reason : 'other');
 /** 每一类在提示里说出路径的最多几个，长的路径中间截短（shared/short-path.mjs）；多的说「等」 */
 const GAPS_NAMED = 3;
 /**
  * 一栏没读全（①，docs/folders.md「What a read did not reach」，docs/workbench.md「Local folder columns」）：第一层最后，每一类没读到的一行淡灰的字
  * （模型的 gaps-<类> 说明行，tree-rows.mjs gapNotes：一类一行，这里画其中一类）。永远只占一行，栏里不写路径：没有权限、读不出来的说几个，
- * 是哪些在提示里（最浅的几个）。根本身没读到（kind 是 root）只说这一句，代替
+ * 是哪些在提示里（最浅的几个），点开一张小卡片全列出来（UnreadFolders.tsx，0.5.5）；没有权限、别的读错（读的时候没了、盘不在、读出错）
+ * 各一行，budget（文件夹没有尽头的盘，套得太深或者太多）侧栏不说，点开照样读。根本身没读到（kind 是 root）只说这一句，代替
  * 「这里没有…」。用户的话，不说 cut、partial。钩子：.folder-gaps[data-kind]（denied、other、root）
  */
-function FolderGap({ coverage, kind }: { coverage: FolderCoverage; kind: string }) {
+function FolderGap({ id, coverage, kind }: { id: string; coverage: FolderCoverage; kind: GapKind | 'root' }) {
   const gaps = coverage.gaps ?? [];
+  const owner = `gaps:${id}:${kind}`;
+  const open = usePopoverOwner(owner);
+  const name = useStore(workspaceStore, ws => ws.meta.groups.find(group => group.folder === id)?.title || ws.folders[id]?.name || '');
   if (kind === 'root') {
     const root = gaps.find(gap => gap.path === '');
     return <div className="sb-note inset folder-note folder-gaps one-line" data-kind="root" data-reason={root?.reason} data-tip-cut="">{root?.reason === 'denied' ? t('没有权限读取这个文件夹') : t('这个文件夹读不出来')}</div>;
   }
-  const count = Object.entries(coverage.reasons ?? {}).filter(([reason]) => gapKind(reason as FolderGapReason) === kind).reduce((sum, [, n]) => sum + (n ?? 0), 0);
-  const paths = gaps.filter(gap => gapKind(gap.reason) === kind).map(gap => gap.path);
-  const named = paths.slice(0, GAPS_NAMED).map(path => shortPath(path)).join(t('、'));
-  const tip = count > Math.min(GAPS_NAMED, paths.length) ? t('{0} 等', named) : named;
+  const count = Object.entries(coverage.reasons ?? {}).filter(([reason]) => gapKind(reason) === kind).reduce((sum, [, n]) => sum + (n ?? 0), 0);
+  const known = gaps.filter(gap => gapKind(gap.reason) === kind);
+  const named = known.slice(0, GAPS_NAMED).map(gap => shortPath(gap.path)).join(t('、'));
+  const tip = count > Math.min(GAPS_NAMED, known.length) ? t('{0} 等', named) : named;
   const [text, sub] = kind === 'denied'
     ? [t('有 {0} 个文件夹没有权限读取', count.toLocaleString()), t('Gallery 没有权限读取这些文件夹，里面的文档没有列在这里')]
     : [t('有 {0} 个文件夹读不出来', count.toLocaleString()), t('读的时候出了错，里面的文档没有列在这里')];
-  return <div className="sb-note inset folder-gaps one-line" data-kind={kind} data-tip={tip} data-sub={sub}>{text}</div>;
+  const list = (e: MouseEvent<HTMLElement>) => togglePopover({
+    anchor: e.currentTarget, ownerKey: owner, menu: true, className: 'controlled unread-list',
+    content: close => <ColumnUnread id={id} kind={kind} known={known} count={count} place={name} onDone={close} />,
+  });
+  return <button type="button" className="sb-note inset folder-gaps one-line" data-kind={kind} data-tip={open ? undefined : tip} data-sub={open ? undefined : sub} aria-haspopup="menu" aria-expanded={open} onClick={list}>{text}</button>;
 }
 
 /**
@@ -236,12 +242,16 @@ export function folderRowMenu(id: string, target: { doc?: string; dir?: string; 
   // 这一篇是哪种（行给的，收藏里的那一行没给时按侧栏读到的）：Gallery 文档和 Markdown 能创建副本（5a-B）
   const format = entry !== null ? target.format ?? workspaceStore.get().reports[entry]?.format : known ? target.format : undefined;
   const copyable = format === 'gallery-html' || format === 'markdown';
-  // 大文件和没有转换目标的格式不显示转换子菜单。
-  const convert = file && !(target.large ?? (entry !== null && workspaceStore.get().reports[entry]?.large)) ? convertEntry(id, file, format, name, t('转换为其他格式')) : null;
+  // 大文件（CSV 只剩转 Excel）和没有转换目标的格式不显示转换子菜单。
+  const large = Boolean(target.large ?? (entry !== null && workspaceStore.get().reports[entry]?.large));
+  const convert = file ? convertEntry(id, file, format, name, large, t('转换为其他格式')) : null;
   warmBin(id);
   const rename: MenuEntry = { icon: 'rename', label: t('重命名'), tip: t('改的是文件名，别的文档里指向它的链接可以一并更新'), onSelect: () => (known ? known(one => startRename(`~${id}/${one.id}`, renameScope)) : startRename(renameKey, renameScope)) };
   const copyPath: MenuEntry = { icon: 'fileCode', label: t('复制路径'), tip: dir !== undefined ? t('这个文件夹在电脑上的位置') : t('这份文档在电脑上的位置，可以直接告诉 Agent'), onSelect: () => copyFolderPath(id, path) };
-  const reveal: MenuEntry = { icon: 'folder', label: t('在文件夹中显示'), onSelect: () => void revealFolderPath(id, path) };
+  // 文件夹那一行和栏标题的菜单说一样的话、做一样的事：打开到它里面（用户 2026-12-27）；文件是打开它所在的文件夹、选中它
+  const reveal: MenuEntry = dir !== undefined
+    ? { icon: 'folder', label: t('打开本地文件夹'), onSelect: () => void openFolderPath(id, path) }
+    : { icon: 'folder', label: t('在文件夹中显示'), onSelect: () => void revealFolderPath(id, path) };
   const trash: MenuEntry = { icon: 'trash', label: dir !== undefined ? t('移到回收站') : t('移到回收区'), tip: dir !== undefined ? t('移走整个文件夹，包含侧栏没列出的文件，可以撤销') : t('按回收区设置移走，可以撤销'), danger: true, onSelect: () => {
     // 还没有文件 id 的：按路径移走，不为删它登记；Markdown 的一篇旁边可能有子页面，先登记，照平常的问
     if (!known) void trashFolderEntry(id, target, name, path);
@@ -499,10 +509,9 @@ export function FolderDocRow({ id, doc: given, depth, current, loose, realName =
     if (!anchor) return;
     known(one => void openIconPicker({ anchor, owner: `row:folder:~${id}/${one.id}`, value: named ? one.icon ?? null : icon, pictures: false, onPick: value => void changeIcon({ kind: 'document', slug: `~${id}/${one.id}` }, value) }));
   };
-  // 图片图标：Markdown 的在文件夹的状态目录（图标路由），Gallery 文档的在它旁边（文件夹的媒体路由，按它写在页眉里的相对地址）
-  const pictureSrc = (value: string) => (gallery ? `${projectBase(id)}${folderPictureUrl(doc.id, value)}` : `${projectBase(id)}/__gallery/folder/icon?value=${encodeURIComponent(value)}`);
-  const iconInside = <span className="pg-icon">{icon?.startsWith('assets/')
-    ? <img className="page-icon" src={pictureSrc(icon)} alt="" draggable={false} />
+  const picture = pictureIconUrl(icon, { folder: id, file: doc.id, format: doc.format });
+  const iconInside = <span className="pg-icon">{picture
+    ? <img className="page-icon" src={picture} alt="" draggable={false} />
     : <FileIcon icon={icon ?? undefined} fallback={FORMAT_ICONS[doc.format] ?? 'page'} file={{ name: doc.name, parent: parentName(doc.path) }} />}</span>;
   // 自己刚在外部改过（蓝点说它），还是收着的子页面里有（说里面）
   const ownUpdated = useStore(updatesStore, unseen => Boolean(unseen[entry])) && entry !== current;

@@ -91,7 +91,7 @@ export async function examine({ version = versionOf(), env = process.env, cwd = 
       problem({ id: "skill", installed: rows.map(({ newer, ...row }) => row), text: `技能 ${text}` }, 2, `运行 ${commands.join("，再运行 ")}，${NEW_SESSION}`);
     } else if (ahead.length) {
       const newest = ahead.map((row) => row.version).sort((a, b) => compareVersions(b, a))[0];
-      problem({ id: "skill", installed: rows.map(({ newer, ...row }) => row), text: `技能 ${text}` }, 2, desktop ? `告诉用户在 Gallery 的设置里点「检查更新…」，把 Gallery 桌面版升到技能的版本（${newest} 或更新的；不要用 npm 另装一套 Gallery），${NEW_SESSION}` : `问过用户后运行 ${npx ? galleryRun("skill install", newest, true) : "gallery update"}，把 gallery 升到技能的版本，${NEW_SESSION}`);
+      problem({ id: "skill", installed: rows.map(({ newer, ...row }) => row), text: `技能 ${text}` }, 2, desktop ? `告诉用户在 Gallery 的「设置 › 关于 Gallery」里点「检查更新」，把 Gallery 桌面版升到技能的版本（${newest} 或更新的；不要用 npm 另装一套 Gallery），${NEW_SESSION}` : `问过用户后运行 ${npx ? galleryRun("skill install", newest, true) : "gallery update"}，把 gallery 升到技能的版本，${NEW_SESSION}`);
     } else {
       fine({ id: "skill", installed: rows.map(({ newer, ...row }) => row), text: `技能 ${text}` });
     }

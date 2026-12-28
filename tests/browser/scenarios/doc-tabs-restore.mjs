@@ -7,7 +7,9 @@
 //   shown; one open already: that tab, no other; what the page gave the shell (the tabs, their titles, the active one); a reload (F5):
 //   the same tabs, the same one active, the others loaded only when clicked; the app's restart (takeTabs, the window's
 //   address the active tab's): three tabs, the active one's file gone: the tab kept, grey, the page saying where it was and why, no
-//   "not found" said, the home page not opened in its stead; a load the app did not give tabs to: one tab, as before.
+//   "not found" said, the home page not opened in its stead; a load the app did not give tabs to: one tab, as before, its name given
+//   to the shell as well though no strip is drawn; a custom page alone in the window and deleted before the restart: its grey tab and
+//   the page that says so have its title, not its slug.
 // GALLERY_TEST_SHOTS=<folder>: pictures of the window with a restored tab whose file is gone, light and dark.
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -181,4 +183,28 @@ export async function docTabsRestore(t, { openHome, frameReady }) {
   await frameReady(t, "three");
   now = await state(t);
   t.check(say(now.keys) === say([key("three")]) && now.drawn.length === 0, "a load the app gave no tabs to: one tab, as before", say(now));
+  const lone = (slug, title) => until(t, () => t.page.evaluate((slug, title) => {
+    const { tabs = [] } = window.__tabsTest.saved.at(-1) ?? {};
+    return tabs.length === 1 && tabs[0].slug === slug && tabs[0].title === title;
+  }, slug, title), 5000);
+  const given = () => t.page.evaluate(() => window.__tabsTest.saved.at(-1));
+  t.check(await lone(key("three"), "three"), "…its name given to the shell, no strip drawn", say(await given()));
+
+  // A custom page alone in the window, deleted while the app was not there: nothing but what was kept knows its title.
+  t.gallery("page", "new", "board", "每周看板");
+  await t.blank();
+  await t.page.goto(`${t.home().split("#")[0]}#@board`, { waitUntil: "load" });
+  t.check(await lone("board", "每周看板"), "a custom page alone in the window: its title given to the shell", say(await given()));
+  const kept = await given();
+  await t.blank();
+  await fs.rm(path.join(t.places.customPages, "board"), { recursive: true });
+  await t.page.goto(t.home(), { waitUntil: "load" });
+  await t.page.evaluate((tabs) => sessionStorage.setItem("test:take-tabs", JSON.stringify(tabs)), kept);
+  await t.blank();
+  await t.page.goto(`${t.home().split("#")[0]}#@board`, { waitUntil: "load" });
+  await t.page.waitForSelector(".topbar .doc-tab.missing", { timeout: 20000 });
+  const grey = await t.page.evaluate(() => document.querySelector(".topbar .doc-tab.missing .doc-tab-name").textContent);
+  t.check(grey === "每周看板", "…deleted, the app started again: its grey tab has its title", grey);
+  await t.page.evaluate(() => document.querySelector(".topbar .doc-tab.missing").click());
+  t.check(await until(t, async () => ((await state(t)).missingPage ?? "").includes("找不到「每周看板」")), "…and so has the page that says it is gone", say((await state(t)).missingPage));
 }

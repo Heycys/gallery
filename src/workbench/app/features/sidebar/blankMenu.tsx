@@ -20,7 +20,7 @@ import { t } from '../../../../shared/i18n/index.mjs';
  * 侧栏空白处的右键菜单（用户 2026-12-17：「侧栏空白处不再弹浏览器默认右键，改成 Gallery 菜单」；docs/workbench.md「The sidebar's blank」）。
  * 空白处是整个侧栏（Sidebar.tsx 的 .sb-inner）里不在行、栏头、选项卡、按钮上的地方：顶上一行字标和搜索之间、选项卡那一行的右边、栏和栏之间、最后一行下面一直到底部、
  * 底部「设置」和外观按钮之间（视觉检查 2026-12-17：原来只挂在滚动区上，另外三处还是浏览器的菜单）；行、栏头、选项卡照旧是它们自己的菜单，在那里不出这一个。
- * 桌面版顶上那一行是拖窗口的地方（desktop-frame.css），右键是系统的窗口菜单，到不了这里
+ * 桌面版顶上那一行是拖窗口的地方（desktop-frame.css），0.5.5 起右键也是这一个（原来是系统的窗口菜单：desktop/main/titlebar.cjs）
  * 两组：添加文件夹…（沙盒里、本地文件夹关着时没有）、导入为 Gallery 文档…（导入到「我的文档」，不在时侧栏里第一个文件夹，对话框里照旧能换：
  * TransferDialogs.tsx openImport；一个文件夹也没有时没有）/ 新建合集（有合集的地方才有：collectionsShown；建好就在合集区那一行上改名，合集区随之出现）、
  * 全部折叠 ⇄ 全部展开（一行原地换，点了菜单不关，Menu.tsx 的 flip：侧栏里有展开着的文件夹、子页面、合集、扩展的条目时是「全部折叠」，都收着时是「全部展开」；
@@ -68,7 +68,7 @@ async function expandSidebar() {
 
 export function blankMenuEntries(anchor: HTMLElement, point?: { x: number; y: number }): MenuEntry[] {
   const first: MenuEntry[] = [
-    ...localFolderEntry(() => anchor, null, 'sidebar-blank', point),
+    ...localFolderEntry(() => anchor, 'sidebar-blank', point),
     ...(canImport() ? [{ icon: 'importIn' as const, label: t('导入为 Gallery 文档…'), tip: t('Markdown、Word、PDF 等文件变成「我的文档」里的 Gallery 文档，对话框里可以换位置'), onSelect: openImport }] : []),
   ];
   const second: MenuEntry[] = [
