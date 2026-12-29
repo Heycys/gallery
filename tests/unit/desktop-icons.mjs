@@ -97,6 +97,39 @@ try {
   // the plain 16 read as pixels, what the older types' did).
   const kept = path.join(root, "kept.icns");
   fs.copyFileSync(files[1], kept);
+  // On the Mac builders iconutil writes the straight channels but divides by alpha on extraction.
+  // Use the actual 16px edge pixels, including one whose colours are clipped to white.
+  const extracted = (type, data) => {
+    if (!ARGB_CHUNKS.includes(type)) return data;
+    const pixels = rgbaOf(data, sizeOf[type]);
+    for (let i = 0; i < pixels.length; i++) {
+      const alpha = pixels[i | 3];
+      if ((i & 3) !== 3 && alpha) pixels[i] = Math.min(255, Math.round(pixels[i] * 255 / alpha));
+    }
+    return pngOf(sizeOf[type], pixels);
+  };
+  const edge = Buffer.from([14, 14, 14, 18, 152, 152, 152, 139]);
+  const sample = decodePng(extracted("ic04", argbOf(Buffer.concat([edge, Buffer.alloc(1016)])))).data;
+  assert.deepEqual([...sample.subarray(0, 8)], [198, 198, 198, 18, 255, 255, 255, 139]);
+  const samples = files.slice(0, 2).map((file, i) => {
+    const fresh = path.join(root, `sample-${i}.icns`);
+    fs.copyFileSync(file, fresh);
+    return fresh;
+  });
+  packAll({ files: samples, iconutil: standIn(extracted) });
+  // A different stored pixel can be hidden by that clipping. The application's raw channels must still match.
+  const altered = path.join(root, "altered.icns");
+  const bits = readIcns(fs.readFileSync(kept)).map(([type, data]) => {
+    if (type !== "ic04") return [type, { png: data, rgba: ARGB_CHUNKS.includes(type) ? rgbaOf(data, sizeOf[type]) : null }];
+    const pixels = rgbaOf(data, 16);
+    const at = pixels.findIndex((value, i) => (i & 3) === 0 && pixels[i + 3] && value > pixels[i + 3] && value < 255);
+    assert.ok(at >= 0);
+    pixels[at] = 255;
+    assert.ok(extracted(type, argbOf(pixels)).equals(extracted(type, data)));
+    return [type, { rgba: pixels }];
+  });
+  fs.writeFileSync(altered, writeIcns(bits));
+  assert.throws(() => asDrawn(altered, readPictures(kept), { iconutil: standIn(extracted) }), /stored ARGB/);
   const stripes = (type, data) => (type === "ic04" ? pngOf(16, Buffer.from(Array.from({ length: 1024 }, (_, at) => data[at % data.length]))) : right(type, data));
   assert.throws(() => packAll({ files: [kept], iconutil: standIn(stripes) }), /kept\.icns: icon_16x16 is not the drawing as iconutil reads it \(16 x 16, \d+\.\d of 255 apart\)/);
   const without = (skipped) => (args) => { standIn(right)(args); if (args[1] === "iconset") fs.rmSync(path.join(args[3], `${skipped}.png`)); };

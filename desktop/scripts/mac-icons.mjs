@@ -64,11 +64,32 @@ export function pngOf(size, rgba) {
 
 const macs = (args) => execFileSync("/usr/bin/iconutil", args, { stdio: ["ignore", "inherit", "inherit"] });
 
+// iconutil stores straight RGB in ic04 and ic05. Some versions unpack them as if the channels had already
+// been multiplied by alpha: (14, 14, 14, 18) comes back as (198, 198, 198, 18). Clipping can lose information,
+// so check the stored drawing independently before accepting that conversion for the whole image.
+function unpackedArgb(rgba) {
+  const result = Buffer.from(rgba);
+  for (let i = 0; i < result.length; i += 4) {
+    const alpha = rgba[i + 3];
+    if (alpha === 0 || alpha === 255) continue;
+    for (let c = i; c < i + 3; c++) result[c] = Math.min(255, Math.round(255 * rgba[c] / alpha));
+  }
+  return result;
+}
+
 /**
  * The most the ten pictures iconutil reads in `file` differ from `drawings` (readPictures), 0 to 255. Throws, with the size, at one
  * that is missing or is not its drawing. `iconutil(args)` runs iconutil.
  */
 export function asDrawn(file, drawings, { iconutil = macs } = {}) {
+  const chunks = readIcns(fs.readFileSync(file));
+  for (const [type, size, name] of ICNS_CHUNKS) {
+    if (!ARGB_CHUNKS.includes(type)) continue;
+    const entries = chunks.filter(([key]) => key === type);
+    if (entries.length !== 1 || apart(rgbaOf(entries[0][1], size), drawings.get(name).rgba) !== 0) {
+      throw new Error(`${path.basename(file)}: ${name} stored ARGB differs from the drawing`);
+    }
+  }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-icons-"));
   try {
     const folder = path.join(work, "read.iconset");
@@ -78,7 +99,11 @@ export function asDrawn(file, drawings, { iconutil = macs } = {}) {
       const picture = path.join(folder, `${name}.png`);
       if (!fs.existsSync(picture)) throw new Error(`${path.basename(file)}: iconutil reads no ${name} in it`);
       const { width, height, data } = decodePng(fs.readFileSync(picture));
-      const differs = width === size && height === size ? apart(data, rgba) : Infinity;
+      let differs = width === size && height === size ? apart(data, rgba) : Infinity;
+      if (Number.isFinite(differs) && differs > 1 && ICNS_CHUNKS.some(([type, , key]) => key === name && ARGB_CHUNKS.includes(type))) {
+        const converted = apart(data, unpackedArgb(rgba));
+        if (converted <= 1) differs = converted;
+      }
       if (differs > MOST) throw new Error(`${path.basename(file)}: ${name} is not the drawing as iconutil reads it (${width} x ${height}, ${differs.toFixed(1)} of 255 apart)`);
       most = Math.max(most, differs);
     }
