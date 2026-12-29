@@ -1,6 +1,6 @@
 // The user's manual as a page of the site, in each language: docs/manual.md at <base>manual/ and docs/manual.zh-CN.md at <base>zh/manual/, which GitHub shows too, set with
 // ./manual.css. The two have the same sections in the same order, and each leads to the other at the section one is in.
-// Everything stands in the page before a script runs; the script only marks in the contents where one is.
+// The unprefixed entry follows the site's language choice. Section links keep their language.
 // The Markdown's own contents (the first list) are the page's: at the side on a wide screen, under the title on a narrow one.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -72,7 +72,7 @@ function mark() {
 }
 
 /** Writes the page of a language and its pictures into `out`. `latin`: the site's Latin face as a rule; `small(text, loader)`: esbuild's. */
-export async function manual({ language, out, origin, base, at, latin, small }) {
+export async function manual({ language, out, origin, base, at, latin, small, choose = "" }) {
   const { source, place, skip, list, get, about } = MANUALS[language];
   const { html: lang, place: home, other } = LANGUAGES[language];
   const [foreign, theirs] = Object.entries(MANUALS).find(([name]) => name !== language);
@@ -90,6 +90,7 @@ export async function manual({ language, out, origin, base, at, latin, small }) 
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script data-manual="true" data-zh="${language === "en" ? base + theirs.place : ""}">${choose}</script>
 <title>${language === "en" ? `Gallery: ${title.toLowerCase()}` : `Gallery ${title}`}</title>
 <meta name="description" content="${safe(about(title, contents.map(({ words }) => words.replace(/<[^>]*>/g, ""))))}">
 <meta name="color-scheme" content="dark">

@@ -2,7 +2,7 @@
 import { createAgent } from "./agent.mjs";
 import { createLight } from "./light.mjs";
 import { createScene } from "./scene.mjs";
-import { createEarly, createStills, createWindow } from "./window.mjs";
+import { createEarly, createInline, createStills, createWindow } from "./window.mjs";
 
 await window.galleryShown; // (./head.js: until then nothing has a place)
 const root = document.documentElement;
@@ -54,15 +54,16 @@ const told = (name) => scene.says.find((each) => each.id === name)?.toggleAttrib
 const load = async () => {
   try {
     const { mount } = await import(data.engine);
+    if (!scene.pinned) return createInline({ data, mount, scene, told });
     inside = createWindow({ data, mount, still, light, early, scene, agent, told, failed });
     if (scene.now || agent.whole) inside.to(scene.says[scene.now].id, { still: true, way: 1 });
-    const box = document.querySelector(scene.pinned ? ".window > .box" : ".still > .box");
+    const box = document.querySelector(".window > .box");
     const look = () => tap(box, box.dataset.state);
     new MutationObserver(look).observe(box, { attributes: true, attributeFilter: ["data-state"] });
     look();
   } catch { failed(); }
 };
-/** Where the window waits for a hand (a phone, a saver of data) the whole of it is the button, until it is live; beside the picture, not in it: a picture has no parts for a reader's voice. */
+/** The pinned window on a connection that saves data waits for a press too. */
 let button = null;
 function tap(box, state) {
   if (state === "waiting" && !button) {

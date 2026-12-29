@@ -57,5 +57,4 @@
   };
   // Whether this browser's `zoom` reaches into a frame: then what is in it is laid out wider than the frame itself.
   const drawn = (still) => { const at = still?.parentElement.clientWidth; if (at && still.contentWindow.innerWidth < at + 2 && getComputedStyle(still).zoom < 0.995) root.dataset.drawn = "transform"; }; // (the box is measured first: a frame just put in says its width right only after that)
-  void window.galleryShown.then(() => { if (!root.hasAttribute("data-pinned")) drawn([...document.querySelectorAll(".still iframe")].find((each) => each.clientWidth)); });
 }

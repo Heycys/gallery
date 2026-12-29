@@ -94,7 +94,10 @@ h1, h2 { font: 540 var(--size-act)/1.1 var(--face); letter-spacing: var(--track-
 .stage > :is(.window, .agent, .dots) { display: none; }
 .box { position: relative; overflow: clip; border-radius: inherit; background: linear-gradient(90deg, var(--window-side) calc(216px * var(--scale)), var(--window) 0); }
 .gallery-first { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; zoom: var(--scale); } /* as the live window will be (../browser/gallery.mjs), so that nothing changes when it takes the still's place */
-[data-drawn="transform"] .gallery-first { zoom: 1; inset: 0 auto auto 0; width: calc(100% / var(--scale)); height: calc(100% / var(--scale)); transform: scale(var(--scale)); transform-origin: 0 0; } /* (a browser whose zoom does not reach into a frame) */
+/* On iOS the frame can report the expected viewport while painting only a zoomed fraction of it.
+   Lay out each inline preview at full size and scale it once, including its replacement after a tap. */
+[data-drawn="transform"] .gallery-first,
+:is(.still, .inline) .box > iframe:not(:is(:fullscreen, :-webkit-full-screen)) { zoom: 1; inset: 0 auto auto 0; width: calc(100% / var(--scale)); height: calc(100% / var(--scale)); transform: scale(var(--scale)); transform-origin: 0 0; }
 .gallery-first.act { z-index: 2; }
 .sheet { position: absolute; z-index: 3; inset: 0; } /* over the picture: what is pressed in it before the window is live (./browser/window.mjs) */
 .early { position: absolute; z-index: 4; margin: 0; padding: 5px 11px; border-radius: 8px; background: var(--near); box-shadow: 0 0 0 var(--hair) rgb(var(--lit) / .16), 0 8px 24px -6px rgb(0 0 0 / .55); color: var(--ink); font: 400 13px/20px var(--face); white-space: nowrap; translate: -50% 0; pointer-events: none; } .early:empty { visibility: hidden; }
@@ -214,7 +217,13 @@ h1, h2 { font: 540 var(--size-act)/1.1 var(--face); letter-spacing: var(--track-
 .foot-links { display: flex; flex-wrap: wrap; gap: 0 26px; margin-inline-start: auto; } .foot-links a { display: flex; align-items: center; height: 40px; }
 
 /* ==========  a phone, a low window, no script: each act is a picture under its words  ========== */
-.still { margin: 30px auto 0; } .still .box { aspect-ratio: 1240 / 760; }
+.still { margin: 30px auto 0; } :is(.still, .inline) .box { aspect-ratio: 1240 / 760; }
+/* One live editor over the chosen grid row. The picture reserves its space
+   through a resize, including while the keyboard is opening. */
+:root:not([data-pinned]) .words { position: relative; }
+.inline { position: absolute; inset: auto 0 0; z-index: 4; border-radius: var(--round); }
+.inline[inert] { opacity: 0; pointer-events: none; }
+.tap[hidden], [data-pinned] .inline { display: none; }
 .gallery-first.phone { display: none; }
 .asked { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; width: fit-content; max-width: 100%; margin: 28px auto -16px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--near); box-shadow: 0 0 0 var(--hair) rgb(var(--lit) / .14); color: var(--ink-2); text-align: start; font-size: 13.5px; line-height: 20px; } .asked .send { margin: 0; } /* what the picture under it is the answer to */
 @media (max-width: 899px) {
@@ -222,10 +231,14 @@ h1, h2 { font: 540 var(--size-act)/1.1 var(--face); letter-spacing: var(--track-
   .end { padding-top: 88px; } .end-words .line { --letter: 17px; } .end-words .tell + .tell { margin-top: 12px; } .own { margin-top: 34px; } .own .build { width: 100%; max-width: 360px; }
   .ways { display: block; margin-top: 44px; padding-top: 0; border: 0; } .way { display: block; padding: 24px 0 28px; border-top: var(--hair) solid var(--line); } :is(.builds .build, .file) { height: 36px; }
   .ask { padding-top: 104px; } .ask h2 { font-size: 27px; text-align: start; margin-bottom: 26px; } .ask p { padding-inline-end: 24px; }
-  .still .box { --scale: tan(atan2(min(720px, 100vw - 40px), 1100px)); } /* a tablet: small, but laid out as on a screen */
+  :is(.still, .inline) .box { --scale: tan(atan2(min(720px, 100vw - 40px), 1100px)); } /* a tablet: small, but laid out as on a screen */
   .foot { flex-wrap: wrap; row-gap: 4px; margin-top: 72px; padding-block: 24px 36px; } .foot p > span { display: inline-block; } /* (a row ends between two sentences) */ .foot-links { flex: 1 0 100%; margin: 10px 0 0; gap: 0 22px; } .foot-links a { height: 44px; }
 }
-@media (max-width: 600px) { .still .box { aspect-ratio: 390 / 560; --scale: tan(atan2(100vw - 40px, 390px)); background: var(--window); } .gallery-first.phone { display: block; } .gallery-first.wide { display: none; } }
+@media (max-width: 600px) {
+  /* Fit 25% more of the document in the same frame, before and after tapping. */
+  :is(.still, .inline) .box { aspect-ratio: 390 / 560; --scale: calc(.8 * tan(atan2(100vw - 40px, 390px))); background: var(--window); }
+  .gallery-first.phone { display: block; } .gallery-first.wide { display: none; }
+}
 @media (max-width: 359px) { .line:lang(zh) { word-break: normal; } .bar-links a { padding-inline: 8px; white-space: nowrap; } } /* no clause fits a row; the bar's words do */
 @media (pointer: coarse) { :is(.bar a, .builds a, .file, .copy button, .foot-name) { position: relative; } :is(.bar a, .builds a, .file, .copy button, .foot-name)::before { content: ""; position: absolute; inset: -10px 0; } .end-words a { position: relative; } .end-words a::before { content: ""; position: absolute; inset: -12px -6px; } } /* a finger needs 44px */
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after, ::details-content { animation: none !important; transition: none !important; } }

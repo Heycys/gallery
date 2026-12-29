@@ -16,7 +16,7 @@
 //            levels of the page under it; another size of the window has another picture, and there is never more than one; the page's bar is glass while the window is behind it and closed
 //            after that; and nothing of all this for whoever has transparency turned off
 //   silent   without a script it is a page to read, pictures with it
-//   phone    nothing is pinned, nothing is wider than the screen, the bar keeps the repository beside the language and the download, nothing of the light is made, and a tap starts the window at the end that the picture showed
+//   phone    tap into any picture, switch examples, edit across keyboard scroll and resize, rotate before and after starting
 // One line for each; 1 where something is not so, or anything complained.
 import fs from "node:fs";
 import path from "node:path";
@@ -34,7 +34,8 @@ const places = ["start", ...ACTS];
 
 const must = (is, what) => { if (!is) throw new Error(what); };
 const until = async (look, what, most = 9000) => { for (const from = performance.now(); performance.now() - from < most; await wait(40)) { const found = await look().catch(() => null); if (found) return found; } throw new Error(`not seen in ${most / 1000} s: ${what}`); };
-const address = (url, language) => `${url}${LANGUAGES[language].place}`;
+// Pick a particular translation even on a Chinese test machine, or after a switch.
+const address = (url, language) => `${url}${LANGUAGES[language].place}${language === "en" ? "?lang=en" : ""}`;
 const plain = (words) => words.replace(/[\s\u00a0\u200b]/g, "");
 /** What stands where, in px of the screen. */
 const boxes = (page) => page.evaluate(() => {
@@ -393,6 +394,25 @@ const WAYS = {
     return [`${pictures} pictures`];
   }]),
 
+  language: [["402x874", { size: "402x874", mobile: true }, async ({ page, url, said }) => {
+    await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, "languages", { value: ["fr", "zh-Hant", "en"] }));
+    await page.goto(`${url}?from=phone#write`, { waitUntil: "load" });
+    await until(async () => page.url() === `${url}zh/?from=phone#write`, "Chinese with the original query and section");
+    const switchTo = async (lang) => {
+      await page.waitForSelector(".bar-language");
+      await Promise.all([page.waitForNavigation({ waitUntil: "load" }), page.click(".bar-language")]);
+      must(await page.evaluate((to) => document.documentElement.lang === to, lang), `manual switch to ${lang}`);
+    };
+    await switchTo("en");
+    await page.goto(url, { waitUntil: "load" });
+    must(page.url() === url, "the visitor's choice of English was lost");
+    await switchTo("zh-CN");
+    await page.goto(`${url}manual/`, { waitUntil: "load" });
+    await until(async () => page.url() === `${url}zh/manual/`, "the manual follows the language choice");
+    clean(said);
+    return ["browser order, switch, return and manual"];
+  }]],
+
   phone: ["zh", "en"].map((language) => [`390x844.${language}`, { size: "390x844", language, mobile: true }, async ({ page, url, said }) => {
     await page.setUserAgent("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36", { platform: "Android", platformVersion: "15", architecture: "", model: "K", mobile: true });
     await countLights(page);
@@ -402,21 +422,85 @@ const WAYS = {
     must(!now.pinned && now.over <= 0, `pinned: ${now.pinned}, ${now.over} px too wide`);
     must(!now.small.length, `too small for a finger: ${now.small.join(", ")}`);
     await snap(page, `phone.${language}`);
-    for (const width of [320, 360, 390]) {
-      await resize(page, width, 844); await wait(150);
+    for (const width of [320, 360, 402, 874, 430, 390]) {
+      await resize(page, width, width === 874 ? 402 : 844); await wait(150);
       const bar = await page.evaluate(() => {
         const all = [...document.querySelectorAll(".bar > a, .bar-links a")].filter((each) => each.getClientRects().length), at = all.map((each) => each.getBoundingClientRect());
         return { github: all.some((each) => /^https:\/\/github\.com\/[^/]+\/[^/]+$/.test(each.href)), clear: at.every(({ left, right }, index) => left >= 0 && right <= innerWidth && (!index || left >= at[index - 1].right)), rows: all.every((each) => { const words = document.createRange(); words.selectNodeContents(each); return words.getClientRects().length === 1; }), said: all.map((each) => each.textContent.trim()).join(" · ") };
       });
       must(bar.github && bar.clear && bar.rows, `the bar of a phone ${width} wide: ${JSON.stringify(bar)}`);
+      const filled = await page.$$eval(`.still .box > iframe.${width > 600 ? "wide" : "phone"}`, (frames) => frames.length === 4 && frames.every((frame) => {
+        const box = frame.parentElement.getBoundingClientRect(), view = frame.getBoundingClientRect();
+        const size = !frame.classList.contains("phone") || Math.abs(frame.offsetWidth - 390 / .8) < 1;
+        return size && +getComputedStyle(frame).zoom === 1 && ["left", "top", "right", "bottom"].every((side) => Math.abs(view[side] - box[side]) < 1);
+      }));
+      must(filled, `the previews should fill their boxes at ${width}px, with phone content at 80%`);
     }
     must(await page.evaluate(() => window.lights.made === 0 && ![...document.querySelectorAll(".light, .bar")].some((each) => each.matches(".light") ? each.getClientRects().length : getComputedStyle(each, "::before").content !== "none")), "something of the light is made on a phone");
-    const button = await until(() => page.$(".tap"), "the window waiting for a tap");
-    await button.tap();
-    await live(page);
-    await until(() => page.evaluate(() => !document.querySelector(".cover")), "the live window at the end that the picture showed", 5000);
+    must(await page.evaluate(() => document.querySelectorAll(".still .tap").length === 4 && !document.querySelector(".gallery-live")), "four launchers before the first tap");
+    const open = async (id) => {
+      const button = await page.$(`#${id} .tap`);
+      await button.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await button.tap();
+      await until(() => page.evaluate((name) => {
+        const view = document.querySelector(`.inline[data-screen="${name}"]:not([inert]) .gallery-live`);
+        if (!view || document.querySelectorAll(".gallery-live").length !== 1) return false;
+        const preview = document.querySelector(`#${name} .still .phone`);
+        if (Math.abs(view.offsetWidth - preview.offsetWidth) > 1 || Math.abs(view.offsetHeight - preview.offsetHeight) > 1) return false;
+        const a = view.getBoundingClientRect(), b = document.querySelector(`#${name} .still`).getBoundingClientRect();
+        return ["top", "left", "right", "bottom"].every((key) => Math.abs(a[key] - b[key]) < 1);
+      }, id), `the live window over ${id}`, 60000);
+    };
+    // Tap through both frames, as a finger does. Giving focus by script would miss a covered window.
+    const press = async (selector) => {
+      const spot = await until(() => page.evaluate((sel) => {
+        const outer = document.querySelector(".inline .gallery-live");
+        const inner = outer.contentDocument.querySelector(".report-pane .report-view > iframe.report-frame:not([data-pending]):not([data-warm]):not([data-site-going])");
+        const field = inner?.contentDocument?.querySelector(sel);
+        if (!field?.getClientRects().length) return null;
+        const [a, b, c] = [outer, inner, field].map((el) => el.getBoundingClientRect());
+        const scale = a.width / outer.offsetWidth;
+        return { x: a.x + (b.x + c.x + 22) * scale, y: a.y + (b.y + c.y + c.height / 2) * scale };
+      }, selector), selector);
+      await page.touchscreen.tap(spot.x, spot.y);
+    };
+    const type = async (selector) => {
+      const focused = () => page.evaluate((sel) => {
+        const here = document.activeElement.contentDocument?.activeElement?.contentDocument?.activeElement;
+        return here?.matches(sel) ? (here.value || here.textContent || "empty") : null;
+      }, selector);
+      await press(selector);
+      await until(focused, `focus on ${selector}`);
+      // A phone reveals the caret by shifting the enclosing page. This used to blur the editor.
+      await page.evaluate(() => scrollBy(0, 112));
+      await resize(page, 402, 530);
+      await wait(200);
+      must(await focused(), "focus lost as the keyboard came up");
+      await page.keyboard.sendCharacter("试写");
+      await until(async () => (await focused())?.includes("试写"), "typing after the keyboard opened");
+      await resize(page, 402, 874);
+    };
+    const first = language === "zh" ? "write" : "start";
+    await open(first);
+    for (const [width, height] of [[874, 402], [402, 874]]) {
+      await resize(page, width, height);
+      await until(() => page.evaluate((id) => {
+        const frame = document.querySelector(".inline .gallery-live");
+        const outer = document.querySelector(`#${id} .box`).getBoundingClientRect(), inner = frame.getBoundingClientRect();
+        return +getComputedStyle(frame).zoom === 1 && ["top", "left", "right", "bottom"].every((side) => Math.abs(outer[side] - inner[side]) < 1);
+      }, first), `live window after rotation to ${width}px`);
+    }
+    await page.$eval(".inline", (el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await type("main h1[contenteditable=true]");
+    await open(first === "start" ? "write" : "start");
+    await type("main h1[contenteditable=true]");
+    await open("formats");
+    await press(".picker .picker-row:nth-child(2)");
+    await until(() => page.evaluate(() => ![...document.querySelector(".inline .gallery-live").contentDocument.querySelectorAll(".report-frame")].some((frame) => frame.contentDocument?.querySelector(".picker .picker-row")?.getClientRects().length)), "table option selected");
+    await open("more");
+    await type(".ge-note-card textarea");
     clean(said);
-    return ["live after a tap"];
+    return ["four interactive examples, focus retained after scroll"];
   }]),
 };
 

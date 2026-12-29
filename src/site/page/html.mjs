@@ -30,7 +30,7 @@ ${Object.values(LANGUAGES).map(({ html, place, lost: [words, link] }) => `<p lan
 `;
 
 /** `at`: where the page's own files are; `stills`: { first | agent | <act>: { wide, phone } }, the addresses of the window's stills (null: this build of the window has it not). */
-export function page({ language, origin, base, at, site, stills, version, style, first, script }) {
+export function page({ language, origin, base, at, site, stills, version, style, choose, first, script }) {
   const said = LANGUAGES[language];
   const url = (place) => `${origin}${base}${place}`;
   // What leads away from the page opens beside it; the places on it are scrolled to.
@@ -64,6 +64,7 @@ export function page({ language, origin, base, at, site, stills, version, style,
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script data-zh="${language === "en" ? base + theirs.place : ""}">${choose}</script>
 <title>${safe(said.title)}</title>
 <meta name="description" content="${safe(said.description)}">
 <meta name="color-scheme" content="dark">

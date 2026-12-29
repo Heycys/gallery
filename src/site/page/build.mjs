@@ -73,6 +73,7 @@ const faces = {
 };
 const small = async (text, loader) => (await esbuild.transform(text, { loader, target: BROWSERS, minify: true, legalComments: "none" })).code.trim();
 const sheet = await small(fs.readFileSync(path.join(here, "page.css"), "utf8"), "css");
+const choose = await small(fs.readFileSync(path.join(here, "browser", "language.js"), "utf8"), "js");
 const first = await small(fs.readFileSync(path.join(here, "browser", "head.js"), "utf8"), "js");
 
 // The stills of the window: g/<id>/first.<language>.<size>.html and act.<language>.<act>.<size>.html (../moments.mjs), one file for light and dark.
@@ -84,12 +85,12 @@ const stills = (language) => {
   return all;
 };
 for (const [language, { place: where }] of Object.entries(LANGUAGES)) {
-  const html = page({ language, origin, base, at, site, stills: stills(language), version, style: [...faces[language], say("Mono", `url(${at}mono.woff2) format("woff2")`, "font-weight: 400; font-display: swap;"), sheet].join("\n"), first, script: `${at}page.js` });
+  const html = page({ language, origin, base, at, site, stills: stills(language), version, style: [...faces[language], say("Mono", `url(${at}mono.woff2) format("woff2")`, "font-weight: 400; font-display: swap;"), sheet].join("\n"), choose, first, script: `${at}page.js` });
   fs.mkdirSync(path.join(out, where), { recursive: true });
   fs.writeFileSync(path.join(out, where, "index.html"), html);
   console.log(`${where || "/"} ${Math.round(html.length / 1024)} KB`);
 }
-for (const language of Object.keys(MANUALS)) await manual({ language, out, origin, base, at, latin: faces[language][0], small });
+for (const language of Object.keys(MANUALS)) await manual({ language, out, origin, base, at, latin: faces[language][0], small, choose });
 fs.writeFileSync(path.join(out, "404.html"), nowhere({ base, at }));
 fs.writeFileSync(path.join(out, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${[...Object.values(LANGUAGES), ...Object.values(MANUALS)].map((each) => `<url><loc>${origin}${base}${each.place}</loc></url>`).join("")}</urlset>\n`);
 console.log(`built the page of ${version} into ${out} (${place})`);

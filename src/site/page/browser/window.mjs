@@ -74,11 +74,88 @@ export function createEarly({ opening, failed }) {
   };
 }
 
-/** `mount`: the window's own (gallery.js); `still`: the stills; `light`: what makes it glass (./light.mjs); `early`: the visitor's hand until then (null: nothing is pinned); `told(screen)`: its act has been shown, the rest is the visitor's; `failed()`: it will never be live. */
+// On a phone all four pictures open the same working copy. Moving the iframe
+// in the DOM would reload it. Move its grid area instead, only on a tap.
+export function createInline({ data, mount, scene, told }) {
+  const slot = Object.assign(document.createElement("div"), { className: "inline" });
+  const box = Object.assign(document.createElement("div"), { className: "box" });
+  slot.append(box);
+  const buttons = scene.says.map((say, index) => {
+    const button = Object.assign(document.createElement("button"), { type: "button", className: "tap", textContent: data.tap });
+    button.setAttribute("aria-description", say.querySelector("h1, h2").textContent);
+    button.addEventListener("click", () => void open(index));
+    say.querySelector(".still").append(button);
+    return button;
+  });
+
+  let gallery = null;
+  let request = 0;
+  let lastEdit = -Infinity;
+  let saved = -Infinity;
+  // The keyboard scrolls the outer page to reveal the caret. Only an explicit
+  // exit (handled by Gallery) or choosing another example gives up focus.
+  addEventListener("resize", () => { if (!scene.pinned) gallery?.scale(drawn(box)); });
+  async function open(index) {
+    const turn = ++request;
+    const name = scene.says[index].id;
+    const button = buttons[index];
+    for (const each of buttons) {
+      each.hidden = false;
+      each.disabled = each === button;
+      each.textContent = each === button ? data.opening : data.tap;
+    }
+    gallery?.hold.out();
+    slot.inert = true;
+    slot.style.gridRow = `${index + 1} / span 1`;
+    if (!slot.isConnected) scene.says[index].parentElement.append(slot);
+    try {
+      if (!gallery) {
+        gallery = mount(box, { language: data.language, theme: "dark", start: "load", scale: drawn(box), say: () => {} });
+        gallery.on("hand", ({ typed }) => { if (typed) lastEdit = performance.now(); });
+        gallery.on("changed", ({ by }) => { if (by === "visitor") saved = performance.now(); });
+      }
+      await gallery.ready;
+      while (turn === request && saved < lastEdit && performance.now() - lastEdit < 4000) await new Promise((resolve) => setTimeout(resolve, 100));
+      if (turn !== request) return;
+      const result = await gallery.acts.enter(actOf(name), { play: false });
+      if (turn !== request) return;
+      if (result === "left") throw new Error("The example did not open");
+      if (name === "start") await marked(box, () => turn === request);
+      // A view transition replaces the panes with snapshots until it finishes
+      // (../../browser/change.mjs). A tap then would miss the note or the cell.
+      const work = gallery.window.work;
+      const until = performance.now() + 3000;
+      while (turn === request && work?.querySelector("[data-site-scene], [data-site-going]") && performance.now() < until) await painted();
+      await painted();
+      if (turn !== request) return;
+      slot.inert = false;
+      button.hidden = true;
+      button.disabled = false;
+      slot.dataset.screen = name;
+      document.documentElement.dataset.live = "yes";
+      told(name);
+    } catch (error) {
+      if (turn !== request) return;
+      console.warn("Gallery:", error);
+      if (gallery?.state === "failed") { gallery.close(); gallery = null; }
+      button.textContent = data.failed;
+      button.disabled = false;
+    }
+  }
+}
+
+/** Wait briefly for the highlights in the agent's report before uncovering it. */
+async function marked(box, current) {
+  for (const from = performance.now(); performance.now() - from < 2500 && current(); await new Promise((resolve) => setTimeout(resolve, 50))) {
+    const page = box.querySelector(".gallery-live")?.contentDocument?.querySelector("iframe.report-frame:not([data-pending]):not([data-warm])")?.contentDocument;
+    if (page?.querySelector(".ge-changes:not([hidden])") && !page.getAnimations().some((each) => each.playState === "running" && Number.isFinite(each.effect?.getComputedTiming().endTime))) return;
+  }
+}
+
+/** The pinned desktop window follows the section as the page scrolls. */
 export function createWindow({ data, mount, still, light, early, scene, agent, told, failed }) {
-  const pinned = scene.pinned; // (decided once: a window that is live stays where it is)
-  const box = pinned ? frame.querySelector(".box") : scene.says[0].querySelector(".box");
-  const gallery = mount(box, { language: data.language, theme: "dark", start: pinned ? "auto" : "tap", scale: drawn(box), below: pinned ? cut() : 0, wear: light.wear, say: () => {} });
+  const box = frame.querySelector(".box");
+  const gallery = mount(box, { language: data.language, theme: "dark", start: "auto", scale: drawn(box), below: cut(), wear: light.wear, say: () => {} });
 
   let live = false;
   let act = null; // the act the window is in; null: none yet, or one was broken off and another is to come
@@ -87,7 +164,7 @@ export function createWindow({ data, mount, still, light, early, scene, agent, t
   let [timer, late] = [0, 0];
   let [typed, saved] = [-Infinity, -Infinity]; // the visitor's last letter; the last time words of his reached the file
   let from = null; // where the page stood when the visitor went into the window
-  const screen = () => (pinned ? scene.says[scene.now].id : "start");
+  const screen = () => scene.says[scene.now].id;
   const wanted = () => actOf(screen());
 
   function begin() {
@@ -110,28 +187,20 @@ export function createWindow({ data, mount, still, light, early, scene, agent, t
   gallery.on("hand", (hand) => { if (hand.typed) typed = performance.now(); });
   gallery.on("active", ({ inside }) => { from = inside ? scrollY : null; });
 
-  /** What the Agent has just written lights up in the live window and comes to rest, its bar too: as the still over it has it from the start. Not waited for longer than two seconds and a half. */
-  async function marked() {
-    for (const from = performance.now(); performance.now() - from < 2500 && act === "agent" && wanted() === act; await new Promise((resolve) => setTimeout(resolve, 50))) {
-      const page = box.querySelector(".gallery-live")?.contentDocument?.querySelector("iframe.report-frame:not([data-pending]):not([data-warm])")?.contentDocument;
-      if (page?.querySelector(".ge-changes:not([hidden])") && !page.getAnimations().some((each) => each.playState === "running" && Number.isFinite(each.effect?.getComputedTiming().endTime))) return;
-    }
-  }
-
   gallery.ready.then(async () => {
     live = true;
     light.wear(box.querySelector(".gallery-live")?.contentDocument); // (which may be coming in just now)
     document.documentElement.dataset.live = "yes";
-    if (pinned && wanted() === "agent" && !agent.whole) {
+    if (wanted() === "agent" && !agent.whole) {
       if (!early?.at) { agent.live(gallery); early?.end(); return begin(); }
       // Something has been pressed: nothing is played before that is done.
       plain = true;
       agent.hasten();
       await agent.asked;
     }
-    // Tapped on a phone, or scrolled on before it was live: the window comes in where the visitor is, at the end that the still shows.
+    // Scrolled on before it was live: come in where the visitor is.
     await enter(screen(), true);
-    if (act === "agent") await marked();
+    if (act === "agent") await marked(box, () => act === "agent" && wanted() === act);
     await painted();
     still(null);
     box.querySelector(".cover")?.remove();
@@ -143,9 +212,11 @@ export function createWindow({ data, mount, still, light, early, scene, agent, t
 
   addEventListener("scroll", () => {
     if (from !== null && Math.abs(scrollY - from) > LET_GO) gallery.hold.out();
-    if (live && pinned && act !== wanted()) { clearTimeout(timer); timer = setTimeout(begin, RESTED); }
+    if (live && act !== wanted()) { clearTimeout(timer); timer = setTimeout(begin, RESTED); }
   }, { passive: true });
-  addEventListener("resize", () => { if (pinned && scene.pinned && !scene.away) gallery.below(cut()); });
+  addEventListener("resize", () => {
+    if (scene.pinned && !scene.away) gallery.below(cut());
+  });
 
   return {
     gallery,
@@ -160,6 +231,6 @@ export function createWindow({ data, mount, still, light, early, scene, agent, t
       late ||= setTimeout(function look() { if (scene.passing) late = setTimeout(look, 60); else begin(); }, LATEST);
     },
     /** The window goes up with the page, and nothing of it is cut any more; or it stands again. */
-    left(away) { if (pinned) gallery.below(away ? 0 : cut()); },
+    left(away) { gallery.below(away ? 0 : cut()); },
   };
 }
